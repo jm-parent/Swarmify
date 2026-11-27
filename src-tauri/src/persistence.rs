@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS workspace_board (
     workspace_id TEXT PRIMARY KEY,
     data TEXT NOT NULL,
     updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workspace_chat (
+    workspace_id TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
 );";
 
 pub fn open_db(dir: &Path) -> Result<Connection, String> {
@@ -52,6 +57,31 @@ pub fn write_board(conn: &Connection, workspace_id: &str, data: &str, now: i64) 
     }
     conn.execute(
         "INSERT INTO workspace_board (workspace_id, data, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(workspace_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+        params![workspace_id, data, now],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn read_chat(conn: &Connection, workspace_id: &str) -> Result<Option<String>, String> {
+    workspaces::valid_id(workspace_id)?;
+    conn.query_row(
+        "SELECT data FROM workspace_chat WHERE workspace_id = ?1",
+        params![workspace_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+pub fn write_chat(conn: &Connection, workspace_id: &str, data: &str, now: i64) -> Result<(), String> {
+    workspaces::valid_id(workspace_id)?;
+    if !workspaces::exists(conn, workspace_id)? {
+        return Err("Workspace inconnu".to_string());
+    }
+    conn.execute(
+        "INSERT INTO workspace_chat (workspace_id, data, updated_at) VALUES (?1, ?2, ?3)
          ON CONFLICT(workspace_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
         params![workspace_id, data, now],
     )
@@ -103,6 +133,18 @@ pub fn save_board(db: State<Db>, workspace_id: String, data: String) -> Result<(
 }
 
 #[tauri::command]
+pub fn load_chat(db: State<Db>, workspace_id: String) -> Result<Option<String>, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    read_chat(&conn, &workspace_id)
+}
+
+#[tauri::command]
+pub fn save_chat(db: State<Db>, workspace_id: String, data: String) -> Result<(), String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    write_chat(&conn, &workspace_id, &data, now_ms()?)
+}
+
+#[tauri::command]
 pub fn write_text_file(path: PathBuf, contents: String) -> Result<(), String> {
     std::fs::write(path, contents).map_err(|e| e.to_string())
 }
@@ -144,6 +186,42 @@ mod tests {
         delete(&conn, A).unwrap();
         assert!(write_board(&conn, A, "{}", 3).is_err());
         assert_eq!(read_board(&conn, A).unwrap(), None);
+    }
+
+    #[test]
+    fn save_chat_rejects_deleted_workspace() {
+        let conn = memory_db();
+        insert(&conn, &ws(A, "A", "C:\\a")).unwrap();
+        delete(&conn, A).unwrap();
+        assert!(write_chat(&conn, A, "[]", 3).is_err());
+        assert_eq!(read_chat(&conn, A).unwrap(), None);
+    }
+
+    #[test]
+    fn chat_round_trips_per_workspace() {
+        let conn = memory_db();
+        insert(&conn, &ws(A, "A", "C:\\a")).unwrap();
+        insert(&conn, &ws(B, "B", "C:\\b")).unwrap();
+        write_chat(&conn, A, "[{\"role\":\"user\"}]", 1).unwrap();
+        write_chat(&conn, A, "[{\"role\":\"assistant\"}]", 2).unwrap();
+        assert_eq!(read_chat(&conn, A).unwrap().as_deref(), Some("[{\"role\":\"assistant\"}]"));
+        assert_eq!(read_chat(&conn, B).unwrap(), None);
+    }
+
+    #[test]
+    fn delete_workspace_removes_only_its_chat() {
+        let conn = memory_db();
+        insert(&conn, &ws(A, "A", "C:\\a")).unwrap();
+        insert(&conn, &ws(B, "B", "C:\\b")).unwrap();
+        write_chat(&conn, A, "[\"a\"]", 1).unwrap();
+        write_chat(&conn, B, "[\"b\"]", 2).unwrap();
+        write_board(&conn, B, "{\"v\":\"b\"}", 2).unwrap();
+
+        delete(&conn, A).unwrap();
+
+        assert_eq!(read_chat(&conn, A).unwrap(), None);
+        assert_eq!(read_chat(&conn, B).unwrap().as_deref(), Some("[\"b\"]"));
+        assert_eq!(read_board(&conn, B).unwrap().as_deref(), Some("{\"v\":\"b\"}"));
     }
 
     #[test]
