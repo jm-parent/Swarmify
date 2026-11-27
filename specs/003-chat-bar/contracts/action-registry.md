@@ -43,6 +43,9 @@ interface CommandDefinition<A = Record<string, unknown>> {
   description: string;                 // lue par le moteur
   args: readonly ArgSpec[];
   requiresConfirmation?: (args: A, ctx: ActionContext) => Target[] | null;
+  // Résolution d'une cible (FR-025). Appelé pendant la validation, avant toute exécution.
+  // `ok: false` rejette le lot entier et liste les candidats.
+  resolve?: (args: A, ctx: ActionContext) => { ok: true } | { ok: false; candidates: Target[] };
   run: (args: A, ctx: ActionContext) => ActionResult;
 }
 ```
