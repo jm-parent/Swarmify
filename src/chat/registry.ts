@@ -24,6 +24,7 @@ export interface CommandDefinition<A = Record<string, unknown>, C = unknown> {
   description: string;
   args: readonly ArgSpec[];
   requiresConfirmation?: (args: A, ctx: C) => Target[] | null;
+  resolve?: (args: A, ctx: C) => { ok: true } | { ok: false; candidates: Target[] };
   run: (args: A, ctx: C) => ActionResult;
 }
 

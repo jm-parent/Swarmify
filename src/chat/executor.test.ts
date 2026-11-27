@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import type { ActionResult, Target } from "./registry";
+import type { ActionResult, CommandDefinition, Target } from "./registry";
 import { registerCommand } from "./registry";
-import { planLot, runLot, type ExecutableCommand } from "./executor";
+import { planLot, runLot } from "./executor";
 
 const ctx = { workspace: "test" };
 
@@ -9,7 +9,7 @@ function result(name: string, status: ActionResult["status"]): ActionResult {
   return { name, status, message: status };
 }
 
-function register(def: ExecutableCommand): ExecutableCommand {
+function register(def: CommandDefinition): CommandDefinition {
   registerCommand(def);
   return def;
 }
@@ -95,6 +95,7 @@ describe("planLot", () => {
 
   it("renvoie confirmation sans exécuter quand une commande demande confirmation", () => {
     const run = vi.fn(() => result("exec_confirme", "done"));
+    const runCreation = vi.fn(() => result("exec_creation", "done"));
     const target: Target = { id: "c1", label: "Carte Note", kind: "note" };
     register({
       name: "exec_confirme",
@@ -107,7 +108,7 @@ describe("planLot", () => {
       name: "exec_creation",
       description: "",
       args: [],
-      run: () => result("exec_creation", "done"),
+      run: runCreation,
     });
 
     const plan = planLot(
@@ -123,8 +124,85 @@ describe("planLot", () => {
       "exec_creation",
       "exec_confirme",
     ]);
+    expect(runCreation).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
   });
+
+  it("garde une commande de confirmation vide (tableau vide) en confirmation", () => {
+    register({
+      name: "exec_confirme_vide",
+      description: "",
+      args: [],
+      requiresConfirmation: () => [],
+      run: () => result("exec_confirme_vide", "done"),
+    });
+
+    const plan = planLot([{ name: "exec_confirme_vide", args: {} }], ctx);
+
+    expect(plan).toMatchObject({ kind: "confirmation", targets: [] });
+  });
+
+  it("rejette le lot, sans confirmation, si une action après la confirmation est inconnue", () => {
+    const requiresConfirmation = vi.fn(() => [{ id: "c1", label: "Carte", kind: "note" as const }]);
+    register({
+      name: "exec_confirme_avant_inconnue",
+      description: "",
+      args: [],
+      requiresConfirmation,
+      run: () => result("exec_confirme_avant_inconnue", "done"),
+    });
+
+    const plan = planLot(
+      [
+        { name: "exec_confirme_avant_inconnue", args: {} },
+        { name: "exec_nom_absente_apres", args: {} },
+      ],
+      ctx,
+    );
+
+    expect(plan).toMatchObject({ kind: "rejected", reason: "unknown_command" });
+    expect(requiresConfirmation).not.toHaveBeenCalled();
+  });
+
+  it("passe en prêt quand resolve renvoie ok: true, et exécute ensuite", () => {
+    const run = vi.fn(() => result("exec_resolu", "done"));
+    const resolve = vi.fn(() => ({ ok: true as const }));
+    register({
+      name: "exec_resolu",
+      description: "",
+      args: [{ name: "agent_id", type: "string", required: true, description: "" }],
+      resolve,
+      run,
+    });
+
+    const plan = planLot([{ name: "exec_resolu", args: { agent_id: "a1" } }], ctx);
+
+    expect(plan.kind).toBe("ready");
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
+    if (plan.kind !== "ready") return;
+    expect(runLot(plan.plan, ctx)).toEqual([{ name: "exec_resolu", status: "done", message: "done" }]);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejette le lot avec invalid_args et le message de l'erreur si resolve lève une exception", () => {
+    const run = vi.fn(() => result("exec_resolve_leve", "done"));
+    register({
+      name: "exec_resolve_leve",
+      description: "",
+      args: [],
+      resolve: () => {
+        throw new Error("resolve en panne");
+      },
+      run,
+    });
+
+    const plan = planLot([{ name: "exec_resolve_leve", args: {} }], ctx);
+
+    expect(plan).toEqual({ kind: "rejected", reason: "invalid_args", message: "resolve en panne" });
+    expect(run).not.toHaveBeenCalled();
+  });
+
 });
 
 describe("runLot", () => {

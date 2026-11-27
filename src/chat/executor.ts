@@ -6,11 +6,6 @@ import {
   type Target,
 } from "./registry";
 
-export interface ExecutableCommand<A = Record<string, unknown>, C = unknown>
-  extends CommandDefinition<A, C> {
-  resolve?: (args: A, ctx: C) => { ok: true } | { ok: false; candidates: Target[] };
-}
-
 export interface LotAction {
   name: string;
   args: Record<string, unknown>;
@@ -18,7 +13,7 @@ export interface LotAction {
 
 export interface PlannedAction<C = unknown> {
   name: string;
-  command: ExecutableCommand<Record<string, unknown>, C>;
+  command: CommandDefinition<Record<string, unknown>, C>;
   args: Record<string, unknown>;
 }
 
@@ -89,9 +84,7 @@ export function planLot<C>(lot: readonly LotAction[], ctx: C): PlanResult<C> {
   const plan: PlannedAction<C>[] = [];
 
   for (const action of lot) {
-    const command = getCommand<Record<string, unknown>, C>(action.name) as
-      | ExecutableCommand<Record<string, unknown>, C>
-      | undefined;
+    const command = getCommand<Record<string, unknown>, C>(action.name);
     if (!command) {
       return rejected("unknown_command", `Commande inconnue : "${action.name}".`);
     }
@@ -103,7 +96,12 @@ export function planLot<C>(lot: readonly LotAction[], ctx: C): PlanResult<C> {
       return rejected("invalid_args", problem);
     }
     if (command.resolve) {
-      const resolution = command.resolve(action.args, ctx);
+      let resolution;
+      try {
+        resolution = command.resolve(action.args, ctx);
+      } catch (error) {
+        return rejected("invalid_args", error instanceof Error ? error.message : String(error));
+      }
       if (!resolution.ok) {
         const labels = resolution.candidates.map((target) => target.label).join(", ");
         return rejected(
