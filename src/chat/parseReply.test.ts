@@ -41,6 +41,22 @@ describe("parseReply", () => {
     });
   });
 
+  it("ignore les accolades et guillemets échappés dans une chaîne", () => {
+    const text = '{"reply":"a } b \\" c {","actions":[]}';
+    expect(parseReply(text)).toEqual({
+      ok: true,
+      reply: 'a } b " c {',
+      actions: [],
+    });
+  });
+
+  it("rejette un objet avec reply mais sans actions", () => {
+    expect(parseReply('{"reply":"x"}')).toEqual({
+      ok: false,
+      error: "parse_error",
+    });
+  });
+
   it("retient le dernier objet JSON du texte", () => {
     const text = '{"reply":"Premier.","actions":[]} puis {"reply":"Dernier.","actions":[]}';
     expect(parseReply(text)).toEqual({ ok: true, reply: "Dernier.", actions: [] });
