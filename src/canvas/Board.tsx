@@ -29,6 +29,7 @@ import { MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { ZoomBar } from "./ZoomBar";
 import { AddBar } from "./AddBar";
 import { ChatBar } from "../chat/ChatBar";
+import { withFlip } from "./animations/flip";
 import { GroupComposer } from "./GroupComposer";
 import { ProviderRail } from "./ProviderRail";
 import { ImportNotice } from "./ImportNotice";
@@ -265,7 +266,9 @@ function BoardCanvas() {
         if (node.type === "agent") store.getState().updateDropPreview(node.id);
       }}
       onNodeDragStop={(_event, _node, draggedNodes) =>
-        store.getState().settleMembership(draggedNodes.filter((n) => n.type === "agent").map((n) => n.id))
+        withFlip(() =>
+          store.getState().settleMembership(draggedNodes.filter((n) => n.type === "agent").map((n) => n.id)),
+        )
       }
       deleteKeyCode={null}
       minZoom={MIN_ZOOM}

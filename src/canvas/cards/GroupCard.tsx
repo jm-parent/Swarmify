@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Bot, LayoutGrid, Trash2, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
+import { withFlip } from "../animations/flip";
 import { useBoardStore } from "../boardStore";
 import { countMembers, GROUP_ROLES, GroupError, minimumGroupSize, type GroupCount } from "../groups/groupOps";
 import { RadialMenu, type RadialItem } from "../RadialMenu";
@@ -51,8 +52,8 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
   const dropRect = useBoardStore((s) => (s.dropPreview?.groupId === id ? s.dropPreview.rect : null));
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const menuItems: RadialItem[] = [
-    { id: "agent", label: "Ajouter un agent", icon: Bot, onSelect: () => addNewAgentToGroup(id) },
-    { id: "arrange", label: "Réarranger", icon: LayoutGrid, onSelect: () => arrangeGroup(id) },
+    { id: "agent", label: "Ajouter un agent", icon: Bot, onSelect: () => withFlip(() => addNewAgentToGroup(id)) },
+    { id: "arrange", label: "Réarranger", icon: LayoutGrid, onSelect: () => withFlip(() => arrangeGroup(id)) },
     { id: "delete", label: "Supprimer le groupe", icon: Trash2, onSelect: () => removeCard(id) },
   ];
 
@@ -121,7 +122,7 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
           className="nodrag group-arrange"
           aria-label="Réarranger les agents du groupe"
           title="Réarranger les agents du groupe"
-          onClick={() => arrangeGroup(id)}
+          onClick={() => withFlip(() => arrangeGroup(id))}
         >
           <LayoutGrid size={12} />
         </button>
