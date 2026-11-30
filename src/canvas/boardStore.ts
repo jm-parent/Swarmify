@@ -99,6 +99,7 @@ export interface BoardState {
   resizeGroup: (id: string, width: number, height: number) => void;
   arrangeGroup: (id: string) => void;
   addNewAgentToGroup: (groupId: string) => string;
+  addAgentsToGroup: (groupId: string, presets: AgentPreset[]) => string[];
   settleMembership: (agentIds: string[]) => void;
   updateDropPreview: (agentId: string) => void;
   clearDropPreview: () => void;
@@ -332,7 +333,28 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       set({ nodes });
     },
 
-    // Un seul point d'annulation : création, rattachement et rangement.
+    // Un seul point d'annulation : création, rattachement et rangement de chaque agent.
+    addAgentsToGroup: (groupId, presets) => {
+      const group = get().nodes.find((n) => n.id === groupId);
+      if (!group || presets.length === 0) return [];
+      get().checkpoint();
+      let nodes: BoardNode[] = get().nodes.map((n) => ({ ...n, selected: false }));
+      const ids: string[] = [];
+      for (const preset of presets) {
+        const card = createCard("agent", group.position);
+        const agent: BoardNode = {
+          ...card,
+          selected: false,
+          data: { ...card.data, terminal: { shell: "powershell", preset, cwd: "", sessionId: crypto.randomUUID() } },
+        };
+        nodes = groupOps.addAgentToGroup([...nodes, agent], agent.id, groupId);
+        ids.push(agent.id);
+      }
+      set({ nodes: groupOps.arrangeGroup(nodes, groupId) });
+      return ids;
+    },
+
+    // Un seul point d'annulation : création, rattachement et rangement de chaque agent.
     addNewAgentToGroup: (groupId) => {
       const group = get().nodes.find((n) => n.id === groupId);
       if (!group) return "";

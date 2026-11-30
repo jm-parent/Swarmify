@@ -45,4 +45,24 @@ describe("messagesFor", () => {
     expect(messages[0].role).toBe("system");
     expect(store.getState().nodes).toHaveLength(0);
   });
+
+  it("crée un groupe avec ses agents, puis ajoute des agents à ce groupe par son nom", () => {
+    const { store, ctx } = contextFor();
+    const create = JSON.stringify({
+      reply: "Groupe créé.",
+      actions: [{ name: "create_group", args: { name: "Les Testeurs", role: "testers", provider: "copilot", count: 2 } }],
+    });
+    messagesFor({ requestId: "r3", ok: true, text: create }, ctx);
+    const add = JSON.stringify({
+      reply: "Un agent de plus.",
+      actions: [{ name: "add_agents_to_group", args: { group: "les testeurs", provider: "claude", count: 1 } }],
+    });
+    messagesFor({ requestId: "r4", ok: true, text: add }, ctx);
+
+    const group = store.getState().nodes.find((n) => n.type === "group");
+    const members = store.getState().nodes.filter((n) => n.parentId === group?.id);
+    expect(group?.data.title).toBe("Les Testeurs");
+    expect(members).toHaveLength(3);
+    expect(members.some((m) => m.data.terminal?.preset === "claude")).toBe(true);
+  });
 });

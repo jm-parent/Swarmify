@@ -9,7 +9,7 @@ export interface ArgSpec {
 export interface Target {
   id: string;
   label: string;
-  kind: "agent" | "note" | "kanban" | "image";
+  kind: "agent" | "note" | "kanban" | "image" | "group";
 }
 
 export interface ActionResult {
