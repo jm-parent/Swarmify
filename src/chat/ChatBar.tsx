@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Panel, useReactFlow } from "@xyflow/react";
 import { useStore } from "zustand";
+import { Trash2 } from "lucide-react";
 import { useBoardApi, useBoardStore } from "../canvas/boardStore";
 import { FIT_PADDING_PX, RESET_ZOOM } from "../canvas/zoom";
 import { saveChat, onChatResult } from "./chatBridge";
@@ -89,6 +90,18 @@ export function ChatBar() {
           value={text}
           onChange={(e) => setText(e.currentTarget.value)}
         />
+        {messages.length > 0 && (
+          <button
+            type="button"
+            className="chat-clear"
+            aria-label="Effacer la conversation"
+            title="Effacer la conversation"
+            disabled={!!pending}
+            onClick={() => chat.getState().clear()}
+          >
+            <Trash2 size={16} />
+          </button>
+        )}
         {pending ? (
           <button type="button" className="chat-cancel" onClick={() => chat.getState().cancel()}>
             Annuler

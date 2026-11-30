@@ -18,6 +18,7 @@ export interface ChatState {
   pending: string | null;
   send: (text: string) => boolean;
   cancel: () => void;
+  clear: () => void;
   receive: (payload: ChatResultPayload) => void;
   hydrate: () => void;
 }
@@ -98,6 +99,12 @@ export function createChatStore(workspaceId: string, getContext: () => ChatConte
     cancel: () => {
       const requestId = get().pending;
       if (requestId) chatCancel(requestId).catch(() => {});
+    },
+
+    // Pas pendant une réponse : la réponse en cours s'ajouterait à un fil vidé.
+    clear: () => {
+      if (get().pending) return;
+      set({ messages: [] });
     },
 
     receive: (payload) => {

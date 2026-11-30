@@ -50,12 +50,12 @@ describe("messagesFor", () => {
     const { store, ctx } = contextFor();
     const create = JSON.stringify({
       reply: "Groupe créé.",
-      actions: [{ name: "create_group", args: { name: "Les Testeurs", role: "testers", provider: "copilot", count: 2 } }],
+      actions: [{ name: "create_group", args: { name: "Les Testeurs", role: "testers", copilot: 2 } }],
     });
     messagesFor({ requestId: "r3", ok: true, text: create }, ctx);
     const add = JSON.stringify({
       reply: "Un agent de plus.",
-      actions: [{ name: "add_agents_to_group", args: { group: "les testeurs", provider: "claude", count: 1 } }],
+      actions: [{ name: "add_agents_to_group", args: { group: "les testeurs", claude: 1 } }],
     });
     messagesFor({ requestId: "r4", ok: true, text: add }, ctx);
 
@@ -70,13 +70,31 @@ describe("messagesFor", () => {
     const { store, ctx } = contextFor();
     const text = JSON.stringify({
       reply: "Groupe créé.",
-      actions: [{ name: "create_group", args: { count: 1 } }],
+      actions: [{ name: "create_group", args: { copilot: 1 } }],
     });
 
     messagesFor({ requestId: "r5", ok: true, text }, ctx);
 
     const group = store.getState().nodes.find((n) => n.type === "group");
     expect(group?.data.title).toBe("Nouveau groupe");
+  });
+
+  it("crée un groupe mixte avec un agent par CLI demandé", () => {
+    const { store, ctx } = contextFor();
+    const text = JSON.stringify({
+      reply: "Groupe mixte créé.",
+      actions: [{ name: "create_group", args: { name: "Mixte", copilot: 1, claude: 1, codex: 1 } }],
+    });
+
+    messagesFor({ requestId: "r6", ok: true, text }, ctx);
+
+    const group = store.getState().nodes.find((n) => n.type === "group");
+    const presets = store
+      .getState()
+      .nodes.filter((n) => n.parentId === group?.id)
+      .map((m) => m.data.terminal?.preset)
+      .sort();
+    expect(presets).toEqual(["claude", "codex", "copilot"]);
   });
 });
 

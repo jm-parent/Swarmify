@@ -76,12 +76,25 @@ register<MoveCameraArgs, ChatContext>({
   },
 });
 
-const PROVIDER_VALUES = ["claude", "codex", "copilot", "shell"] as const;
 const MAX_AGENTS = 12;
+const CLI_ORDER = ["copilot", "claude", "codex", "shell"] as const;
 
-function clampCount(count: number | undefined): number {
-  return Math.min(MAX_AGENTS, Math.max(0, Math.round(count ?? 0)));
+// Transforme « 2 copilot, 1 claude » en liste d'agents, dans l'ordre des CLI, plafonnée à 12.
+function presetsFrom(counts: Partial<Record<AgentPreset, number>>): AgentPreset[] {
+  const presets: AgentPreset[] = [];
+  for (const preset of CLI_ORDER) {
+    const n = Math.max(0, Math.round(counts[preset] ?? 0));
+    for (let i = 0; i < n; i++) presets.push(preset);
+  }
+  return presets.slice(0, MAX_AGENTS);
 }
+
+const CLI_COUNT_ARGS = [
+  { name: "copilot", type: "number", required: false, description: "Nombre d'agents Copilot CLI" },
+  { name: "claude", type: "number", required: false, description: "Nombre d'agents Claude Code" },
+  { name: "codex", type: "number", required: false, description: "Nombre d'agents Codex" },
+  { name: "shell", type: "number", required: false, description: "Nombre de shells seuls" },
+] as const;
 
 function groupsNamed(ctx: ChatContext, name: string) {
   const wanted = name.trim().toLowerCase();
@@ -90,33 +103,28 @@ function groupsNamed(ctx: ChatContext, name: string) {
     .nodes.filter((n) => n.type === "group" && n.data.title.trim().toLowerCase() === wanted);
 }
 
-interface CreateGroupArgs {
+interface CreateGroupArgs extends Partial<Record<AgentPreset, number>> {
   name?: string;
   role?: GroupRole;
-  provider?: AgentPreset;
-  count?: number;
 }
 
-interface AddAgentsArgs {
+interface AddAgentsArgs extends Partial<Record<AgentPreset, number>> {
   group: string;
-  provider?: AgentPreset;
-  count: number;
 }
 
 register<CreateGroupArgs, ChatContext>({
   name: "create_group",
   description:
-    "Crée un groupe au centre de la vue, avec count agents (0 à 12) du CLI provider. Pour un nouveau groupe avec ses agents, utilise cette commande et count, pas add_agents_to_group dans le même lot.",
+    "Crée un groupe au centre de la vue avec des agents. Donne un nombre par CLI : copilot, claude, codex, shell (0 à 12 agents au total). Pour un groupe mixte, donne tous les CLI dans la même commande.",
   args: [
     { name: "name", type: "string", required: false, description: "Nom du groupe (Nouveau groupe si absent)" },
     { name: "role", type: "enum", required: false, values: GROUP_ROLES, description: "Rôle du groupe" },
-    { name: "provider", type: "enum", required: false, values: PROVIDER_VALUES, description: "CLI des agents créés (copilot par défaut)" },
-    { name: "count", type: "number", required: false, description: "Nombre d'agents créés dans le groupe (0 par défaut)" },
+    ...CLI_COUNT_ARGS,
   ],
-  run: ({ name, role, provider, count }, ctx) => {
+  run: ({ name, role, ...counts }, ctx) => {
     const title = name?.trim() || DEFAULT_GROUP_NAME;
     const center = ctx.screenCenter();
-    const presets = Array.from({ length: clampCount(count) }, () => provider ?? "copilot");
+    const presets = presetsFrom(counts);
     const groupId = ctx.store.getState().createGroupWithAgents({
       name: title,
       role: role ?? "general",
@@ -135,12 +143,8 @@ register<CreateGroupArgs, ChatContext>({
 register<AddAgentsArgs, ChatContext>({
   name: "add_agents_to_group",
   description:
-    "Ajoute count agents (1 à 12) du CLI provider au groupe existant dont le nom est group. Le groupe doit déjà exister au moment de la demande.",
-  args: [
-    { name: "group", type: "string", required: true, description: "Nom du groupe existant" },
-    { name: "provider", type: "enum", required: false, values: PROVIDER_VALUES, description: "CLI des agents (copilot par défaut)" },
-    { name: "count", type: "number", required: true, description: "Nombre d'agents à ajouter (1 à 12)" },
-  ],
+    "Ajoute des agents à un groupe existant dont le nom est group. Donne un nombre par CLI : copilot, claude, codex, shell. Le groupe doit déjà exister au moment de la demande.",
+  args: [{ name: "group", type: "string", required: true, description: "Nom du groupe existant" }, ...CLI_COUNT_ARGS],
   resolve: ({ group }, ctx) => {
     const found = groupsNamed(ctx, group);
     if (found.length === 0) throw new Error(`Groupe introuvable : « ${group} ».`);
@@ -149,12 +153,12 @@ register<AddAgentsArgs, ChatContext>({
     }
     return { ok: true };
   },
-  run: ({ group, provider, count }, ctx) => {
+  run: ({ group, ...counts }, ctx) => {
     const [target] = groupsNamed(ctx, group);
-    const presets = Array.from({ length: clampCount(count) }, () => provider ?? "copilot");
+    const presets = presetsFrom(counts);
     const ids = ctx.store.getState().addAgentsToGroup(target.id, presets);
     if (ids.length === 0) {
-      return { name: "add_agents_to_group", status: "failed", message: "Aucun agent ajouté." };
+      return { name: "add_agents_to_group", status: "failed", message: "Aucun agent demandé." };
     }
     return {
       name: "add_agents_to_group",

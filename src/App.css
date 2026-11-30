@@ -666,6 +666,30 @@ body,
   cursor: pointer;
 }
 
+.chat-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.chat-clear:hover:not(:disabled) {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.chat-clear:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .chat-send:disabled {
   opacity: 0.4;
   cursor: default;
