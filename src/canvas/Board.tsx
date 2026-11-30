@@ -28,6 +28,7 @@ import { useImportNotice } from "./ImportNotice";
 import { MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { ZoomBar } from "./ZoomBar";
 import { AddBar } from "./AddBar";
+import { ChatBar } from "../chat/ChatBar";
 import { GroupComposer } from "./GroupComposer";
 import { ProviderRail } from "./ProviderRail";
 import { ImportNotice } from "./ImportNotice";
@@ -282,6 +283,7 @@ function BoardCanvas() {
       <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#46463c" />
       <AddBar onGroup={setComposerAt} />
       <ZoomBar />
+      <ChatBar />
       <ProviderRail />
       <ImportNotice />
       {menu && <RadialMenu x={menu.x} y={menu.y} items={menuItems} onClose={closeMenu} />}

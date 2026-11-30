@@ -1,3 +1,4 @@
+mod chat;
 mod images;
 mod persistence;
 mod pty;
@@ -15,6 +16,7 @@ pub fn run() {
             let db = persistence::init(app.handle()).map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
             app.manage(db);
             app.manage(pty::PtyState::default());
+            app.manage(chat::ChatState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -31,8 +33,12 @@ pub fn run() {
             workspaces::delete_workspace,
             persistence::load_board,
             persistence::save_board,
+            persistence::load_chat,
+            persistence::save_chat,
             persistence::write_text_file,
             persistence::read_text_file,
+            chat::chat_send,
+            chat::chat_cancel,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,

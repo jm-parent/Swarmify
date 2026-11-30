@@ -3,6 +3,10 @@ fn main() {
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
             "load_board",
             "save_board",
+            "load_chat",
+            "save_chat",
+            "chat_send",
+            "chat_cancel",
             "write_text_file",
             "read_text_file",
             "pty_spawn",
