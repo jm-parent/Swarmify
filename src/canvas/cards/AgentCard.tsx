@@ -49,6 +49,8 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const unlistenRef = useRef<Array<() => void>>([]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Vrai quand la session s'est terminée : seul cas où « Relancer » est proposé.
+  const [ended, setEnded] = useState(false);
 
   const setConfig = (patch: Partial<TerminalConfig>) =>
     updateCard(id, { terminal: { ...config, ...patch } });
@@ -74,6 +76,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
 
     stop();
     setError(null);
+    setEnded(false);
     term.reset();
     fit.fit();
 
@@ -87,6 +90,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           sessionRef.current = null;
           releaseListeners();
           setRunning(false);
+          setEnded(true);
           const failed = code !== null && code !== 0;
           updateCard(id, { status: failed ? "error" : "idle" });
           if (failed) setError(`Processus terminé (code ${code})`);
@@ -158,15 +162,23 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Carte créée pour une action (ex. installer une CLI) : lance le shell puis envoie la commande une fois.
+  // Lancement automatique à la création. Différé d'un tick : StrictMode monte l'effet deux fois en dev, et le
+  // nettoyage annule le premier lancement avant qu'il ne démarre un processus orphelin.
   useEffect(() => {
     const command = data.startCommand;
-    if (!command) return;
-    updateCard(id, { startCommand: undefined });
-    void launch(false).then(() => {
-      const session = sessionRef.current;
-      if (session) void ptyWrite(session, `${command}\r`).catch(() => {});
-    });
+    if (command) updateCard(id, { startCommand: undefined });
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (!active) return;
+      void launch(false).then(() => {
+        const session = sessionRef.current;
+        if (command && session) void ptyWrite(session, `${command}\r`).catch(() => {});
+      });
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -218,7 +230,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
         </select>
       </div>
       <div className="agent-toolbar nodrag">
-        {!running && <button type="button" onClick={() => launch(true)}>Lancer</button>}
+        {!running && (ended || error) && <button type="button" onClick={() => launch(true)}>Relancer</button>}
         {error && <span className="agent-error">{error}</span>}
       </div>
       <div ref={hostRef} className="nodrag nowheel terminal-host" />
