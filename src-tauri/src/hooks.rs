@@ -196,6 +196,154 @@ pub fn hooks_installed_in_file(path: &Path) -> bool {
         .is_some_and(|root| has_marked_hook(&root))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Outcome {
+    Ok,
+    Skipped,
+    Error,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HooksReport {
+    claude: Outcome,
+    codex: Outcome,
+    messages: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HooksStatus {
+    enabled: bool,
+}
+
+// The executable path comes from the process, not the webview: it is written into the CLI
+// config and run by the CLI.
+#[tauri::command]
+pub fn install_hooks() -> Result<HooksReport, String> {
+    let exe = std::env::current_exe()
+        .map_err(|err| format!("could not locate the Swarmify executable: {err}"))?;
+    let exe = exe
+        .to_str()
+        .ok_or("the Swarmify executable path is not valid UTF-8")?;
+    Ok(install_in(&user_home()?, exe))
+}
+
+#[tauri::command]
+pub fn uninstall_hooks() -> Result<HooksReport, String> {
+    Ok(uninstall_in(&user_home()?))
+}
+
+#[tauri::command]
+pub fn hooks_status() -> Result<HooksStatus, String> {
+    Ok(status_in(&user_home()?))
+}
+
+fn user_home() -> Result<PathBuf, String> {
+    std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| "could not determine the home directory".to_owned())
+}
+
+struct CliPaths {
+    claude_dir: PathBuf,
+    claude_file: PathBuf,
+    codex_dir: PathBuf,
+    codex_file: PathBuf,
+}
+
+impl CliPaths {
+    fn new(home: &Path) -> Self {
+        let claude_dir = home.join(".claude");
+        let codex_dir = home.join(".codex");
+        Self {
+            claude_file: claude_dir.join("settings.json"),
+            codex_file: codex_dir.join("hooks.json"),
+            claude_dir,
+            codex_dir,
+        }
+    }
+}
+
+fn install_in(home: &Path, exe_path: &str) -> HooksReport {
+    let paths = CliPaths::new(home);
+    let mut messages = Vec::new();
+    let claude = run_for_cli(
+        "claude",
+        paths.claude_dir.is_dir(),
+        &paths.claude_file,
+        &mut messages,
+        |file| install_hooks_file(file, exe_path),
+    );
+    let codex = run_for_cli(
+        "codex",
+        paths.codex_dir.is_dir(),
+        &paths.codex_file,
+        &mut messages,
+        |file| install_codex_hooks_file(file, exe_path),
+    );
+    HooksReport {
+        claude,
+        codex,
+        messages,
+    }
+}
+
+fn uninstall_in(home: &Path) -> HooksReport {
+    let paths = CliPaths::new(home);
+    let mut messages = Vec::new();
+    let claude = run_for_cli(
+        "claude",
+        paths.claude_file.is_file(),
+        &paths.claude_file,
+        &mut messages,
+        uninstall_hooks_file,
+    );
+    let codex = run_for_cli(
+        "codex",
+        paths.codex_file.is_file(),
+        &paths.codex_file,
+        &mut messages,
+        uninstall_hooks_file,
+    );
+    HooksReport {
+        claude,
+        codex,
+        messages,
+    }
+}
+
+fn status_in(home: &Path) -> HooksStatus {
+    let paths = CliPaths::new(home);
+    HooksStatus {
+        enabled: hooks_installed_in_file(&paths.claude_file)
+            || hooks_installed_in_file(&paths.codex_file),
+    }
+}
+
+fn run_for_cli(
+    name: &str,
+    present: bool,
+    file: &Path,
+    messages: &mut Vec<String>,
+    run: impl FnOnce(&Path) -> Result<(), String>,
+) -> Outcome {
+    if !present {
+        return Outcome::Skipped;
+    }
+    match run(file) {
+        Ok(()) => Outcome::Ok,
+        Err(err) => {
+            messages.push(format!("{name}: {err}"));
+            Outcome::Error
+        }
+    }
+}
+
 fn install_into(path: &Path, exe_path: &str, events: &[&str]) -> Result<(), String> {
     update_settings(path, |root| {
         strip_marked(root);
@@ -338,8 +486,9 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        hooks_installed_in_file, install_hooks_file, map_event, prepare_hooks_dir, read_signals,
-        resolve_event, signal_for, uninstall_hooks_file, write_signal,
+        Outcome, hooks_installed_in_file, install_hooks_file, install_in, map_event,
+        prepare_hooks_dir, read_signals, resolve_event, signal_for, status_in,
+        uninstall_hooks_file, uninstall_in, write_signal,
     };
     use serde_json::Value;
     use std::fs;
@@ -736,5 +885,59 @@ mod tests {
         fs::write(&path, BROKEN_JSON).unwrap();
         assert!(!hooks_installed_in_file(&path));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn commands_skip_cli_without_config_dir_and_write_nothing() {
+        let tmp = TempDir::new("cli-missing");
+        let home = &tmp.0;
+
+        let report = install_in(home, EXE);
+        assert_eq!(report.claude, Outcome::Skipped);
+        assert_eq!(report.codex, Outcome::Skipped);
+        assert!(report.messages.is_empty());
+        assert!(!home.exists());
+        assert!(!status_in(home).enabled);
+    }
+
+    #[test]
+    fn install_into_existing_claude_dir_reports_ok_and_enabled() {
+        let tmp = TempDir::new("cli-install");
+        let home = &tmp.0;
+        fs::create_dir_all(home.join(".claude")).unwrap();
+
+        let report = install_in(home, EXE);
+        assert_eq!(report.claude, Outcome::Ok);
+        assert_eq!(report.codex, Outcome::Skipped);
+        assert!(report.messages.is_empty());
+        assert!(status_in(home).enabled);
+    }
+
+    #[test]
+    fn uninstall_after_install_reports_ok_and_disabled() {
+        let tmp = TempDir::new("cli-uninstall");
+        let home = &tmp.0;
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        install_in(home, EXE);
+
+        let report = uninstall_in(home);
+        assert_eq!(report.claude, Outcome::Ok);
+        assert_eq!(report.codex, Outcome::Skipped);
+        assert!(!status_in(home).enabled);
+    }
+
+    #[test]
+    fn invalid_config_reports_error_prefixed_with_cli_name() {
+        let tmp = TempDir::new("cli-error");
+        let home = &tmp.0;
+        let codex_file = home.join(".codex").join("hooks.json");
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        fs::write(&codex_file, BROKEN_JSON).unwrap();
+
+        let report = install_in(home, EXE);
+        assert_eq!(report.codex, Outcome::Error);
+        assert_eq!(report.messages.len(), 1);
+        assert!(report.messages[0].starts_with("codex: "));
+        assert_eq!(fs::read_to_string(&codex_file).unwrap(), BROKEN_JSON);
     }
 }

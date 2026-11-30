@@ -52,6 +52,9 @@ pub fn run() {
             pty::pty_kill,
             pty::detect_clis,
             hooks::read_card_signals,
+            hooks::install_hooks,
+            hooks::uninstall_hooks,
+            hooks::hooks_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
