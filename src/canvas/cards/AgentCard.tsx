@@ -5,24 +5,19 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { useBoardStore } from "../boardStore";
 import type { BoardNode } from "../types";
-import { buildLaunch, type AgentPreset, type ShellKind, type TerminalConfig } from "../terminal/launch";
+import { buildLaunch, type AgentPreset, type TerminalConfig } from "../terminal/launch";
 import { onPtyExit, onPtyOutput, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../terminal/ptyBridge";
 import { PROVIDERS, useCliStatus } from "../providers";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { CardFrame } from "./CardFrame";
-
-const SHELLS: { value: ShellKind; label: string }[] = [
-  { value: "powershell", label: "PowerShell" },
-  { value: "cmd", label: "CMD" },
-  { value: "wsl", label: "WSL" },
-  { value: "gitbash", label: "Git Bash" },
-];
 
 export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const removeCard = useBoardStore((s) => s.removeCard);
   const folder = useBoardStore((s) => s.folder);
   const config = data.terminal as TerminalConfig;
+  // Logo du CLI en en-tête ; « Shell seul » n'a pas de logo.
+  const provider = PROVIDERS.find((p) => p.id === config.preset);
   const cliStatus = useCliStatus();
   const [confirmClose, setConfirmClose] = useState(false);
 
@@ -51,9 +46,6 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const [error, setError] = useState<string | null>(null);
   // Vrai quand la session s'est terminée : seul cas où « Relancer » est proposé.
   const [ended, setEnded] = useState(false);
-
-  const setConfig = (patch: Partial<TerminalConfig>) =>
-    updateCard(id, { terminal: { ...config, ...patch } });
 
   const releaseListeners = () => {
     unlistenRef.current.forEach((unlisten) => unlisten());
@@ -192,6 +184,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       id={id}
       data={data}
       selected={selected}
+      leading={provider ? <provider.Logo size={14} /> : null}
       headerAction={
         <button type="button" className="nodrag card-close" aria-label="Fermer la session" title="Fermer la session" onClick={closeAgent}>
           ×
@@ -207,28 +200,6 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           onCancel={() => setConfirmClose(false)}
         />
       )}
-      <div className="agent-toolbar nodrag">
-        <select
-          value={config.shell}
-          disabled={running}
-          onChange={(e) => setConfig({ shell: e.currentTarget.value as ShellKind })}
-        >
-          {SHELLS.map((s) => (
-            <option key={s.value} value={s.value}>{s.label}</option>
-          ))}
-        </select>
-        <select
-          value={config.preset}
-          disabled={running}
-          onChange={(e) => setConfig({ preset: e.currentTarget.value as AgentPreset })}
-        >
-          {presetOptions.map((p) => (
-            <option key={p.value} value={p.value}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-      </div>
       <div className="agent-toolbar nodrag">
         {!running && (ended || error) && <button type="button" onClick={() => launch(true)}>Relancer</button>}
         {error && <span className="agent-error">{error}</span>}

@@ -11,11 +11,13 @@ interface CardFrameProps {
   headerAction?: ReactNode;
   // Garde les proportions au redimensionnement (cartes image).
   keepAspectRatio?: boolean;
+  // Remplace le point de statut en tête (ex. logo du CLI) ; null n'affiche rien.
+  leading?: ReactNode;
   children: ReactNode;
 }
 
 // Cadre commun à tous les types de cartes : titre, statut, redimensionnement.
-export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, children }: CardFrameProps) {
+export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, leading, children }: CardFrameProps) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const refitGroupOf = useBoardStore((s) => s.refitGroupOf);
@@ -31,7 +33,7 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, c
         onResizeEnd={() => refitGroupOf(id)}
       />
       <div className="card-header">
-        <span className="card-status" aria-label={data.status} />
+        {leading !== undefined ? leading : <span className="card-status" aria-label={data.status} />}
         <input
           className="nodrag card-title"
           value={data.title}
