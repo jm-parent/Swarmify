@@ -27,6 +27,7 @@
     "allow-save-sanitized-svg",
     "allow-copy-image-file",
     "allow-purge-unused-images",
+    "allow-read-card-signals",
     "allow-list-workspaces",
     "allow-create-workspace",
     "allow-rename-workspace",

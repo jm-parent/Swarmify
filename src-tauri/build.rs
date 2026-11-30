@@ -20,6 +20,7 @@ fn main() {
             "save_sanitized_svg",
             "copy_image_file",
             "purge_unused_images",
+            "read_card_signals",
             "list_workspaces",
             "create_workspace",
             "rename_workspace",
