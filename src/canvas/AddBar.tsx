@@ -34,7 +34,7 @@ export function AddBar() {
   };
 
   return (
-    <Panel position="center-left" className="add-bar">
+    <Panel position="center-right" className="add-bar">
       <button type="button" aria-label="Ajouter une note" title="Ajouter une note" onClick={() => add("note")}>
         <StickyNote size={18} />
       </button>

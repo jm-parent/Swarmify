@@ -6,7 +6,7 @@ export function ZoomBar() {
   const { zoomTo, fitView } = useReactFlow();
 
   return (
-    <Panel position="bottom-center" className="zoom-bar">
+    <Panel position="bottom-right" className="zoom-bar">
       <span className="zoom-value">{formatZoom(zoom)}</span>
       <button type="button" onClick={() => zoomTo(RESET_ZOOM, { duration: 200 })}>
         100 %

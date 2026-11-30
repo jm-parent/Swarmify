@@ -21,7 +21,7 @@ export function ProviderRail() {
   const [hovered, setHovered] = useState<string | null>(null);
 
   return (
-    <Panel position="center-right" className="provider-rail">
+    <Panel position="bottom-left" className="provider-rail">
       {PROVIDERS.map((p) => {
         const cli = status?.[p.binary];
         const installed = cli?.installed === true;
@@ -44,7 +44,7 @@ export function ProviderRail() {
                 openInstallCard(store, p, center);
               }}
             >
-              <Logo size={20} />
+              <Logo size={14} />
               <span className={`provider-dot ${installed ? "ok" : "off"}`} />
             </button>
             {hovered === p.id && (

@@ -273,7 +273,7 @@ function BoardCanvas() {
         setMenu({ x: e.clientX, y: e.clientY, flow: screenToFlowPosition({ x: e.clientX, y: e.clientY }) });
       }}
     >
-      <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#2a2a24" />
+      <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#46463c" />
       <AddBar />
       <ZoomBar />
       <ProviderRail />
