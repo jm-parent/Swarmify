@@ -6,6 +6,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde_json::{json, Map, Value};
+
 pub struct HooksState {
     pub dir: PathBuf,
     pub started_at_ms: u64,
@@ -150,11 +152,196 @@ fn map_event(event: &str, notification_type: Option<&str>) -> Option<&'static st
     }
 }
 
+const HOOK_MARKER: &str = "--swarmify-hook";
+const NOTIFICATION_MATCHER: &str = "permission_prompt|elicitation_dialog";
+const CLAUDE_EVENTS: &[&str] = &[
+    "Notification",
+    "PermissionRequest",
+    "Stop",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+];
+/// Codex has no `Notification` event; its permission wait comes from `PermissionRequest`.
+const CODEX_EVENTS: &[&str] = &[
+    "PermissionRequest",
+    "Stop",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+];
+
+/// Installs the Claude Code hook set into `path` (`~/.claude/settings.json`).
+pub fn install_hooks_file(path: &Path, exe_path: &str) -> Result<(), String> {
+    install_into(path, exe_path, CLAUDE_EVENTS)
+}
+
+/// Installs the Codex hook set into `path` (`~/.codex/hooks.json`).
+pub fn install_codex_hooks_file(path: &Path, exe_path: &str) -> Result<(), String> {
+    install_into(path, exe_path, CODEX_EVENTS)
+}
+
+/// Removes only the Swarmify entries from `path`, for either CLI's hook file.
+pub fn uninstall_hooks_file(path: &Path) -> Result<(), String> {
+    update_settings(path, |root| {
+        strip_marked(root);
+        Ok(())
+    })
+}
+
+pub fn hooks_installed_in_file(path: &Path) -> bool {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| parse_settings(&text).ok())
+        .is_some_and(|root| has_marked_hook(&root))
+}
+
+fn install_into(path: &Path, exe_path: &str, events: &[&str]) -> Result<(), String> {
+    update_settings(path, |root| {
+        strip_marked(root);
+        let hooks = root
+            .entry("hooks")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(|| "\"hooks\" is not a JSON object".to_owned())?;
+        for &event in events {
+            let groups = hooks
+                .entry(event)
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .ok_or_else(|| format!("\"hooks.{event}\" is not a JSON array"))?;
+            groups.push(matcher_group(event, exe_path));
+        }
+        Ok(())
+    })
+}
+
+fn matcher_group(event: &str, exe_path: &str) -> Value {
+    let command = format!("\"{exe_path}\" {HOOK_MARKER} {event}");
+    let hook = json!({ "type": "command", "command": command });
+    if event == "Notification" {
+        json!({ "matcher": NOTIFICATION_MATCHER, "hooks": [hook] })
+    } else {
+        json!({ "hooks": [hook] })
+    }
+}
+
+fn is_marked(hook: &Value) -> bool {
+    hook.get("command")
+        .and_then(Value::as_str)
+        .is_some_and(|command| command.contains(HOOK_MARKER))
+}
+
+fn has_marked_hook(root: &Map<String, Value>) -> bool {
+    root.get("hooks")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|events| events.values())
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|group| group.get("hooks").and_then(Value::as_array))
+        .flatten()
+        .any(is_marked)
+}
+
+/// Drops marked commands. A matcher group left with no hooks is dropped, and so is an
+/// event key whose array was emptied by that removal. Third-party entries are untouched.
+fn strip_marked(root: &mut Map<String, Value>) {
+    let Some(events) = root.get_mut("hooks").and_then(Value::as_object_mut) else {
+        return;
+    };
+    events.retain(|_, groups| {
+        let Some(groups) = groups.as_array_mut() else {
+            return true;
+        };
+        let mut removed_any = false;
+        groups.retain_mut(|group| {
+            let Some(hooks) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+                return true;
+            };
+            let before = hooks.len();
+            hooks.retain(|hook| !is_marked(hook));
+            let removed = hooks.len() != before;
+            removed_any |= removed;
+            !(removed && hooks.is_empty())
+        });
+        !(removed_any && groups.is_empty())
+    });
+}
+
+fn parse_settings(text: &str) -> Result<Map<String, Value>, String> {
+    match serde_json::from_str(text) {
+        Ok(Value::Object(map)) => Ok(map),
+        Ok(_) => Err("top-level value is not a JSON object".to_owned()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+/// Applies `edit` to the file's settings object. Nothing is written, and no backup is made,
+/// when the edit leaves the content unchanged or when parsing fails.
+fn update_settings(
+    path: &Path,
+    edit: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>,
+) -> Result<(), String> {
+    let original = match fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(format!("could not read {}: {err}", path.display())),
+    };
+    let before = match &original {
+        Some(text) => parse_settings(text).map_err(|err| format!("{}: {err}", path.display()))?,
+        None => Map::new(),
+    };
+    let mut after = before.clone();
+    edit(&mut after)?;
+    if after == before {
+        return Ok(());
+    }
+
+    if original.is_some() {
+        backup_original(path)?;
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("could not create {}: {err}", parent.display()))?;
+    }
+    let mut body = serde_json::to_string_pretty(&after).map_err(|err| err.to_string())?;
+    body.push('\n');
+    write_atomic(path, &body)
+}
+
+fn backup_original(path: &Path) -> Result<(), String> {
+    let backup = sibling(path, ".swarmify-backup");
+    if backup.exists() {
+        return Ok(());
+    }
+    fs::copy(path, &backup)
+        .map(|_| ())
+        .map_err(|err| format!("could not back up {}: {err}", path.display()))
+}
+
+fn write_atomic(path: &Path, body: &str) -> Result<(), String> {
+    let tmp = sibling(path, ".swarmify-tmp");
+    let result = fs::write(&tmp, body).and_then(|()| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result.map_err(|err| format!("could not write {}: {err}", path.display()))
+}
+
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(suffix);
+    path.with_file_name(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        map_event, prepare_hooks_dir, read_signals, resolve_event, signal_for, write_signal,
+        hooks_installed_in_file, install_hooks_file, map_event, prepare_hooks_dir, read_signals,
+        resolve_event, signal_for, uninstall_hooks_file, write_signal,
     };
+    use serde_json::Value;
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -369,5 +556,185 @@ mod tests {
 
         assert!(dir.is_dir());
         assert!(entries(&dir).is_empty());
+    }
+
+    const MARKER: &str = "--swarmify-hook";
+    const EXE: &str = r"C:\Swarmify\swarmify.exe";
+    const BROKEN_JSON: &str = "{ not json";
+    const THIRD_PARTY_STOP: &str =
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo third-party"}]}]}}"#;
+    const REQUIRED_EVENTS: [&str; 5] = [
+        "Stop",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "PermissionRequest",
+    ];
+
+    fn scratch_dir(test: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("swarmify-hooks-test-{}-{test}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn event_names(json: &Value) -> Vec<String> {
+        json["hooks"]
+            .as_object()
+            .map(|events| events.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn commands_in(json: &Value, event: &str) -> Vec<String> {
+        json["hooks"][event]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|group| group["hooks"].as_array().into_iter().flatten())
+            .filter_map(|hook| hook["command"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    fn marked_in(json: &Value, event: &str) -> usize {
+        commands_in(json, event)
+            .iter()
+            .filter(|command| command.contains(MARKER))
+            .count()
+    }
+
+    fn all_commands(json: &Value) -> Vec<String> {
+        event_names(json)
+            .iter()
+            .flat_map(|event| commands_in(json, event))
+            .collect()
+    }
+
+    #[test]
+    fn install_keeps_third_party_hook_entries() {
+        let dir = scratch_dir("keeps-third-party");
+        let path = dir.join("settings.json");
+        fs::write(&path, THIRD_PARTY_STOP).unwrap();
+
+        install_hooks_file(&path, EXE).unwrap();
+
+        let json = read_json(&path);
+        let stop = commands_in(&json, "Stop");
+        assert!(stop.contains(&"echo third-party".to_owned()));
+        assert!(marked_in(&json, "Stop") >= 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_registers_required_events() {
+        let dir = scratch_dir("required-events");
+        let path = dir.join("settings.json");
+
+        install_hooks_file(&path, EXE).unwrap();
+
+        let events = event_names(&read_json(&path));
+        for event in REQUIRED_EVENTS {
+            assert!(events.contains(&event.to_owned()), "missing {event}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_is_idempotent() {
+        let dir = scratch_dir("idempotent");
+        let path = dir.join("settings.json");
+        install_hooks_file(&path, EXE).unwrap();
+        let first = read_json(&path);
+
+        install_hooks_file(&path, EXE).unwrap();
+        let second = read_json(&path);
+
+        for event in event_names(&first) {
+            assert_eq!(marked_in(&first, &event), marked_in(&second, &event));
+        }
+        assert_eq!(marked_in(&second, "Stop"), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn uninstall_removes_only_marked_entries() {
+        let dir = scratch_dir("uninstall-marked");
+        let path = dir.join("settings.json");
+        fs::write(&path, THIRD_PARTY_STOP).unwrap();
+        install_hooks_file(&path, EXE).unwrap();
+
+        uninstall_hooks_file(&path).unwrap();
+
+        let json = read_json(&path);
+        assert_eq!(
+            commands_in(&json, "Stop"),
+            vec!["echo third-party".to_owned()]
+        );
+        assert!(all_commands(&json).iter().all(|c| !c.contains(MARKER)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn uninstall_drops_event_keys_that_become_empty() {
+        let dir = scratch_dir("uninstall-empty-keys");
+        let path = dir.join("settings.json");
+        fs::write(&path, "{}").unwrap();
+        install_hooks_file(&path, EXE).unwrap();
+
+        uninstall_hooks_file(&path).unwrap();
+
+        let json = read_json(&path);
+        assert!(event_names(&json).is_empty(), "left over: {json}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_json_writes_nothing() {
+        let dir = scratch_dir("invalid-json");
+        let path = dir.join("settings.json");
+        let backup = dir.join("settings.json.swarmify-backup");
+        fs::write(&path, BROKEN_JSON).unwrap();
+
+        assert!(install_hooks_file(&path, EXE).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), BROKEN_JSON);
+        assert!(!backup.exists());
+
+        assert!(uninstall_hooks_file(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), BROKEN_JSON);
+        assert!(!backup.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_is_created_once_and_never_overwritten() {
+        let dir = scratch_dir("backup-once");
+        let path = dir.join("settings.json");
+        let backup = dir.join("settings.json.swarmify-backup");
+        fs::write(&path, THIRD_PARTY_STOP).unwrap();
+        install_hooks_file(&path, EXE).unwrap();
+
+        fs::write(&path, r#"{"changed":true}"#).unwrap();
+        install_hooks_file(&path, EXE).unwrap();
+
+        assert_eq!(fs::read_to_string(&backup).unwrap(), THIRD_PARTY_STOP);
+        assert_eq!(read_json(&path)["changed"], true);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hooks_installed_in_file_reports_state() {
+        let dir = scratch_dir("installed-state");
+        let path = dir.join("settings.json");
+        assert!(!hooks_installed_in_file(&path));
+
+        install_hooks_file(&path, EXE).unwrap();
+        assert!(hooks_installed_in_file(&path));
+
+        uninstall_hooks_file(&path).unwrap();
+        assert!(!hooks_installed_in_file(&path));
+
+        fs::write(&path, BROKEN_JSON).unwrap();
+        assert!(!hooks_installed_in_file(&path));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
