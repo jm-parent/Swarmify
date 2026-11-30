@@ -352,23 +352,6 @@ body,
   font: 600 15px/1.2 var(--font-ui);
 }
 
-.composer-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.composer-field input {
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-card);
-  color: var(--text-primary);
-  font: inherit;
-}
-
 .composer-roles {
   display: flex;
   flex-wrap: wrap;
@@ -421,50 +404,136 @@ body,
   color: var(--text-primary);
 }
 
-.composer-fill {
-  margin-left: auto;
-  padding: 3px 8px;
-  border-radius: var(--r-pill);
+.composer-fill-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.composer-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.composer-logos {
+  display: flex;
+  gap: 6px;
+}
+
+.composer-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-card);
   color: var(--text-primary);
-  font: 12px var(--font-ui);
+  cursor: pointer;
+}
+
+.composer-logo:hover,
+.composer-tile:hover {
+  background: var(--bg-surface-2);
+}
+
+.composer-tile.claude,
+.composer-logo.claude {
+  background: var(--accent-tint);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.composer-tile.codex,
+.composer-logo.codex {
+  background: var(--codex-tint);
+  border-color: var(--codex-border);
+  color: var(--codex);
+}
+
+.composer-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+}
+
+.composer-name input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.composer-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.composer-role {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .composer-slots {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  max-height: 240px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  max-height: 260px;
   margin: 0;
   padding: 0;
   overflow: auto;
   list-style: none;
 }
 
-.composer-slots li {
+.composer-tile {
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 6px;
-}
-
-.composer-slot-index {
-  width: 18px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-  text-align: right;
-}
-
-.composer-slots select {
-  flex: 1;
-  min-width: 0;
-  padding: 4px 6px;
-  border-radius: 8px;
+  width: 100%;
+  padding: 10px 4px 8px;
+  border-radius: 10px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-card);
-  color: var(--text-primary);
-  font: 12px var(--font-ui);
+  color: var(--text-secondary);
+  font: 11px/1.2 var(--font-ui);
+  cursor: pointer;
+}
+
+.composer-tile:hover {
+  border-color: var(--border-strong);
+}
+
+.composer-tile-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .composer-actions {

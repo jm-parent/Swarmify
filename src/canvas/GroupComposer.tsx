@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import { createPortal } from "react-dom";
 import type { XYPosition } from "@xyflow/react";
+import { Terminal } from "lucide-react";
 import { useBoardApi } from "./boardStore";
 import { ROLE_LABELS } from "./cards/GroupCard";
 import { DEFAULT_GROUP_NAME, GROUP_ROLES } from "./groups/groupOps";
@@ -11,12 +12,26 @@ import type { GroupRole } from "./types";
 const MAX_AGENTS = 12;
 const DEFAULT_COUNT = 3;
 
-const PRESET_LABELS: Record<AgentPreset, string> = {
-  shell: "Shell seul",
-  claude: "Claude Code",
-  codex: "Codex",
-  copilot: "Copilot CLI",
-};
+interface PresetMeta {
+  label: string;
+  Logo: ComponentType<{ size?: number }>;
+  // Teinte selon DESIGN.md : orange pour Claude, indigo pour Codex, neutre sinon.
+  tone: "claude" | "codex" | "neutral";
+}
+
+function ShellLogo({ size }: { size?: number }) {
+  return <Terminal size={size} />;
+}
+
+const SHELL_META: PresetMeta = { label: "Shell seul", Logo: ShellLogo, tone: "neutral" };
+
+function presetMeta(preset: AgentPreset): PresetMeta {
+  if (preset === "shell") return SHELL_META;
+  const provider = PROVIDERS.find((p) => p.id === preset);
+  if (!provider) return SHELL_META;
+  const tone = preset === "claude" ? "claude" : preset === "codex" ? "codex" : "neutral";
+  return { label: provider.label, Logo: provider.Logo, tone };
+}
 
 interface GroupComposerProps {
   position: XYPosition;
@@ -48,8 +63,15 @@ export function GroupComposer({ position, onClose }: GroupComposerProps) {
     setSlots((prev) => Array.from({ length: next }, (_, i) => prev[i] ?? fallback));
   };
 
-  const setSlot = (index: number, preset: AgentPreset) =>
-    setSlots((prev) => prev.map((p, i) => (i === index ? preset : p)));
+  // Un clic sur une tuile passe au CLI suivant de la liste.
+  const cycleSlot = (index: number) =>
+    setSlots((prev) =>
+      prev.map((p, i) => {
+        if (i !== index) return p;
+        const at = choices.indexOf(p);
+        return choices[(at + 1) % choices.length];
+      }),
+    );
 
   const fillAll = (preset: AgentPreset) => setSlots((prev) => prev.map(() => preset));
 
@@ -76,77 +98,93 @@ export function GroupComposer({ position, onClose }: GroupComposerProps) {
         aria-labelledby="composer-title"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <h2 id="composer-title" className="composer-title">Nouveau groupe</h2>
-        <label className="composer-field">
-          <span>Nom</span>
-          <input value={name} onChange={(e) => setName(e.currentTarget.value)} autoFocus />
+        <div className="composer-head">
+          <h2 id="composer-title" className="composer-title">Nouveau groupe</h2>
+          <button type="button" className="card-close" aria-label="Fermer" title="Fermer" onClick={onClose}>
+            ×
+          </button>
+        </div>
+
+        <label className="composer-name">
+          <span className="composer-dot" style={{ background: `var(--role-${role})` }} aria-hidden="true" />
+          <input value={name} onChange={(e) => setName(e.currentTarget.value)} autoFocus aria-label="Nom du groupe" />
         </label>
+
         <div className="composer-roles" role="group" aria-label="Rôle">
           {GROUP_ROLES.map((r) => (
-            <button
-              key={r}
-              type="button"
-              className="composer-role"
-              aria-pressed={role === r}
-              onClick={() => setRole(r)}
-            >
+            <button key={r} type="button" className="composer-role" aria-pressed={role === r} onClick={() => setRole(r)}>
+              <span className="composer-dot" style={{ background: `var(--role-${r})` }} aria-hidden="true" />
               {ROLE_LABELS[r]}
             </button>
           ))}
         </div>
-        <div className="composer-count">
-          <span>Agents</span>
-          <button type="button" aria-label="Retirer un agent" disabled={count <= 1} onClick={() => setCount(count - 1)}>
-            −
-          </button>
-          <span className="composer-count-value">{count}</span>
-          <button
-            type="button"
-            aria-label="Ajouter un agent"
-            disabled={count >= MAX_AGENTS}
-            onClick={() => setCount(count + 1)}
-          >
-            +
-          </button>
-          <select
-            className="composer-fill"
-            aria-label="Tout remplir"
-            value=""
-            onChange={(e) => fillAll(e.currentTarget.value as AgentPreset)}
-          >
-            <option value="">Tout remplir</option>
-            {choices.map((c) => (
-              <option key={c} value={c}>
-                {PRESET_LABELS[c]}
-              </option>
-            ))}
-          </select>
+
+        <div className="composer-fill-row">
+          <span className="composer-label">Tout remplir</span>
+          <div className="composer-logos" role="group" aria-label="Tout remplir">
+            {choices.map((c) => {
+              const meta = presetMeta(c);
+              const Logo = meta.Logo;
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  className={`composer-logo ${meta.tone}`}
+                  aria-label={`Tout remplir avec ${meta.label}`}
+                  title={`Tout remplir avec ${meta.label}`}
+                  onClick={() => fillAll(c)}
+                >
+                  <Logo size={16} />
+                </button>
+              );
+            })}
+          </div>
         </div>
+
         <ul className="composer-slots">
-          {slots.map((preset, i) => (
-            <li key={i}>
-              <span className="composer-slot-index">{i + 1}</span>
-              <select
-                aria-label={`CLI de l'agent ${i + 1}`}
-                value={preset}
-                onChange={(e) => setSlot(i, e.currentTarget.value as AgentPreset)}
-              >
-                {choices.map((c) => (
-                  <option key={c} value={c}>
-                    {PRESET_LABELS[c]}
-                  </option>
-                ))}
-              </select>
-            </li>
-          ))}
+          {slots.map((preset, i) => {
+            const meta = presetMeta(preset);
+            const Logo = meta.Logo;
+            return (
+              <li key={i}>
+                <button
+                  type="button"
+                  className={`composer-tile ${meta.tone}`}
+                  aria-label={`Agent ${i + 1} : ${meta.label}, changer de CLI`}
+                  title="Cliquer pour changer de CLI"
+                  onClick={() => cycleSlot(i)}
+                >
+                  <Logo size={22} />
+                  <span className="composer-tile-label">{meta.label}</span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
-        <div className="composer-actions">
-          <button type="button" className="composer-secondary" disabled={!canCreate} onClick={createEmpty}>
-            Créer vide
-          </button>
-          <button type="button" className="composer-primary" disabled={!canCreate} onClick={createWithAgents}>
-            Créer {count} agent{count > 1 ? "s" : ""}
-          </button>
+
+        <div className="composer-footer">
+          <div className="composer-count">
+            <button type="button" aria-label="Retirer un agent" disabled={count <= 1} onClick={() => setCount(count - 1)}>
+              −
+            </button>
+            <span className="composer-count-value">{count}</span>
+            <button
+              type="button"
+              aria-label="Ajouter un agent"
+              disabled={count >= MAX_AGENTS}
+              onClick={() => setCount(count + 1)}
+            >
+              +
+            </button>
+          </div>
+          <div className="composer-actions">
+            <button type="button" className="composer-secondary" disabled={!canCreate} onClick={createEmpty}>
+              Groupe vide
+            </button>
+            <button type="button" className="composer-primary" disabled={!canCreate} onClick={createWithAgents}>
+              Créer {count} agent{count > 1 ? "s" : ""}
+            </button>
+          </div>
         </div>
       </div>
     </div>,
