@@ -65,6 +65,8 @@ export interface BoardState {
   nodes: BoardNode[];
   past: BoardNode[][];
   future: BoardNode[][];
+  // Prévisualisation du dépôt d'un agent pendant le glissement (hors historique).
+  dropPreview: { groupId: string; rect: { x: number; y: number; width: number; height: number } } | null;
   clipboard: BoardNode[];
   onNodesChange: (changes: NodeChangeset<BoardNode>) => void;
   checkpoint: () => void;
@@ -91,6 +93,8 @@ export interface BoardState {
   arrangeGroup: (id: string) => void;
   addNewAgentToGroup: (groupId: string) => string;
   settleMembership: (agentIds: string[]) => void;
+  updateDropPreview: (agentId: string) => void;
+  clearDropPreview: () => void;
   refitGroupOf: (nodeId: string) => void;
 }
 
@@ -103,6 +107,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     nodes: nodes ?? seedNodes(),
     past: [],
     future: [],
+    dropPreview: null,
     clipboard: [],
 
     onNodesChange: (changes) => set({ nodes: changes.applyTo(get().nodes) }),
@@ -325,8 +330,16 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
         if (groupId && groupId !== previous) joined.add(groupId);
       }
       for (const groupId of joined) nodes = groupOps.arrangeGroup(nodes, groupId);
-      set({ nodes });
+      set({ nodes, dropPreview: null });
     },
+
+    updateDropPreview: (agentId) => {
+      const next = groupOps.dropPreview(get().nodes, agentId);
+      if (JSON.stringify(next) === JSON.stringify(get().dropPreview)) return;
+      set({ dropPreview: next });
+    },
+
+    clearDropPreview: () => set({ dropPreview: null }),
 
     // Pas de checkpoint : le point d'annulation est déjà pris au début du geste (CardFrame, onResizeStart).
     refitGroupOf: (nodeId) => {

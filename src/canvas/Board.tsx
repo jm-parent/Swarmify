@@ -258,6 +258,9 @@ function BoardCanvas() {
       nodeTypes={nodeTypes}
       onNodesChange={onNodesChange}
       onNodeDragStart={checkpoint}
+      onNodeDrag={(_event, node) => {
+        if (node.type === "agent") store.getState().updateDropPreview(node.id);
+      }}
       onNodeDragStop={(_event, _node, draggedNodes) =>
         store.getState().settleMembership(draggedNodes.filter((n) => n.type === "agent").map((n) => n.id))
       }

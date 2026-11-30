@@ -334,6 +334,16 @@ body,
   outline: none;
 }
 
+/* Prévisualisation du dépôt d'un agent : emplacement en tirets, à la couleur du rôle. */
+.group-drop-ghost {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px dashed var(--role-color);
+  border-radius: 6px;
+  pointer-events: none;
+  opacity: 0.8;
+}
+
 /* Lumière d'activité : un faisceau qui fait le tour du trait, seulement quand un agent du groupe est en cours. */
 @property --beam {
   syntax: "<angle>";

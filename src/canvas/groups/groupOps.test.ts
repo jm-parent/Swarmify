@@ -7,6 +7,7 @@ import {
   countMembers,
   createGroup,
   deleteGroup,
+  dropPreview,
   fitGroup,
   GroupError,
   groupOf,
@@ -256,5 +257,15 @@ describe("groupOps", () => {
       }
     }
     expect(arranged.find((n) => n.id === "free")).toEqual(nodes.find((n) => n.id === "free"));
+  });
+
+  it("prévisualise l'emplacement d'un agent qui entre dans un groupe, et rien pour un membre déjà présent", () => {
+    const entering = [group("gA", { x: 500, y: 300 }), agent("a1", { x: 600, y: 350 })];
+    expect(dropPreview(entering, "a1")).toEqual({
+      groupId: "gA",
+      rect: { x: 24, y: 24, width: 560, height: 380 },
+    });
+    const member = [group("gA", { x: 500, y: 300 }), agent("a1", { x: 100, y: 100 }, "idle", "gA")];
+    expect(dropPreview(member, "a1")).toBeNull();
   });
 });

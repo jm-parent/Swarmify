@@ -296,3 +296,23 @@ export function settleMembership(nodes: BoardNode[], agentIds: string[]): BoardN
   }
   return result;
 }
+
+// Prévisualisation du dépôt d'un agent : le groupe qui le recevrait et l'emplacement exact qu'il y prendrait
+// (même règle que settleMembership, puis même rangement que le dépôt). Null si rien ne serait ajouté.
+export function dropPreview(
+  nodes: BoardNode[],
+  agentId: string,
+): { groupId: string; rect: { x: number; y: number; width: number; height: number } } | null {
+  const agent = nodes.find((n) => n.id === agentId);
+  if (!agent || agent.type !== "agent") return null;
+  const target = containingGroup(nodes, agent);
+  if (!target || target.id === agent.parentId) return null;
+  const arranged = arrangeGroup(addAgentToGroup(nodes, agentId, target.id), target.id);
+  const placed = arranged.find((n) => n.id === agentId);
+  if (!placed) return null;
+  return {
+    groupId: target.id,
+    rect: { x: placed.position.x, y: placed.position.y, width: placed.width ?? 0, height: placed.height ?? 0 },
+  };
+}
+

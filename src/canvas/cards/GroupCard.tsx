@@ -48,6 +48,7 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
   const cancelled = useRef(false);
   const resizing = useRef(false);
   const addNewAgentToGroup = useBoardStore((s) => s.addNewAgentToGroup);
+  const dropRect = useBoardStore((s) => (s.dropPreview?.groupId === id ? s.dropPreview.rect : null));
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const menuItems: RadialItem[] = [
     { id: "agent", label: "Ajouter un agent", icon: Bot, onSelect: () => addNewAgentToGroup(id) },
@@ -134,6 +135,13 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
           <X size={12} />
         </button>
       </div>
+      {dropRect && (
+        <div
+          className="group-drop-ghost"
+          aria-hidden="true"
+          style={{ left: dropRect.x, top: dropRect.y, width: dropRect.width, height: dropRect.height }}
+        />
+      )}
       {selected && (
         <NodeResizeControl
           position="bottom-right"
