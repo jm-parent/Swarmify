@@ -3,6 +3,8 @@ import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { NodeChangeset, XYPosition } from "@xyflow/react";
 import * as groupOps from "./groups/groupOps";
+import { markFreshGroup } from "./animations/groupMotion";
+import type { AgentPreset } from "./terminal/launch";
 import type { BoardNode, CardType, GroupRole, ImageAsset } from "./types";
 
 const HISTORY_LIMIT = 100;
@@ -65,6 +67,8 @@ export interface BoardState {
   nodes: BoardNode[];
   past: BoardNode[][];
   future: BoardNode[][];
+  // Prévisualisation du dépôt d'un agent pendant le glissement (hors historique).
+  dropPreview: { groupId: string; rect: { x: number; y: number; width: number; height: number } } | null;
   clipboard: BoardNode[];
   onNodesChange: (changes: NodeChangeset<BoardNode>) => void;
   checkpoint: () => void;
@@ -73,7 +77,7 @@ export interface BoardState {
   replaceImage: (id: string, asset: ImageAsset) => void;
   patchImageAsset: (id: string, fromFile: string, asset: ImageAsset) => void;
   updateCard: (id: string, patch: Partial<BoardNode["data"]>) => void;
-  deleteSelected: () => void;
+  deleteSelected: (options?: { withAgents?: boolean }) => void;
   removeCard: (id: string) => void;
   clearSelection: () => void;
   copySelected: () => void;
@@ -82,13 +86,25 @@ export interface BoardState {
   redo: () => void;
   // Actions de groupe (contrat : specs/002-agent-groups/contracts/group-api.md).
   createGroup: (options?: { name?: string; role?: GroupRole; position?: XYPosition }) => string;
+  createGroupWithAgents: (options: {
+    name: string;
+    role: GroupRole;
+    position: XYPosition;
+    presets: AgentPreset[];
+  }) => string;
   renameGroup: (id: string, name: string) => void;
   setGroupRole: (id: string, role: GroupRole) => void;
   addAgentToGroup: (agentId: string, groupId: string) => void;
   removeAgentFromGroup: (agentId: string) => void;
   deleteGroup: (id: string) => void;
+  deleteGroupWithAgents: (id: string) => void;
   resizeGroup: (id: string, width: number, height: number) => void;
+  arrangeGroup: (id: string) => void;
+  addNewAgentToGroup: (groupId: string) => string;
+  addAgentsToGroup: (groupId: string, presets: AgentPreset[]) => string[];
   settleMembership: (agentIds: string[]) => void;
+  updateDropPreview: (agentId: string) => void;
+  clearDropPreview: () => void;
   refitGroupOf: (nodeId: string) => void;
 }
 
@@ -101,6 +117,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     nodes: nodes ?? seedNodes(),
     past: [],
     future: [],
+    dropPreview: null,
     clipboard: [],
 
     onNodesChange: (changes) => set({ nodes: changes.applyTo(get().nodes) }),
@@ -170,16 +187,22 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
 
     clearSelection: () => set((s) => ({ nodes: s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)) })),
 
-    deleteSelected: () => {
+    deleteSelected: ({ withAgents = false } = {}) => {
       const { nodes } = get();
       if (!nodes.some((n) => n.selected)) return;
       get().checkpoint();
       const selectedGroups = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
-      // Un membre d'un cadre supprimé est libéré, jamais supprimé (FR-012), même s'il est sélectionné.
+      // Un membre d'un cadre supprimé est libéré, jamais supprimé (FR-012), sauf si l'utilisateur choisit de supprimer les agents.
       const released = new Set(
-        nodes.filter((n) => n.selected && n.parentId !== undefined && selectedGroups.has(n.parentId)).map((n) => n.id),
+        withAgents
+          ? []
+          : nodes.filter((n) => n.selected && n.parentId !== undefined && selectedGroups.has(n.parentId)).map((n) => n.id),
       );
-      const doomed = new Set(nodes.filter((n) => n.selected && !released.has(n.id)).map((n) => n.id));
+      const doomed = new Set(
+        nodes
+          .filter((n) => (n.selected || (withAgents && n.parentId !== undefined && selectedGroups.has(n.parentId))) && !released.has(n.id))
+          .map((n) => n.id),
+      );
       const parents = new Set(
         nodes.filter((n) => doomed.has(n.id) && n.parentId !== undefined).map((n) => n.parentId as string),
       );
@@ -253,9 +276,29 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     // Le pur calcule d'abord : une erreur (nom vide, rôle inconnu) ne laisse aucun point d'annulation.
     createGroup: (options = {}) => {
       const { nodes, id } = groupOps.createGroup(get().nodes, options);
+      markFreshGroup(id);
       get().checkpoint();
       set({ nodes });
       return id;
+    },
+
+    // Un seul point d'annulation : le groupe, ses agents et leur rangement.
+    createGroupWithAgents: ({ name, role, position, presets }) => {
+      const created = groupOps.createGroup(get().nodes, { name, role, position });
+      markFreshGroup(created.id);
+      let nodes = created.nodes;
+      for (const preset of presets) {
+        const card = createCard("agent", position);
+        const agent: BoardNode = {
+          ...card,
+          selected: false,
+          data: { ...card.data, terminal: { shell: "powershell", preset, cwd: "", sessionId: crypto.randomUUID() } },
+        };
+        nodes = groupOps.addAgentToGroup([...nodes, agent], agent.id, created.id);
+      }
+      get().checkpoint();
+      set({ nodes: groupOps.arrangeGroup(nodes, created.id) });
+      return created.id;
     },
 
     renameGroup: (id, name) => {
@@ -288,15 +331,80 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       set({ nodes });
     },
 
+    // Supprime le cadre et ses agents d'un seul coup. Les sessions s'arrêtent au démontage des cartes.
+    deleteGroupWithAgents: (id) => {
+      const current = get().nodes;
+      if (!current.some((n) => n.id === id && n.type === "group")) return;
+      get().checkpoint();
+      set({ nodes: current.filter((n) => n.id !== id && n.parentId !== id) });
+    },
+
     // Pas de checkpoint : le point d'annulation est pris au début du geste (onResizeStart), voir contracts/group-api.md.
     resizeGroup: (id, width, height) => {
       set({ nodes: groupOps.resizeGroup(get().nodes, id, { width, height }) });
     },
 
-    // Pas de checkpoint : le point est pris au début du glissement (onNodeDragStart).
-    settleMembership: (agentIds) => {
-      set({ nodes: groupOps.settleMembership(get().nodes, agentIds) });
+    arrangeGroup: (id) => {
+      const nodes = groupOps.arrangeGroup(get().nodes, id);
+      if (nodes === get().nodes) return;
+      get().checkpoint();
+      set({ nodes });
     },
+
+    // Un seul point d'annulation : création, rattachement et rangement de chaque agent.
+    addAgentsToGroup: (groupId, presets) => {
+      const group = get().nodes.find((n) => n.id === groupId);
+      if (!group || presets.length === 0) return [];
+      get().checkpoint();
+      let nodes: BoardNode[] = get().nodes.map((n) => ({ ...n, selected: false }));
+      const ids: string[] = [];
+      for (const preset of presets) {
+        const card = createCard("agent", group.position);
+        const agent: BoardNode = {
+          ...card,
+          selected: false,
+          data: { ...card.data, terminal: { shell: "powershell", preset, cwd: "", sessionId: crypto.randomUUID() } },
+        };
+        nodes = groupOps.addAgentToGroup([...nodes, agent], agent.id, groupId);
+        ids.push(agent.id);
+      }
+      set({ nodes: groupOps.arrangeGroup(nodes, groupId) });
+      return ids;
+    },
+
+    // Un seul point d'annulation : création, rattachement et rangement de chaque agent.
+    addNewAgentToGroup: (groupId) => {
+      const group = get().nodes.find((n) => n.id === groupId);
+      if (!group) return "";
+      get().checkpoint();
+      const card = createCard("agent", group.position);
+      const added = [...get().nodes.map((n) => ({ ...n, selected: false })), { ...card, selected: true }];
+      set({ nodes: groupOps.arrangeGroup(groupOps.addAgentToGroup(added, card.id, groupId), groupId) });
+      return card.id;
+    },
+
+    // Pas de checkpoint : le point est pris au début du glissement (onNodeDragStart).
+    // Un agent qui rejoint un groupe déclenche le rangement de ce groupe.
+    settleMembership: (agentIds) => {
+      const before = get().nodes;
+      let nodes = groupOps.settleMembership(before, agentIds);
+      const joined = new Set<string>();
+      for (const agentId of agentIds) {
+        const groupId = nodes.find((n) => n.id === agentId)?.parentId;
+        const previous = before.find((n) => n.id === agentId)?.parentId;
+        if (groupId && groupId !== previous) joined.add(groupId);
+      }
+      for (const groupId of joined) nodes = groupOps.arrangeGroup(nodes, groupId);
+      set({ nodes, dropPreview: null });
+    },
+
+    updateDropPreview: (agentId) => {
+      const next = groupOps.dropPreview(get().nodes, agentId);
+      if (JSON.stringify(next) === JSON.stringify(get().dropPreview)) return;
+      set({ dropPreview: next });
+    },
+
+    clearDropPreview: () => set({ dropPreview: null }),
 
     // Pas de checkpoint : le point d'annulation est déjà pris au début du geste (CardFrame, onResizeStart).
     refitGroupOf: (nodeId) => {

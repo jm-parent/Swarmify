@@ -354,4 +354,74 @@ describe("boardStore", () => {
     expect(created?.data.group?.role).toBe("backend");
     expect(getState().past).toHaveLength(1);
   });
+
+  it("ajoute un agent à un groupe et le range en une seule étape", () => {
+    const groupId = getState().createGroup({ position: { x: 0, y: 0 } });
+    const before = getState().past.length;
+
+    const agentId = getState().addNewAgentToGroup(groupId);
+
+    const agent = getState().nodes.find((n) => n.id === agentId);
+    expect(agent?.parentId).toBe(groupId);
+    expect(getState().past).toHaveLength(before + 1);
+  });
+
+  it("crée un groupe avec ses agents, chacun avec son CLI, en une seule étape", () => {
+    const before = getState().past.length;
+
+    const groupId = getState().createGroupWithAgents({
+      name: "Équipe",
+      role: "testers",
+      position: { x: 0, y: 0 },
+      presets: ["copilot", "claude"],
+    });
+
+    const members = getState().nodes.filter((n) => n.parentId === groupId);
+    expect(members.map((m) => m.data.terminal?.preset).sort()).toEqual(["claude", "copilot"]);
+    expect(getState().past).toHaveLength(before + 1);
+  });
+
+  it("un agent qui entre dans un groupe y est rangé directement", () => {
+    setState({
+      nodes: [
+        { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 440, data: { title: "G", status: "idle", group: { role: "general", minSize: { width: 600, height: 440 } } } },
+        { id: "a1", type: "agent", position: { x: 100, y: 100 }, width: 560, height: 380, data: { title: "A", status: "idle" } },
+      ] as BoardNode[],
+    });
+
+    getState().settleMembership(["a1"]);
+
+    const agent = getState().nodes.find((n) => n.id === "a1");
+    expect(agent?.parentId).toBe("g1");
+    expect(agent?.position).toEqual({ x: 24, y: 24 });
+  });
+
+  it("supprime un groupe avec ses agents, de façon annulable", () => {
+    const groupId = getState().createGroupWithAgents({
+      name: "G",
+      role: "general",
+      position: { x: 0, y: 0 },
+      presets: ["copilot", "claude"],
+    });
+
+    getState().deleteGroupWithAgents(groupId);
+    expect(getState().nodes.some((n) => n.id === groupId || n.parentId === groupId)).toBe(false);
+
+    getState().undo();
+    expect(getState().nodes.filter((n) => n.parentId === groupId)).toHaveLength(2);
+  });
+
+  it("supprimer un cadre sélectionné avec son option « agents » retire aussi ses agents", () => {
+    const groupId = getState().createGroupWithAgents({
+      name: "G",
+      role: "general",
+      position: { x: 0, y: 0 },
+      presets: ["copilot"],
+    });
+    setState({ nodes: getState().nodes.map((n) => (n.id === groupId ? { ...n, selected: true } : n)) });
+
+    getState().deleteSelected({ withAgents: true });
+
+    expect(getState().nodes.some((n) => n.id === groupId || n.parentId === groupId)).toBe(false);
+  });
 });

@@ -24,7 +24,8 @@ Principes :
 | Token | Valeur | Usage |
 |---|---|---|
 | `--bg-canvas` | `#0E0E09` | Fond du canvas (noir légèrement chaud) |
-| `--bg-dot` | `#2A2A24` | Grille de points du canvas |
+| `--bg-pane` | `#141414` | Surface réelle du canvas React Flow, fond des libellés de groupe |
+| `--bg-dot` | `#46463C` | Grille de points du canvas |
 | `--bg-card` | `#0C0C08` | Intérieur des cartes terminal |
 | `--bg-surface` | `#151714` | Dialogues, popovers, panneaux |
 | `--bg-surface-2` | `#20221F` | Barre de commande, chips pleins |
@@ -95,7 +96,7 @@ Règles :
 - **Unité de base : 4 px.** Échelle : 4, 8, 12, 16, 24, 32, 48.
 - **Canvas plein écran** sous une barre supérieure fine (h ≈ 48 px).
 - **Barre de commande** : centrée en bas, flottante.
-- **Rail d'outils** : pilule verticale flottante à gauche, 40 px de large.
+- **Rail d'outils** : pilule verticale flottante à droite, boutons en pilule avec libellé (+ Note, + Kanban, + Agent, + Groupe, Exporter, Importer).
 - **Panneaux** : pilule verticale à droite, icônes contour 22 px.
 - **Zoom** : pilule en bas à droite (« − 64 % + »), chiffres en mono.
 - **Zoom spatial** : 22 % à 100 %. Panoramique à la souris, zoom à la molette.
@@ -134,6 +135,7 @@ Règles :
 - Rectangle arrondi (8 px) autour des cartes, trait de 1,5 px de la couleur du rôle. Taille minimale : la taille choisie à la main, ou 600 × 440 px pour un groupe vide. Le cadre englobe ses membres avec une marge de 24 px, sans descendre sous cette taille.
 - Libellé sur le trait, en haut à gauche : pastille de rôle, nom en capitales grasses, compteur en mono gris `N · M actif` ou `N · M actifs` (singulier pour 0 et 1). N = membres, M = membres en cours d'exécution.
 - Titre de zone en mono centré au-dessus, facultatif. Il qualifie une zone du canvas, il est distinct du nom du groupe.
+- Lumière d'activité : un faisceau à la couleur du rôle fait le tour du trait, seulement quand un membre est en cours d'exécution. Exception décidée avec l'utilisateur à la règle « sans effet lumineux ». Elle s'arrête avec `prefers-reduced-motion`.
 
 ### Barre de commande
 

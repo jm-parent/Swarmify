@@ -1,0 +1,101 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { Panel, useReactFlow } from "@xyflow/react";
+import { useStore } from "zustand";
+import { Square, Trash2 } from "lucide-react";
+import { useBoardApi, useBoardStore } from "../canvas/boardStore";
+import { FIT_PADDING_PX, RESET_ZOOM } from "../canvas/zoom";
+import { setChatContext, getChatStore } from "./chatRegistry";
+import "./commands";
+
+// Barre de demande au board. Le fil n'est pas affiché ici : il vit dans l'écran Historique.
+export function ChatBar() {
+  const board = useBoardApi();
+  const workspaceId = useBoardStore((s) => s.workspaceId);
+  const { screenToFlowPosition, fitView, zoomTo } = useReactFlow();
+  const [text, setText] = useState("");
+  const [focused, setFocused] = useState(false);
+  const [sends, setSends] = useState(0);
+
+  useEffect(() => {
+    setChatContext(workspaceId, {
+      store: board,
+      screenCenter: () => screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 }),
+      fitView: () => fitView({ padding: FIT_PADDING_PX, duration: 200 }),
+      resetZoom: () => zoomTo(RESET_ZOOM, { duration: 200 }),
+    });
+  });
+
+  const chat = getChatStore(workspaceId);
+  const messages = useStore(chat, (s) => s.messages);
+  const pending = useStore(chat, (s) => s.pending);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (chat.getState().send(text)) {
+      setText("");
+      setSends((n) => n + 1);
+    }
+  };
+
+  return (
+    <Panel position="bottom-center" className={`chat-dock${focused || text ? " open" : ""}`}>
+      <form className="chat-bar" onSubmit={submit}>
+        {pending ? (
+          <div className="chat-thinking" role="status" aria-live="polite">
+            <span className="chat-orb" aria-hidden="true" />
+            <span className="chat-think-dot" aria-hidden="true" />
+            <span className="chat-think-label">réfléchit</span>
+            <span className="chat-bars" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
+              <i />
+            </span>
+            <button
+              type="button"
+              className="chat-stop"
+              aria-label="Arrêter la réflexion"
+              title="Arrêter la réflexion"
+              onClick={() => chat.getState().cancel()}
+            >
+              <Square size={11} fill="currentColor" />
+            </button>
+          </div>
+        ) : (
+          <>
+            <input
+              className="chat-input"
+              aria-label="Demande au board"
+              placeholder="Demander une action au board…"
+              value={text}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onChange={(e) => setText(e.currentTarget.value)}
+            />
+            {messages.length > 0 && (
+              <button
+                type="button"
+                className="chat-clear"
+                aria-label="Effacer la conversation"
+                title="Effacer la conversation"
+                onClick={() => chat.getState().clear()}
+              >
+                <Trash2 size={16} />
+              </button>
+            )}
+            <button
+              key={sends}
+              type="submit"
+              className={`chat-send${sends > 0 ? " pulse" : ""}`}
+              disabled={!text.trim()}
+            >
+              Envoyer
+            </button>
+          </>
+        )}
+      </form>
+    </Panel>
+  );
+}
+

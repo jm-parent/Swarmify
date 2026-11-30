@@ -10,7 +10,7 @@ import {
 } from "@xyflow/react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Bot, Image as ImageIcon, Layers, Globe, StickyNote, Users } from "lucide-react";
+import { Bot, History, Image as ImageIcon, Layers, Globe, StickyNote, Users } from "lucide-react";
 import "@xyflow/react/dist/style.css";
 import { useBoardApi, useBoardStore, type BoardStore } from "./boardStore";
 import { useWorkspaceStore } from "../workspaces/workspaceStore";
@@ -28,6 +28,12 @@ import { useImportNotice } from "./ImportNotice";
 import { MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { ZoomBar } from "./ZoomBar";
 import { AddBar } from "./AddBar";
+import { ChatBar } from "../chat/ChatBar";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { withFlip } from "./animations/flip";
+import { animateOut, nodeElements } from "./animations/groupMotion";
+import type { BoardNode } from "./types";
+import { GroupComposer } from "./GroupComposer";
 import { ProviderRail } from "./ProviderRail";
 import { ImportNotice } from "./ImportNotice";
 import { RadialMenu, type RadialItem } from "./RadialMenu";
@@ -38,6 +44,14 @@ import { ImageCard } from "./cards/ImageCard";
 import { GroupCard } from "./cards/GroupCard";
 
 const nodeTypes = { note: NoteCard, kanban: KanbanCard, agent: AgentCard, image: ImageCard, group: GroupCard } satisfies NodeTypes;
+
+// Nœuds qui disparaissent avec la sélection : les nœuds sélectionnés, et les agents de leurs cadres si demandé.
+function vanishingIds(nodes: BoardNode[], withAgents: boolean): string[] {
+  const groups = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
+  return nodes
+    .filter((n) => n.selected || (withAgents && n.parentId !== undefined && groups.has(n.parentId)))
+    .map((n) => n.id);
+}
 
 function isEditable(target: EventTarget | null) {
   return (
@@ -120,21 +134,23 @@ async function pickImageFiles(store: BoardStore, centre: XYPosition): Promise<vo
   }
 }
 
-export function Board() {
+export function Board({ onOpenHistory }: { onOpenHistory?: () => void }) {
   return (
     <ReactFlowProvider>
-      <BoardCanvas />
+      <BoardCanvas onOpenHistory={onOpenHistory} />
     </ReactFlowProvider>
   );
 }
 
-function BoardCanvas() {
+function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const store = useBoardApi();
   const nodes = useBoardStore((s) => s.nodes);
   const onNodesChange = useBoardStore((s) => s.onNodesChange);
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const [spacePressed, setSpacePressed] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
+  const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ members: number; groups: number } | null>(null);
   const { screenToFlowPosition } = useReactFlow();
   const closeMenu = useCallback(() => setMenu(null), []);
   const pasteImageBusy = useRef(false);
@@ -198,7 +214,7 @@ function BoardCanvas() {
     return [
       { id: "agent", label: "Agent", icon: Bot, onSelect: () => store.getState().addCard("agent", at) },
       { id: "note", label: "Note", icon: StickyNote, onSelect: () => store.getState().addCard("note", at) },
-      { id: "group", label: "Groupe", icon: Users, onSelect: () => store.getState().createGroup({ position: at }) },
+      { id: "group", label: "Groupe", icon: Users, onSelect: () => setComposerAt(at) },
       {
         id: "image",
         label: "Image",
@@ -210,6 +226,14 @@ function BoardCanvas() {
       { id: "globe", label: "Web", icon: Globe },
     ];
   }, [menu, screenToFlowPosition, store]);
+
+  const moreItems = useMemo<RadialItem[] | undefined>(
+    () =>
+      onOpenHistory
+        ? [{ id: "history", label: "Historique du chat", icon: History, onSelect: onOpenHistory }]
+        : undefined,
+    [onOpenHistory],
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -231,7 +255,11 @@ function BoardCanvas() {
       } else if (mod && key === "z") {
         store.getState().undo();
       } else if (e.key === "Delete") {
-        store.getState().deleteSelected();
+        const { nodes } = store.getState();
+        const groupIds = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
+        const members = nodes.filter((n) => n.parentId !== undefined && groupIds.has(n.parentId)).length;
+        if (members > 0) setPendingDelete({ members, groups: groupIds.size });
+        else animateOut(nodeElements(vanishingIds(nodes, false)), () => store.getState().deleteSelected());
       } else if (e.key === "Escape") {
         store.getState().clearSelection();
       } else {
@@ -254,11 +282,17 @@ function BoardCanvas() {
     <ReactFlow
       nodes={nodes}
       edges={[]}
+      nodesFocusable={false}
       nodeTypes={nodeTypes}
       onNodesChange={onNodesChange}
       onNodeDragStart={checkpoint}
+      onNodeDrag={(_event, node) => {
+        if (node.type === "agent") store.getState().updateDropPreview(node.id);
+      }}
       onNodeDragStop={(_event, _node, draggedNodes) =>
-        store.getState().settleMembership(draggedNodes.filter((n) => n.type === "agent").map((n) => n.id))
+        withFlip(() =>
+          store.getState().settleMembership(draggedNodes.filter((n) => n.type === "agent").map((n) => n.id)),
+        )
       }
       deleteKeyCode={null}
       minZoom={MIN_ZOOM}
@@ -273,12 +307,35 @@ function BoardCanvas() {
         setMenu({ x: e.clientX, y: e.clientY, flow: screenToFlowPosition({ x: e.clientX, y: e.clientY }) });
       }}
     >
-      <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#2a2a24" />
-      <AddBar />
+      <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#46463c" />
+      <AddBar onGroup={setComposerAt} />
       <ZoomBar />
+      <ChatBar />
       <ProviderRail />
       <ImportNotice />
-      {menu && <RadialMenu x={menu.x} y={menu.y} items={menuItems} onClose={closeMenu} />}
+      {menu && <RadialMenu x={menu.x} y={menu.y} items={menuItems} moreItems={moreItems} onClose={closeMenu} />}
+      {composerAt && <GroupComposer position={composerAt} onClose={() => setComposerAt(null)} />}
+      {pendingDelete && (
+        <ConfirmDialog
+          title={pendingDelete.groups > 1 ? "Supprimer les groupes ?" : "Supprimer le groupe ?"}
+          message={`Les groupes sélectionnés contiennent ${pendingDelete.members} agent${pendingDelete.members > 1 ? "s" : ""}. Le groupe seul garde les agents sur le board. Avec eux, leurs sessions s'arrêtent.`}
+          confirmLabel="Supprimer agents"
+          secondaryLabel="Garder agents"
+          onSecondary={() => {
+            setPendingDelete(null);
+            const { nodes } = store.getState();
+            animateOut(nodeElements(vanishingIds(nodes, false)), () => store.getState().deleteSelected());
+          }}
+          onConfirm={() => {
+            setPendingDelete(null);
+            const { nodes } = store.getState();
+            animateOut(nodeElements(vanishingIds(nodes, true)), () =>
+              store.getState().deleteSelected({ withAgents: true }),
+            );
+          }}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
     </ReactFlow>
   );
 }

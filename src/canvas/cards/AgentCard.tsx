@@ -1,28 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import type { NodeProps } from "@xyflow/react";
+import { RotateCw, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { useBoardStore } from "../boardStore";
 import type { BoardNode } from "../types";
-import { buildLaunch, type AgentPreset, type ShellKind, type TerminalConfig } from "../terminal/launch";
+import { buildLaunch, type AgentPreset, type TerminalConfig } from "../terminal/launch";
 import { onPtyExit, onPtyOutput, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../terminal/ptyBridge";
 import { PROVIDERS, useCliStatus } from "../providers";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { CardFrame } from "./CardFrame";
-
-const SHELLS: { value: ShellKind; label: string }[] = [
-  { value: "powershell", label: "PowerShell" },
-  { value: "cmd", label: "CMD" },
-  { value: "wsl", label: "WSL" },
-  { value: "gitbash", label: "Git Bash" },
-];
 
 export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const removeCard = useBoardStore((s) => s.removeCard);
   const folder = useBoardStore((s) => s.folder);
   const config = data.terminal as TerminalConfig;
+  // Logo du CLI en en-tête ; « Shell seul » n'a pas de logo.
+  const provider = PROVIDERS.find((p) => p.id === config.preset);
   const cliStatus = useCliStatus();
   const [confirmClose, setConfirmClose] = useState(false);
 
@@ -49,9 +45,8 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const unlistenRef = useRef<Array<() => void>>([]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const setConfig = (patch: Partial<TerminalConfig>) =>
-    updateCard(id, { terminal: { ...config, ...patch } });
+  // Vrai quand la session s'est terminée : seul cas où « Relancer » est proposé.
+  const [ended, setEnded] = useState(false);
 
   const releaseListeners = () => {
     unlistenRef.current.forEach((unlisten) => unlisten());
@@ -74,6 +69,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
 
     stop();
     setError(null);
+    setEnded(false);
     term.reset();
     fit.fit();
 
@@ -87,6 +83,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           sessionRef.current = null;
           releaseListeners();
           setRunning(false);
+          setEnded(true);
           const failed = code !== null && code !== 0;
           updateCard(id, { status: failed ? "error" : "idle" });
           if (failed) setError(`Processus terminé (code ${code})`);
@@ -158,15 +155,23 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Carte créée pour une action (ex. installer une CLI) : lance le shell puis envoie la commande une fois.
+  // Lancement automatique à la création. Différé d'un tick : StrictMode monte l'effet deux fois en dev, et le
+  // nettoyage annule le premier lancement avant qu'il ne démarre un processus orphelin.
   useEffect(() => {
     const command = data.startCommand;
-    if (!command) return;
-    updateCard(id, { startCommand: undefined });
-    void launch(false).then(() => {
-      const session = sessionRef.current;
-      if (session) void ptyWrite(session, `${command}\r`).catch(() => {});
-    });
+    if (command) updateCard(id, { startCommand: undefined });
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (!active) return;
+      void launch(false).then(() => {
+        const session = sessionRef.current;
+        if (command && session) void ptyWrite(session, `${command}\r`).catch(() => {});
+      });
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -180,10 +185,22 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       id={id}
       data={data}
       selected={selected}
+      leading={provider ? <provider.Logo size={14} /> : null}
       headerAction={
-        <button type="button" className="nodrag card-close" aria-label="Fermer la session" title="Fermer la session" onClick={closeAgent}>
-          ×
-        </button>
+        <div className="card-actions">
+          <button
+            type="button"
+            className="nodrag card-refresh"
+            aria-label="Recharger la session"
+            title="Recharger la session"
+            onClick={() => launch(true)}
+          >
+            <RotateCw size={13} />
+          </button>
+          <button type="button" className="nodrag card-close" aria-label="Fermer la session" title="Fermer la session" onClick={closeAgent}>
+            <X size={12} />
+          </button>
+        </div>
       }
     >
       {confirmClose && (
@@ -196,29 +213,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
         />
       )}
       <div className="agent-toolbar nodrag">
-        <select
-          value={config.shell}
-          disabled={running}
-          onChange={(e) => setConfig({ shell: e.currentTarget.value as ShellKind })}
-        >
-          {SHELLS.map((s) => (
-            <option key={s.value} value={s.value}>{s.label}</option>
-          ))}
-        </select>
-        <select
-          value={config.preset}
-          disabled={running}
-          onChange={(e) => setConfig({ preset: e.currentTarget.value as AgentPreset })}
-        >
-          {presetOptions.map((p) => (
-            <option key={p.value} value={p.value}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="agent-toolbar nodrag">
-        {!running && <button type="button" onClick={() => launch(true)}>Lancer</button>}
+        {!running && (ended || error) && <button type="button" onClick={() => launch(true)}>Relancer</button>}
         {error && <span className="agent-error">{error}</span>}
       </div>
       <div ref={hostRef} className="nodrag nowheel terminal-host" />

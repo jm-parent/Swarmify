@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { forgetChat } from "../chat/chatRegistry";
 import { createBoardStore, type BoardStore } from "../canvas/boardStore";
 import { basename, errorMessage } from "../canvas/images";
 import { attachAutosave, loadWorkspaceNodes } from "../canvas/persistence";
@@ -95,6 +96,7 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
     const entry = get().open[id];
     // Détacher avant la suppression : une sauvegarde en attente ne doit pas recréer le fichier du board après suppression.
     entry?.detach();
+    forgetChat(id);
     try {
       await deleteWorkspace(id);
     } catch (err) {

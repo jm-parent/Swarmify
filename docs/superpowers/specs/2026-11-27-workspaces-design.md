@@ -72,7 +72,7 @@ Un workspace est monté à sa première ouverture, pas au démarrage. Les agents
   - `create_workspace(folder, name)` : l'id est un UUID, comme pour les sessions.
   - `rename_workspace(id, name)`
   - `mark_opened(id)` : met `last_opened_at` à jour à chaque activation.
-  - `delete_workspace(id)` : supprime la ligne `workspaces`, la ligne `workspace_board` et le dossier `workspaces/<id>/` dans une transaction. Les agents sont arrêtés par le front avant l'appel.
+  - `delete_workspace(id)` : supprime la ligne `workspaces`, la ligne `workspace_board`, la ligne `workspace_chat` (fil de chat, feature 003) et le dossier `workspaces/<id>/` dans une transaction. Les agents sont arrêtés par le front avant l'appel.
   - `load_board(workspace_id)`, `save_board(workspace_id, data)`
 - Images : dossier `app_data/workspaces/<id>/images`. `images_dir` et `purge_unused_images` reçoivent un `workspace_id`.
 

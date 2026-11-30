@@ -1,7 +1,8 @@
 :root {
   /* surfaces */
   --bg-canvas: #0e0e09;
-  --bg-dot: #2a2a24;
+  --bg-pane: #141414;
+  --bg-dot: #46463c;
   --bg-card: #0c0c08;
   --bg-surface: #151714;
   --bg-surface-2: #20221f;
@@ -298,7 +299,7 @@ body,
   background: var(--bg-surface-2);
 }
 
-/* Cadre de groupe (DESIGN.md) : rayon 8 px, trait 1,5 px à la couleur du rôle, sans effet lumineux ni dégradé. */
+/* Cadre de groupe (DESIGN.md) : rayon 8 px, trait 1,5 px à la couleur du rôle, sans effet lumineux ni dégradé. Seule exception : la lumière d'activité (.group-frame.active::before). */
 .group-frame {
   --role-color: #9a9a94;
   position: relative;
@@ -319,12 +320,743 @@ body,
 .group-frame[data-role="security"] { --role-color: var(--role-security); }
 .group-frame[data-role="general"] { --role-color: var(--role-general); }
 
-/* Libellé posé sur le trait, en haut à gauche : pastille de rôle (6 px), nom en capitales. */.group-header {
+/* Le wrapper React Flow de type group ajoute un fond gris, un padding et une bordure : on les retire pour que le trait soit le bord du nœud. */
+.react-flow__node-group {
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background-color: transparent;
+}
+
+.react-flow__node-group.selected,
+.react-flow__node-group:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+
+/* Composeur de groupe : dialogue au centre du veil, nom, rôle, puis un CLI par agent. */
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 460px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  animation: composer-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.composer-title-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.composer-title {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: 600 15px/1.2 var(--font-ui);
+}
+
+.composer-title:hover {
+  border-color: var(--border-subtle);
+}
+
+.composer-title:focus {
+  outline: none;
+  border-color: var(--border-strong);
+  background: var(--bg-card);
+}
+
+.composer-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.composer-role {
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font: 12px/1.4 var(--font-ui);
+  cursor: pointer;
+}
+
+.composer-role[aria-pressed="true"] {
+  border-color: var(--text-secondary);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+}
+
+.composer-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.composer-count button {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.composer-count button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.composer-count-value {
+  min-width: 2ch;
+  text-align: center;
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}
+
+.composer-fill-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.composer-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.composer-logos {
+  display: flex;
+  gap: 6px;
+}
+
+.composer-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.composer-logo:hover,
+.composer-tile:hover {
+  background: var(--bg-surface-2);
+}
+
+.composer-tile.claude,
+.composer-logo.claude {
+  background: var(--accent-tint);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.composer-tile.codex,
+.composer-logo.codex {
+  background: var(--codex-tint);
+  border-color: var(--codex-border);
+  color: var(--codex);
+}
+
+.composer-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.composer-role {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.composer-divider {
+  height: 1px;
+  margin: 0;
+  background: var(--border-subtle);
+}
+
+.composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.composer-slots {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.composer-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 4px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font: 11px/1.2 var(--font-ui);
+  cursor: pointer;
+  animation: tile-in 260ms ease-out both;
+  animation-delay: calc(var(--i, 0) * 45ms + 120ms);
+}
+
+.composer-tile:hover {
+  border-color: var(--border-strong);
+}
+
+.composer-tile-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.composer-actions button {
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-primary);
+  font: 13px var(--font-ui);
+  cursor: pointer;
+}
+
+.composer-actions button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.composer-primary {
+  background: var(--bg-surface-2);
+}
+
+/* Barre de demande au board (DESIGN.md, « Barre de commande ») : pilule en bas, fil au-dessus. */
+.chat-dock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(560px, 60vw);
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Au-dessus de l'historique : le menu de workspace reste accessible depuis l'écran Historique. */
+.workspace-switcher {
+  z-index: 60;
+}
+
+/* Écran Historique : tout le fil du workspace actif, par-dessus le board, qui reste monté. */
+.chat-history {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 56px 24px 24px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.chat-history-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.chat-history-back {
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-primary);
+  font: 13px var(--font-ui);
+  cursor: pointer;
+}
+
+.chat-history-back:hover {
+  background: var(--bg-surface-2);
+}
+
+.chat-history-title {
+  margin: 0;
+  font: 600 15px/1.2 var(--font-ui);
+}
+
+.chat-history-empty {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.chat-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 24px;
+  overflow: auto;
+  list-style: none;
+  max-width: 820px;
+  width: 100%;
+  font-size: 13px;
+}
+
+.chat-history-list .chat-msg {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  white-space: pre-wrap;
+}
+
+/* Réflexion : l'orbe pulse, des barres ondulent, et le bouton carré arrête la demande. */
+.chat-thinking {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  font-family: var(--font-ui);
+}
+
+.chat-orb {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffd2a6 0, #fa6232 45%, #6e2510 100%);
+  animation: orb-pulse 1.6s ease-in-out infinite;
+}
+
+.chat-think-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: think-blink 1.2s ease-in-out infinite;
+}
+
+.chat-think-label {
+  color: var(--accent);
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.chat-bars {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+}
+
+.chat-bars i {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transform-origin: center;
+  animation: bar-wave 1s ease-in-out infinite;
+}
+
+.chat-bars i:nth-child(2) {
+  animation-delay: 0.12s;
+}
+
+.chat-bars i:nth-child(3) {
+  animation-delay: 0.24s;
+}
+
+.chat-bars i:nth-child(4) {
+  animation-delay: 0.36s;
+}
+
+.chat-bars i:nth-child(5) {
+  animation-delay: 0.48s;
+}
+
+.chat-stop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.chat-stop:hover {
+  background: var(--bg-surface);
+}
+
+@keyframes orb-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 10px rgba(250, 98, 50, 0.45);
+  }
+  50% {
+    transform: scale(1.08);
+    box-shadow: 0 0 18px rgba(250, 98, 50, 0.75);
+  }
+}
+
+@keyframes think-blink {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes bar-wave {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-orb,
+  .chat-think-dot,
+  .chat-bars i {
+    animation: none;
+  }
+
+  .chat-bars i {
+    transform: scaleY(0.6);
+  }
+}
+
+
+@keyframes chat-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.chat-msg {
+  animation: chat-in 220ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-msg {
+    animation: none;
+  }
+}
+
+.chat-msg.user {
+  color: var(--text-primary);
+}
+
+.chat-msg.assistant {
+  color: var(--text-secondary);
+}
+
+.chat-msg.system {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.chat-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 52px;
+  padding: 0 8px 0 16px;
+  border-radius: 20px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+}
+
+.chat-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: 14px var(--font-ui);
+  outline: none;
+}
+
+.chat-send {
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-primary);
+  font: 13px var(--font-ui);
+  cursor: pointer;
+}
+
+.chat-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.chat-clear:hover:not(:disabled) {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.chat-clear:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.chat-send:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Animations de mouvement (voir animations/groupMotion.ts pour l'apparition et la sortie d'un groupe). */
+.group-trace {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.group-trace rect {
+  fill: none;
+  stroke: var(--role-color);
+  stroke-width: 1.5px;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  vector-effect: non-scaling-stroke;
+}
+
+.group-frame.intro {
+  border-color: transparent;
+}
+
+.group-frame.intro .group-trace {
+  opacity: 1;
+}
+
+.composer {
+  animation: composer-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.composer.closing {
+  animation: composer-out 160ms ease-in forwards;
+}
+
+.composer-veil {
+  animation: veil-in 180ms ease-out;
+}
+
+.composer-veil.closing {
+  animation: veil-out 160ms ease-in forwards;
+}
+
+@keyframes composer-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes composer-out {
+  to {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes veil-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes veil-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes tile-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes ghost-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.chat-dock.open {
+  width: min(720px, 80vw);
+}
+
+.chat-dock.open .chat-bar {
+  border-color: var(--border-strong);
+}
+
+.chat-bar {
+  transition: border-color 200ms ease;
+}
+
+.chat-send.pulse {
+  animation: send-pulse 300ms ease-out;
+}
+
+@keyframes send-pulse {
+  50% {
+    transform: scale(0.9);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group-frame.intro .group-trace,
+  .composer,
+  .composer.closing,
+  .composer-veil,
+  .composer-veil.closing,
+  .composer-tile,
+  .group-drop-ghost,
+  .chat-dock,
+  .chat-send.pulse {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Prévisualisation du dépôt d'un agent : emplacement en tirets, à la couleur du rôle. */
+.group-drop-ghost {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px dashed var(--role-color);
+  border-radius: 6px;
+  pointer-events: none;
+  opacity: 0.8;
+  animation: ghost-pulse 1.4s ease-in-out infinite;
+}
+
+/* Lumière d'activité : un faisceau qui fait le tour du trait, seulement quand un agent du groupe est en cours. */
+@property --beam {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.group-frame.active::before {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  padding: 1.5px;
+  border-radius: 9.5px;
+  pointer-events: none;
+  background: conic-gradient(from var(--beam), transparent 0deg, transparent 280deg, var(--role-color) 340deg, transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: beam-orbit var(--beam-duration, 3s) linear infinite;
+}
+
+@keyframes beam-orbit {
+  to {
+    --beam: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group-frame.active::before {
+    animation: none;
+  }
+}
+
+/* Libellé posé sur le trait, en haut à gauche : pastille de rôle (6 px), nom en capitales. */
+.group-header {
   position: absolute;
   top: -10px;
   left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
   padding: 0 6px;
-  background: var(--bg-canvas);
+  background: var(--bg-pane);
   font: 700 13px/1 var(--font-ui);
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -336,14 +1068,16 @@ body,
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin-right: 6px;
   border-radius: 50%;
   background: var(--role-color);
   vertical-align: middle;
 }
 
 .group-name {
-  width: 12ch;
+  width: auto;
+  field-sizing: content;
+  min-width: 8ch;
+  max-width: 24ch;
   padding: 0;
   border: 0;
   background: transparent;
@@ -355,25 +1089,49 @@ body,
 }
 
 .group-role {
-  margin-left: 8px;
-  padding: 0 4px;
+  padding: 0 6px;
+  height: 20px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-pill);
   background: var(--bg-card);
   color: var(--text-secondary);
-  font: 11px/1.6 var(--font-ui);
+  font: 12px/1 var(--font-ui);
   color-scheme: dark;
 }
 
+.group-actions {
+  position: absolute;
+  top: -10px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+}
+
+.group-arrange {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 50%;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
 .group-name:focus-visible,
-.group-role:focus-visible {
+.group-role:focus-visible,
+.group-arrange:focus-visible {
   outline: 1px solid var(--text-secondary);
   outline-offset: 2px;
 }
 
 /* Compteur du groupe : mono gris, chiffres tabulaires (DESIGN.md, « Méta de statut »). */
 .group-count {
-  margin-left: 8px;
   font: 13px/1 var(--font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
@@ -396,11 +1154,11 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
+  padding: 6px 12px;
   border: 1px solid var(--border-strong);
-  border-radius: 50%;
+  border-radius: var(--r-pill);
+  font: 12px/1.2 var(--font-ui);
+  white-space: nowrap;
   background: transparent;
   color: var(--text-primary);
   cursor: pointer;
@@ -451,16 +1209,65 @@ body,
 }
 
 .radial-item {
-  opacity: 0;
-  transition:
-    transform 260ms var(--ease-out),
-    opacity 160ms ease,
-    background 120ms ease;
+  --dx: 0px;
+  --dy: 0px;
+  animation: radial-in 260ms var(--ease-out) both;
+  transition: background 120ms ease;
 }
 
-.radial-item.open {
-  opacity: 1;
+.radial-ring.leaving .radial-item {
+  animation: radial-out 180ms ease-in both;
+  pointer-events: none;
 }
+
+@keyframes radial-in {
+  from {
+    transform: translate(0, 0) scale(0.4);
+    opacity: 0;
+  }
+  to {
+    transform: translate(var(--dx), var(--dy)) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes radial-out {
+  from {
+    transform: translate(var(--dx), var(--dy)) scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: translate(0, 0) scale(0.4);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radial-item {
+    animation: radial-fade 160ms ease both;
+    transform: translate(var(--dx), var(--dy));
+  }
+
+  .radial-ring.leaving .radial-item {
+    animation: radial-fade-out 120ms ease both;
+  }
+}
+
+@keyframes radial-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes radial-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
 
 .radial-item:hover:not(:disabled) {
   background: var(--bg-surface-2);
@@ -518,9 +1325,9 @@ body,
 
 .provider-rail {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px;
+  flex-direction: row;
+  gap: 4px;
+  padding: 4px;
   border-radius: var(--r-pill);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -533,8 +1340,8 @@ body,
 
 .provider-btn {
   position: relative;
-  width: 36px;
-  height: 36px;
+  width: 26px;
+  height: 26px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -569,9 +1376,9 @@ body,
 
 .provider-tip {
   position: absolute;
-  right: 48px;
-  top: 50%;
-  transform: translateY(-50%);
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -593,10 +1400,14 @@ body,
 }
 
 .card-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 22px;
   height: 22px;
   flex: none;
   padding: 0;
+  line-height: 1;
   border: none;
   border-radius: 50%;
   background: transparent;
@@ -610,6 +1421,47 @@ body,
 .card-close:hover {
   background: var(--danger-tint);
   color: var(--danger);
+}
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.card-refresh {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  line-height: 1;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.card-refresh:hover {
+  background: var(--bg-surface-2);
+}
+
+/* La croix du groupe garde le survol rouge de .card-close, mais s'aligne sur la hauteur de l'en-tête. */
+.group-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  line-height: 1;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  font-size: 13px;
 }
 
 .confirm-veil {
@@ -628,9 +1480,29 @@ body,
   box-sizing: border-box;
   padding: 24px;
   border-radius: var(--r-panel);
-  border: 1px solid var(--border-strong);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   background: var(--bg-surface);
   color: var(--text-primary);
+  animation: confirm-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes confirm-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confirm-card {
+    animation: confirm-fade 200ms ease-out;
+  }
+}
+
+@keyframes confirm-fade {
+  from {
+    opacity: 0;
+  }
 }
 
 .confirm-title {
@@ -653,12 +1525,18 @@ body,
 
 .confirm-actions button {
   flex: 1;
-  padding: 8px 12px;
+  padding: 8px 10px;
   border: none;
   border-radius: var(--r-pill);
   font: inherit;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
+}
+
+.confirm-actions button:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
 }
 
 .confirm-cancel {
@@ -666,9 +1544,28 @@ body,
   color: var(--text-primary);
 }
 
+.confirm-cancel:hover {
+  background: #343432;
+}
+
+/* Action intermédiaire : contour seul, pour que l'action rouge reste la seule couleur forte. */
+.confirm-actions .confirm-secondary {
+  background: transparent;
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+}
+
+.confirm-actions .confirm-secondary:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
 .confirm-danger {
   background: var(--danger-tint);
-  color: var(--danger);
+  color: #ff7366;
+}
+
+.confirm-danger:hover {
+  background: #4d2419;
 }
 
 .provider-tip code {
@@ -679,8 +1576,10 @@ body,
 }
 
 .card-title {
-  flex: 1;
-  min-width: 0;
+  flex: 0 1 auto;
+  field-sizing: content;
+  min-width: 6ch;
+  max-width: 100%;
   border: none;
   background: transparent;
   color: inherit;

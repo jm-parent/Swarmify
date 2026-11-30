@@ -8,7 +8,7 @@ describe("buildLaunch", () => {
     const spec = buildLaunch({ ...base, shell: "powershell", preset: "claude" }, false);
     expect(spec).toEqual({
       file: "powershell.exe",
-      args: ["-NoLogo", "-NoExit", "-Command", "claude --session-id abc"],
+      args: ["-NoLogo", "-NoExit", "-Command", "claude --session-id abc --model claude-haiku-5.5"],
     });
   });
 
@@ -20,6 +20,13 @@ describe("buildLaunch", () => {
   it("utilise l'option de reprise de Copilot CLI", () => {
     const spec = buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, true);
     expect(spec.args[spec.args.length - 1]).toBe("copilot --resume=abc");
+  });
+
+  it("lance Copilot CLI en Haiku 5.5 à la première exécution, sans le forcer à la reprise", () => {
+    const created = buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false);
+    expect(created.args[created.args.length - 1]).toBe("copilot --session-id=abc --model claude-haiku-5.5");
+    const resumed = buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, true);
+    expect(resumed.args[resumed.args.length - 1]).toBe("copilot --resume=abc");
   });
 
   it("ouvre WSL sans commande quand le preset est shell", () => {
