@@ -59,6 +59,7 @@ pub fn pty_spawn(
     cwd: String,
     cols: u16,
     rows: u16,
+    env: HashMap<String, String>,
 ) -> Result<(), String> {
     {
         let mut map = state.0.lock().map_err(err)?;
@@ -71,6 +72,9 @@ pub fn pty_spawn(
 
     let mut cmd = CommandBuilder::new(file);
     cmd.args(args);
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
     let cwd = if cwd.is_empty() {
         std::env::var("USERPROFILE").unwrap_or_default()
     } else {

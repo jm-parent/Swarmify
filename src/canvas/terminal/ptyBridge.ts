@@ -13,7 +13,7 @@ interface ExitPayload {
 }
 
 export function ptySpawn(id: string, spec: LaunchSpec, cwd: string, cols: number, rows: number) {
-  return invoke<void>("pty_spawn", { id, file: spec.file, args: spec.args, cwd, cols, rows });
+  return invoke<void>("pty_spawn", { id, file: spec.file, args: spec.args, cwd, cols, rows, env: {} });
 }
 
 export function ptyWrite(id: string, data: string) {
