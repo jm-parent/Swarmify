@@ -677,8 +677,28 @@ body,
   color: var(--danger);
 }
 
-.card-header .card-close {
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   margin-left: auto;
+}
+
+.card-refresh {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.card-refresh:hover {
+  background: var(--bg-surface-2);
 }
 
 /* La croix du groupe garde le survol rouge de .card-close, mais s'aligne sur la hauteur de l'en-tête. */

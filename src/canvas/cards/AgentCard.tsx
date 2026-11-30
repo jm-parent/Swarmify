@@ -186,9 +186,20 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       selected={selected}
       leading={provider ? <provider.Logo size={14} /> : null}
       headerAction={
-        <button type="button" className="nodrag card-close" aria-label="Fermer la session" title="Fermer la session" onClick={closeAgent}>
-          ×
-        </button>
+        <div className="card-actions">
+          <button
+            type="button"
+            className="nodrag card-refresh"
+            aria-label="Recharger la session"
+            title="Recharger la session"
+            onClick={() => launch(true)}
+          >
+            ↻
+          </button>
+          <button type="button" className="nodrag card-close" aria-label="Fermer la session" title="Fermer la session" onClick={closeAgent}>
+            ×
+          </button>
+        </div>
       }
     >
       {confirmClose && (
