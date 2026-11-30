@@ -1,7 +1,7 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { createPortal } from "react-dom";
 import type { XYPosition } from "@xyflow/react";
-import { Terminal } from "lucide-react";
+import { Terminal, X } from "lucide-react";
 import { useBoardApi } from "./boardStore";
 import { ROLE_LABELS } from "./cards/GroupCard";
 import { DEFAULT_GROUP_NAME, GROUP_ROLES } from "./groups/groupOps";
@@ -95,20 +95,24 @@ export function GroupComposer({ position, onClose }: GroupComposerProps) {
         className="composer"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="composer-title"
+        aria-label="Nouveau groupe"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="composer-head">
-          <h2 id="composer-title" className="composer-title">Nouveau groupe</h2>
+          <label className="composer-title-field">
+            <span className="composer-dot" style={{ background: `var(--role-${role})` }} aria-hidden="true" />
+            <input
+              className="composer-title"
+              value={name}
+              onChange={(e) => setName(e.currentTarget.value)}
+              autoFocus
+              aria-label="Nom du groupe"
+            />
+          </label>
           <button type="button" className="card-close" aria-label="Fermer" title="Fermer" onClick={onClose}>
-            ×
+            <X size={12} />
           </button>
         </div>
-
-        <label className="composer-name">
-          <span className="composer-dot" style={{ background: `var(--role-${role})` }} aria-hidden="true" />
-          <input value={name} onChange={(e) => setName(e.currentTarget.value)} autoFocus aria-label="Nom du groupe" />
-        </label>
 
         <div className="composer-roles" role="group" aria-label="Rôle">
           {GROUP_ROLES.map((r) => (
