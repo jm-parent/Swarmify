@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { NodeProps } from "@xyflow/react";
+import { RotateCw } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -194,7 +195,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
             title="Recharger la session"
             onClick={() => launch(true)}
           >
-            ↻
+            <RotateCw size={13} />
           </button>
           <button type="button" className="nodrag card-close" aria-label="Fermer la session" title="Fermer la session" onClick={closeAgent}>
             ×

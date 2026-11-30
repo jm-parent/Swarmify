@@ -423,10 +423,8 @@ body,
   right: 12px;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   height: 20px;
-  padding: 0 6px;
-  background: var(--bg-canvas);
 }
 
 .group-arrange {
@@ -671,10 +669,14 @@ body,
 }
 
 .card-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 22px;
   height: 22px;
   flex: none;
   padding: 0;
+  line-height: 1;
   border: none;
   border-radius: 50%;
   background: transparent;
@@ -698,15 +700,18 @@ body,
 }
 
 .card-refresh {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 22px;
   height: 22px;
   flex: none;
   padding: 0;
+  line-height: 1;
   border: none;
   border-radius: 50%;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 14px;
   cursor: pointer;
 }
 
@@ -716,8 +721,13 @@ body,
 
 /* La croix du groupe garde le survol rouge de .card-close, mais s'aligne sur la hauteur de l'en-tête. */
 .group-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
   height: 20px;
+  padding: 0;
+  line-height: 1;
   border: 1px solid var(--border-subtle);
   background: var(--bg-card);
   font-size: 13px;
