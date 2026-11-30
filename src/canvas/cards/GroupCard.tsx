@@ -172,8 +172,8 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
         <ConfirmDialog
           title="Supprimer le groupe ?"
           message={`Le groupe « ${data.title} » contient ${count.total} agent${count.total > 1 ? "s" : ""}. Le supprimer seul garde les agents sur le board. Les supprimer avec lui arrête leurs sessions.`}
-          confirmLabel="Groupe et agents"
-          secondaryLabel="Groupe seul"
+          confirmLabel="Supprimer agents"
+          secondaryLabel="Garder agents"
           onSecondary={() => {
             setAskDelete(false);
             removeCard(id);

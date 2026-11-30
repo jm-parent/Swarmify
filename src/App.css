@@ -1123,9 +1123,29 @@ body,
   box-sizing: border-box;
   padding: 24px;
   border-radius: var(--r-panel);
-  border: 1px solid var(--border-strong);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   background: var(--bg-surface);
   color: var(--text-primary);
+  animation: confirm-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes confirm-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confirm-card {
+    animation: confirm-fade 200ms ease-out;
+  }
+}
+
+@keyframes confirm-fade {
+  from {
+    opacity: 0;
+  }
 }
 
 .confirm-title {
@@ -1148,12 +1168,18 @@ body,
 
 .confirm-actions button {
   flex: 1;
-  padding: 8px 12px;
+  padding: 8px 10px;
   border: none;
   border-radius: var(--r-pill);
   font: inherit;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
+}
+
+.confirm-actions button:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
 }
 
 .confirm-cancel {
@@ -1161,9 +1187,28 @@ body,
   color: var(--text-primary);
 }
 
+.confirm-cancel:hover {
+  background: #343432;
+}
+
+/* Action intermédiaire : contour seul, pour que l'action rouge reste la seule couleur forte. */
+.confirm-actions .confirm-secondary {
+  background: transparent;
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+}
+
+.confirm-actions .confirm-secondary:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
 .confirm-danger {
   background: var(--danger-tint);
-  color: var(--danger);
+  color: #ff7366;
+}
+
+.confirm-danger:hover {
+  background: #4d2419;
 }
 
 .provider-tip code {

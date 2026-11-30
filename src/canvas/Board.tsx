@@ -301,8 +301,8 @@ function BoardCanvas() {
         <ConfirmDialog
           title={pendingDelete.groups > 1 ? "Supprimer les groupes ?" : "Supprimer le groupe ?"}
           message={`Les groupes sélectionnés contiennent ${pendingDelete.members} agent${pendingDelete.members > 1 ? "s" : ""}. Le groupe seul garde les agents sur le board. Avec eux, leurs sessions s'arrêtent.`}
-          confirmLabel="Groupe et agents"
-          secondaryLabel="Groupe seul"
+          confirmLabel="Supprimer agents"
+          secondaryLabel="Garder agents"
           onSecondary={() => {
             setPendingDelete(null);
             store.getState().deleteSelected();

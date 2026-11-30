@@ -37,20 +37,21 @@ export function ConfirmDialog({
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-title"
+        aria-describedby="confirm-message"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <h2 id="confirm-title" className="confirm-title">{title}</h2>
-        <p className="confirm-message">{message}</p>
+        <p id="confirm-message" className="confirm-message">{message}</p>
         <div className="confirm-actions">
-          <button type="button" className="confirm-cancel" onClick={onCancel}>
+          <button type="button" className="confirm-cancel" onClick={onCancel} autoFocus>
             Annuler
           </button>
           {secondaryLabel && onSecondary && (
-            <button type="button" className="confirm-cancel" onClick={onSecondary}>
+            <button type="button" className="confirm-secondary" onClick={onSecondary}>
               {secondaryLabel}
             </button>
           )}
-          <button type="button" className="confirm-danger" onClick={onConfirm} autoFocus>
+          <button type="button" className="confirm-danger" onClick={onConfirm}>
             {confirmLabel}
           </button>
         </div>
