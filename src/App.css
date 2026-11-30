@@ -417,16 +417,29 @@ body,
   color-scheme: dark;
 }
 
-.group-arrange {
+.group-actions {
+  position: absolute;
+  top: -10px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   height: 20px;
-  padding: 0 8px;
+  padding: 0 6px;
+  background: var(--bg-canvas);
+}
+
+.group-arrange {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--r-pill);
+  border-radius: 50%;
   background: var(--bg-card);
   color: var(--text-secondary);
-  font: 12px/1 var(--font-ui);
-  letter-spacing: 0;
-  text-transform: none;
   cursor: pointer;
 }
 

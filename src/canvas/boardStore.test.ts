@@ -354,4 +354,15 @@ describe("boardStore", () => {
     expect(created?.data.group?.role).toBe("backend");
     expect(getState().past).toHaveLength(1);
   });
+
+  it("ajoute un agent à un groupe et le range en une seule étape", () => {
+    const groupId = getState().createGroup({ position: { x: 0, y: 0 } });
+    const before = getState().past.length;
+
+    const agentId = getState().addNewAgentToGroup(groupId);
+
+    const agent = getState().nodes.find((n) => n.id === agentId);
+    expect(agent?.parentId).toBe(groupId);
+    expect(getState().past).toHaveLength(before + 1);
+  });
 });

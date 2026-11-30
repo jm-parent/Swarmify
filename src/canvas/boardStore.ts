@@ -89,6 +89,7 @@ export interface BoardState {
   deleteGroup: (id: string) => void;
   resizeGroup: (id: string, width: number, height: number) => void;
   arrangeGroup: (id: string) => void;
+  addNewAgentToGroup: (groupId: string) => string;
   settleMembership: (agentIds: string[]) => void;
   refitGroupOf: (nodeId: string) => void;
 }
@@ -299,6 +300,17 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       if (nodes === get().nodes) return;
       get().checkpoint();
       set({ nodes });
+    },
+
+    // Un seul point d'annulation : création, rattachement et rangement.
+    addNewAgentToGroup: (groupId) => {
+      const group = get().nodes.find((n) => n.id === groupId);
+      if (!group) return "";
+      get().checkpoint();
+      const card = createCard("agent", group.position);
+      const added = [...get().nodes.map((n) => ({ ...n, selected: false })), { ...card, selected: true }];
+      set({ nodes: groupOps.arrangeGroup(groupOps.addAgentToGroup(added, card.id, groupId), groupId) });
+      return card.id;
     },
 
     // Pas de checkpoint : le point est pris au début du glissement (onNodeDragStart).

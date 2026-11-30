@@ -1,9 +1,12 @@
 import type { NodeProps } from "@xyflow/react";
 import { NodeResizeControl } from "@xyflow/react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Bot, LayoutGrid, Trash2 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useBoardStore } from "../boardStore";
 import { countMembers, GROUP_ROLES, GroupError, minimumGroupSize, type GroupCount } from "../groups/groupOps";
+import { RadialMenu, type RadialItem } from "../RadialMenu";
 import type { BoardNode, GroupRole } from "../types";
 
 const NO_MEMBERS: GroupCount = { total: 0, active: 0 };
@@ -44,6 +47,13 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
   const [draft, setDraft] = useState(data.title);
   const cancelled = useRef(false);
   const resizing = useRef(false);
+  const addNewAgentToGroup = useBoardStore((s) => s.addNewAgentToGroup);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const menuItems: RadialItem[] = [
+    { id: "agent", label: "Ajouter un agent", icon: Bot, onSelect: () => addNewAgentToGroup(id) },
+    { id: "arrange", label: "Réarranger", icon: LayoutGrid, onSelect: () => arrangeGroup(id) },
+    { id: "delete", label: "Supprimer le groupe", icon: Trash2, onSelect: () => removeCard(id) },
+  ];
 
   useEffect(() => setDraft(data.title), [data.title]);
 
@@ -68,6 +78,11 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
     <div
       className={`group-frame${selected ? " selected" : ""}${count.active > 0 ? " active" : ""}`}
       data-role={role}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuAt({ x: e.clientX, y: e.clientY });
+      }}
     >
       <div className="group-header">
         <span className="group-dot" aria-hidden="true" />
@@ -98,6 +113,8 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
             </option>
           ))}
         </select>
+      </div>
+      <div className="group-actions">
         <button
           type="button"
           className="nodrag group-arrange"
@@ -105,7 +122,7 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
           title="Réarranger les agents du groupe"
           onClick={() => arrangeGroup(id)}
         >
-          Réarranger
+          <LayoutGrid size={12} />
         </button>
         <button
           type="button"
@@ -134,6 +151,11 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
           }}
         />
       )}
+      {menuAt &&
+        createPortal(
+          <RadialMenu x={menuAt.x} y={menuAt.y} items={menuItems} onClose={() => setMenuAt(null)} />,
+          document.body,
+        )}
     </div>
   );
 }
