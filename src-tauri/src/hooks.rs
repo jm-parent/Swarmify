@@ -1,7 +1,7 @@
 //! Supervision hooks: receives CLI hook events for the supervision status feature.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -19,7 +19,10 @@ pub fn run_hook(event_arg: &str) -> i32 {
         return 0;
     };
     if let Err(err) = write_signal(Path::new(&hooks_dir), &card_id, &event, state, now_ms()) {
-        eprintln!("swarmify hook: could not write signal for card {card_id}: {err}");
+        let _ = writeln!(
+            io::stderr(),
+            "swarmify hook: could not write signal for card {card_id}: {err}"
+        );
     }
     0
 }
@@ -187,8 +190,11 @@ mod tests {
 
     #[test]
     fn ignored_notification_yields_no_signal() {
+        let tmp = TempDir::new("ignored");
+        let dir = tmp.hooks_dir();
         let stdin = r#"{"hook_event_name":"Notification","notification_type":"idle_prompt"}"#;
         assert_eq!(signal_for("Notification", stdin), None);
+        assert!(!dir.join("card-3.json").exists());
     }
 
     #[test]
