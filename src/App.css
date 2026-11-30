@@ -1,7 +1,7 @@
 :root {
   /* surfaces */
   --bg-canvas: #0e0e09;
-  --bg-dot: #2a2a24;
+  --bg-dot: #46463c;
   --bg-card: #0c0c08;
   --bg-surface: #151714;
   --bg-surface-2: #20221f;
@@ -319,10 +319,27 @@ body,
 .group-frame[data-role="security"] { --role-color: var(--role-security); }
 .group-frame[data-role="general"] { --role-color: var(--role-general); }
 
-/* Libellé posé sur le trait, en haut à gauche : pastille de rôle (6 px), nom en capitales. */.group-header {
+/* Le wrapper React Flow de type group ajoute un fond gris, un padding et une bordure : on les retire pour que le trait soit le bord du nœud. */
+.react-flow__node-group {
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background-color: transparent;
+}
+
+.react-flow__node-group.selected {
+  box-shadow: 0 0 0 1px var(--text-secondary);
+}
+
+/* Libellé posé sur le trait, en haut à gauche : pastille de rôle (6 px), nom en capitales. */
+.group-header {
   position: absolute;
   top: -10px;
   left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
   padding: 0 6px;
   background: var(--bg-canvas);
   font: 700 13px/1 var(--font-ui);
@@ -336,14 +353,16 @@ body,
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin-right: 6px;
   border-radius: 50%;
   background: var(--role-color);
   vertical-align: middle;
 }
 
 .group-name {
-  width: 12ch;
+  width: auto;
+  field-sizing: content;
+  min-width: 8ch;
+  max-width: 24ch;
   padding: 0;
   border: 0;
   background: transparent;
@@ -355,24 +374,24 @@ body,
 }
 
 .group-role {
-  margin-left: 8px;
-  padding: 0 4px;
+  padding: 0 6px;
+  height: 20px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-pill);
   background: var(--bg-card);
   color: var(--text-secondary);
-  font: 11px/1.6 var(--font-ui);
+  font: 12px/1 var(--font-ui);
   color-scheme: dark;
 }
 
 .group-arrange {
-  margin-left: 8px;
-  padding: 0 6px;
+  height: 20px;
+  padding: 0 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-pill);
   background: var(--bg-card);
   color: var(--text-secondary);
-  font: 11px/1.6 var(--font-ui);
+  font: 12px/1 var(--font-ui);
   letter-spacing: 0;
   text-transform: none;
   cursor: pointer;
@@ -387,7 +406,6 @@ body,
 
 /* Compteur du groupe : mono gris, chiffres tabulaires (DESIGN.md, « Méta de statut »). */
 .group-count {
-  margin-left: 8px;
   font: 13px/1 var(--font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
@@ -624,6 +642,15 @@ body,
 .card-close:hover {
   background: var(--danger-tint);
   color: var(--danger);
+}
+
+/* La croix du groupe garde le survol rouge de .card-close, mais s'aligne sur la hauteur de l'en-tête. */
+.group-close {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  font-size: 13px;
 }
 
 .confirm-veil {
