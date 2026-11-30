@@ -339,7 +339,7 @@ body,
   display: flex;
   flex-direction: column;
   gap: 12px;
-  width: 340px;
+  width: 460px;
   padding: 16px;
   border-radius: 12px;
   background: var(--bg-surface);
@@ -494,6 +494,12 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.composer-divider {
+  height: 1px;
+  margin: 0;
+  background: var(--border-subtle);
 }
 
 .composer-footer {

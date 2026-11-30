@@ -123,6 +123,8 @@ export function GroupComposer({ position, onClose }: GroupComposerProps) {
           ))}
         </div>
 
+        <div role="separator" className="composer-divider" />
+
         <div className="composer-fill-row">
           <span className="composer-label">Tout remplir</span>
           <div className="composer-logos" role="group" aria-label="Tout remplir">
@@ -165,6 +167,8 @@ export function GroupComposer({ position, onClose }: GroupComposerProps) {
             );
           })}
         </ul>
+
+        <div role="separator" className="composer-divider" />
 
         <div className="composer-footer">
           <div className="composer-count">
