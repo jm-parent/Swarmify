@@ -12,6 +12,7 @@ const node: BoardNode = {
   data: {
     title: "Tâches",
     status: "idle",
+    collapsed: false,
     items: [{ id: "i1", text: "Socle", done: true }],
   },
 };
@@ -29,7 +30,7 @@ describe("boardFile", () => {
       position: { x: 0, y: 0 },
       width: 600,
       height: 440,
-      data: { title: "Testers", status: "idle", group: { role: "testers", minSize: { width: 600, height: 440 } } },
+      data: { title: "Testers", status: "idle", collapsed: false, group: { role: "testers", minSize: { width: 600, height: 440 } } },
     };
     const member: BoardNode = {
       id: "a1",
@@ -38,7 +39,7 @@ describe("boardFile", () => {
       width: 560,
       height: 380,
       parentId: "g1",
-      data: { title: "Agent", status: "idle", terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: "s1" } },
+      data: { title: "Agent", status: "idle", collapsed: false, terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: "s1" } },
     };
     const restored = parseBoard(serializeBoard([group, member]));
     expect(restored).toEqual([
@@ -92,6 +93,7 @@ describe("boardFile", () => {
       data: {
         title: "logo.svg",
         status: "idle",
+        collapsed: false,
         image: {
           file: "0b1c2d3e-4f50-4617-8899-aabbccddeeff.svg",
           format: "svg",

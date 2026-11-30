@@ -40,6 +40,8 @@ export interface ImageAsset {
 export interface CardData extends Record<string, unknown> {
   title: string;
   status: CardStatus;
+  // Absent sur les boards anciens : traité comme false.
+  collapsed: boolean;
   body?: string;
   items?: KanbanItem[];
   terminal?: TerminalConfig;

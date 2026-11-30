@@ -17,7 +17,7 @@ export function createCard(type: CardType, position: XYPosition): BoardNode {
       ...base,
       width: 280,
       height: 200,
-      data: { title: "Note", status: "idle", body: "" },
+      data: { title: "Note", status: "idle", collapsed: false, body: "" },
     };
   }
   if (type === "agent") {
@@ -28,6 +28,7 @@ export function createCard(type: CardType, position: XYPosition): BoardNode {
       data: {
         title: "Agent",
         status: "idle",
+        collapsed: false,
         terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: crypto.randomUUID() },
       },
     };
@@ -36,7 +37,7 @@ export function createCard(type: CardType, position: XYPosition): BoardNode {
     ...base,
     width: 280,
     height: 260,
-    data: { title: "Kanban", status: "idle", items: [] },
+    data: { title: "Kanban", status: "idle", collapsed: false, items: [] },
   };
 }
 
@@ -146,7 +147,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
         width: size.width,
         height: size.height,
         selected: true,
-        data: { title: asset.originalName, status: "idle", image: asset },
+        data: { title: asset.originalName, status: "idle", collapsed: false, image: asset },
       };
       set((s) => ({
         nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), card],

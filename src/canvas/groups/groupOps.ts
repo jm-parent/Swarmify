@@ -103,7 +103,7 @@ export function createGroup(
     width: DEFAULT_GROUP_SIZE.width,
     height: DEFAULT_GROUP_SIZE.height,
     selected: false,
-    data: { title, status: "idle", group: { role, minSize: { ...DEFAULT_GROUP_SIZE } } },
+    data: { title, status: "idle", collapsed: false, group: { role, minSize: { ...DEFAULT_GROUP_SIZE } } },
   };
   return { nodes: groupsFirst([group, ...nodes]), id };
 }

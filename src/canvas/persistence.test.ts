@@ -24,6 +24,7 @@ function agentNode(id: string, cwd: string): BoardNode {
     data: {
       title: "Agent",
       status: "idle",
+      collapsed: false,
       terminal: { shell: "powershell", preset: "copilot", cwd, sessionId: `session-${id}` },
     },
   };
@@ -40,6 +41,7 @@ function imageNode(): BoardNode {
     data: {
       title: "photo.png",
       status: "idle",
+      collapsed: false,
       image: {
         file: IMAGE_FILE,
         format: "png",
