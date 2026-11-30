@@ -1,9 +1,27 @@
 //! Supervision hooks: receives CLI hook events for the supervision status feature.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub struct HooksState {
+    pub dir: PathBuf,
+    pub started_at_ms: u64,
+}
+
+#[derive(serde::Serialize)]
+pub struct CardSignal {
+    pub state: String,
+    pub at: u64,
+}
+
+#[derive(serde::Deserialize)]
+struct SignalFile {
+    state: String,
+    at: u64,
+}
 
 /// Entry point of the hook binary. Always returns 0 so the CLI is never blocked.
 pub fn run_hook(event_arg: &str) -> i32 {
@@ -75,10 +93,47 @@ fn is_valid_card_id(card_id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Empties the hooks folder at startup so signals from a previous run are dropped.
+pub fn prepare_hooks_dir(dir: &Path) -> io::Result<()> {
+    if dir.exists() {
+        fs::remove_dir_all(dir)?;
+    }
+    fs::create_dir_all(dir)
+}
+
+/// Reads the signal files written by the hook, keeping only those newer than `since_ms`.
+/// Unreadable or malformed entries are skipped.
+pub fn read_signals(dir: &Path, since_ms: u64) -> HashMap<String, CardSignal> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return HashMap::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let card_id = name.strip_suffix(".json")?.to_owned();
+            let text = fs::read_to_string(entry.path()).ok()?;
+            let file: SignalFile = serde_json::from_str(&text).ok()?;
+            (file.at > since_ms).then_some((
+                card_id,
+                CardSignal {
+                    state: file.state,
+                    at: file.at,
+                },
+            ))
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn read_card_signals(state: tauri::State<'_, HooksState>) -> HashMap<String, CardSignal> {
+    read_signals(&state.dir, state.started_at_ms)
 }
 
 /// Maps a CLI hook event to a card state, or `None` when the event is ignored.
@@ -97,7 +152,9 @@ fn map_event(event: &str, notification_type: Option<&str>) -> Option<&'static st
 
 #[cfg(test)]
 mod tests {
-    use super::{map_event, resolve_event, signal_for, write_signal};
+    use super::{
+        map_event, prepare_hooks_dir, read_signals, resolve_event, signal_for, write_signal,
+    };
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -270,5 +327,47 @@ mod tests {
     fn unknown_event_is_ignored() {
         assert_eq!(map_event("SomethingElse", None), None);
         assert_eq!(map_event("", None), None);
+    }
+
+    #[test]
+    fn read_signals_returns_only_files_newer_than_start() {
+        let tmp = TempDir::new("read-since");
+        let dir = tmp.hooks_dir();
+        assert!(read_signals(&dir, 0).is_empty());
+
+        write_signal(&dir, "old", "Stop", "idle", 100).unwrap();
+        write_signal(&dir, "new", "PermissionRequest", "waiting", 101).unwrap();
+
+        let signals = read_signals(&dir, 100);
+        assert_eq!(signals.len(), 1);
+        let new = &signals["new"];
+        assert_eq!((new.state.as_str(), new.at), ("waiting", 101));
+    }
+
+    #[test]
+    fn read_signals_skips_unreadable_and_malformed_files() {
+        let tmp = TempDir::new("read-malformed");
+        let dir = tmp.hooks_dir();
+        write_signal(&dir, "good", "Stop", "idle", 10).unwrap();
+        fs::write(dir.join("bad-json.json"), "not json").unwrap();
+        fs::write(dir.join("no-at.json"), r#"{"state":"idle"}"#).unwrap();
+        fs::write(dir.join("half.json.tmp"), r#"{"state":"idle","at":20}"#).unwrap();
+        fs::create_dir(dir.join("unreadable.json")).unwrap();
+
+        let signals = read_signals(&dir, 0);
+        assert_eq!(signals.len(), 1);
+        assert!(signals.contains_key("good"));
+    }
+
+    #[test]
+    fn prepare_hooks_dir_empties_previous_run() {
+        let tmp = TempDir::new("prepare");
+        let dir = tmp.hooks_dir();
+        write_signal(&dir, "stale", "Stop", "idle", 1).unwrap();
+
+        prepare_hooks_dir(&dir).unwrap();
+
+        assert!(dir.is_dir());
+        assert!(entries(&dir).is_empty());
     }
 }
