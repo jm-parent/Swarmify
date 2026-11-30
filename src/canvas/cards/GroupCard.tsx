@@ -65,7 +65,10 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
   const role = data.group?.role ?? "general";
 
   return (
-    <div className={`group-frame${selected ? " selected" : ""}`} data-role={role}>
+    <div
+      className={`group-frame${selected ? " selected" : ""}${count.active > 0 ? " active" : ""}`}
+      data-role={role}
+    >
       <div className="group-header">
         <span className="group-dot" aria-hidden="true" />
         <input

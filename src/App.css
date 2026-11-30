@@ -298,7 +298,7 @@ body,
   background: var(--bg-surface-2);
 }
 
-/* Cadre de groupe (DESIGN.md) : rayon 8 px, trait 1,5 px à la couleur du rôle, sans effet lumineux ni dégradé. */
+/* Cadre de groupe (DESIGN.md) : rayon 8 px, trait 1,5 px à la couleur du rôle, sans effet lumineux ni dégradé. Seule exception : la lumière d'activité (.group-frame.active::before). */
 .group-frame {
   --role-color: #9a9a94;
   position: relative;
@@ -329,6 +329,39 @@ body,
 
 .react-flow__node-group.selected {
   box-shadow: 0 0 0 1px var(--text-secondary);
+}
+
+/* Lumière d'activité : un faisceau qui fait le tour du trait, seulement quand un agent du groupe est en cours. */
+@property --beam {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.group-frame.active::before {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  padding: 1.5px;
+  border-radius: 9.5px;
+  pointer-events: none;
+  background: conic-gradient(from var(--beam), transparent 0deg, transparent 280deg, var(--role-color) 340deg, transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: beam-orbit 3s linear infinite;
+}
+
+@keyframes beam-orbit {
+  to {
+    --beam: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group-frame.active::before {
+    animation: none;
+  }
 }
 
 /* Libellé posé sur le trait, en haut à gauche : pastille de rôle (6 px), nom en capitales. */
