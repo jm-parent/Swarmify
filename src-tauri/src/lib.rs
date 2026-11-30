@@ -1,5 +1,5 @@
 mod chat;
-mod hooks;
+pub mod hooks;
 mod images;
 mod persistence;
 mod pty;
