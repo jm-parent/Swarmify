@@ -15,17 +15,19 @@ export interface LaunchSpec {
 
 const GIT_BASH = "C:\\Program Files\\Git\\bin\\bash.exe";
 
+const DEFAULT_AGENT_MODEL = "claude-haiku-5.5";
+
 // Commande de l'agent. Codex n'expose pas d'identifiant de session à la création :
-// la reprise passe par « codex resume --last ».
+// la reprise passe par « codex resume --last ». Le modèle n'est imposé qu'à la création, pas à la reprise.
 function agentCommand(config: TerminalConfig, resume: boolean): string | undefined {
   const { preset, sessionId } = config;
   switch (preset) {
     case "shell":
       return undefined;
     case "claude":
-      return resume ? `claude --resume ${sessionId}` : `claude --session-id ${sessionId}`;
+      return resume ? `claude --resume ${sessionId}` : `claude --session-id ${sessionId} --model ${DEFAULT_AGENT_MODEL}`;
     case "copilot":
-      return resume ? `copilot --resume=${sessionId}` : `copilot --session-id=${sessionId}`;
+      return resume ? `copilot --resume=${sessionId}` : `copilot --session-id=${sessionId} --model ${DEFAULT_AGENT_MODEL}`;
     case "codex":
       return resume ? "codex resume --last" : "codex";
   }
