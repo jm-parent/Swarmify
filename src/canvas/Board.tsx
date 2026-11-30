@@ -29,6 +29,7 @@ import { MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { ZoomBar } from "./ZoomBar";
 import { AddBar } from "./AddBar";
 import { ChatBar } from "../chat/ChatBar";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { withFlip } from "./animations/flip";
 import { GroupComposer } from "./GroupComposer";
 import { ProviderRail } from "./ProviderRail";
@@ -139,6 +140,7 @@ function BoardCanvas() {
   const [spacePressed, setSpacePressed] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
   const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ members: number; groups: number } | null>(null);
   const { screenToFlowPosition } = useReactFlow();
   const closeMenu = useCallback(() => setMenu(null), []);
   const pasteImageBusy = useRef(false);
@@ -235,7 +237,11 @@ function BoardCanvas() {
       } else if (mod && key === "z") {
         store.getState().undo();
       } else if (e.key === "Delete") {
-        store.getState().deleteSelected();
+        const { nodes } = store.getState();
+        const groupIds = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
+        const members = nodes.filter((n) => n.parentId !== undefined && groupIds.has(n.parentId)).length;
+        if (members > 0) setPendingDelete({ members, groups: groupIds.size });
+        else store.getState().deleteSelected();
       } else if (e.key === "Escape") {
         store.getState().clearSelection();
       } else {
@@ -291,6 +297,23 @@ function BoardCanvas() {
       <ImportNotice />
       {menu && <RadialMenu x={menu.x} y={menu.y} items={menuItems} onClose={closeMenu} />}
       {composerAt && <GroupComposer position={composerAt} onClose={() => setComposerAt(null)} />}
+      {pendingDelete && (
+        <ConfirmDialog
+          title={pendingDelete.groups > 1 ? "Supprimer les groupes ?" : "Supprimer le groupe ?"}
+          message={`Les groupes sélectionnés contiennent ${pendingDelete.members} agent${pendingDelete.members > 1 ? "s" : ""}. Le groupe seul garde les agents sur le board. Avec eux, leurs sessions s'arrêtent.`}
+          confirmLabel="Groupe et agents"
+          secondaryLabel="Groupe seul"
+          onSecondary={() => {
+            setPendingDelete(null);
+            store.getState().deleteSelected();
+          }}
+          onConfirm={() => {
+            setPendingDelete(null);
+            store.getState().deleteSelected({ withAgents: true });
+          }}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
     </ReactFlow>
   );
 }

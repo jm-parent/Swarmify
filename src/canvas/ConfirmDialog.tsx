@@ -7,10 +7,21 @@ interface ConfirmDialogProps {
   confirmLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  // Action intermédiaire, entre « Annuler » et la confirmation.
+  secondaryLabel?: string;
+  onSecondary?: () => void;
 }
 
 // Rendu dans le body : les nœuds du canvas sont transformés, ce qui casserait un positionnement fixe.
-export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }: ConfirmDialogProps) {
+export function ConfirmDialog({
+  title,
+  message,
+  confirmLabel,
+  onConfirm,
+  onCancel,
+  secondaryLabel,
+  onSecondary,
+}: ConfirmDialogProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onCancel();
@@ -34,6 +45,11 @@ export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCance
           <button type="button" className="confirm-cancel" onClick={onCancel}>
             Annuler
           </button>
+          {secondaryLabel && onSecondary && (
+            <button type="button" className="confirm-cancel" onClick={onSecondary}>
+              {secondaryLabel}
+            </button>
+          )}
           <button type="button" className="confirm-danger" onClick={onConfirm} autoFocus>
             {confirmLabel}
           </button>

@@ -76,7 +76,7 @@ export interface BoardState {
   replaceImage: (id: string, asset: ImageAsset) => void;
   patchImageAsset: (id: string, fromFile: string, asset: ImageAsset) => void;
   updateCard: (id: string, patch: Partial<BoardNode["data"]>) => void;
-  deleteSelected: () => void;
+  deleteSelected: (options?: { withAgents?: boolean }) => void;
   removeCard: (id: string) => void;
   clearSelection: () => void;
   copySelected: () => void;
@@ -96,6 +96,7 @@ export interface BoardState {
   addAgentToGroup: (agentId: string, groupId: string) => void;
   removeAgentFromGroup: (agentId: string) => void;
   deleteGroup: (id: string) => void;
+  deleteGroupWithAgents: (id: string) => void;
   resizeGroup: (id: string, width: number, height: number) => void;
   arrangeGroup: (id: string) => void;
   addNewAgentToGroup: (groupId: string) => string;
@@ -185,16 +186,22 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
 
     clearSelection: () => set((s) => ({ nodes: s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)) })),
 
-    deleteSelected: () => {
+    deleteSelected: ({ withAgents = false } = {}) => {
       const { nodes } = get();
       if (!nodes.some((n) => n.selected)) return;
       get().checkpoint();
       const selectedGroups = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
-      // Un membre d'un cadre supprimé est libéré, jamais supprimé (FR-012), même s'il est sélectionné.
+      // Un membre d'un cadre supprimé est libéré, jamais supprimé (FR-012), sauf si l'utilisateur choisit de supprimer les agents.
       const released = new Set(
-        nodes.filter((n) => n.selected && n.parentId !== undefined && selectedGroups.has(n.parentId)).map((n) => n.id),
+        withAgents
+          ? []
+          : nodes.filter((n) => n.selected && n.parentId !== undefined && selectedGroups.has(n.parentId)).map((n) => n.id),
       );
-      const doomed = new Set(nodes.filter((n) => n.selected && !released.has(n.id)).map((n) => n.id));
+      const doomed = new Set(
+        nodes
+          .filter((n) => (n.selected || (withAgents && n.parentId !== undefined && selectedGroups.has(n.parentId))) && !released.has(n.id))
+          .map((n) => n.id),
+      );
       const parents = new Set(
         nodes.filter((n) => doomed.has(n.id) && n.parentId !== undefined).map((n) => n.parentId as string),
       );
@@ -319,6 +326,14 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       const nodes = groupOps.deleteGroup(get().nodes, id);
       get().checkpoint();
       set({ nodes });
+    },
+
+    // Supprime le cadre et ses agents d'un seul coup. Les sessions s'arrêtent au démontage des cartes.
+    deleteGroupWithAgents: (id) => {
+      const current = get().nodes;
+      if (!current.some((n) => n.id === id && n.type === "group")) return;
+      get().checkpoint();
+      set({ nodes: current.filter((n) => n.id !== id && n.parentId !== id) });
     },
 
     // Pas de checkpoint : le point d'annulation est pris au début du geste (onResizeStart), voir contracts/group-api.md.

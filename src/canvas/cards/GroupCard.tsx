@@ -7,6 +7,7 @@ import { useShallow } from "zustand/react/shallow";
 import { withFlip } from "../animations/flip";
 import { useBoardStore } from "../boardStore";
 import { countMembers, GROUP_ROLES, GroupError, minimumGroupSize, type GroupCount } from "../groups/groupOps";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { RadialMenu, type RadialItem } from "../RadialMenu";
 import type { BoardNode, GroupRole } from "../types";
 
@@ -51,10 +52,17 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
   const addNewAgentToGroup = useBoardStore((s) => s.addNewAgentToGroup);
   const dropRect = useBoardStore((s) => (s.dropPreview?.groupId === id ? s.dropPreview.rect : null));
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const [askDelete, setAskDelete] = useState(false);
+  const deleteGroupWithAgents = useBoardStore((s) => s.deleteGroupWithAgents);
+  // Un groupe vide se supprime sans question : il n'y a pas d'agent à garder ou à retirer.
+  const requestDelete = () => {
+    if (count.total === 0) removeCard(id);
+    else setAskDelete(true);
+  };
   const menuItems: RadialItem[] = [
     { id: "agent", label: "Ajouter un agent", icon: Bot, onSelect: () => withFlip(() => addNewAgentToGroup(id)) },
     { id: "arrange", label: "Réarranger", icon: LayoutGrid, onSelect: () => withFlip(() => arrangeGroup(id)) },
-    { id: "delete", label: "Supprimer le groupe", icon: Trash2, onSelect: () => removeCard(id) },
+    { id: "delete", label: "Supprimer le groupe", icon: Trash2, onSelect: requestDelete },
   ];
 
   useEffect(() => setDraft(data.title), [data.title]);
@@ -131,7 +139,7 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
           className="nodrag card-close group-close"
           aria-label="Supprimer le groupe"
           title="Supprimer le groupe"
-          onClick={() => removeCard(id)}
+          onClick={requestDelete}
         >
           <X size={12} />
         </button>
@@ -158,6 +166,23 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
             if (resizing.current) resizeGroup(id, params.width, params.height);
             resizing.current = false;
           }}
+        />
+      )}
+      {askDelete && (
+        <ConfirmDialog
+          title="Supprimer le groupe ?"
+          message={`Le groupe « ${data.title} » contient ${count.total} agent${count.total > 1 ? "s" : ""}. Le supprimer seul garde les agents sur le board. Les supprimer avec lui arrête leurs sessions.`}
+          confirmLabel="Groupe et agents"
+          secondaryLabel="Groupe seul"
+          onSecondary={() => {
+            setAskDelete(false);
+            removeCard(id);
+          }}
+          onConfirm={() => {
+            setAskDelete(false);
+            deleteGroupWithAgents(id);
+          }}
+          onCancel={() => setAskDelete(false)}
         />
       )}
       {menuAt &&
