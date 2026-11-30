@@ -24,6 +24,7 @@ Principes :
 | Token | Valeur | Usage |
 |---|---|---|
 | `--bg-canvas` | `#0E0E09` | Fond du canvas (noir légèrement chaud) |
+| `--bg-pane` | `#141414` | Surface réelle du canvas React Flow, fond des libellés de groupe |
 | `--bg-dot` | `#46463C` | Grille de points du canvas |
 | `--bg-card` | `#0C0C08` | Intérieur des cartes terminal |
 | `--bg-surface` | `#151714` | Dialogues, popovers, panneaux |

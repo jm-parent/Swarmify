@@ -1,6 +1,7 @@
 :root {
   /* surfaces */
   --bg-canvas: #0e0e09;
+  --bg-pane: #141414;
   --bg-dot: #46463c;
   --bg-card: #0c0c08;
   --bg-surface: #151714;
@@ -327,8 +328,10 @@ body,
   background-color: transparent;
 }
 
-.react-flow__node-group.selected {
-  box-shadow: 0 0 0 1px var(--text-secondary);
+.react-flow__node-group.selected,
+.react-flow__node-group:focus-visible {
+  box-shadow: none;
+  outline: none;
 }
 
 /* Lumière d'activité : un faisceau qui fait le tour du trait, seulement quand un agent du groupe est en cours. */
@@ -374,7 +377,7 @@ body,
   gap: 8px;
   height: 20px;
   padding: 0 6px;
-  background: var(--bg-canvas);
+  background: var(--bg-pane);
   font: 700 13px/1 var(--font-ui);
   letter-spacing: 0.04em;
   text-transform: uppercase;

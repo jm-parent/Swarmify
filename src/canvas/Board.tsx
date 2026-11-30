@@ -254,6 +254,7 @@ function BoardCanvas() {
     <ReactFlow
       nodes={nodes}
       edges={[]}
+      nodesFocusable={false}
       nodeTypes={nodeTypes}
       onNodesChange={onNodesChange}
       onNodeDragStart={checkpoint}

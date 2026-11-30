@@ -2,7 +2,7 @@ import type { NodeProps } from "@xyflow/react";
 import { NodeResizeControl } from "@xyflow/react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bot, LayoutGrid, Trash2 } from "lucide-react";
+import { Bot, LayoutGrid, Trash2, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useBoardStore } from "../boardStore";
 import { countMembers, GROUP_ROLES, GroupError, minimumGroupSize, type GroupCount } from "../groups/groupOps";
@@ -131,7 +131,7 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
           title="Supprimer le groupe"
           onClick={() => removeCard(id)}
         >
-          ×
+          <X size={12} />
         </button>
       </div>
       {selected && (
