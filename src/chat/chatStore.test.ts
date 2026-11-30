@@ -65,4 +65,17 @@ describe("messagesFor", () => {
     expect(members).toHaveLength(3);
     expect(members.some((m) => m.data.terminal?.preset === "claude")).toBe(true);
   });
+
+  it("nomme le groupe « Nouveau groupe » quand la demande n'en donne pas", () => {
+    const { store, ctx } = contextFor();
+    const text = JSON.stringify({
+      reply: "Groupe créé.",
+      actions: [{ name: "create_group", args: { count: 1 } }],
+    });
+
+    messagesFor({ requestId: "r5", ok: true, text }, ctx);
+
+    const group = store.getState().nodes.find((n) => n.type === "group");
+    expect(group?.data.title).toBe("Nouveau groupe");
+  });
 });

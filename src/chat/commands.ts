@@ -1,6 +1,6 @@
 import type { XYPosition } from "@xyflow/react";
 import type { BoardStore } from "../canvas/boardStore";
-import { DEFAULT_GROUP_SIZE, GROUP_ROLES } from "../canvas/groups/groupOps";
+import { DEFAULT_GROUP_NAME, DEFAULT_GROUP_SIZE, GROUP_ROLES } from "../canvas/groups/groupOps";
 import type { AgentPreset } from "../canvas/terminal/launch";
 import type { GroupRole } from "../canvas/types";
 import { getCommand, registerCommand, type CommandDefinition } from "./registry";
@@ -91,7 +91,7 @@ function groupsNamed(ctx: ChatContext, name: string) {
 }
 
 interface CreateGroupArgs {
-  name: string;
+  name?: string;
   role?: GroupRole;
   provider?: AgentPreset;
   count?: number;
@@ -108,16 +108,17 @@ register<CreateGroupArgs, ChatContext>({
   description:
     "Crée un groupe au centre de la vue, avec count agents (0 à 12) du CLI provider. Pour un nouveau groupe avec ses agents, utilise cette commande et count, pas add_agents_to_group dans le même lot.",
   args: [
-    { name: "name", type: "string", required: true, description: "Nom du groupe" },
+    { name: "name", type: "string", required: false, description: "Nom du groupe (Nouveau groupe si absent)" },
     { name: "role", type: "enum", required: false, values: GROUP_ROLES, description: "Rôle du groupe" },
     { name: "provider", type: "enum", required: false, values: PROVIDER_VALUES, description: "CLI des agents créés (copilot par défaut)" },
     { name: "count", type: "number", required: false, description: "Nombre d'agents créés dans le groupe (0 par défaut)" },
   ],
   run: ({ name, role, provider, count }, ctx) => {
+    const title = name?.trim() || DEFAULT_GROUP_NAME;
     const center = ctx.screenCenter();
     const presets = Array.from({ length: clampCount(count) }, () => provider ?? "copilot");
     const groupId = ctx.store.getState().createGroupWithAgents({
-      name: name.trim(),
+      name: title,
       role: role ?? "general",
       presets,
       position: { x: center.x - DEFAULT_GROUP_SIZE.width / 2, y: center.y - DEFAULT_GROUP_SIZE.height / 2 },
@@ -125,7 +126,7 @@ register<CreateGroupArgs, ChatContext>({
     return {
       name: "create_group",
       status: "done",
-      message: `Groupe « ${name.trim()} » créé avec ${presets.length} agent${presets.length > 1 ? "s" : ""}.`,
+      message: `Groupe « ${title} » créé avec ${presets.length} agent${presets.length > 1 ? "s" : ""}.`,
       cardId: groupId,
     };
   },

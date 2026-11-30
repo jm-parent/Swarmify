@@ -48,6 +48,6 @@ export function getCommand<A = Record<string, unknown>, C = unknown>(
   return commands.get(name) as CommandDefinition<A, C> | undefined;
 }
 
-export function listCommands(): { name: string; description: string }[] {
-  return [...commands.values()].map(({ name, description }) => ({ name, description }));
+export function listCommands(): { name: string; description: string; args: readonly ArgSpec[] }[] {
+  return [...commands.values()].map(({ name, description, args }) => ({ name, description, args }));
 }

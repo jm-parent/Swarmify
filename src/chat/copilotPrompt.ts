@@ -1,3 +1,5 @@
+import type { ArgSpec } from "./registry";
+
 export interface BoardSnapshot {
   agents: { id: string; name: string }[];
   cards: { id: string; name: string; kind: "note" | "kanban" | "image" }[];
@@ -7,6 +9,17 @@ export interface BoardSnapshot {
 export interface PromptCommand {
   name: string;
   description: string;
+  args?: readonly ArgSpec[];
+}
+
+// Décrit les arguments pour que le modèle sache lesquels il doit fournir, et sous quelle forme.
+function argsText(args: readonly ArgSpec[] | undefined): string {
+  if (!args || args.length === 0) return "";
+  const described = args.map((a) => {
+    const type = a.type === "enum" ? `enum : ${(a.values ?? []).join(", ")}` : a.type;
+    return `${a.name}${a.required ? "" : " (facultatif)"} (${type}) : ${a.description}`;
+  });
+  return ` Arguments : ${described.join(" ; ")}.`;
 }
 
 // Projection explicite : un champ ajouté au snapshot (un `body`, par exemple) ne sort jamais.
@@ -24,7 +37,7 @@ export function buildPrompt(
   commands: PromptCommand[],
 ): string {
   const board = JSON.stringify(projectSnapshot(snapshot), null, 2);
-  const commandLines = commands.map((c) => `- ${c.name} : ${c.description}`).join("\n");
+  const commandLines = commands.map((c) => `- ${c.name} : ${c.description}${argsText(c.args)}`).join("\n");
 
   return [
     "Tu es l'assistant du board Swarmify. Réponds à la demande de l'utilisateur et, si nécessaire, propose des actions parmi les commandes autorisées.",

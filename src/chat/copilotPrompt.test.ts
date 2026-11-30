@@ -18,6 +18,20 @@ const commands = [
 ];
 
 describe("buildPrompt", () => {
+  it("indique les arguments de chaque commande, obligatoires ou non", () => {
+    const withArgs = [
+      {
+        name: "create_group",
+        description: "Crée un groupe.",
+        args: [{ name: "name", type: "string" as const, required: false, description: "Nom du groupe" }],
+      },
+    ];
+
+    const prompt = buildPrompt("Crée un groupe Racine", snapshot, withArgs);
+
+    expect(prompt).toContain("name (facultatif) (string) : Nom du groupe");
+  });
+
   it("ne contient jamais le corps d'une note, même passé dans le snapshot", () => {
     const withBody = {
       ...snapshot,
