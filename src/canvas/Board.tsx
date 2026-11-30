@@ -10,7 +10,7 @@ import {
 } from "@xyflow/react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Bot, Image as ImageIcon, Layers, Globe, StickyNote, Users } from "lucide-react";
+import { Bot, History, Image as ImageIcon, Layers, Globe, StickyNote, Users } from "lucide-react";
 import "@xyflow/react/dist/style.css";
 import { useBoardApi, useBoardStore, type BoardStore } from "./boardStore";
 import { useWorkspaceStore } from "../workspaces/workspaceStore";
@@ -134,15 +134,15 @@ async function pickImageFiles(store: BoardStore, centre: XYPosition): Promise<vo
   }
 }
 
-export function Board() {
+export function Board({ onOpenHistory }: { onOpenHistory?: () => void }) {
   return (
     <ReactFlowProvider>
-      <BoardCanvas />
+      <BoardCanvas onOpenHistory={onOpenHistory} />
     </ReactFlowProvider>
   );
 }
 
-function BoardCanvas() {
+function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const store = useBoardApi();
   const nodes = useBoardStore((s) => s.nodes);
   const onNodesChange = useBoardStore((s) => s.onNodesChange);
@@ -227,6 +227,14 @@ function BoardCanvas() {
     ];
   }, [menu, screenToFlowPosition, store]);
 
+  const moreItems = useMemo<RadialItem[] | undefined>(
+    () =>
+      onOpenHistory
+        ? [{ id: "history", label: "Historique du chat", icon: History, onSelect: onOpenHistory }]
+        : undefined,
+    [onOpenHistory],
+  );
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       // Space sur le bouton Supprimer / Remplacer d'une carte manquante l'active au lieu de déclencher le pan.
@@ -305,7 +313,7 @@ function BoardCanvas() {
       <ChatBar />
       <ProviderRail />
       <ImportNotice />
-      {menu && <RadialMenu x={menu.x} y={menu.y} items={menuItems} onClose={closeMenu} />}
+      {menu && <RadialMenu x={menu.x} y={menu.y} items={menuItems} moreItems={moreItems} onClose={closeMenu} />}
       {composerAt && <GroupComposer position={composerAt} onClose={() => setComposerAt(null)} />}
       {pendingDelete && (
         <ConfirmDialog

@@ -37,7 +37,7 @@ function App() {
           style={{ display: id === activeId && screen === "board" ? undefined : "none" }}
         >
           <BoardContext.Provider value={store}>
-            <Board />
+            <Board onOpenHistory={() => setScreen("history")} />
           </BoardContext.Provider>
         </div>
       ))}
