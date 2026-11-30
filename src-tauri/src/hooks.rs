@@ -190,11 +190,8 @@ mod tests {
 
     #[test]
     fn ignored_notification_yields_no_signal() {
-        let tmp = TempDir::new("ignored");
-        let dir = tmp.hooks_dir();
         let stdin = r#"{"hook_event_name":"Notification","notification_type":"idle_prompt"}"#;
         assert_eq!(signal_for("Notification", stdin), None);
-        assert!(!dir.join("card-3.json").exists());
     }
 
     #[test]
