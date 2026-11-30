@@ -62,6 +62,14 @@ function refitGroups(nodes: BoardNode[], groupIds: Set<string>): BoardNode[] {
   return next;
 }
 
+export type CardSignalState = "running" | "waiting" | "idle";
+
+export interface CardSignal {
+  state: CardSignalState;
+  // Epoch en millisecondes, tel qu'écrit par le hook.
+  at: number;
+}
+
 export interface BoardState {
   workspaceId: string;
   folder: string;
@@ -71,6 +79,9 @@ export interface BoardState {
   // Prévisualisation du dépôt d'un agent pendant le glissement (hors historique).
   dropPreview: { groupId: string; rect: { x: number; y: number; width: number; height: number } } | null;
   clipboard: BoardNode[];
+  // Transitoires, jamais persistés (data-model « État transitoire »).
+  focusedCardId: string | null;
+  signals: Record<string, CardSignal>;
   onNodesChange: (changes: NodeChangeset<BoardNode>) => void;
   checkpoint: () => void;
   addCard: (type: CardType, position: XYPosition) => string;
@@ -107,6 +118,9 @@ export interface BoardState {
   updateDropPreview: (agentId: string) => void;
   clearDropPreview: () => void;
   refitGroupOf: (nodeId: string) => void;
+  setFocusedCard: (id: string | null) => void;
+  // Remplace tout le registre des signaux (appelé par le polling).
+  setSignals: (signals: Record<string, CardSignal>) => void;
 }
 
 export type BoardStore = StoreApi<BoardState>;
@@ -120,6 +134,8 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     future: [],
     dropPreview: null,
     clipboard: [],
+    focusedCardId: null,
+    signals: {},
 
     onNodesChange: (changes) => set({ nodes: changes.applyTo(get().nodes) }),
 
@@ -413,6 +429,10 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       if (parent === undefined) return;
       set({ nodes: refitGroups(get().nodes, new Set([parent])) });
     },
+
+    setFocusedCard: (id) => set({ focusedCardId: id }),
+
+    setSignals: (signals) => set({ signals }),
   }));
 }
 
