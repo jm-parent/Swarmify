@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useState, type ComponentType, type CSSProperties } from "react";
 import { radialOffsets } from "./radialLayout";
 
 export interface RadialItem {
@@ -23,17 +23,64 @@ const BUTTON_HALF = 26;
 const EDGE_MARGIN = RADIUS + BUTTON_HALF + 8;
 
 // Menu circulaire ouvert au clic droit : les boutons se déploient depuis le centre.
-export function RadialMenu({ x, y, items, moreItems, onClose }: RadialMenuProps) {
-  const [open, setOpen] = useState(false);
-  const [inMore, setInMore] = useState(false);
-  const shown = inMore && moreItems ? moreItems : items;
+// Menu circulaire ouvert au clic droit : les boutons se déploient depuis le centre.
+// « More » ouvre un second anneau ; l'anneau quitté se replie avant de disparaître.
+const RING_OUT_MS = 180;
 
-  // Chaque anneau se déploie à nouveau quand on change d'anneau.
+interface RingProps {
+  id: string;
+  items: RadialItem[];
+  leaving?: boolean;
+  onClose: () => void;
+}
+
+// Un anneau de boutons : chaque bouton se déploie depuis le centre, décalé de son rang.
+function Ring({ id, items, leaving, onClose }: RingProps) {
+  const offsets = radialOffsets(items.length, RADIUS);
+  return (
+    <div className={`radial-ring${leaving ? " leaving" : ""}`} data-ring={id}>
+      {items.map((item, i) => {
+        const Icon = item.icon;
+        const { x: dx, y: dy } = offsets[i];
+        return (
+          <button
+            key={item.id}
+            type="button"
+            className="radial-item"
+            title={item.label}
+            aria-label={item.label}
+            disabled={!item.onSelect || leaving}
+            style={
+              {
+                "--dx": `${dx}px`,
+                "--dy": `${dy}px`,
+                animationDelay: `${i * 25}ms`,
+              } as CSSProperties
+            }
+            onClick={() => {
+              item.onSelect?.();
+              onClose();
+            }}
+          >
+            <Icon size={20} />
+            <span className="radial-label">{item.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function RadialMenu({ x, y, items, moreItems, onClose }: RadialMenuProps) {
+  const [inMore, setInMore] = useState(false);
+  const [leaving, setLeaving] = useState<{ id: string; items: RadialItem[] } | null>(null);
+  const current = inMore && moreItems ? { id: "more", items: moreItems } : { id: "main", items };
+
   useEffect(() => {
-    setOpen(false);
-    const frame = requestAnimationFrame(() => setOpen(true));
-    return () => cancelAnimationFrame(frame);
-  }, [inMore]);
+    if (!leaving) return;
+    const timer = window.setTimeout(() => setLeaving(null), RING_OUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [leaving]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -45,7 +92,11 @@ export function RadialMenu({ x, y, items, moreItems, onClose }: RadialMenuProps)
 
   const cx = Math.min(Math.max(x, EDGE_MARGIN), window.innerWidth - EDGE_MARGIN);
   const cy = Math.min(Math.max(y, EDGE_MARGIN), window.innerHeight - EDGE_MARGIN);
-  const offsets = radialOffsets(shown.length, RADIUS);
+
+  const toggleMore = () => {
+    setLeaving({ id: current.id, items: current.items });
+    setInMore((v) => !v);
+  };
 
   return (
     <div
@@ -57,45 +108,21 @@ export function RadialMenu({ x, y, items, moreItems, onClose }: RadialMenuProps)
       }}
     >
       <div className="radial-hub" style={{ left: cx, top: cy }} onMouseDown={(e) => e.stopPropagation()}>
+        {leaving && <Ring id={leaving.id} items={leaving.items} leaving onClose={onClose} />}
+        <Ring id={current.id} items={current.items} onClose={onClose} />
         <button
           type="button"
           className="radial-center"
           aria-label="More"
           aria-pressed={inMore}
           disabled={!moreItems}
-          onClick={() => setInMore((v) => !v)}
+          onClick={toggleMore}
         >
           More
         </button>
-        {shown.map((item, i) => {
-          const Icon = item.icon;
-          const { x: dx, y: dy } = offsets[i];
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={`radial-item${open ? " open" : ""}`}
-              title={item.label}
-              aria-label={item.label}
-              disabled={!item.onSelect}
-              style={{
-                transform: open
-                  ? `translate(${dx}px, ${dy}px) scale(1)`
-                  : "translate(0px, 0px) scale(0.4)",
-                transitionDelay: `${i * 25}ms`,
-              }}
-              onClick={() => {
-                item.onSelect?.();
-                onClose();
-              }}
-            >
-              <Icon size={20} />
-              <span className="radial-label">{item.label}</span>
-            </button>
-          );
-        })}
       </div>
     </div>
   );
 }
+
 
