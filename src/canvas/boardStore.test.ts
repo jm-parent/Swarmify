@@ -365,4 +365,19 @@ describe("boardStore", () => {
     expect(agent?.parentId).toBe(groupId);
     expect(getState().past).toHaveLength(before + 1);
   });
+
+  it("un agent qui entre dans un groupe y est rangé directement", () => {
+    setState({
+      nodes: [
+        { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 440, data: { title: "G", status: "idle", group: { role: "general", minSize: { width: 600, height: 440 } } } },
+        { id: "a1", type: "agent", position: { x: 100, y: 100 }, width: 560, height: 380, data: { title: "A", status: "idle" } },
+      ] as BoardNode[],
+    });
+
+    getState().settleMembership(["a1"]);
+
+    const agent = getState().nodes.find((n) => n.id === "a1");
+    expect(agent?.parentId).toBe("g1");
+    expect(agent?.position).toEqual({ x: 24, y: 24 });
+  });
 });

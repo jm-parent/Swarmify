@@ -314,8 +314,18 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     },
 
     // Pas de checkpoint : le point est pris au début du glissement (onNodeDragStart).
+    // Un agent qui rejoint un groupe déclenche le rangement de ce groupe.
     settleMembership: (agentIds) => {
-      set({ nodes: groupOps.settleMembership(get().nodes, agentIds) });
+      const before = get().nodes;
+      let nodes = groupOps.settleMembership(before, agentIds);
+      const joined = new Set<string>();
+      for (const agentId of agentIds) {
+        const groupId = nodes.find((n) => n.id === agentId)?.parentId;
+        const previous = before.find((n) => n.id === agentId)?.parentId;
+        if (groupId && groupId !== previous) joined.add(groupId);
+      }
+      for (const groupId of joined) nodes = groupOps.arrangeGroup(nodes, groupId);
+      set({ nodes });
     },
 
     // Pas de checkpoint : le point d'annulation est déjà pris au début du geste (CardFrame, onResizeStart).
