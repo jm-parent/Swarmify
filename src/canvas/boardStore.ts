@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { NodeChangeset, XYPosition } from "@xyflow/react";
 import * as groupOps from "./groups/groupOps";
+import { markFreshGroup } from "./animations/groupMotion";
 import type { AgentPreset } from "./terminal/launch";
 import type { BoardNode, CardType, GroupRole, ImageAsset } from "./types";
 
@@ -275,6 +276,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     // Le pur calcule d'abord : une erreur (nom vide, rôle inconnu) ne laisse aucun point d'annulation.
     createGroup: (options = {}) => {
       const { nodes, id } = groupOps.createGroup(get().nodes, options);
+      markFreshGroup(id);
       get().checkpoint();
       set({ nodes });
       return id;
@@ -283,6 +285,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     // Un seul point d'annulation : le groupe, ses agents et leur rangement.
     createGroupWithAgents: ({ name, role, position, presets }) => {
       const created = groupOps.createGroup(get().nodes, { name, role, position });
+      markFreshGroup(created.id);
       let nodes = created.nodes;
       for (const preset of presets) {
         const card = createCard("agent", position);

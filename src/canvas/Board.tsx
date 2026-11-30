@@ -31,6 +31,8 @@ import { AddBar } from "./AddBar";
 import { ChatBar } from "../chat/ChatBar";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { withFlip } from "./animations/flip";
+import { animateOut, nodeElements } from "./animations/groupMotion";
+import type { BoardNode } from "./types";
 import { GroupComposer } from "./GroupComposer";
 import { ProviderRail } from "./ProviderRail";
 import { ImportNotice } from "./ImportNotice";
@@ -42,6 +44,14 @@ import { ImageCard } from "./cards/ImageCard";
 import { GroupCard } from "./cards/GroupCard";
 
 const nodeTypes = { note: NoteCard, kanban: KanbanCard, agent: AgentCard, image: ImageCard, group: GroupCard } satisfies NodeTypes;
+
+// Nœuds qui disparaissent avec la sélection : les nœuds sélectionnés, et les agents de leurs cadres si demandé.
+function vanishingIds(nodes: BoardNode[], withAgents: boolean): string[] {
+  const groups = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
+  return nodes
+    .filter((n) => n.selected || (withAgents && n.parentId !== undefined && groups.has(n.parentId)))
+    .map((n) => n.id);
+}
 
 function isEditable(target: EventTarget | null) {
   return (
@@ -241,7 +251,7 @@ function BoardCanvas() {
         const groupIds = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
         const members = nodes.filter((n) => n.parentId !== undefined && groupIds.has(n.parentId)).length;
         if (members > 0) setPendingDelete({ members, groups: groupIds.size });
-        else store.getState().deleteSelected();
+        else animateOut(nodeElements(vanishingIds(nodes, false)), () => store.getState().deleteSelected());
       } else if (e.key === "Escape") {
         store.getState().clearSelection();
       } else {
@@ -305,11 +315,15 @@ function BoardCanvas() {
           secondaryLabel="Garder agents"
           onSecondary={() => {
             setPendingDelete(null);
-            store.getState().deleteSelected();
+            const { nodes } = store.getState();
+            animateOut(nodeElements(vanishingIds(nodes, false)), () => store.getState().deleteSelected());
           }}
           onConfirm={() => {
             setPendingDelete(null);
-            store.getState().deleteSelected({ withAgents: true });
+            const { nodes } = store.getState();
+            animateOut(nodeElements(vanishingIds(nodes, true)), () =>
+              store.getState().deleteSelected({ withAgents: true }),
+            );
           }}
           onCancel={() => setPendingDelete(null)}
         />

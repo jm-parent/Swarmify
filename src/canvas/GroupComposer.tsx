@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useState, type ComponentType, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { XYPosition } from "@xyflow/react";
 import { Terminal, X } from "lucide-react";
@@ -49,14 +49,22 @@ export function GroupComposer({ position, onClose }: GroupComposerProps) {
   const [name, setName] = useState(DEFAULT_GROUP_NAME);
   const [role, setRole] = useState<GroupRole>("general");
   const [slots, setSlots] = useState<AgentPreset[]>(() => Array.from({ length: DEFAULT_COUNT }, () => fallback));
+  const [closing, setClosing] = useState(false);
+
+  // La fermeture joue le fondu avant de démonter le composeur.
+  const close = useCallback(() => {
+    if (closing) return;
+    setClosing(true);
+    window.setTimeout(onClose, 160);
+  }, [closing, onClose]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [close]);
 
   const setCount = (n: number) => {
     const next = Math.min(MAX_AGENTS, Math.max(1, n));
@@ -81,18 +89,18 @@ export function GroupComposer({ position, onClose }: GroupComposerProps) {
 
   const createEmpty = () => {
     store.getState().createGroup({ name: trimmed, role, position });
-    onClose();
+    close();
   };
 
   const createWithAgents = () => {
     store.getState().createGroupWithAgents({ name: trimmed, role, position, presets: slots });
-    onClose();
+    close();
   };
 
   return createPortal(
-    <div className="confirm-veil" onMouseDown={onClose}>
+    <div className={`confirm-veil composer-veil${closing ? " closing" : ""}`} onMouseDown={close}>
       <div
-        className="composer"
+        className={`composer${closing ? " closing" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label="Nouveau groupe"
@@ -109,7 +117,7 @@ export function GroupComposer({ position, onClose }: GroupComposerProps) {
               aria-label="Nom du groupe"
             />
           </label>
-          <button type="button" className="card-close" aria-label="Fermer" title="Fermer" onClick={onClose}>
+          <button type="button" className="card-close" aria-label="Fermer" title="Fermer" onClick={close}>
             <X size={12} />
           </button>
         </div>
@@ -156,6 +164,7 @@ export function GroupComposer({ position, onClose }: GroupComposerProps) {
                 <button
                   type="button"
                   className={`composer-tile ${meta.tone}`}
+                  style={{ "--i": i } as CSSProperties}
                   aria-label={`Agent ${i + 1} : ${meta.label}, changer de CLI`}
                   title="Cliquer pour changer de CLI"
                   onClick={() => cycleSlot(i)}

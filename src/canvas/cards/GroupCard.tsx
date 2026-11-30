@@ -1,11 +1,12 @@
 import type { NodeProps } from "@xyflow/react";
 import { NodeResizeControl } from "@xyflow/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Bot, LayoutGrid, Trash2, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { withFlip } from "../animations/flip";
-import { useBoardStore } from "../boardStore";
+import { animateOut, nodeElements, playGroupIntro, takeFreshGroup } from "../animations/groupMotion";
+import { useBoardApi, useBoardStore } from "../boardStore";
 import { countMembers, GROUP_ROLES, GroupError, minimumGroupSize, type GroupCount } from "../groups/groupOps";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { RadialMenu, type RadialItem } from "../RadialMenu";
@@ -54,9 +55,10 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [askDelete, setAskDelete] = useState(false);
   const deleteGroupWithAgents = useBoardStore((s) => s.deleteGroupWithAgents);
+  const store = useBoardApi();
   // Un groupe vide se supprime sans question : il n'y a pas d'agent à garder ou à retirer.
   const requestDelete = () => {
-    if (count.total === 0) removeCard(id);
+    if (count.total === 0) animateOut(nodeElements([id]), () => removeCard(id));
     else setAskDelete(true);
   };
   const menuItems: RadialItem[] = [
@@ -64,6 +66,21 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
     { id: "arrange", label: "Réarranger", icon: LayoutGrid, onSelect: () => withFlip(() => arrangeGroup(id)) },
     { id: "delete", label: "Supprimer le groupe", icon: Trash2, onSelect: requestDelete },
   ];
+
+  const frameRef = useRef<HTMLDivElement>(null);
+  const traceRef = useRef<SVGRectElement>(null);
+
+  // Groupe créé dans cette session : la bordure se trace, puis les agents apparaissent un à un.
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const frame = frameRef.current;
+      const trace = traceRef.current;
+      if (!takeFreshGroup(id) || !frame || !trace) return;
+      const agentIds = store.getState().nodes.filter((n) => n.parentId === id).map((n) => n.id);
+      playGroupIntro(frame, trace, nodeElements(agentIds));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [id]);
 
   useEffect(() => setDraft(data.title), [data.title]);
 
@@ -86,14 +103,19 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
 
   return (
     <div
+      ref={frameRef}
       className={`group-frame${selected ? " selected" : ""}${count.active > 0 ? " active" : ""}`}
       data-role={role}
+      style={{ "--beam-duration": `${Math.max(0.8, 4 / Math.max(1, count.active))}s` } as CSSProperties}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
         setMenuAt({ x: e.clientX, y: e.clientY });
       }}
     >
+      <svg className="group-trace" aria-hidden="true">
+        <rect ref={traceRef} x="0.75" y="0.75" width="100%" height="100%" rx="8" pathLength={1} />
+      </svg>
       <div className="group-header">
         <span className="group-dot" aria-hidden="true" />
         <input
@@ -176,11 +198,15 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
           secondaryLabel="Garder agents"
           onSecondary={() => {
             setAskDelete(false);
-            removeCard(id);
+            animateOut(nodeElements([id]), () => removeCard(id));
           }}
           onConfirm={() => {
             setAskDelete(false);
-            deleteGroupWithAgents(id);
+            const memberIds = store
+              .getState()
+              .nodes.filter((n) => n.parentId === id)
+              .map((n) => n.id);
+            animateOut(nodeElements([id, ...memberIds]), () => deleteGroupWithAgents(id));
           }}
           onCancel={() => setAskDelete(false)}
         />

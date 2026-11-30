@@ -15,6 +15,8 @@ export function ChatBar() {
   const workspaceId = useBoardStore((s) => s.workspaceId);
   const { screenToFlowPosition, fitView, zoomTo } = useReactFlow();
   const [text, setText] = useState("");
+  const [focused, setFocused] = useState(false);
+  const [sends, setSends] = useState(0);
 
   const ctxRef = useRef<ChatContext | null>(null);
   useEffect(() => {
@@ -68,11 +70,14 @@ export function ChatBar() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (chat.getState().send(text)) setText("");
+    if (chat.getState().send(text)) {
+      setText("");
+      setSends((n) => n + 1);
+    }
   };
 
   return (
-    <Panel position="bottom-center" className="chat-dock">
+    <Panel position="bottom-center" className={`chat-dock${focused || text ? " open" : ""}`}>
       {messages.length > 0 && (
         <ol ref={threadRef} className="chat-thread" aria-live="polite">
           {messages.map((m) => (
@@ -88,6 +93,8 @@ export function ChatBar() {
           aria-label="Demande au board"
           placeholder="Demander une action au board…"
           value={text}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           onChange={(e) => setText(e.currentTarget.value)}
         />
         {messages.length > 0 && (
@@ -107,7 +114,12 @@ export function ChatBar() {
             Annuler
           </button>
         ) : (
-          <button type="submit" className="chat-send" disabled={!text.trim()}>
+          <button
+            key={sends}
+            type="submit"
+            className={`chat-send${sends > 0 ? " pulse" : ""}`}
+            disabled={!text.trim()}
+          >
             Envoyer
           </button>
         )}
