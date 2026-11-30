@@ -36,6 +36,13 @@ function message(role: ChatMessage["role"], text: string): ChatMessage {
   return { id: crypto.randomUUID(), role, text };
 }
 
+const MAX_MESSAGES = 50;
+
+// Garde les messages les plus récents : le fil ne grandit pas sans limite, en mémoire comme dans la sauvegarde.
+export function keepRecent(messages: ChatMessage[]): ChatMessage[] {
+  return messages.slice(-MAX_MESSAGES);
+}
+
 export function snapshotOf(nodes: BoardNode[]): BoardSnapshot {
   return {
     agents: nodes.flatMap((n) => (n.type === "agent" ? [{ id: n.id, name: n.data.title }] : [])),
@@ -78,9 +85,12 @@ export function createChatStore(workspaceId: string, getContext: () => ChatConte
       const ctx = getContext();
       const requestId = crypto.randomUUID();
       const prompt = buildPrompt(trimmed, snapshotOf(ctx.store.getState().nodes), listCommands());
-      set((s) => ({ pending: requestId, messages: [...s.messages, message("user", trimmed)] }));
+      set((s) => ({ pending: requestId, messages: keepRecent([...s.messages, message("user", trimmed)]) }));
       chatSend(requestId, prompt).catch(() => {
-        set((s) => ({ pending: null, messages: [...s.messages, message("system", ERROR_TEXT.unavailable)] }));
+        set((s) => ({
+          pending: null,
+          messages: keepRecent([...s.messages, message("system", ERROR_TEXT.unavailable)]),
+        }));
       });
       return true;
     },
@@ -93,7 +103,7 @@ export function createChatStore(workspaceId: string, getContext: () => ChatConte
     receive: (payload) => {
       if (payload.requestId !== get().pending) return;
       const added = messagesFor(payload, getContext());
-      set((s) => ({ pending: null, messages: [...s.messages, ...added] }));
+      set((s) => ({ pending: null, messages: keepRecent([...s.messages, ...added]) }));
     },
 
     hydrate: () => {
@@ -101,7 +111,7 @@ export function createChatStore(workspaceId: string, getContext: () => ChatConte
         .then((raw) => {
           if (!raw) return;
           const messages = JSON.parse(raw) as ChatMessage[];
-          set({ messages });
+          set({ messages: keepRecent(messages) });
         })
         .catch(() => {});
     },

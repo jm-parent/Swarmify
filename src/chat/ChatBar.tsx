@@ -28,6 +28,12 @@ export function ChatBar() {
   const [chat] = useState(() => createChatStore(workspaceId, () => ctxRef.current as ChatContext));
   const messages = useStore(chat, (s) => s.messages);
   const pending = useStore(chat, (s) => s.pending);
+  const threadRef = useRef<HTMLOListElement>(null);
+
+  useEffect(() => {
+    const thread = threadRef.current;
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  }, [messages.length]);
 
   useEffect(() => {
     chat.getState().hydrate();
@@ -67,7 +73,7 @@ export function ChatBar() {
   return (
     <Panel position="bottom-center" className="chat-dock">
       {messages.length > 0 && (
-        <ol className="chat-thread" aria-live="polite">
+        <ol ref={threadRef} className="chat-thread" aria-live="polite">
           {messages.map((m) => (
             <li key={m.id} className={`chat-msg ${m.role}`}>
               {m.text}

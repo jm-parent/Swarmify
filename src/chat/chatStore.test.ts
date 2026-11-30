@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createBoardStore } from "../canvas/boardStore";
 import type { ChatContext } from "./commands";
 import "./commands";
-import { messagesFor } from "./chatStore";
+import { keepRecent, messagesFor } from "./chatStore";
 
 function contextFor() {
   const store = createBoardStore("ws-chat", "C:\\projet", []);
@@ -77,5 +77,17 @@ describe("messagesFor", () => {
 
     const group = store.getState().nodes.find((n) => n.type === "group");
     expect(group?.data.title).toBe("Nouveau groupe");
+  });
+});
+
+describe("keepRecent", () => {
+  it("ne garde que les 50 messages les plus récents", () => {
+    const messages = Array.from({ length: 60 }, (_, i) => ({ id: `m${i}`, role: "user" as const, text: `${i}` }));
+
+    const kept = keepRecent(messages);
+
+    expect(kept).toHaveLength(50);
+    expect(kept[0].id).toBe("m10");
+    expect(kept[49].id).toBe("m59");
   });
 });
