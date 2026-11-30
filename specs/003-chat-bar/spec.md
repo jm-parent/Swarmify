@@ -23,6 +23,9 @@
 - Q: Le modèle Whisper est-il déposé à la main ou installé par l'app ? → A: Installé par l'app depuis un écran Outils au premier lancement, avec téléchargement vérifié (FR-020 à FR-024).
 - Q: Quel historique est envoyé à Copilot ? → A: Aucun. Chaque demande est autonome (FR-019).
 - Q: Les spikes S1 à S3 consomment du quota Copilot : accord ? → A: Accord de principe. Ils seront lancés pendant l'exécution, pas avant.
+- Q: La feature 002 (groupes d'agents) est-elle mergée ? → A: Oui, PR #9, merge `a923723` sur `origin/main`. Les actions de groupe appellent `src/canvas/groups/groupOps.ts`, sans logique parallèle.
+- Q: Comment désigner un groupe dans une demande (par exemple « le groupe 2 ») ? → A: Par son nom, ou par son rang dans `listGroups` (1 pour le premier). Proposition de l'exécution, à valider.
+- Q: Comment ajouter deux testeurs dans un groupe en une seule demande, sans référence entre actions d'un même lot ? → A: `create_agent` accepte un groupe optionnel, et appelle `addAgentToGroup` après création. Proposition de l'exécution, à valider.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -62,7 +65,7 @@ En tant qu'utilisateur, je veux maintenir un contrôle de dictée pendant que je
 
 En tant qu'utilisateur, je veux créer des groupes, y ajouter des agents, ajouter des cartes (note, kanban, image) et déplacer la vue, pour organiser le board sans le manipuler à la souris.
 
-**Why this priority**: Ce sont les actions de travail courantes sur le board. « Ajouter à un groupe » dépend de la feature 002 (voir Dépendances).
+**Why this priority**: Ce sont les actions de travail courantes sur le board. « Ajouter à un groupe » s'appuie sur la feature 002 (`addAgentToGroup`, voir Dépendances).
 
 **Independent Test**: Demander « ajoute une carte kanban », puis « montre l'agent Claude 1 ». Vérifier la carte créée et le déplacement de la vue, sans autre modification du board.
 
@@ -70,7 +73,7 @@ En tant qu'utilisateur, je veux créer des groupes, y ajouter des agents, ajoute
 
 1. **Given** un workspace ouvert, **When** l'utilisateur demande une carte note ou kanban, **Then** la carte est créée au centre de la vue courante.
 2. **Given** un workspace ouvert, **When** l'utilisateur demande une carte image, **Then** une carte Image vide est créée au centre de la vue courante et le sélecteur de fichiers s'ouvre pour la remplir.
-3. **Given** un groupe existant et un agent, **When** l'utilisateur demande d'ajouter l'agent à ce groupe, **Then** l'agent est rattaché au groupe selon le modèle défini par la feature 002.
+3. **Given** un groupe existant et un agent, **When** l'utilisateur demande d'ajouter l'agent à ce groupe, **Then** l'agent est rattaché au groupe selon le modèle de la feature 002 (`addAgentToGroup`).
 4. **Given** un agent hors de la vue, **When** l'utilisateur demande de le montrer ou de zoomer à un niveau donné, **Then** la caméra se déplace ou zoome, sans modifier le contenu du board.
 5. **Given** deux agents portant le même nom, **When** l'utilisateur les désigne par ce nom, **Then** aucune action n'est exécutée, et le chat demande de préciser en listant les candidats.
 
@@ -145,8 +148,8 @@ En tant que nouvel utilisateur, je veux un écran qui me dit quels outils manque
 - **FR-005**: Les actions du registre sont exécutées par Swarmify, jamais directement par le moteur.
 - **FR-006**: Chaque action du registre déclare un nom, une description lisible par le moteur, ses paramètres, la cible, et si elle exige une confirmation. Le registre contient au minimum les actions V1 suivantes :
   - créer et lancer un agent (fournisseur, dossier du workspace) ;
-  - créer un groupe (dépend de la feature 002, voir Dépendances) ;
-  - ajouter un agent à un groupe (dépend de la feature 002, voir Dépendances) ;
+  - créer un groupe (`createGroup`, feature 002) ;
+  - ajouter un agent à un groupe (`addAgentToGroup`, feature 002) ;
   - créer une carte note, kanban ou image ;
   - déplacer la caméra (centrer sur une carte ou une zone, régler le zoom) ;
   - fermer un agent ;
@@ -179,6 +182,8 @@ En tant que nouvel utilisateur, je veux un écran qui me dit quels outils manque
 - **FR-023**: Une installation interrompue ou non vérifiée ne laisse aucun fichier utilisable. Elle peut être relancée.
 - **FR-024**: Le seul trafic sortant de l'installation est la requête de téléchargement du modèle. Aucune donnée d'utilisateur, de board ni de fil n'est envoyée.
 - **FR-025**: Une cible désignée par un nom ambigu (plusieurs candidats) n'est jamais choisie au hasard. Aucune action n'est exécutée, et la réponse liste les candidats.
+- **FR-026**: Un groupe se désigne par son nom ou par son rang (1 pour le premier de `listGroups`). Un rang hors liste ou un nom ambigu rejette le lot comme une cible inconnue (FR-025).
+- **FR-027**: `create_agent` accepte un groupe optionnel. Le groupe est alors résolu comme en FR-026, et l'agent y est ajouté après sa création, dans le même lot, sans référence entre actions.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -187,7 +192,7 @@ En tant que nouvel utilisateur, je veux un écran qui me dit quels outils manque
 - **Action**: une commande proposée puis exécutée. Attributs : nom du registre, paramètres, cible, confirmation requise, résultat.
 - **Registre de commandes**: la liste des actions déclarées. Chaque entrée décrit une capacité (voir FR-006).
 - **Transcription**: texte issu de la dictée. Transitoire : l'audio n'est jamais conservé.
-- **Groupe et appartenance**: définis par la feature 002. Cette feature les référence, elle ne les redéfinit pas.
+- **Groupe et appartenance**: définis par la feature 002 (`src/canvas/groups/groupOps.ts`). Cette feature les référence, elle ne les redéfinit pas.
 - **Outil**: un prérequis de l'app (Copilot CLI, modèle de dictée, micro). Attributs : nom, état (présent, manquant, en erreur), action d'installation (modèle uniquement).
 
 ## Success Criteria *(mandatory)*
@@ -235,7 +240,7 @@ Cette section décrit le mécanisme validé avec l'utilisateur. Elle sert de con
 
 ## Assumptions
 
-- **Dépendance feature 002 (groupes d'agents)** : le modèle de groupe (identité, appartenance, état) est défini par la spec de la feature 002, actuellement en cours de rédaction dans une autre session. Cette feature ne redéfinit aucun champ de groupe. Elle appelle l'opération « ajouter un agent à un groupe » de la feature 002. L'action reste dans le périmètre V1, mais elle n'est implémentée qu'après validation de cette spec (décision du 2026-11-27). Les autres actions ne l'attendent pas. À la date de rédaction, la branche `agents/feature-agent-groups-specification` ne contenait que `specs/001-image-card`.
+- **Dépendance feature 002 (groupes d'agents)** : mergée sur `origin/main` (PR #9, merge `a923723`). Le modèle de groupe (identité, appartenance, rôle, compteurs) est défini dans `src/canvas/groups/groupOps.ts` et dans `specs/002-agent-groups/`. Cette feature ne redéfinit aucun champ de groupe. Les actions de groupe appellent ces fonctions (`createGroup`, `addAgentToGroup`, `countMembers`, `listGroups`) : aucune logique parallèle. Elles ne sont plus bloquées.
 - **Dépendance workspaces** : le design validé `docs/superpowers/specs/2026-11-27-workspaces-design.md` fait passer le board à un store par workspace et rend le fil de chat propre à chaque workspace. Cette feature suppose ce modèle en place. Ce design n'est pas encore implémenté.
 - **Dépendance permissions Tauri** : toute nouvelle commande Tauri (dictée, appel à la CLI) est ajoutée à `src-tauri/capabilities/default.json`, et les permissions sont régénérées dans `src-tauri/permissions/autogenerated/`.
 - **Numérotation** : cette feature est la feature 003 (dossier `specs/003-chat-bar/`). La feature des groupes d'agents est la feature 002 (dossier `specs/002-<nom-court>/`). Ces numéros sont validés par l'utilisateur.

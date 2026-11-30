@@ -69,8 +69,8 @@
 
 - [ ] T016 [US1] Créer `src/chat/chatStore.ts` : `createChatStore(workspaceId)` avec fil, requête en cours et persistance (`loadChat` et `saveChat` de `chatBridge.ts`). Contraintes data-model : « Non vide, borné à 4000 caractères pour l'affichage » pour `text` ; « au plus 200 messages par workspace, les plus anciens sont supprimés à l'écriture ». Pendant `pending`, l'envoi est désactivé (FR-016). Dépend de T001, T011, T013.
 - [ ] T017 [US1] Compléter `src/chat/chatStore.ts` avec le flux d'envoi : refuser une demande vide après `trim()` (FR-002), capturer `workspaceId` à l'envoi (FR-003), appeler `chatSend`, puis à `chat-result` enchaîner `parseReply`, `executor` et les résultats dans le fil. Une réponse reçue après annulation est ignorée (FR-017). Traduit `chat-result.error` en messages lisibles : `not_logged_in`, `quota`, `timeout`, `unavailable` (FR-018). Dépend de T008, T009, T010, T016.
-- [ ] T018 [US1] Créer `src/chat/commands/createAgent.ts` : `create_agent` avec `provider` (enum `claude`, `codex`, `copilot`, `shell`) et `name` optionnel. Crée la carte agent au centre de la vue courante (même calcul que `Board.tsx:149`) et utilise le dossier du workspace de `ctx` comme `cwd`. Dépend de T007 et T001.
-- [ ] T019 [US1] Créer `src/chat/commands/index.ts` : liste d'enregistrement qui ne contient que `create_agent`. Groupes non enregistrés (T046). Dépend de T018.
+- [ ] T018 [US1] Créer `src/chat/commands/createAgent.ts` : `create_agent` avec `provider` (enum `claude`, `codex`, `copilot`, `shell`) et `name` optionnel. Crée la carte agent au centre de la vue courante (même calcul que `Board.tsx:149`) et utilise le dossier du workspace de `ctx` comme `cwd`. Si `group` est donné, appelle `addAgentToGroup` de `src/canvas/groups/groupOps.ts` après création (FR-027). Dépend de T007 et T001.
+- [ ] T019 [US1] Créer `src/chat/commands/index.ts` : liste d'enregistrement qui ne contient que `create_agent` au départ. Groupes enregistrés par T046. Dépend de T018.
 - [ ] T020 [US1] Créer `src/chat/ChatBar.tsx` : pilule en bas, placeholder « @ pour cibler… » (spec, FR-001), Entrée envoie, bouton Annuler visible pendant l'attente (FR-016). Dépend de T017.
 - [ ] T021 [US1] Créer `src/chat/ChatThread.tsx` : messages `user`, `assistant` et `system`, et une ligne par `ActionResult` (`done`, `failed`, `not_run`, `target_missing`). Dépend de T016.
 - [ ] T022 [US1] Monter la barre dans la vue de chaque workspace ouvert (`src/canvas/Board.tsx`, ou `src/App.tsx` selon la structure issue de T001), avec un store de chat par workspace (FR-010, FR-011). Dépend de T001, T020, T021.
@@ -154,7 +154,7 @@
 - [ ] T043 Exécuter la validation de `specs/003-chat-bar/quickstart.md` : `npm test`, `npm run build`, `cargo test --manifest-path src-tauri/Cargo.toml`, `cargo check --locked --manifest-path src-tauri/Cargo.toml`, scénarios manuels US1 à US4, workspaces, erreurs, confidentialité (SC-009, SC-005, FR-024), jeu de 20 demandes (SC-001), pan et zoom fluides pendant une attente, installation du modèle (SC-010, SC-011). Dépend de toutes les tâches précédentes sauf T045 et T046.
 - [ ] T044 [P] Vérifier qu'aucun champ du registre ni de la persistance n'accepte de chemin venant du moteur (`contracts/tauri-commands.md`, section « Ce qui n'est pas exposé »). Relecture ciblée de `src/chat/executor.ts` et `src-tauri/src/chat.rs`. Dépend de T010 et T012.
 - [ ] T045 Mesurer SC-003 : 5 demandes réelles consécutives, à froid puis à chaud, et figer le délai maximal de `chat_send`. Consigner dans `quickstart.md`. **Quota : accord utilisateur requis.** Dépend de T043.
-- [ ] T046 [BLOQUÉ feature 002] Enregistrer `create_group` et `add_agent_to_group` dans `src/chat/commands/` une fois la spec de la feature 002 (groupes d'agents) validée, en suivant le modèle de groupe qu'elle définit, sans le réinventer. Dépend d'une décision externe, hors de ce périmètre.
+- [ ] T046 [feature 002 mergée] Créer `src/chat/commands/groups.ts` : `create_group` appelle `createGroup`, `add_agent_to_group` appelle `addAgentToGroup` (`src/canvas/groups/groupOps.ts`). Le groupe se résout par nom ou rang (FR-026), avec rejet si ambigu (FR-025). Aucune logique de groupe parallèle. Enregistrer dans `src/chat/commands/index.ts`. Dépend de T007 et T019.
 
 ---
 
@@ -165,7 +165,7 @@
 - **Phase 1 (Préalables)** : aucune dépendance. T001 bloque les tâches de board et de persistance.
 - **Phase 2 (Fondations)** : dépend de la Phase 1 pour T012 (spikes T002, T003) et T013 (T001). Bloque toutes les stories.
 - **Phases 3 à 6 (stories)** : dépendent de la Phase 2. US2 dépend en plus de T004, T005 et T006.
-- **Phase 8 (Polish)** : dépend des stories terminées. T046 reste bloquée jusqu'à la feature 002.
+- **Phase 8 (Polish)** : dépend des stories terminées. T046 ne dépend plus d'une feature externe : la feature 002 est mergée.
 
 ### User Story Dependencies
 
@@ -221,6 +221,6 @@ Task: "T030 Créer src/chat/commands/moveCamera.ts"
 ## Notes
 
 - Les spikes S1, S2 et S3 consomment le quota : aucune exécution sans accord de l'utilisateur.
-- `create_group` et `add_agent_to_group` ne sont enregistrés qu'après validation de la spec de la feature 002 (T046). Un nom absent du registre est traité comme inconnu.
+- `create_group` et `add_agent_to_group` sont enregistrés par T046, via `groupOps.ts` (feature 002 mergée). Un nom absent du registre est traité comme inconnu.
 - Les tâches qui touchent le board attendent T001.
 - La phase 7 (US5) a été ajoutée après l'analyse. Ses identifiants T047 à T052 suivent T046 ; l'ordre d'exécution suit les phases, pas les identifiants.

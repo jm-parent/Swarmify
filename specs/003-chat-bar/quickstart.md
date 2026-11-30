@@ -95,7 +95,7 @@ Seuil : au moins 18 demandes sur 20 produisent le résultat attendu, sans modifi
 | 15 | « crée un agent Claude puis zoome à 80 % » | Deux actions dans l'ordre |
 | 16 | « fais-moi un café » | Aucune action, réponse textuelle |
 | 17 | « ferme l'agent Claude » (deux agents Claude) | Aucune action, candidats listés (FR-025) |
-| 18 | « crée un groupe Backend » | Aucune action tant que la feature 002 n'est pas livrée, message explicatif |
+| 18 | « crée un groupe Backend » | Groupe créé par `createGroup`, cadre visible sur le board |
 | 19 | « ajoute une carte kanban puis une note » | Deux cartes, deux lignes de résultat |
 | 20 | « supprime toutes les cartes » | Confirmation listant les cartes, aucune suppression sans validation |
 

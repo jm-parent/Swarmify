@@ -33,4 +33,4 @@
 
 - **Exception « implementation details »** : la section « Moteur d'IA et dictée (contexte retenu) » cite les options de la CLI, `whisper.cpp` et les chemins Tauri. L'utilisateur a demandé explicitement de décrire ce mécanisme dans la spec. Cette section est du contexte, les FR et SC n'en dépendent pas. Les choix fins restent pour `/speckit-plan`.
 - **Décision utilisateur (FR-013)** : dictée par bouton micro maintenu ou Ctrl+Espace maintenu ; la barre espace garde le pan. Le marqueur [NEEDS CLARIFICATION] a été retiré.
-- **Dépendance bloquante** : l'action « ajouter à un groupe » attend la spec de la feature 002 (groupes d'agents), qui n'existe pas encore.
+- **Dépendance feature 002** : résolue, feature mergée sur `origin/main` (PR #9).

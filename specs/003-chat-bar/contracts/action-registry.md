@@ -56,15 +56,15 @@ interface CommandDefinition<A = Record<string, unknown>> {
 
 | Nom | Args | Confirmation | Effet |
 |---|---|---|---|
-| `create_agent` | `provider` : enum `claude`, `codex`, `copilot`, `shell` ; `name?` : string | Non | Crée une carte agent au centre de la vue, démarre la session dans le dossier du workspace |
+| `create_agent` | `provider` : enum `claude`, `codex`, `copilot`, `shell` ; `name?` : string ; `group?` : groupe (rang ou nom, FR-026) | Non | Crée une carte agent au centre de la vue, démarre la session dans le dossier du workspace. Si `group` est donné, appelle `addAgentToGroup` après création (FR-027) |
 | `create_card` | `kind` : enum `note`, `kanban`, `image` | Non | Crée la carte au centre de la vue. Pour `image`, ouvre le sélecteur de fichiers |
 | `move_camera` | `target_id?` : string ; `zoom?` : number (0.22 à 1) | Non | Centre sur la carte `target_id` et/ou règle le zoom. Ne modifie pas le board |
 | `close_agent` | `agent_id` : string | **Oui** | Arrête la session (`pty_kill`) puis retire la carte |
 | `delete_card` | `card_id` : string | **Oui** | Retire la carte. Si c'est un agent actif, arrête la session avant |
-| `create_group` | `name` : string | Non | **Bloquée : dépend de la feature 002.** Non enregistrée tant que son modèle n'est pas validé |
-| `add_agent_to_group` | `agent_id`, `group_id` | Non | **Bloquée : dépend de la feature 002.** Non enregistrée tant que son modèle n'est pas validé |
+| `create_group` | `name` : string ; `role?` : enum `GROUP_ROLES` | Non | Appelle `createGroup` (feature 002, mergée) |
+| `add_agent_to_group` | `agent_id`, `group_id` (rang ou nom, FR-026) | Non | Appelle `addAgentToGroup` (feature 002, mergée) |
 
-Les deux dernières lignes ne sont pas enregistrées dans le registre au moment de la livraison V1 : l'enregistrement est une tâche distincte qui attend la validation de la spec de la feature 002 (clarification 2026-11-27). Un nom absent du registre est traité comme inconnu (règle 3).
+Les deux dernières lignes sont enregistrées par T046 et n'ajoutent aucune logique de groupe : elles appellent `groupOps.ts`. Un nom absent du registre est traité comme inconnu (règle 3).
 
 ## Confirmation
 

@@ -32,7 +32,7 @@ Une barre de chat en bas du canvas. L'utilisateur écrit ou dicte (push-to-talk)
 
 **Constraints**: Aucun octet audio hors machine (FR-014). Aucun contenu de carte ni sortie de terminal envoyé à Copilot (FR-019). Moteur sans outil, dossier de travail vide (R1). Actions uniquement via le registre, aucune écriture disque par le moteur. Enregistrement plafonné à 60 s. Ctrl+Espace ne déclenche pas le pan. Une seule requête sortante hors demandes Copilot : le téléchargement du modèle (FR-024). Windows uniquement.
 
-**Scale/Scope**: Un utilisateur. Un workspace en interaction à la fois, jusqu'à 200 messages par fil. Huit commandes V1 dont deux bloquées par la feature 002 (`create_group`, `add_agent_to_group`). Registre extensible (FR-007).
+**Scale/Scope**: Un utilisateur. Un workspace en interaction à la fois, jusqu'à 200 messages par fil. Huit commandes V1 ; `create_group` et `add_agent_to_group` s'appuient sur `groupOps.ts` (feature 002, mergée). Registre extensible (FR-007).
 
 ## Constitution Check
 
@@ -83,7 +83,7 @@ src/
 │   ├── executor.ts                # Valide le lot, porte de confirmation, exécution séquentielle
 │   ├── dictation.ts               # Front de la dictée : pointeur micro, Ctrl+Espace, états
 │   └── commands/                  # Une capacité par fichier
-│       ├── index.ts               # Liste d'enregistrement (groupes exclus tant que feature 002 absente)
+│       ├── index.ts               # Liste d'enregistrement (commandes de groupe via `groupOps.ts`)
 │       ├── createAgent.ts
 │       ├── createCard.ts
 │       ├── moveCamera.ts
@@ -126,10 +126,10 @@ src-tauri/
 ## Dépendances et points bloquants
 
 - **Workspaces (bloquant pour les tâches de board et de persistance)** : la branche `feature/workspaces` (commits jusqu'à `f40a08f`, worktree `C:\Devs\Swarmify\.worktrees\workspaces`) n'est pas dans `main`. Le store par workspace et la table de fil en dépendent (R9). Ordre : fusion des workspaces, puis chat.
-- **Feature 002 (bloquant pour `create_group` et `add_agent_to_group` uniquement)** : ces deux commandes ne sont enregistrées qu'après validation de la spec de la feature 002 (clarification du 2026-11-27). Les autres tâches n'en dépendent pas.
+- **Feature 002 (résolue)** : mergée sur `origin/main` (PR #9, `a923723`). `create_group` et `add_agent_to_group` appellent `createGroup` et `addAgentToGroup` de `src/canvas/groups/groupOps.ts`. Pas de logique parallèle.
 - **Spikes (bloquants pour leurs tâches)** : S4 (compilation et qualité de `whisper-rs`) et S5 (Ctrl+Espace) sont locaux et sans appel. **S1, S2 et S3 appellent Copilot et consomment le quota du forfait : accord utilisateur requis avant exécution.** S3 (latence) est le plus coûteux, car il enchaîne 5 demandes.
 - **Shim `.cmd`** : si `copilot` est installé par npm, seul un shim `.cmd` est présent. `chat_send` refuse alors (`copilot_is_shim`), car passer le prompt par `cmd /C` ouvrirait une injection. Documenté dans `contracts/tauri-commands.md`.
 - **CI** : `.github/workflows/ci.yml` lance `cargo check --locked` sur Windows. Les nouveaux crates exigent CMake et LLVM sur le runner : à vérifier au premier passage de CI, avec une étape d'installation si besoin.
-- **Incohérence à corriger en `/speckit-analyze`** : la spec, FR-006, liste encore « créer un groupe » sans la condition feature 002. Or cette action dépend du même modèle de groupe. Elle doit suivre la même règle que « ajouter à un groupe ».
+- - **FR-006 (résolu)** : « créer un groupe » et « ajouter à un groupe » ne sont plus bloqués, la feature 002 étant mergée.
 - **Décisions validées le 2026-11-27** : R6 (installation du modèle par l'app, depuis un écran Outils, avec empreinte vérifiée) et R10 (demandes autonomes, sans historique envoyé au moteur).
 - **Écran d'accueil workspaces** : l'écran Outils s'affiche après l'écran d'accueil de `feature/workspaces`, sans le remplacer.

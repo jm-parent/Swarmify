@@ -108,7 +108,7 @@ Vue réduite du board, construite à l'envoi. Seuls les champs ci-dessous quitte
 interface BoardSnapshot {
   agents: { id: string; name: string }[];
   cards: { id: string; name: string; kind: "note" | "kanban" | "image" }[];
-  groups: { id: string; name: string }[]; // vide tant que la feature 002 n'est pas livrée
+  groups: { id: string; name: string; rank: number }[]; // listGroups(nodes) de la feature 002 ; rank commence à 1 (FR-026)
 }
 ```
 
