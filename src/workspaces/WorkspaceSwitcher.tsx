@@ -8,7 +8,7 @@ function plural(count: number, word: string): string {
   return `${count} ${word}${count > 1 ? "s" : ""}`;
 }
 
-export function WorkspaceSwitcher() {
+export function WorkspaceSwitcher({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const workspaces = useWorkspaceStore((s) => s.workspaces);
   const activeId = useWorkspaceStore((s) => s.activeId);
   const open = useWorkspaceStore((s) => s.open);
@@ -122,6 +122,17 @@ export function WorkspaceSwitcher() {
               </li>
             ))}
           </ul>
+          <button
+            type="button"
+            role="menuitem"
+            className="workspace-new"
+            onClick={() => {
+              setMenuOpen(false);
+              onOpenHistory?.();
+            }}
+          >
+            Historique du chat
+          </button>
           <button type="button" role="menuitem" className="workspace-new" onClick={() => void newWorkspace()}>
             Nouveau workspace
           </button>

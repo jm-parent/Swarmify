@@ -1,15 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Panel, useReactFlow } from "@xyflow/react";
 import { useStore } from "zustand";
-import { Trash2 } from "lucide-react";
+import { Square, Trash2 } from "lucide-react";
 import { useBoardApi, useBoardStore } from "../canvas/boardStore";
 import { FIT_PADDING_PX, RESET_ZOOM } from "../canvas/zoom";
-import { saveChat, onChatResult } from "./chatBridge";
-import type { ChatContext } from "./commands";
-import { createChatStore } from "./chatStore";
+import { setChatContext, getChatStore } from "./chatRegistry";
 import "./commands";
 
-// Barre de demande au board : une phrase, une réponse du moteur, puis les actions exécutées dans le fil.
+// Barre de demande au board. Le fil n'est pas affiché ici : il vit dans l'écran Historique.
 export function ChatBar() {
   const board = useBoardApi();
   const workspaceId = useBoardStore((s) => s.workspaceId);
@@ -18,55 +16,18 @@ export function ChatBar() {
   const [focused, setFocused] = useState(false);
   const [sends, setSends] = useState(0);
 
-  const ctxRef = useRef<ChatContext | null>(null);
   useEffect(() => {
-    ctxRef.current = {
+    setChatContext(workspaceId, {
       store: board,
       screenCenter: () => screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 }),
       fitView: () => fitView({ padding: FIT_PADDING_PX, duration: 200 }),
       resetZoom: () => zoomTo(RESET_ZOOM, { duration: 200 }),
-    };
+    });
   });
 
-  const [chat] = useState(() => createChatStore(workspaceId, () => ctxRef.current as ChatContext));
+  const chat = getChatStore(workspaceId);
   const messages = useStore(chat, (s) => s.messages);
   const pending = useStore(chat, (s) => s.pending);
-  const threadRef = useRef<HTMLOListElement>(null);
-
-  useEffect(() => {
-    const thread = threadRef.current;
-    if (thread) thread.scrollTop = thread.scrollHeight;
-  }, [messages.length]);
-
-  useEffect(() => {
-    chat.getState().hydrate();
-    let active = true;
-    let unlisten: (() => void) | undefined;
-    onChatResult((payload) => chat.getState().receive(payload)).then((fn) => {
-      if (active) unlisten = fn;
-      else fn();
-    });
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, [chat]);
-
-  // Le fil est sauvegardé après une courte pause, pour ne pas écrire à chaque caractère de réponse.
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const unsubscribe = chat.subscribe((state, previous) => {
-      if (state.messages === previous.messages) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        saveChat(workspaceId, JSON.stringify(state.messages)).catch(() => {});
-      }, 400);
-    });
-    return () => {
-      unsubscribe();
-      clearTimeout(timer);
-    };
-  }, [chat, workspaceId]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -78,52 +39,63 @@ export function ChatBar() {
 
   return (
     <Panel position="bottom-center" className={`chat-dock${focused || text ? " open" : ""}`}>
-      {messages.length > 0 && (
-        <ol ref={threadRef} className="chat-thread" aria-live="polite">
-          {messages.map((m) => (
-            <li key={m.id} className={`chat-msg ${m.role}`}>
-              {m.text}
-            </li>
-          ))}
-        </ol>
-      )}
       <form className="chat-bar" onSubmit={submit}>
-        <input
-          className="chat-input"
-          aria-label="Demande au board"
-          placeholder="Demander une action au board…"
-          value={text}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onChange={(e) => setText(e.currentTarget.value)}
-        />
-        {messages.length > 0 && (
-          <button
-            type="button"
-            className="chat-clear"
-            aria-label="Effacer la conversation"
-            title="Effacer la conversation"
-            disabled={!!pending}
-            onClick={() => chat.getState().clear()}
-          >
-            <Trash2 size={16} />
-          </button>
-        )}
         {pending ? (
-          <button type="button" className="chat-cancel" onClick={() => chat.getState().cancel()}>
-            Annuler
-          </button>
+          <div className="chat-thinking" role="status" aria-live="polite">
+            <span className="chat-orb" aria-hidden="true" />
+            <span className="chat-think-dot" aria-hidden="true" />
+            <span className="chat-think-label">réfléchit</span>
+            <span className="chat-bars" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
+              <i />
+            </span>
+            <button
+              type="button"
+              className="chat-stop"
+              aria-label="Arrêter la réflexion"
+              title="Arrêter la réflexion"
+              onClick={() => chat.getState().cancel()}
+            >
+              <Square size={11} fill="currentColor" />
+            </button>
+          </div>
         ) : (
-          <button
-            key={sends}
-            type="submit"
-            className={`chat-send${sends > 0 ? " pulse" : ""}`}
-            disabled={!text.trim()}
-          >
-            Envoyer
-          </button>
+          <>
+            <input
+              className="chat-input"
+              aria-label="Demande au board"
+              placeholder="Demander une action au board…"
+              value={text}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onChange={(e) => setText(e.currentTarget.value)}
+            />
+            {messages.length > 0 && (
+              <button
+                type="button"
+                className="chat-clear"
+                aria-label="Effacer la conversation"
+                title="Effacer la conversation"
+                onClick={() => chat.getState().clear()}
+              >
+                <Trash2 size={16} />
+              </button>
+            )}
+            <button
+              key={sends}
+              type="submit"
+              className={`chat-send${sends > 0 ? " pulse" : ""}`}
+              disabled={!text.trim()}
+            >
+              Envoyer
+            </button>
+          </>
         )}
       </form>
     </Panel>
   );
 }
+
