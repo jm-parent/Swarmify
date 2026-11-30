@@ -31,6 +31,7 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
   const renameGroup = useBoardStore((s) => s.renameGroup);
   const setGroupRole = useBoardStore((s) => s.setGroupRole);
   const resizeGroup = useBoardStore((s) => s.resizeGroup);
+  const removeCard = useBoardStore((s) => s.removeCard);
   // Le cadre peut disparaître pendant qu'on lit le compteur (suppression en cours) : on ne lève pas d'erreur.
   const count = useBoardStore(
     useShallow((s) => (s.nodes.some((n) => n.id === id) ? countMembers(s.nodes, id) : NO_MEMBERS)),
@@ -93,6 +94,15 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          className="nodrag card-close group-close"
+          aria-label="Supprimer le groupe"
+          title="Supprimer le groupe"
+          onClick={() => removeCard(id)}
+        >
+          ×
+        </button>
       </div>
       {selected && (
         <NodeResizeControl
