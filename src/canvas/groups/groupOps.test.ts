@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { BoardNode } from "../types";
 import {
+  absolutePosition,
   addAgentToGroup,
+  arrangeGroup,
   countMembers,
   createGroup,
   deleteGroup,
@@ -230,5 +232,29 @@ describe("groupOps", () => {
     const freed = removeAgentFromGroup(nodes, "a1").find((n) => n.id === "a1");
     expect(freed?.parentId).toBeUndefined();
     expect(freed?.position).toEqual({ x: 600, y: 400 });
+  });
+
+  it("range les agents d'un groupe en grille sans toucher aux autres nœuds", () => {
+    const nodes = [
+      group("gA", { x: 500, y: 300 }),
+      agent("a1", { x: 10, y: 10 }, "idle", "gA"),
+      agent("a2", { x: 50, y: 50 }, "idle", "gA"),
+      agent("a3", { x: 90, y: 20 }, "idle", "gA"),
+      agent("free", { x: 0, y: 0 }),
+    ];
+    const arranged = arrangeGroup(nodes, "gA");
+    const boxes = arranged
+      .filter((n) => n.parentId === "gA")
+      .map((m) => ({ ...absolutePosition(arranged, m), w: m.width ?? 0, h: m.height ?? 0 }));
+    expect(boxes).toHaveLength(3);
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i];
+        const b = boxes[j];
+        const disjoint = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+        expect(disjoint).toBe(true);
+      }
+    }
+    expect(arranged.find((n) => n.id === "free")).toEqual(nodes.find((n) => n.id === "free"));
   });
 });

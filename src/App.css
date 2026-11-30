@@ -365,8 +365,22 @@ body,
   color-scheme: dark;
 }
 
+.group-arrange {
+  margin-left: 8px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-pill);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font: 11px/1.6 var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+
 .group-name:focus-visible,
-.group-role:focus-visible {
+.group-role:focus-visible,
+.group-arrange:focus-visible {
   outline: 1px solid var(--text-secondary);
   outline-offset: 2px;
 }

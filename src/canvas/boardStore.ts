@@ -88,6 +88,7 @@ export interface BoardState {
   removeAgentFromGroup: (agentId: string) => void;
   deleteGroup: (id: string) => void;
   resizeGroup: (id: string, width: number, height: number) => void;
+  arrangeGroup: (id: string) => void;
   settleMembership: (agentIds: string[]) => void;
   refitGroupOf: (nodeId: string) => void;
 }
@@ -291,6 +292,13 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     // Pas de checkpoint : le point d'annulation est pris au début du geste (onResizeStart), voir contracts/group-api.md.
     resizeGroup: (id, width, height) => {
       set({ nodes: groupOps.resizeGroup(get().nodes, id, { width, height }) });
+    },
+
+    arrangeGroup: (id) => {
+      const nodes = groupOps.arrangeGroup(get().nodes, id);
+      if (nodes === get().nodes) return;
+      get().checkpoint();
+      set({ nodes });
     },
 
     // Pas de checkpoint : le point est pris au début du glissement (onNodeDragStart).

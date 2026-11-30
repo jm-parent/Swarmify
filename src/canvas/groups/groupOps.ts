@@ -228,6 +228,33 @@ export function resizeGroup(nodes: BoardNode[], groupId: string, size: { width: 
   return fitGroup(withSize, groupId);
 }
 
+// Range les agents du groupe en grille, dans l'ordre de lecture. Les autres nœuds ne bougent pas.
+export function arrangeGroup(nodes: BoardNode[], groupId: string): BoardNode[] {
+  findGroup(nodes, groupId);
+  const members = membersOf(nodes, groupId).sort((a, b) => {
+    const pa = absolutePosition(nodes, a);
+    const pb = absolutePosition(nodes, b);
+    return pa.y - pb.y || pa.x - pb.x;
+  });
+  if (members.length === 0) return nodes;
+  const cell = {
+    width: Math.max(...members.map((m) => m.width ?? 0)),
+    height: Math.max(...members.map((m) => m.height ?? 0)),
+  };
+  const cols = Math.ceil(Math.sqrt(members.length));
+  const slots = new Map(
+    members.map((m, i) => [
+      m.id,
+      {
+        x: GROUP_MARGIN + (i % cols) * (cell.width + GROUP_MARGIN),
+        y: GROUP_MARGIN + Math.floor(i / cols) * (cell.height + GROUP_MARGIN),
+      },
+    ]),
+  );
+  const moved = nodes.map((n) => (slots.has(n.id) ? { ...n, position: slots.get(n.id)! } : n));
+  return fitGroup(moved, groupId);
+}
+
 // Carte la plus petite qui contient le centre de la carte (research.md R4).
 function containingGroup(nodes: BoardNode[], agent: BoardNode): BoardNode | undefined {
   const at = absolutePosition(nodes, agent);
