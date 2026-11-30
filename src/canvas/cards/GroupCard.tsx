@@ -12,7 +12,7 @@ import type { BoardNode, GroupRole } from "../types";
 const NO_MEMBERS: GroupCount = { total: 0, active: 0 };
 const NO_SIZE = { width: 0, height: 0 };
 
-const ROLE_LABELS: Record<GroupRole, string> = {
+export const ROLE_LABELS: Record<GroupRole, string> = {
   frontend: "Frontend",
   backend: "Backend",
   testers: "Testers",

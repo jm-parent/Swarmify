@@ -28,6 +28,7 @@ import { useImportNotice } from "./ImportNotice";
 import { MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { ZoomBar } from "./ZoomBar";
 import { AddBar } from "./AddBar";
+import { GroupComposer } from "./GroupComposer";
 import { ProviderRail } from "./ProviderRail";
 import { ImportNotice } from "./ImportNotice";
 import { RadialMenu, type RadialItem } from "./RadialMenu";
@@ -135,6 +136,7 @@ function BoardCanvas() {
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const [spacePressed, setSpacePressed] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
+  const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
   const { screenToFlowPosition } = useReactFlow();
   const closeMenu = useCallback(() => setMenu(null), []);
   const pasteImageBusy = useRef(false);
@@ -198,7 +200,7 @@ function BoardCanvas() {
     return [
       { id: "agent", label: "Agent", icon: Bot, onSelect: () => store.getState().addCard("agent", at) },
       { id: "note", label: "Note", icon: StickyNote, onSelect: () => store.getState().addCard("note", at) },
-      { id: "group", label: "Groupe", icon: Users, onSelect: () => store.getState().createGroup({ position: at }) },
+      { id: "group", label: "Groupe", icon: Users, onSelect: () => setComposerAt(at) },
       {
         id: "image",
         label: "Image",
@@ -278,11 +280,12 @@ function BoardCanvas() {
       }}
     >
       <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#46463c" />
-      <AddBar />
+      <AddBar onGroup={setComposerAt} />
       <ZoomBar />
       <ProviderRail />
       <ImportNotice />
       {menu && <RadialMenu x={menu.x} y={menu.y} items={menuItems} onClose={closeMenu} />}
+      {composerAt && <GroupComposer position={composerAt} onClose={() => setComposerAt(null)} />}
     </ReactFlow>
   );
 }

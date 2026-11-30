@@ -366,6 +366,21 @@ describe("boardStore", () => {
     expect(getState().past).toHaveLength(before + 1);
   });
 
+  it("crée un groupe avec ses agents, chacun avec son CLI, en une seule étape", () => {
+    const before = getState().past.length;
+
+    const groupId = getState().createGroupWithAgents({
+      name: "Équipe",
+      role: "testers",
+      position: { x: 0, y: 0 },
+      presets: ["copilot", "claude"],
+    });
+
+    const members = getState().nodes.filter((n) => n.parentId === groupId);
+    expect(members.map((m) => m.data.terminal?.preset).sort()).toEqual(["claude", "copilot"]);
+    expect(getState().past).toHaveLength(before + 1);
+  });
+
   it("un agent qui entre dans un groupe y est rangé directement", () => {
     setState({
       nodes: [

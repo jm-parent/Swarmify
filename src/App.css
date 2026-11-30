@@ -334,6 +334,164 @@ body,
   outline: none;
 }
 
+/* Composeur de groupe : dialogue au centre du veil, nom, rôle, puis un CLI par agent. */
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 340px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+}
+
+.composer-title {
+  margin: 0;
+  font: 600 15px/1.2 var(--font-ui);
+}
+
+.composer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.composer-field input {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.composer-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.composer-role {
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font: 12px/1.4 var(--font-ui);
+  cursor: pointer;
+}
+
+.composer-role[aria-pressed="true"] {
+  border-color: var(--text-secondary);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+}
+
+.composer-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.composer-count button {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.composer-count button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.composer-count-value {
+  min-width: 2ch;
+  text-align: center;
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}
+
+.composer-fill {
+  margin-left: auto;
+  padding: 3px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font: 12px var(--font-ui);
+}
+
+.composer-slots {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  max-height: 240px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.composer-slots li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-slot-index {
+  width: 18px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.composer-slots select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font: 12px var(--font-ui);
+}
+
+.composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.composer-actions button {
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-primary);
+  font: 13px var(--font-ui);
+  cursor: pointer;
+}
+
+.composer-actions button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.composer-primary {
+  background: var(--bg-surface-2);
+}
+
 /* Prévisualisation du dépôt d'un agent : emplacement en tirets, à la couleur du rôle. */
 .group-drop-ghost {
   position: absolute;

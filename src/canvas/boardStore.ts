@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { NodeChangeset, XYPosition } from "@xyflow/react";
 import * as groupOps from "./groups/groupOps";
+import type { AgentPreset } from "./terminal/launch";
 import type { BoardNode, CardType, GroupRole, ImageAsset } from "./types";
 
 const HISTORY_LIMIT = 100;
@@ -84,6 +85,12 @@ export interface BoardState {
   redo: () => void;
   // Actions de groupe (contrat : specs/002-agent-groups/contracts/group-api.md).
   createGroup: (options?: { name?: string; role?: GroupRole; position?: XYPosition }) => string;
+  createGroupWithAgents: (options: {
+    name: string;
+    role: GroupRole;
+    position: XYPosition;
+    presets: AgentPreset[];
+  }) => string;
   renameGroup: (id: string, name: string) => void;
   setGroupRole: (id: string, role: GroupRole) => void;
   addAgentToGroup: (agentId: string, groupId: string) => void;
@@ -263,6 +270,24 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       get().checkpoint();
       set({ nodes });
       return id;
+    },
+
+    // Un seul point d'annulation : le groupe, ses agents et leur rangement.
+    createGroupWithAgents: ({ name, role, position, presets }) => {
+      const created = groupOps.createGroup(get().nodes, { name, role, position });
+      let nodes = created.nodes;
+      for (const preset of presets) {
+        const card = createCard("agent", position);
+        const agent: BoardNode = {
+          ...card,
+          selected: false,
+          data: { ...card.data, terminal: { shell: "powershell", preset, cwd: "", sessionId: crypto.randomUUID() } },
+        };
+        nodes = groupOps.addAgentToGroup([...nodes, agent], agent.id, created.id);
+      }
+      get().checkpoint();
+      set({ nodes: groupOps.arrangeGroup(nodes, created.id) });
+      return created.id;
     },
 
     renameGroup: (id, name) => {

@@ -1,4 +1,4 @@
-import { Panel, useReactFlow } from "@xyflow/react";
+import { Panel, useReactFlow, type XYPosition } from "@xyflow/react";
 import { Bot, Download, Kanban, StickyNote, Upload, Users } from "lucide-react";
 import { useBoardApi, useBoardStore } from "./boardStore";
 import { DEFAULT_GROUP_SIZE } from "./groups/groupOps";
@@ -13,7 +13,7 @@ function reportError(err: unknown) {
   window.alert(err instanceof Error ? err.message : String(err));
 }
 
-export function AddBar() {
+export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void }) {
   const store = useBoardApi();
   const { screenToFlowPosition } = useReactFlow();
   const addCard = useBoardStore((s) => s.addCard);
@@ -25,11 +25,9 @@ export function AddBar() {
 
   const addGroup = () => {
     const center = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
-    store.getState().createGroup({
-      position: {
-        x: center.x - DEFAULT_GROUP_SIZE.width / 2,
-        y: center.y - DEFAULT_GROUP_SIZE.height / 2,
-      },
+    onGroup({
+      x: center.x - DEFAULT_GROUP_SIZE.width / 2,
+      y: center.y - DEFAULT_GROUP_SIZE.height / 2,
     });
   };
 
