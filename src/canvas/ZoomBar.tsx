@@ -1,17 +1,41 @@
 import { Panel, useReactFlow, useViewport } from "@xyflow/react";
+import { viewHistory } from "./viewHistory";
 import { FIT_PADDING_PX, formatZoom, RESET_ZOOM } from "./zoom";
 
 export function ZoomBar() {
   const { zoom } = useViewport();
-  const { zoomTo, fitView } = useReactFlow();
+  const { zoomTo, fitView, getViewport, setViewport } = useReactFlow();
+  const saved = viewHistory((s) => s.saved);
+
+  const restore = () => {
+    const view = viewHistory.getState().take();
+    if (view) setViewport(view, { duration: 200 });
+  };
 
   return (
     <Panel position="bottom-right" className="zoom-bar">
       <span className="zoom-value">{formatZoom(zoom)}</span>
-      <button type="button" onClick={() => zoomTo(RESET_ZOOM, { duration: 200 })}>
+      {saved && (
+        <button type="button" onClick={restore}>
+          Retour
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          viewHistory.getState().remember(getViewport());
+          zoomTo(RESET_ZOOM, { duration: 200 });
+        }}
+      >
         100 %
       </button>
-      <button type="button" onClick={() => fitView({ padding: FIT_PADDING_PX, duration: 200 })}>
+      <button
+        type="button"
+        onClick={() => {
+          viewHistory.getState().remember(getViewport());
+          fitView({ padding: FIT_PADDING_PX, duration: 200 });
+        }}
+      >
         Ajuster
       </button>
     </Panel>

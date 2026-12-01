@@ -27,6 +27,7 @@ import { importClipboardImage } from "./clipboardImage";
 import { useImportNotice } from "./ImportNotice";
 import { MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { ZoomBar } from "./ZoomBar";
+import { viewHistory } from "./viewHistory";
 import { AddBar } from "./AddBar";
 import { ChatBar } from "../chat/ChatBar";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -158,7 +159,9 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const nodes = useBoardStore((s) => s.nodes);
   const onNodesChange = useBoardStore((s) => s.onNodesChange);
   const checkpoint = useBoardStore((s) => s.checkpoint);
+  const workspaceId = useBoardStore((s) => s.workspaceId);
   const [spacePressed, setSpacePressed] = useState(false);
+  useEffect(() => viewHistory.getState().clear(), [workspaceId]);
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
   const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ members: number; groups: number } | null>(null);
