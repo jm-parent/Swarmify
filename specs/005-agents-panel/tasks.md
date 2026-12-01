@@ -112,7 +112,7 @@
 
 - [x] T022 Exécuter `npx tsc --noEmit` et `npx vitest run src/canvas src/settings` et vérifier que tout passe (commande de quickstart.md)
 - [x] T023 Exécuter manuellement les scénarios S1 à S8 de `specs/005-agents-panel/quickstart.md` dans l'app (`npm run tauri dev`). Ajouter deux contrôles : un canevas de 9 agents, dont des agents en attente, repéré en moins de 5 s sans clic (SC-001) ; un clic sur une ligne après avoir déplacé et zoomé la caméra loin de la carte cible (SC-005)
-- [ ] T024 Faire une passe `impeccable` sur le panneau et le bandeau après l'implémentation et avant la revue de code (AGENTS.md)
+- [x] T024 Faire une passe `impeccable` sur le panneau et le bandeau après l'implémentation et avant la revue de code (AGENTS.md)
 
 ---
 
