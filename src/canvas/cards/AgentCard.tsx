@@ -4,19 +4,33 @@ import { RotateCw, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { useBoardApi, useBoardStore } from "../boardStore";
-import type { BoardNode } from "../types";
+import { useBoardApi, useBoardStore, type CardSignalState } from "../boardStore";
+import type { BoardNode, CardStatus } from "../types";
 import { buildLaunch, type AgentPreset, type TerminalConfig } from "../terminal/launch";
 import { onPtyExit, onPtyOutput, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../terminal/ptyBridge";
 import { PROVIDERS, useCliStatus } from "../providers";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { CardFrame } from "./CardFrame";
 
+// Un signal ne vaut que s'il est postérieur au dernier lancement de la carte (sinon il vient d'une session passée).
+export function statusFromSignal(
+  state: CardSignalState | undefined,
+  at: number | undefined,
+  launchedAt: number | undefined,
+): CardStatus | null {
+  if (state === undefined || at === undefined) return null;
+  if (launchedAt !== undefined && at < launchedAt) return null;
+  return state;
+}
+
 export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const removeCard = useBoardStore((s) => s.removeCard);
   const setFocusedCard = useBoardStore((s) => s.setFocusedCard);
   const markCardLaunched = useBoardStore((s) => s.markCardLaunched);
+  const signalState = useBoardStore((s) => s.signals[id]?.state);
+  const signalAt = useBoardStore((s) => s.signals[id]?.at);
+  const launchedAt = useBoardStore((s) => s.launchedAt[id]);
   const boardApi = useBoardApi();
   const folder = useBoardStore((s) => s.folder);
   const config = data.terminal as TerminalConfig;
@@ -190,6 +204,16 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Pendant une session vivante, le statut suit le dernier signal de la carte. Hors session, pty-exit et stop() gardent la main.
+  useEffect(() => {
+    if (!running) return;
+    const next = statusFromSignal(signalState, signalAt, launchedAt);
+    if (next === null) return;
+    const current = boardApi.getState().nodes.find((n) => n.id === id)?.data.status;
+    if (current !== next) updateCard(id, { status: next });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running, signalState, signalAt, launchedAt]);
 
   const closeAgent = () => {
     if (running) setConfirmClose(true);
