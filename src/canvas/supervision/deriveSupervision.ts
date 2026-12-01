@@ -39,8 +39,8 @@ export function deriveSupervision(
     if (card.type !== "agent") continue;
 
     const signal = usableSignal(card.id, signals, launchedAt);
-    const group = classify(card, signal, hooksEnabled);
-    if (group === null) continue;
+    const group = agentSupervisionState(card, signal, hooksEnabled);
+    if (group === "idle") continue;
 
     counts[group] += 1;
     const groupId = card.parentId ?? null;
@@ -74,16 +74,17 @@ function usableSignal(
   return signal;
 }
 
-function classify(
+// `signal` doit être le signal utilisable (cf. `usableSignal`). `idle` désigne un agent qui n'appartient à aucun groupe.
+export function agentSupervisionState(
   card: BoardNode,
   signal: CardSignal | undefined,
   hooksEnabled: boolean,
-): SupervisionGroup | null {
+): SupervisionGroup | "idle" {
   const status = card.data.status;
   // Un signal résiduel ne compte que pour une carte en cours : une carte arrêtée n'attend plus rien.
   const awaiting = status === "waiting" || (status === "running" && signal?.state === "waiting");
   if (hooksEnabled && awaiting) return "waiting";
   if (status === "error") return "error";
   if (status === "running") return "active";
-  return null;
+  return "idle";
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CardSignal } from "../boardStore";
 import type { BoardNode, CardStatus } from "../types";
-import { deriveSupervision } from "./deriveSupervision";
+import { agentSupervisionState, deriveSupervision } from "./deriveSupervision";
 
 function agent(id: string, title: string, status: CardStatus): BoardNode {
   return {
@@ -182,5 +182,18 @@ describe("deriveSupervision", () => {
 
     expect(result.entries).toEqual([]);
     expect(result.counts).toEqual({ active: 0, waiting: 0, error: 0 });
+  });
+});
+
+describe("agentSupervisionState", () => {
+  it("renvoie idle pour un agent sans signal utilisable", () => {
+    expect(agentSupervisionState(agent("i", "Inactif", "idle"), undefined, true)).toBe("idle");
+  });
+
+  it("ne renvoie jamais waiting quand les hooks sont désactivés", () => {
+    const signal: CardSignal = { state: "waiting", at };
+
+    expect(agentSupervisionState(agent("r", "Résiduel", "running"), signal, false)).toBe("active");
+    expect(agentSupervisionState(agent("w", "Statut attente", "waiting"), signal, false)).toBe("idle");
   });
 });
