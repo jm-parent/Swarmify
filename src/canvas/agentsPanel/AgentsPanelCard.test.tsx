@@ -4,10 +4,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardContext, createBoardStore, type BoardStore } from "../boardStore";
 import { useHooksEnabled } from "../supervision/useHooksEnabled";
+import { useJumpToCard } from "../supervision/useJumpToCard";
 import type { BoardNode, CardStatus } from "../types";
 import { AgentsPanelCard } from "./AgentsPanelCard";
 
 vi.mock("../supervision/useHooksEnabled", () => ({ useHooksEnabled: vi.fn(() => true) }));
+vi.mock("../supervision/useJumpToCard", () => ({ useJumpToCard: vi.fn() }));
+
+const jumpToCard = vi.fn<(cardId: string) => void>();
 
 function agent(id: string, title: string, status: CardStatus, preset: "copilot" | "claude" = "copilot"): BoardNode {
   return {
@@ -83,6 +87,14 @@ function headings(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll(".agents-panel-heading__title"), (el) => el.textContent ?? "");
 }
 
+function rowButton(container: HTMLElement, name: string): HTMLButtonElement {
+  const button = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+    (el) => el.getAttribute("aria-label") === `Aller à l'agent ${name}`,
+  );
+  if (!button) throw new Error(`ligne « ${name} » introuvable`);
+  return button;
+}
+
 describe("AgentsPanelCard", () => {
   beforeAll(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -91,6 +103,8 @@ describe("AgentsPanelCard", () => {
 
   beforeEach(() => {
     vi.mocked(useHooksEnabled).mockReturnValue(true);
+    vi.mocked(useJumpToCard).mockReturnValue(jumpToCard);
+    jumpToCard.mockClear();
   });
 
   afterEach(() => {
@@ -261,6 +275,34 @@ describe("AgentsPanelCard", () => {
     expect(rowNames(first.container)).toEqual(["Actif"]);
     expect(rowNames(second.container)).toEqual(["Actif", "Repos"]);
     expect(isPressed(second.container, "Tous")).toBe(true);
+  });
+
+  it("clic sur une ligne appelle useJumpToCard avec l'identifiant de la carte", () => {
+    const store = createBoardStore("ws-1", "C:\\projet", [
+      agent("a1", "Relecture", "running"),
+      agent("a2", "Repos", "idle"),
+      panel,
+    ]);
+    const { container } = render(store);
+
+    act(() => rowButton(container, "Repos").click());
+
+    expect(jumpToCard).toHaveBeenCalledTimes(1);
+    expect(jumpToCard).toHaveBeenCalledWith("a2");
+  });
+
+  it("le clic sur une ligne ne remonte pas au nœud : aucun clic n'atteint le conteneur parent", () => {
+    const store = createBoardStore("ws-1", "C:\\projet", [agent("a1", "Relecture", "running"), panel]);
+    const { container } = render(store);
+    const nodeWrapper = document.createElement("div");
+    const onNodeClick = vi.fn();
+    nodeWrapper.addEventListener("click", onNodeClick);
+    nodeWrapper.appendChild(container);
+
+    act(() => rowButton(container, "Relecture").click());
+
+    expect(jumpToCard).toHaveBeenCalledWith("a1");
+    expect(onNodeClick).not.toHaveBeenCalled();
   });
 
   it("revient à « Tous » après un nouveau montage", () => {
