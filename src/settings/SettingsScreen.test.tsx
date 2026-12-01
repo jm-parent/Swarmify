@@ -13,11 +13,11 @@ vi.mock("../canvas/supervision/hookConfig", () => ({
 
 let unmounts: Array<() => void> = [];
 
-async function render(): Promise<HTMLDivElement> {
+async function render(onClose: () => void = () => {}): Promise<HTMLDivElement> {
   const container = document.createElement("div");
   const root: Root = createRoot(container);
   await act(async () => {
-    root.render(createElement(SettingsScreen, { onClose: () => {} }));
+    root.render(createElement(SettingsScreen, { onClose }));
   });
   unmounts.push(() => act(() => root.unmount()));
   return container;
@@ -55,5 +55,37 @@ describe("SettingsScreen", () => {
     expect(uninstallHooks).not.toHaveBeenCalled();
     expect(container.querySelector(".settings-error")?.textContent).toBe("JSON invalide");
     expect(toggle?.checked).toBe(false);
+  });
+
+  it("affiche les messages d'un rapport en erreur sans rejet", async () => {
+    vi.mocked(hooksStatus).mockResolvedValue({ enabled: false });
+    vi.mocked(installHooks).mockResolvedValue({
+      claude: "error",
+      codex: "skipped",
+      messages: ["settings.json : JSON invalide"],
+    });
+    const container = await render();
+    const toggle = container.querySelector<HTMLInputElement>("input[role=switch]");
+
+    await act(async () => {
+      toggle?.click();
+    });
+
+    expect(container.querySelector(".settings-error")?.textContent).toBe("settings.json : JSON invalide");
+    expect(toggle?.checked).toBe(false);
+  });
+
+  it("Échap ferme l'écran sans atteindre les écouteurs de fenêtre", async () => {
+    vi.mocked(hooksStatus).mockResolvedValue({ enabled: false });
+    const onClose = vi.fn();
+    const windowListener = vi.fn();
+    window.addEventListener("keydown", windowListener);
+    unmounts.push(() => window.removeEventListener("keydown", windowListener));
+    await render(onClose);
+
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(windowListener).not.toHaveBeenCalled();
   });
 });

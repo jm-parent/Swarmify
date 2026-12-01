@@ -26,11 +26,14 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
   }, []);
 
   useEffect(() => {
+    // Phase de capture : Escape ferme seulement l'écran, sans atteindre le Board (qui vide la sélection).
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onClose();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [onClose]);
 
   // En cas d'échec, l'interrupteur garde la dernière valeur confirmée : on relit l'état après chaque tentative.
@@ -38,7 +41,11 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
     setPending(true);
     setError(null);
     try {
-      await (next ? installHooks() : uninstallHooks());
+      // Le backend signale les échecs dans le rapport (claude/codex à "error"), sans rejeter l'appel.
+      const report = await (next ? installHooks() : uninstallHooks());
+      if (report.claude === "error" || report.codex === "error") {
+        setError(report.messages.join(" ") || "Échec de l'installation des hooks.");
+      }
     } catch (err) {
       setError(errorMessage(err));
     }
