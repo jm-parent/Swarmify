@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createBoardStore } from "./boardStore";
 import { fitGroup, GroupError } from "./groups/groupOps";
 import type { BoardNode } from "./types";
@@ -41,6 +41,16 @@ describe("boardStore", () => {
     expect(getState().signals).toEqual({ n2: { state: "running", at: 2 } });
     expect(getState().nodes).toBe(nodes);
     expect(getState().past).toHaveLength(0);
+  });
+
+  it("enregistre l'heure de lancement d'une carte sans toucher aux autres", () => {
+    setState({ launchedAt: { n2: 5 } });
+    vi.spyOn(Date, "now").mockReturnValue(1234);
+
+    getState().markCardLaunched("n1");
+
+    expect(getState().launchedAt).toEqual({ n1: 1234, n2: 5 });
+    vi.restoreAllMocks();
   });
 
   it("annule et refait un ajout de carte", () => {

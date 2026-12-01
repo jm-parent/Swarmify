@@ -82,6 +82,8 @@ export interface BoardState {
   // Transitoires, jamais persistés (data-model « État transitoire »).
   focusedCardId: string | null;
   signals: Record<string, CardSignal>;
+  // Epoch en millisecondes du dernier lancement PTY réussi de chaque carte.
+  launchedAt: Record<string, number>;
   onNodesChange: (changes: NodeChangeset<BoardNode>) => void;
   checkpoint: () => void;
   addCard: (type: CardType, position: XYPosition) => string;
@@ -119,6 +121,7 @@ export interface BoardState {
   clearDropPreview: () => void;
   refitGroupOf: (nodeId: string) => void;
   setFocusedCard: (id: string | null) => void;
+  markCardLaunched: (id: string) => void;
   // Remplace tout le registre des signaux (appelé par le polling).
   setSignals: (signals: Record<string, CardSignal>) => void;
 }
@@ -136,6 +139,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     clipboard: [],
     focusedCardId: null,
     signals: {},
+    launchedAt: {},
 
     onNodesChange: (changes) => set({ nodes: changes.applyTo(get().nodes) }),
 
@@ -431,6 +435,8 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     },
 
     setFocusedCard: (id) => set({ focusedCardId: id }),
+
+    markCardLaunched: (id) => set({ launchedAt: { ...get().launchedAt, [id]: Date.now() } }),
 
     setSignals: (signals) => set({ signals }),
   }));

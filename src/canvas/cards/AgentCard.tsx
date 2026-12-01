@@ -4,7 +4,7 @@ import { RotateCw, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { useBoardStore } from "../boardStore";
+import { useBoardApi, useBoardStore } from "../boardStore";
 import type { BoardNode } from "../types";
 import { buildLaunch, type AgentPreset, type TerminalConfig } from "../terminal/launch";
 import { onPtyExit, onPtyOutput, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../terminal/ptyBridge";
@@ -15,6 +15,9 @@ import { CardFrame } from "./CardFrame";
 export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const removeCard = useBoardStore((s) => s.removeCard);
+  const setFocusedCard = useBoardStore((s) => s.setFocusedCard);
+  const markCardLaunched = useBoardStore((s) => s.markCardLaunched);
+  const boardApi = useBoardApi();
   const folder = useBoardStore((s) => s.folder);
   const config = data.terminal as TerminalConfig;
   // Logo du CLI en en-tête ; « Shell seul » n'a pas de logo.
@@ -92,6 +95,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       const cwd = folder;
       const spec = buildLaunch(cfg, resume);
       await ptySpawn(session, spec, cwd, term.cols, term.rows, { SWARMIFY_CARD_ID: id });
+      markCardLaunched(id);
       setRunning(true);
       updateCard(id, { status: "running" });
     } catch (err) {
@@ -114,6 +118,15 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     term.open(hostRef.current as HTMLDivElement);
     termRef.current = term;
     fitRef.current = fit;
+
+    // Le focus de la carte suit le textarea xterm ; le blur ne libère que si la carte détient encore le focus.
+    const textarea = term.textarea;
+    const onFocus = () => setFocusedCard(id);
+    const onBlur = () => {
+      if (boardApi.getState().focusedCardId === id) setFocusedCard(null);
+    };
+    textarea?.addEventListener("focus", onFocus);
+    textarea?.addEventListener("blur", onBlur);
 
     // Ctrl+C reste l'interruption du programme ; copier/coller passent par Ctrl+Maj+C / Ctrl+Maj+V.
     term.attachCustomKeyEventHandler((e) => {
@@ -143,6 +156,9 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     observer.observe(hostRef.current as HTMLDivElement);
 
     return () => {
+      textarea?.removeEventListener("focus", onFocus);
+      textarea?.removeEventListener("blur", onBlur);
+      if (boardApi.getState().focusedCardId === id) setFocusedCard(null);
       observer.disconnect();
       input.dispose();
       const session = sessionRef.current;
