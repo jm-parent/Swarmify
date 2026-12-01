@@ -173,11 +173,24 @@ describe("filtres des agents", () => {
     expect(rowIds("waiting")).not.toContain("f-err");
   });
 
-  it("garde les compteurs de section d'avant filtrage", () => {
+  it("recalcule les compteurs de section sur les lignes affichées (SC-004)", () => {
     const [backend] = filterAgentSections(sections, "waiting");
+    expect(backend.counts).toEqual({ total: 1, active: 0, waiting: 1 });
 
-    expect(backend.counts).toEqual({ total: 3, active: 1, waiting: 1 });
+    const [activeBackend, activeFront, activeNone] = filterAgentSections(sections, "active");
+    expect(activeBackend.counts).toEqual({ total: 1, active: 1, waiting: 0 });
+    expect(activeFront.counts).toEqual({ total: 1, active: 1, waiting: 0 });
+    expect(activeNone.counts).toEqual({ total: 1, active: 1, waiting: 0 });
   });
+
+  it.each(["all", "active", "waiting"] as const)(
+    "sous %s, le total de chaque section égale le nombre de lignes affichées",
+    (filter) => {
+      for (const section of filterAgentSections(sections, filter)) {
+        expect(section.counts.total).toBe(section.rows.length);
+      }
+    },
+  );
 
   it("met le filtre en attente à zéro quand les hooks sont désactivés, sans section visible", () => {
     const disabledRows = agentRows(cards, signals, false);

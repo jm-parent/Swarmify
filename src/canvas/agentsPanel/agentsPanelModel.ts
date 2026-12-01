@@ -100,27 +100,31 @@ export function agentFilterCounts(rows: AgentRow[]): AgentFilterCounts {
   };
 }
 
-// Garde les lignes du filtre et retire les sections sans ligne visible. Les compteurs des sections restent ceux d'avant filtrage.
+function countsOf(rows: AgentRow[]): AgentSectionCounts {
+  return {
+    total: rows.length,
+    active: rows.filter((row) => row.effectiveStatus === "active").length,
+    waiting: rows.filter((row) => row.effectiveStatus === "waiting").length,
+  };
+}
+
+// Garde les lignes du filtre, recalcule les compteurs de chaque section sur ces lignes (SC-004) et retire les sections vides.
 export function filterAgentSections(sections: AgentSection[], filter: AgentFilter): AgentSection[] {
   return sections
-    .map((section) => ({
-      ...section,
+    .map((section) => {
       // Les valeurs « active » et « waiting » sont aussi des statuts d'agent : la comparaison suffit.
-      rows: section.rows.filter((row) => filter === "all" || row.effectiveStatus === filter),
-    }))
+      const rows = section.rows.filter((row) => filter === "all" || row.effectiveStatus === filter);
+      return { ...section, rows, counts: countsOf(rows) };
+    })
     .filter((section) => section.rows.length > 0);
 }
 
-// Les compteurs portent sur toutes les lignes de la section, sans filtrage.
+// Compteurs initiaux sur toutes les lignes de la section ; filterAgentSections les recalcule après filtrage.
 export function agentSections(rows: AgentRow[]): AgentSection[] {
   return sectionsOf(rows).map((section) => ({
     key: section.key === "" ? NONE_KEY : section.key,
     title: section.title,
     rows: section.entries,
-    counts: {
-      total: section.entries.length,
-      active: section.entries.filter((row) => row.effectiveStatus === "active").length,
-      waiting: section.entries.filter((row) => row.effectiveStatus === "waiting").length,
-    },
+    counts: countsOf(section.entries),
   }));
 }
