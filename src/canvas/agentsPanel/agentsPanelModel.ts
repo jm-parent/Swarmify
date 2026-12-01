@@ -1,0 +1,102 @@
+import type { CardSignal } from "../boardStore";
+import { cardStateView, type CardStateView } from "../supervision/cardStateView";
+import { agentSupervisionState, usableSignal } from "../supervision/deriveSupervision";
+import { sectionsOf } from "../supervision/groupSections";
+import type { AgentPreset } from "../terminal/launch";
+import type { BoardNode } from "../types";
+
+export type AgentStatus = ReturnType<typeof agentSupervisionState>;
+
+export interface AgentRow {
+  cardId: string;
+  name: string;
+  initials: string;
+  presetLabel: string;
+  effectiveStatus: AgentStatus;
+  stateView: CardStateView;
+  groupId: string | null;
+  groupTitle: string | null;
+}
+
+export interface AgentSectionCounts {
+  total: number;
+  active: number;
+  waiting: number;
+}
+
+export interface AgentSection {
+  key: string;
+  title: string;
+  rows: AgentRow[];
+  counts: AgentSectionCounts;
+}
+
+const NONE_KEY = "none";
+
+const PRESET_LABELS: Record<AgentPreset, string> = {
+  shell: "Shell seul",
+  claude: "Claude Code",
+  codex: "Codex",
+  copilot: "Copilot CLI",
+};
+
+const STATUS_ORDER: Record<AgentStatus, number> = { waiting: 0, active: 1, error: 2, idle: 3 };
+
+export function initialsOf(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "?";
+  const letters = words.length === 1 ? [...words[0]].slice(0, 2) : words.slice(0, 2).map((word) => [...word][0]);
+  return letters.join("").toLocaleUpperCase("fr");
+}
+
+// Toutes les cartes agent, y compris inactives. Les lignes suivent l'ordre des groupes du canevas, puis l'état, puis le nom.
+export function agentRows(
+  cards: BoardNode[],
+  signals: Record<string, CardSignal>,
+  hooksEnabled: boolean,
+  launchedAt?: Record<string, number>,
+): AgentRow[] {
+  const groups = cards.filter((card) => card.type === "group");
+  const groupRank = new Map(groups.map((group, index) => [group.id, index]));
+  const groupTitles = new Map(groups.map((group) => [group.id, group.data.title]));
+
+  const ranked = cards
+    .filter((card) => card.type === "agent")
+    .map((card) => {
+      const groupId = card.parentId !== undefined && groupTitles.has(card.parentId) ? card.parentId : null;
+      const effectiveStatus = agentSupervisionState(card, usableSignal(card.id, signals, launchedAt), hooksEnabled);
+      const row: AgentRow = {
+        cardId: card.id,
+        name: card.data.title,
+        initials: initialsOf(card.data.title),
+        presetLabel: PRESET_LABELS[card.data.terminal?.preset ?? "shell"],
+        effectiveStatus,
+        stateView: cardStateView(effectiveStatus, hooksEnabled),
+        groupId,
+        groupTitle: groupId === null ? null : (groupTitles.get(groupId) ?? null),
+      };
+      return { row, rank: groupId === null ? Number.POSITIVE_INFINITY : (groupRank.get(groupId) ?? 0) };
+    });
+
+  ranked.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      STATUS_ORDER[a.row.effectiveStatus] - STATUS_ORDER[b.row.effectiveStatus] ||
+      a.row.name.localeCompare(b.row.name, "fr", { sensitivity: "base" }),
+  );
+  return ranked.map((entry) => entry.row);
+}
+
+// Les compteurs portent sur toutes les lignes de la section, sans filtrage.
+export function agentSections(rows: AgentRow[]): AgentSection[] {
+  return sectionsOf(rows).map((section) => ({
+    key: section.key === "" ? NONE_KEY : section.key,
+    title: section.title,
+    rows: section.entries,
+    counts: {
+      total: section.entries.length,
+      active: section.entries.filter((row) => row.effectiveStatus === "active").length,
+      waiting: section.entries.filter((row) => row.effectiveStatus === "waiting").length,
+    },
+  }));
+}

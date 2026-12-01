@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import type { CardSignal } from "../boardStore";
+import type { BoardNode, CardStatus, CardType } from "../types";
+import { agentRows, agentSections, initialsOf } from "./agentsPanelModel";
+
+function agent(id: string, title: string, status: CardStatus, parentId?: string): BoardNode {
+  return {
+    id,
+    type: "agent",
+    position: { x: 0, y: 0 },
+    parentId,
+    data: {
+      title,
+      status,
+      collapsed: false,
+      terminal: { shell: "powershell", preset: "claude", cwd: "", sessionId: `session-${id}` },
+    },
+  };
+}
+
+function group(id: string, title: string): BoardNode {
+  return { id, type: "group", position: { x: 0, y: 0 }, data: { title, status: "idle", collapsed: false } };
+}
+
+function other(id: string, type: CardType): BoardNode {
+  return { id, type, position: { x: 0, y: 0 }, data: { title: id, status: "idle", collapsed: false, body: "" } };
+}
+
+const at = 1_733_059_200_000;
+const waiting: CardSignal = { state: "waiting", at };
+
+describe("initialsOf", () => {
+  it.each([
+    ["Jean-Marie Parent", "JP"],
+    ["Jean Marie Dupont", "JM"],
+    ["alice", "AL"],
+    ["élodie martin", "ÉM"],
+    ["  ", "?"],
+    ["", "?"],
+  ])("calcule les initiales de « %s » en « %s »", (name, expected) => {
+    expect(initialsOf(name)).toBe(expected);
+  });
+});
+
+describe("agentRows", () => {
+  it("trie en attente, actif, erreur, inactif, puis nom sans tenir compte de la casse", () => {
+    const cards = [
+      agent("idle", "zoé", "idle"),
+      agent("err", "Alpha", "error"),
+      agent("run-b", "bravo", "running"),
+      agent("run-c", "Charlie", "running"),
+      agent("wait", "delta", "running"),
+    ];
+
+    const rows = agentRows(cards, { wait: waiting }, true);
+
+    expect(rows.map((row) => row.cardId)).toEqual(["wait", "run-b", "run-c", "err", "idle"]);
+  });
+});
+
+describe("agentSections", () => {
+  it("regroupe par groupe dans l'ordre du canevas, « Sans groupe » en dernier", () => {
+    const cards = [
+      group("g1", "Backend"),
+      group("g2", "Frontend"),
+      agent("f1", "Front", "waiting", "g2"),
+      agent("b1", "Back idle", "idle", "g1"),
+      agent("b2", "Back attente", "waiting", "g1"),
+      agent("loose", "Libre", "running"),
+    ];
+
+    const sections = agentSections(agentRows(cards, {}, true));
+
+    expect(sections.map((section) => [section.key, section.title])).toEqual([
+      ["g1", "Backend"],
+      ["g2", "Frontend"],
+      ["none", "Sans groupe"],
+    ]);
+    expect(sections.map((section) => section.rows.map((row) => row.cardId))).toEqual([
+      ["b2", "b1"],
+      ["f1"],
+      ["loose"],
+    ]);
+  });
+
+  it("range un agent dont le groupe n'existe pas dans « Sans groupe »", () => {
+    const cards = [
+      group("g1", "Backend"),
+      other("note", "note"),
+      agent("ghost", "Fantôme", "idle", "supprimé"),
+      agent("on-note", "Sur note", "idle", "note"),
+    ];
+
+    const sections = agentSections(agentRows(cards, {}, true));
+
+    expect(sections).toHaveLength(1);
+    expect(sections[0]).toMatchObject({ key: "none", title: "Sans groupe" });
+    expect(sections[0].rows.map((row) => row.cardId)).toEqual(["ghost", "on-note"]);
+  });
+
+  it("met waiting à zéro dans les compteurs quand les hooks sont désactivés", () => {
+    const cards = [
+      group("g1", "Backend"),
+      agent("a", "A", "running", "g1"),
+      agent("b", "B", "waiting", "g1"),
+      agent("c", "C", "running", "g1"),
+    ];
+    const signals: Record<string, CardSignal> = { a: waiting, c: { state: "running", at } };
+
+    const disabled = agentSections(agentRows(cards, signals, false));
+    expect(disabled[0].counts).toEqual({ total: 3, active: 2, waiting: 0 });
+
+    const enabled = agentSections(agentRows(cards, signals, true));
+    expect(enabled[0].counts).toEqual({ total: 3, active: 1, waiting: 2 });
+  });
+});

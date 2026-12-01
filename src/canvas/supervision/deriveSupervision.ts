@@ -62,7 +62,7 @@ export function deriveSupervision(
   return { counts, entries };
 }
 
-function usableSignal(
+export function usableSignal(
   cardId: string,
   signals: Record<string, CardSignal>,
   launchedAt?: Record<string, number>,
