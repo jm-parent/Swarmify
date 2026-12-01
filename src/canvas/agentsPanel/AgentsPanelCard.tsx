@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useBoardStore } from "../boardStore";
 import { CardFrame } from "../cards/CardFrame";
 import { useHooksEnabled } from "../supervision/useHooksEnabled";
+import { useJumpToCard } from "../supervision/useJumpToCard";
 import type { BoardNode } from "../types";
 import { type AgentFilter, agentFilterCounts, agentRows, agentSections, filterAgentSections } from "./agentsPanelModel";
 
@@ -19,6 +20,7 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
   const launchedAt = useBoardStore((s) => s.launchedAt);
   // `undefined` (pas encore lu) se traite comme activé, comme le bandeau.
   const hooksEnabled = useHooksEnabled();
+  const jumpToCard = useJumpToCard();
   // Filtre local : non persisté, un nouveau montage revient à « Tous ».
   const [filter, setFilter] = useState<AgentFilter>("all");
   const rows = agentRows(nodes, signals, hooksEnabled !== false, launchedAt);
@@ -57,15 +59,26 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
               <ul className="agents-panel-rows">
                 {section.rows.map((row) => (
                   <li key={row.cardId} className="agents-panel-row nodrag nowheel">
-                    <span className="agents-panel-avatar" aria-hidden="true">
-                      {row.initials}
-                    </span>
-                    <span className="agents-panel-name">{row.name}</span>
-                    <span className="agents-panel-preset">{row.presetLabel}</span>
-                    <span className={`card-state ${row.stateView.shapeClass} ${row.stateView.colorClass}`}>
-                      <span className="card-state-shape" aria-hidden="true" />
-                      <span className="card-state-label">{row.stateView.label}</span>
-                    </span>
+                    <button
+                      type="button"
+                      className="agents-panel-row__button"
+                      aria-label={`Aller à l'agent ${row.name}`}
+                      // stopPropagation : le clic ne doit pas sélectionner ni déplacer le nœud du panneau.
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        jumpToCard(row.cardId);
+                      }}
+                    >
+                      <span className="agents-panel-avatar" aria-hidden="true">
+                        {row.initials}
+                      </span>
+                      <span className="agents-panel-name">{row.name}</span>
+                      <span className="agents-panel-preset">{row.presetLabel}</span>
+                      <span className={`card-state ${row.stateView.shapeClass} ${row.stateView.colorClass}`}>
+                        <span className="card-state-shape" aria-hidden="true" />
+                        <span className="card-state-label">{row.stateView.label}</span>
+                      </span>
+                    </button>
                   </li>
                 ))}
               </ul>

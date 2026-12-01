@@ -1644,18 +1644,28 @@ body,
 }
 
 .agents-panel-row {
+  min-width: 0;
+}
+
+.agents-panel-row__button {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
+  width: 100%;
   min-width: 0;
+  margin: 0;
   padding: 4px 6px;
+  border: 0;
   border-radius: var(--r-card);
+  background: transparent;
   font: 12px/1.3 var(--font-ui);
   color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
 }
 
-.agents-panel-row:hover {
+.agents-panel-row__button:hover {
   background: var(--bg-surface-2);
 }
 
