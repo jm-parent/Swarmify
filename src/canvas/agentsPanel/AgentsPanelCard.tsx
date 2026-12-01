@@ -1,9 +1,16 @@
 import type { NodeProps } from "@xyflow/react";
+import { useState } from "react";
 import { useBoardStore } from "../boardStore";
 import { CardFrame } from "../cards/CardFrame";
 import { useHooksEnabled } from "../supervision/useHooksEnabled";
 import type { BoardNode } from "../types";
-import { agentRows, agentSections } from "./agentsPanelModel";
+import { type AgentFilter, agentFilterCounts, agentRows, agentSections, filterAgentSections } from "./agentsPanelModel";
+
+const FILTERS: Array<{ value: AgentFilter; label: string }> = [
+  { value: "all", label: "Tous" },
+  { value: "active", label: "Actifs" },
+  { value: "waiting", label: "En attente" },
+];
 
 // La liste défile seule : nowheel garde la molette pour le défilement, nodrag empêche de déplacer la carte en glissant une ligne.
 export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
@@ -12,12 +19,31 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
   const launchedAt = useBoardStore((s) => s.launchedAt);
   // `undefined` (pas encore lu) se traite comme activé, comme le bandeau.
   const hooksEnabled = useHooksEnabled();
-  const sections = agentSections(agentRows(nodes, signals, hooksEnabled !== false, launchedAt));
+  // Filtre local : non persisté, un nouveau montage revient à « Tous ».
+  const [filter, setFilter] = useState<AgentFilter>("all");
+  const rows = agentRows(nodes, signals, hooksEnabled !== false, launchedAt);
+  const counts = agentFilterCounts(rows);
+  const sections = filterAgentSections(agentSections(rows), filter);
 
   return (
     <CardFrame id={id} data={data} selected={selected}>
-      {sections.length === 0 ? (
+      <div className="agents-panel-filters nodrag" role="group" aria-label="Filtrer les agents">
+        {FILTERS.map(({ value, label }) => (
+          <button
+            key={value}
+            type="button"
+            className="agents-panel-filter"
+            aria-pressed={filter === value}
+            onClick={() => setFilter(value)}
+          >
+            {label} ({counts[value]})
+          </button>
+        ))}
+      </div>
+      {rows.length === 0 ? (
         <p className="agents-panel-empty">Aucun agent sur ce canevas</p>
+      ) : sections.length === 0 ? (
+        <p className="agents-panel-empty">Aucun agent dans ce filtre</p>
       ) : (
         <div className="agents-panel-list nodrag nowheel">
           {sections.map((section) => (
