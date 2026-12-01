@@ -9,6 +9,12 @@ import { SupervisionBanner } from "./SupervisionBanner";
 
 vi.mock("./hookConfig", () => ({ hooksStatus: vi.fn() }));
 
+const flow = vi.hoisted(() => ({ getInternalNode: vi.fn(), getZoom: vi.fn(), setCenter: vi.fn() }));
+vi.mock("@xyflow/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@xyflow/react")>()),
+  useReactFlow: () => flow,
+}));
+
 function agent(id: string, title: string, status: CardStatus): BoardNode {
   return {
     id,
@@ -93,5 +99,33 @@ describe("SupervisionBanner", () => {
 
     expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 1");
     expect(container.querySelector(".supervision-banner__settings")).toBeNull();
+  });
+
+  it("clic sur une entrée : centre la caméra sur la carte puis donne le focus à son terminal", () => {
+    flow.getInternalNode.mockReturnValue({
+      position: { x: 0, y: 0 },
+      internals: { positionAbsolute: { x: -300, y: -120 } },
+      measured: { width: 200, height: 100 },
+      width: 200,
+      height: 100,
+    });
+    flow.getZoom.mockReturnValue(0.8);
+    const store = createBoardStore("ws-1", "C:\\projet", [agent("w1", "Relecture", "running")]);
+    store.setState({ signals: { w1: { state: "waiting", at: 1 } } });
+    const container = render(store);
+    const card = document.createElement("div");
+    card.className = "react-flow__node";
+    card.dataset.id = "w1";
+    const terminal = document.createElement("textarea");
+    terminal.className = "xterm-helper-textarea";
+    card.append(terminal);
+    document.body.append(card);
+
+    container.querySelector<HTMLElement>(".supervision-banner__entry")?.click();
+
+    expect(flow.getInternalNode).toHaveBeenCalledWith("w1");
+    expect(flow.setCenter).toHaveBeenCalledWith(-200, -70, { zoom: 0.8, duration: 300 });
+    expect(document.activeElement).toBe(terminal);
+    card.remove();
   });
 });
