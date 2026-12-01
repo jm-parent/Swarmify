@@ -1340,6 +1340,48 @@ body,
 .status-waiting .card-status { background: var(--warn); }
 .status-error .card-status { background: var(--danger); }
 
+/* Indicateur d'état : texte + forme + couleur (FR-006, SC-005). */
+.card-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.card-state-shape {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  background: currentColor;
+}
+
+.state-shape-ring .card-state-shape {
+  background: none;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.state-shape-dot .card-state-shape { border-radius: 50%; }
+
+.state-shape-diamond .card-state-shape {
+  width: 9px;
+  height: 9px;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+
+.status-waiting .card-state-shape,
+.state-shape-triangle .card-state-shape { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+
+.state-color-muted { color: var(--text-muted); }
+.state-color-accent { color: var(--accent); }
+.state-color-success { color: var(--success); }
+.state-color-warn { color: var(--warn); }
+.state-color-danger { color: var(--danger); }
+
 /* Bandeau de supervision (coin haut-droit du canvas). Le conteneur ne capte pas le pointeur ; seul le lien l'attrape. */
 .supervision-banner {
   display: flex;
