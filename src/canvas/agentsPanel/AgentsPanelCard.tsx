@@ -53,7 +53,8 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
               <h3 className="agents-panel-heading">
                 <span className="agents-panel-heading__title">{section.title}</span>
                 <span className="agents-panel-heading__counts">
-                  {section.counts.total} · {section.counts.active} actifs · {section.counts.waiting} en attente
+                  {section.counts.total} {section.counts.total > 1 ? "agents" : "agent"} · {section.counts.active}{" "}
+                  {section.counts.active > 1 ? "actifs" : "actif"} · {section.counts.waiting} en attente
                 </span>
               </h3>
               <ul className="agents-panel-rows">
@@ -62,7 +63,8 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
                     <button
                       type="button"
                       className="agents-panel-row__button"
-                      aria-label={`Aller à l'agent ${row.name}`}
+                      title="Centrer le canevas sur cet agent"
+                      aria-label={`Aller à l'agent ${row.name}, ${row.stateView.label}, ${row.presetLabel}`}
                       // stopPropagation : le clic ne doit pas sélectionner ni déplacer le nœud du panneau.
                       onClick={(event) => {
                         event.stopPropagation();
@@ -72,7 +74,7 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
                       <span className="agents-panel-avatar" aria-hidden="true">
                         {row.initials}
                       </span>
-                      <span className="agents-panel-name">{row.name}</span>
+                      <span className="agents-panel-name" title={row.name}>{row.name}</span>
                       <span className="agents-panel-preset">{row.presetLabel}</span>
                       <span className={`card-state ${row.stateView.shapeClass} ${row.stateView.colorClass}`}>
                         <span className="card-state-shape" aria-hidden="true" />

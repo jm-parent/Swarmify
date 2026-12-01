@@ -89,7 +89,7 @@ function headings(container: HTMLElement): string[] {
 
 function rowButton(container: HTMLElement, name: string): HTMLButtonElement {
   const button = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-    (el) => el.getAttribute("aria-label") === `Aller à l'agent ${name}`,
+    (el) => el.getAttribute("aria-label")?.startsWith(`Aller à l'agent ${name},`) === true,
   );
   if (!button) throw new Error(`ligne « ${name} » introuvable`);
   return button;
@@ -132,8 +132,8 @@ describe("AgentsPanelCard", () => {
       "Inactif",
     ]);
     expect(Array.from(container.querySelectorAll(".agents-panel-heading__counts"), (el) => el.textContent)).toEqual([
-      "1 · 0 actifs · 1 en attente",
-      "1 · 0 actifs · 0 en attente",
+      "1 agent · 0 actif · 1 en attente",
+      "1 agent · 0 actif · 0 en attente",
     ]);
   });
 
@@ -165,7 +165,7 @@ describe("AgentsPanelCard", () => {
     const { container } = render(store);
 
     expect(container.querySelector(".card-state-label")?.textContent).toBe("Actif");
-    expect(container.querySelector(".agents-panel-heading__counts")?.textContent).toBe("1 · 1 actifs · 0 en attente");
+    expect(container.querySelector(".agents-panel-heading__counts")?.textContent).toBe("1 agent · 1 actif · 0 en attente");
   });
 
   it("suit le store sans relecture : un nouveau signal met la pastille à jour", () => {
