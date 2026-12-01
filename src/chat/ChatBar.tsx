@@ -3,6 +3,7 @@ import { Panel, useReactFlow } from "@xyflow/react";
 import { useStore } from "zustand";
 import { Square, Trash2 } from "lucide-react";
 import { useBoardApi, useBoardStore } from "../canvas/boardStore";
+import { useReorganizeWorkspace } from "../canvas/useReorganizeWorkspace";
 import { FIT_PADDING_PX, RESET_ZOOM } from "../canvas/zoom";
 import { setChatContext, getChatStore } from "./chatRegistry";
 import "./commands";
@@ -12,6 +13,7 @@ export function ChatBar() {
   const board = useBoardApi();
   const workspaceId = useBoardStore((s) => s.workspaceId);
   const { screenToFlowPosition, fitView, zoomTo } = useReactFlow();
+  const reorganize = useReorganizeWorkspace();
   const [text, setText] = useState("");
   const [focused, setFocused] = useState(false);
   const [sends, setSends] = useState(0);
@@ -22,6 +24,7 @@ export function ChatBar() {
       screenCenter: () => screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 }),
       fitView: () => fitView({ padding: FIT_PADDING_PX, duration: 200 }),
       resetZoom: () => zoomTo(RESET_ZOOM, { duration: 200 }),
+      reorganize,
     });
   });
 

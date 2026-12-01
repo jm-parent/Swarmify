@@ -1,10 +1,12 @@
 import { Panel, useReactFlow, useViewport } from "@xyflow/react";
 import { viewHistory } from "./viewHistory";
+import { useReorganizeWorkspace } from "./useReorganizeWorkspace";
 import { FIT_PADDING_PX, formatZoom, RESET_ZOOM } from "./zoom";
 
 export function ZoomBar() {
   const { zoom } = useViewport();
   const { zoomTo, fitView, getViewport, setViewport } = useReactFlow();
+  const reorganize = useReorganizeWorkspace();
   const saved = viewHistory((s) => s.saved);
 
   const restore = () => {
@@ -37,6 +39,9 @@ export function ZoomBar() {
         }}
       >
         Ajuster
+      </button>
+      <button type="button" onClick={() => reorganize()}>
+        Réorganiser
       </button>
     </Panel>
   );

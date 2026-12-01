@@ -13,6 +13,7 @@ export interface ChatContext {
   screenCenter: () => XYPosition;
   fitView: () => void;
   resetZoom: () => void;
+  reorganize: () => boolean;
 }
 
 function cardPosition(ctx: ChatContext): XYPosition {
@@ -73,6 +74,16 @@ register<MoveCameraArgs, ChatContext>({
     if (target === "fit") ctx.fitView();
     else ctx.resetZoom();
     return { name: "move_camera", status: "done", message: target === "fit" ? "Vue ajustée." : "Zoom à 100 %." };
+  },
+});
+
+register<Record<string, never>, ChatContext>({
+  name: "reorganize",
+  description: "Réorganise le workspace en grille : chaque groupe forme un bloc, les cartes hors groupe un bloc à part.",
+  args: [],
+  run: (_args, ctx) => {
+    const changed = ctx.reorganize();
+    return { name: "reorganize", status: "done", message: changed ? "Workspace réorganisé." : "Rien à réorganiser." };
   },
 });
 
