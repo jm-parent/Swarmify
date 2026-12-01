@@ -10,6 +10,7 @@
 |---|---|---|
 | Claude Code | `~/.claude/settings.json` | `hooks` |
 | Codex | `~/.codex/hooks.json` | `hooks` |
+| Copilot CLI | `~/.copilot/hooks/swarmify.json` (fichier dédié, créé seulement si `~/.copilot` existe) | `hooks` |
 
 ### Entrées ajoutées
 
@@ -30,6 +31,8 @@ Une entrée par événement suivi. La commande contient toujours le marqueur `--
 ```
 
 Pour Codex, les événements sont `PermissionRequest`, `Stop`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`.
+
+Pour Copilot CLI, le format est `{"version": 1, "hooks": {...}}` avec des événements en camelCase : `preToolUse`, `postToolUse`, `userPromptSubmitted`, `agentStop`. Chaque entrée porte `type: "command"`, `powershell` et `bash` (la même commande `"<exe>" --swarmify-hook <événement>`). Le stdin ne contient pas `hook_event_name` : l'événement vient de l'argument. `preToolUse` avec `toolName` = `ask_user` donne `waiting`, les autres `preToolUse`/`postToolUse`/`userPromptSubmitted` donnent `running`, `agentStop` donne `idle`. À valider par une capture réelle.
 
 Source des noms : docs Claude Code (Hooks reference) et docs Codex (Hooks), vérifiées par recherche web le 2026-11-28. Le matcher `permission_prompt|elicitation_dialog` vient de la doc Claude (`notification_type`). Codex n'a pas de `Notification` : son attente vient directement de `PermissionRequest`.
 

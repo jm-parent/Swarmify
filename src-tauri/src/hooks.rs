@@ -52,6 +52,9 @@ fn non_empty_env(name: &str) -> Option<String> {
 }
 
 fn signal_for(event_arg: &str, stdin: &str) -> Option<(String, &'static str)> {
+    if let Some(state) = map_copilot_event(event_arg, copilot_tool_name(stdin).as_deref()) {
+        return Some((event_arg.to_owned(), state));
+    }
     let (event, notification_type) = resolve_event(event_arg, stdin);
     let state = map_event(&event, notification_type.as_deref())?;
     Some((event, state))
@@ -152,8 +155,31 @@ fn map_event(event: &str, notification_type: Option<&str>) -> Option<&'static st
     }
 }
 
+/// Copilot CLI passes the tool name on stdin (`toolName`), which tells a question apart from other tools.
+fn copilot_tool_name(stdin: &str) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_str(stdin).ok()?;
+    json.get("toolName")?.as_str().map(str::to_owned)
+}
+
+/// Copilot's question to the user is the `ask_user` tool: its `preToolUse` is the waiting signal.
+/// Returns `None` for events that are not Copilot events, so the Claude/Codex path handles them.
+fn map_copilot_event(event: &str, tool_name: Option<&str>) -> Option<&'static str> {
+    match event {
+        "preToolUse" if tool_name == Some("ask_user") => Some("waiting"),
+        "preToolUse" | "postToolUse" | "userPromptSubmitted" => Some("running"),
+        "agentStop" => Some("idle"),
+        _ => None,
+    }
+}
+
 const HOOK_MARKER: &str = "--swarmify-hook";
 const NOTIFICATION_MATCHER: &str = "permission_prompt|elicitation_dialog";
+const COPILOT_EVENTS: &[&str] = &[
+    "preToolUse",
+    "postToolUse",
+    "userPromptSubmitted",
+    "agentStop",
+];
 const CLAUDE_EVENTS: &[&str] = &[
     "Notification",
     "PermissionRequest",
@@ -179,6 +205,82 @@ pub fn install_hooks_file(path: &Path, exe_path: &str) -> Result<(), String> {
 /// Installs the Codex hook set into `path` (`~/.codex/hooks.json`).
 pub fn install_codex_hooks_file(path: &Path, exe_path: &str) -> Result<(), String> {
     install_into(path, exe_path, CODEX_EVENTS)
+}
+
+/// Installs the Copilot CLI hook set into `path` (`~/.copilot/hooks/swarmify.json`).
+/// Copilot's format is a flat list per event, with `bash` and `powershell` command fields.
+pub fn install_copilot_hooks_file(path: &Path, exe_path: &str) -> Result<(), String> {
+    update_settings(path, |root| {
+        strip_copilot_marked(root);
+        root.entry("version").or_insert_with(|| json!(1));
+        let hooks = root
+            .entry("hooks")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(|| "\"hooks\" is not a JSON object".to_owned())?;
+        for &event in COPILOT_EVENTS {
+            let entries = hooks
+                .entry(event)
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .ok_or_else(|| format!("\"hooks.{event}\" is not a JSON array"))?;
+            entries.push(copilot_hook(event, exe_path));
+        }
+        Ok(())
+    })
+}
+
+fn copilot_hook(event: &str, exe_path: &str) -> Value {
+    json!({
+        "type": "command",
+        "bash": format!("\"{exe_path}\" {HOOK_MARKER} {event}"),
+        "powershell": format!("& \"{exe_path}\" {HOOK_MARKER} {event}"),
+        "timeoutSec": 5,
+    })
+}
+
+fn is_copilot_marked(hook: &Value) -> bool {
+    ["bash", "powershell"]
+        .iter()
+        .filter_map(|key| hook.get(key).and_then(Value::as_str))
+        .any(|command| command.contains(HOOK_MARKER))
+}
+
+fn strip_copilot_marked(root: &mut Map<String, Value>) {
+    let Some(events) = root.get_mut("hooks").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for entries in events.values_mut().filter_map(Value::as_array_mut) {
+        entries.retain(|hook| !is_copilot_marked(hook));
+    }
+    events.retain(|_, entries| match entries.as_array() {
+        Some(entries) => !entries.is_empty(),
+        None => true,
+    });
+}
+
+pub fn copilot_hooks_installed_in_file(path: &Path) -> bool {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| parse_settings(&text).ok())
+        .is_some_and(|root| {
+            root.get("hooks")
+                .and_then(Value::as_object)
+                .is_some_and(|events| {
+                    events
+                        .values()
+                        .filter_map(Value::as_array)
+                        .flatten()
+                        .any(is_copilot_marked)
+                })
+        })
+}
+
+pub fn uninstall_copilot_hooks_file(path: &Path) -> Result<(), String> {
+    update_settings(path, |root| {
+        strip_copilot_marked(root);
+        Ok(())
+    })
 }
 
 /// Removes only the Swarmify entries from `path`, for either CLI's hook file.
@@ -209,6 +311,7 @@ enum Outcome {
 pub struct HooksReport {
     claude: Outcome,
     codex: Outcome,
+    copilot: Outcome,
     messages: Vec<String>,
 }
 
@@ -254,17 +357,22 @@ struct CliPaths {
     claude_file: PathBuf,
     codex_dir: PathBuf,
     codex_file: PathBuf,
+    copilot_dir: PathBuf,
+    copilot_file: PathBuf,
 }
 
 impl CliPaths {
     fn new(home: &Path) -> Self {
         let claude_dir = home.join(".claude");
         let codex_dir = home.join(".codex");
+        let copilot_dir = home.join(".copilot");
         Self {
             claude_file: claude_dir.join("settings.json"),
             codex_file: codex_dir.join("hooks.json"),
+            copilot_file: copilot_dir.join("hooks").join("swarmify.json"),
             claude_dir,
             codex_dir,
+            copilot_dir,
         }
     }
 }
@@ -286,9 +394,17 @@ fn install_in(home: &Path, exe_path: &str) -> HooksReport {
         &mut messages,
         |file| install_codex_hooks_file(file, exe_path),
     );
+    let copilot = run_for_cli(
+        "copilot",
+        paths.copilot_dir.is_dir(),
+        &paths.copilot_file,
+        &mut messages,
+        |file| install_copilot_hooks_file(file, exe_path),
+    );
     HooksReport {
         claude,
         codex,
+        copilot,
         messages,
     }
 }
@@ -310,9 +426,17 @@ fn uninstall_in(home: &Path) -> HooksReport {
         &mut messages,
         uninstall_hooks_file,
     );
+    let copilot = run_for_cli(
+        "copilot",
+        paths.copilot_file.is_file(),
+        &paths.copilot_file,
+        &mut messages,
+        uninstall_copilot_hooks_file,
+    );
     HooksReport {
         claude,
         codex,
+        copilot,
         messages,
     }
 }
@@ -321,7 +445,8 @@ fn status_in(home: &Path) -> HooksStatus {
     let paths = CliPaths::new(home);
     HooksStatus {
         enabled: hooks_installed_in_file(&paths.claude_file)
-            || hooks_installed_in_file(&paths.codex_file),
+            || hooks_installed_in_file(&paths.codex_file)
+            || copilot_hooks_installed_in_file(&paths.copilot_file),
     }
 }
 
@@ -486,9 +611,9 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        Outcome, hooks_installed_in_file, install_hooks_file, install_in, map_event,
-        prepare_hooks_dir, read_signals, resolve_event, signal_for, status_in,
-        uninstall_hooks_file, uninstall_in, write_signal,
+        hooks_installed_in_file, install_hooks_file, install_in, map_event, prepare_hooks_dir,
+        read_signals, resolve_event, signal_for, status_in, uninstall_hooks_file, uninstall_in,
+        write_signal, Outcome,
     };
     use serde_json::Value;
     use std::fs;
@@ -663,6 +788,33 @@ mod tests {
     fn unknown_event_is_ignored() {
         assert_eq!(map_event("SomethingElse", None), None);
         assert_eq!(map_event("", None), None);
+    }
+
+    #[test]
+    fn copilot_ask_user_before_tool_use_is_waiting() {
+        let ask = r#"{"toolName":"ask_user","toolArgs":{}}"#;
+        assert_eq!(
+            signal_for("preToolUse", ask),
+            Some(("preToolUse".to_owned(), "waiting"))
+        );
+        let bash = r#"{"toolName":"bash","toolArgs":{}}"#;
+        assert_eq!(
+            signal_for("preToolUse", bash),
+            Some(("preToolUse".to_owned(), "running"))
+        );
+        assert_eq!(
+            signal_for("postToolUse", ask),
+            Some(("postToolUse".to_owned(), "running"))
+        );
+        assert_eq!(
+            signal_for("agentStop", ""),
+            Some(("agentStop".to_owned(), "idle"))
+        );
+        assert_eq!(
+            signal_for("PreToolUse", ask),
+            Some(("PreToolUse".to_owned(), "running")),
+            "Claude's PreToolUse must keep its own mapping, not the Copilot ask_user rule"
+        );
     }
 
     #[test]
@@ -924,6 +1076,26 @@ mod tests {
         assert_eq!(report.claude, Outcome::Ok);
         assert_eq!(report.codex, Outcome::Skipped);
         assert!(!status_in(home).enabled);
+    }
+
+    #[test]
+    fn copilot_install_status_uninstall_round_trip() {
+        let tmp = TempDir::new("copilot-round-trip");
+        let home = &tmp.0;
+        fs::create_dir_all(home.join(".copilot")).unwrap();
+
+        let installed = install_in(home, EXE);
+        assert_eq!(installed.copilot, Outcome::Ok);
+        assert!(status_in(home).enabled);
+        let file = home.join(".copilot").join("hooks").join("swarmify.json");
+        let json = read_json(&file);
+        assert_eq!(json["version"], 1);
+        assert_eq!(json["hooks"]["preToolUse"][0]["timeoutSec"], 5);
+
+        let removed = uninstall_in(home);
+        assert_eq!(removed.copilot, Outcome::Ok);
+        assert!(!status_in(home).enabled);
+        assert!(event_names(&read_json(&file)).is_empty());
     }
 
     #[test]

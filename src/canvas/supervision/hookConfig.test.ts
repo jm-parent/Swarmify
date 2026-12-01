@@ -7,6 +7,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 const report: HooksReport = {
   claude: "ok",
   codex: "skipped",
+  copilot: "skipped",
   messages: ["Claude Code : hooks installés"],
 };
 

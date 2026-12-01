@@ -41,9 +41,9 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
     setPending(true);
     setError(null);
     try {
-      // Le backend signale les échecs dans le rapport (claude/codex à "error"), sans rejeter l'appel.
+      // Le backend signale les échecs dans le rapport (claude/codex/copilot à "error"), sans rejeter l'appel.
       const report = await (next ? installHooks() : uninstallHooks());
-      if (report.claude === "error" || report.codex === "error") {
+      if (report.claude === "error" || report.codex === "error" || report.copilot === "error") {
         setError(report.messages.join(" ") || "Échec de l'installation des hooks.");
       }
     } catch (err) {

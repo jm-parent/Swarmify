@@ -5,6 +5,7 @@ export type HookOutcome = "ok" | "skipped" | "error";
 export interface HooksReport {
   claude: HookOutcome;
   codex: HookOutcome;
+  copilot: HookOutcome;
   messages: string[];
 }
 

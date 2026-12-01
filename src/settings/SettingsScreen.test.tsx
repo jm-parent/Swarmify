@@ -62,6 +62,7 @@ describe("SettingsScreen", () => {
     vi.mocked(installHooks).mockResolvedValue({
       claude: "error",
       codex: "skipped",
+      copilot: "skipped",
       messages: ["settings.json : JSON invalide"],
     });
     const container = await render();
