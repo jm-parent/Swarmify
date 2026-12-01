@@ -10,7 +10,7 @@ import {
 } from "@xyflow/react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Bot, History, Image as ImageIcon, Layers, Globe, StickyNote, Users } from "lucide-react";
+import { Bot, History, Image as ImageIcon, LayoutList, Layers, Globe, StickyNote, Users } from "lucide-react";
 import "@xyflow/react/dist/style.css";
 import { useBoardApi, useBoardStore, type BoardStore } from "./boardStore";
 import { useWorkspaceStore } from "../workspaces/workspaceStore";
@@ -42,10 +42,18 @@ import { KanbanCard } from "./cards/KanbanCard";
 import { AgentCard } from "./cards/AgentCard";
 import { ImageCard } from "./cards/ImageCard";
 import { GroupCard } from "./cards/GroupCard";
+import { AgentsPanelCard } from "./agentsPanel/AgentsPanelCard";
 import { SupervisionBanner } from "./supervision/SupervisionBanner";
 import { useCardSignals } from "./supervision/useCardSignals";
 
-const nodeTypes = { note: NoteCard, kanban: KanbanCard, agent: AgentCard, image: ImageCard, group: GroupCard } satisfies NodeTypes;
+const nodeTypes = {
+  note: NoteCard,
+  kanban: KanbanCard,
+  agent: AgentCard,
+  image: ImageCard,
+  group: GroupCard,
+  "agents-panel": AgentsPanelCard,
+} satisfies NodeTypes;
 
 // Nœuds qui disparaissent avec la sélection : les nœuds sélectionnés, et les agents de leurs cadres si demandé.
 function vanishingIds(nodes: BoardNode[], withAgents: boolean): string[] {
@@ -216,6 +224,12 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
     const at = menu.flow;
     return [
       { id: "agent", label: "Agent", icon: Bot, onSelect: () => store.getState().addCard("agent", at) },
+      {
+        id: "agents-panel",
+        label: "Panneau des agents",
+        icon: LayoutList,
+        onSelect: () => store.getState().addCard("agents-panel", at),
+      },
       { id: "note", label: "Note", icon: StickyNote, onSelect: () => store.getState().addCard("note", at) },
       { id: "group", label: "Groupe", icon: Users, onSelect: () => setComposerAt(at) },
       {
