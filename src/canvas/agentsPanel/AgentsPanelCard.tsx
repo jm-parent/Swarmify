@@ -1,0 +1,52 @@
+import type { NodeProps } from "@xyflow/react";
+import { useBoardStore } from "../boardStore";
+import { CardFrame } from "../cards/CardFrame";
+import { useHooksEnabled } from "../supervision/useHooksEnabled";
+import type { BoardNode } from "../types";
+import { agentRows, agentSections } from "./agentsPanelModel";
+
+// La liste défile seule : nowheel garde la molette pour le défilement, nodrag empêche de déplacer la carte en glissant une ligne.
+export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
+  const nodes = useBoardStore((s) => s.nodes);
+  const signals = useBoardStore((s) => s.signals);
+  const launchedAt = useBoardStore((s) => s.launchedAt);
+  // `undefined` (pas encore lu) se traite comme activé, comme le bandeau.
+  const hooksEnabled = useHooksEnabled();
+  const sections = agentSections(agentRows(nodes, signals, hooksEnabled !== false, launchedAt));
+
+  return (
+    <CardFrame id={id} data={data} selected={selected}>
+      {sections.length === 0 ? (
+        <p className="agents-panel-empty">Aucun agent sur ce canevas</p>
+      ) : (
+        <div className="agents-panel-list nodrag nowheel">
+          {sections.map((section) => (
+            <section key={section.key} className="agents-panel-section">
+              <h3 className="agents-panel-heading">
+                <span className="agents-panel-heading__title">{section.title}</span>
+                <span className="agents-panel-heading__counts">
+                  {section.counts.total} · {section.counts.active} actifs · {section.counts.waiting} en attente
+                </span>
+              </h3>
+              <ul className="agents-panel-rows">
+                {section.rows.map((row) => (
+                  <li key={row.cardId} className="agents-panel-row nodrag nowheel">
+                    <span className="agents-panel-avatar" aria-hidden="true">
+                      {row.initials}
+                    </span>
+                    <span className="agents-panel-name">{row.name}</span>
+                    <span className="agents-panel-preset">{row.presetLabel}</span>
+                    <span className={`card-state ${row.stateView.shapeClass} ${row.stateView.colorClass}`}>
+                      <span className="card-state-shape" aria-hidden="true" />
+                      <span className="card-state-label">{row.stateView.label}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+    </CardFrame>
+  );
+}
