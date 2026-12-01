@@ -2,7 +2,7 @@ import { Panel, useReactFlow } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
 import { cardStateView, type CardStateView } from "./cardStateView";
 import { centerTarget } from "./centerTarget";
-import { deriveSupervision, type SupervisionGroup } from "./deriveSupervision";
+import { deriveSupervision, type SupervisionEntry, type SupervisionGroup } from "./deriveSupervision";
 import { useHooksEnabled } from "./useHooksEnabled";
 
 const GROUP_TEXT: Record<SupervisionGroup, string> = {
@@ -25,6 +25,27 @@ const GROUP_STATE: Record<SupervisionGroup, CardStateView> = {
   active: cardStateView("running"),
   error: cardStateView("error"),
 };
+
+interface EntrySection {
+  key: string;
+  title: string;
+  entries: SupervisionEntry[];
+}
+
+// Les sections suivent l'ordre de la première entrée de chaque groupe (donc le plus urgent d'abord) ; « Sans groupe » vient en dernier.
+function sectionsOf(entries: SupervisionEntry[]): EntrySection[] {
+  const sections = new Map<string, EntrySection>();
+  for (const entry of entries) {
+    const key = entry.groupId ?? "";
+    let section = sections.get(key);
+    if (!section) {
+      section = { key, title: key === "" ? "Sans groupe" : entry.groupTitle || "Groupe sans nom", entries: [] };
+      sections.set(key, section);
+    }
+    section.entries.push(entry);
+  }
+  return [...sections.values()].sort((a, b) => Number(a.key === "") - Number(b.key === ""));
+}
 
 function GroupShape({ group }: { group: SupervisionGroup }) {
   const { shapeClass, colorClass } = GROUP_STATE[group];
@@ -105,22 +126,29 @@ export function SupervisionBanner() {
         </button>
       )}
       {entries.length > 0 && (
-        <ul className="supervision-banner__entries">
-          {entries.map((entry) => (
-            <li key={entry.cardId}>
-              <button
-                type="button"
-                className="supervision-banner__entry"
-                style={{ pointerEvents: "auto", cursor: "pointer" }}
-                onClick={() => jumpToCard(entry.cardId)}
-              >
-                <GroupShape group={entry.group} />
-                <span className="supervision-banner__name">{entry.title}</span>{" "}
-                <span className="supervision-banner__group">{GROUP_TEXT[entry.group]}</span>
-              </button>
-            </li>
+        <div className="supervision-banner__entries">
+          {sectionsOf(entries).map((section) => (
+            <section key={section.key || "none"} className="supervision-banner__section">
+              <h3 className="supervision-banner__heading">{section.title}</h3>
+              <ul className="supervision-banner__list">
+                {section.entries.map((entry) => (
+                  <li key={entry.cardId}>
+                    <button
+                      type="button"
+                      className="supervision-banner__entry"
+                      style={{ pointerEvents: "auto", cursor: "pointer" }}
+                      onClick={() => jumpToCard(entry.cardId)}
+                    >
+                      <GroupShape group={entry.group} />
+                      <span className="supervision-banner__name">{entry.title}</span>{" "}
+                      <span className="supervision-banner__group">{GROUP_TEXT[entry.group]}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </div>
       )}
     </Panel>
   );

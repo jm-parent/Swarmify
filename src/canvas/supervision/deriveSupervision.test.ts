@@ -71,7 +71,9 @@ describe("deriveSupervision", () => {
     const result = deriveSupervision(cards, signals, undefined, false);
 
     expect(result.counts).toEqual({ active: 1, waiting: 0 });
-    expect(result.entries).toEqual([{ cardId: "res", title: "Résiduel", group: "active" }]);
+    expect(result.entries).toEqual([
+      { cardId: "res", title: "Résiduel", group: "active", groupId: null, groupTitle: null },
+    ]);
   });
 
   it("ne compte un agent idle dans aucun groupe", () => {
@@ -89,7 +91,9 @@ describe("deriveSupervision", () => {
 
     const result = deriveSupervision(cards, {});
 
-    expect(result.entries).toEqual([{ cardId: "err", title: "Erreur", group: "error" }]);
+    expect(result.entries).toEqual([
+      { cardId: "err", title: "Erreur", group: "error", groupId: null, groupTitle: null },
+    ]);
     expect(result.counts).toEqual({ active: 0, waiting: 0 });
   });
 
@@ -125,7 +129,27 @@ describe("deriveSupervision", () => {
     const afterRunning = deriveSupervision(cards, { c1: { state: "running", at: at + 500 } });
 
     expect(afterRunning.counts).toEqual({ active: 1, waiting: 0 });
-    expect(afterRunning.entries).toEqual([{ cardId: "c1", title: "Agent", group: "active" }]);
+    expect(afterRunning.entries).toEqual([
+      { cardId: "c1", title: "Agent", group: "active", groupId: null, groupTitle: null },
+    ]);
+  });
+
+  it("rattache chaque entrée à son groupe de canevas", () => {
+    const group: BoardNode = {
+      id: "g1",
+      type: "group",
+      position: { x: 0, y: 0 },
+      data: { title: "Backend", status: "idle", collapsed: false },
+    };
+    const inGroup = { ...agent("a1", "Dans le groupe", "running"), parentId: "g1" };
+    const loose = agent("a2", "Hors groupe", "running");
+
+    const result = deriveSupervision([group, inGroup, loose], {});
+
+    expect(result.entries).toEqual([
+      { cardId: "a1", title: "Dans le groupe", group: "active", groupId: "g1", groupTitle: "Backend" },
+      { cardId: "a2", title: "Hors groupe", group: "active", groupId: null, groupTitle: null },
+    ]);
   });
 
   it("ignore les cartes qui ne sont pas des agents", () => {

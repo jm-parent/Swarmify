@@ -29,7 +29,10 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, l
   const state = cardStateView(data.status, hooksEnabled !== false);
 
   return (
-    <div className={`card status-${data.status}${selected ? " selected" : ""}${data.collapsed ? " card-collapsed" : ""}`}>
+    <div
+      className={`card status-${data.status}${selected ? " selected" : ""}${data.collapsed ? " card-collapsed" : ""}`}
+      data-tone={showState ? state.tone : undefined}
+    >
       <NodeResizer
         isVisible={selected && !data.collapsed}
         minWidth={180}

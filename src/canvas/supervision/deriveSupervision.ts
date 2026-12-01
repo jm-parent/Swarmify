@@ -7,6 +7,9 @@ export interface SupervisionEntry {
   cardId: string;
   title: string;
   group: SupervisionGroup;
+  // Groupe de canevas dont l'agent est membre ; `null` s'il n'appartient à aucun groupe.
+  groupId: string | null;
+  groupTitle: string | null;
 }
 
 export interface SupervisionResult {
@@ -30,6 +33,7 @@ export function deriveSupervision(
 ): SupervisionResult {
   const counts = { active: 0, waiting: 0 };
   const entries: SupervisionEntry[] = [];
+  const groupTitles = new Map(cards.filter((c) => c.type === "group").map((c) => [c.id, c.data.title]));
 
   for (const card of cards) {
     if (card.type !== "agent") continue;
@@ -39,7 +43,14 @@ export function deriveSupervision(
     if (group === null) continue;
 
     if (group !== "error") counts[group] += 1;
-    entries.push({ cardId: card.id, title: card.data.title, group });
+    const groupId = card.parentId ?? null;
+    entries.push({
+      cardId: card.id,
+      title: card.data.title,
+      group,
+      groupId,
+      groupTitle: groupId === null ? null : (groupTitles.get(groupId) ?? null),
+    });
   }
 
   entries.sort(
