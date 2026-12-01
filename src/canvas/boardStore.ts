@@ -38,6 +38,14 @@ export function createCard(type: CardType, position: XYPosition, takenTitles: re
       },
     };
   }
+  if (type === "agents-panel") {
+    return {
+      ...base,
+      width: 320,
+      height: 360,
+      data: { title: "Gestion des Agents", status: "idle", collapsed: false },
+    };
+  }
   return {
     ...base,
     width: 280,

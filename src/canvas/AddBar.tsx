@@ -1,5 +1,5 @@
 import { Panel, useReactFlow, type XYPosition } from "@xyflow/react";
-import { Bot, Download, Kanban, StickyNote, Upload, Users } from "lucide-react";
+import { Bot, Download, Kanban, LayoutList, StickyNote, Upload, Users } from "lucide-react";
 import { useBoardApi, useBoardStore } from "./boardStore";
 import { DEFAULT_GROUP_SIZE } from "./groups/groupOps";
 import { exportBoard, importBoard } from "./persistence";
@@ -41,6 +41,9 @@ export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void })
       </button>
       <button type="button" aria-label="Ajouter un agent" title="Ajouter un agent" onClick={() => add("agent")}>
         <Bot size={18} />
+      </button>
+      <button type="button" aria-label="Ajouter le panneau des agents" title="Ajouter le panneau des agents" onClick={() => add("agents-panel")}>
+        <LayoutList size={18} />
       </button>
       <button type="button" aria-label="Ajouter un groupe" title="Ajouter un groupe" onClick={addGroup}>
         <Users size={18} />
