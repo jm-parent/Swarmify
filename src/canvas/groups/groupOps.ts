@@ -45,7 +45,7 @@ function findGroup(nodes: BoardNode[], groupId: string): BoardNode {
   return node;
 }
 
-function membersOf(nodes: BoardNode[], groupId: string): BoardNode[] {
+export function membersOf(nodes: BoardNode[], groupId: string): BoardNode[] {
   return nodes.filter((n) => n.type === "agent" && n.parentId === groupId);
 }
 
@@ -235,6 +235,20 @@ export function resizeGroup(nodes: BoardNode[], groupId: string, size: { width: 
   return fitGroup(withSize, groupId);
 }
 
+// Colonnes qui rapprochent la grille d'un carré en pixels, sans forcer le carré (spec 006, FR-006).
+export function columnsFor(count: number, cell: { width: number; height: number }): number {
+  let best = 1;
+  let bestGap = Infinity;
+  for (let cols = 1; cols <= count; cols++) {
+    const gap = Math.abs(cols * cell.width - Math.ceil(count / cols) * cell.height);
+    if (gap < bestGap) {
+      best = cols;
+      bestGap = gap;
+    }
+  }
+  return best;
+}
+
 // Range les agents du groupe en grille, dans l'ordre de lecture. Les autres nœuds ne bougent pas.
 export function arrangeGroup(nodes: BoardNode[], groupId: string): BoardNode[] {
   findGroup(nodes, groupId);
@@ -248,7 +262,7 @@ export function arrangeGroup(nodes: BoardNode[], groupId: string): BoardNode[] {
     width: Math.max(...members.map((m) => m.width ?? 0)),
     height: Math.max(...members.map((m) => m.height ?? 0)),
   };
-  const cols = Math.ceil(Math.sqrt(members.length));
+  const cols = columnsFor(members.length, cell);
   const slots = new Map(
     members.map((m, i) => [
       m.id,
