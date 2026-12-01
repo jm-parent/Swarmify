@@ -9,7 +9,7 @@ import { SupervisionBanner } from "./SupervisionBanner";
 
 vi.mock("./hookConfig", () => ({ hooksStatus: vi.fn() }));
 
-const flow = vi.hoisted(() => ({ getInternalNode: vi.fn(), getZoom: vi.fn(), setCenter: vi.fn() }));
+const flow = vi.hoisted(() => ({ fitView: vi.fn() }));
 vi.mock("@xyflow/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@xyflow/react")>()),
   useReactFlow: () => flow,
@@ -139,15 +139,7 @@ describe("SupervisionBanner", () => {
     expect(container.querySelector('[role="button"]')).toBeNull();
   });
 
-  it("clic sur une entrée : centre la caméra sur la carte puis donne le focus à son terminal", () => {
-    flow.getInternalNode.mockReturnValue({
-      position: { x: 0, y: 0 },
-      internals: { positionAbsolute: { x: -300, y: -120 } },
-      measured: { width: 200, height: 100 },
-      width: 200,
-      height: 100,
-    });
-    flow.getZoom.mockReturnValue(0.8);
+  it("clic sur une entrée : ajuste la vue sur la carte puis donne le focus à son terminal", () => {
     const store = createBoardStore("ws-1", "C:\\projet", [agent("w1", "Relecture", "running")]);
     store.setState({ signals: { w1: { state: "waiting", at: 1 } } });
     const container = render(store);
@@ -161,8 +153,7 @@ describe("SupervisionBanner", () => {
 
     container.querySelector<HTMLElement>(".supervision-banner__entry")?.click();
 
-    expect(flow.getInternalNode).toHaveBeenCalledWith("w1");
-    expect(flow.setCenter).toHaveBeenCalledWith(-200, -70, { zoom: 0.8, duration: 300 });
+    expect(flow.fitView).toHaveBeenCalledWith({ nodes: [{ id: "w1" }], padding: 80, duration: 300 });
     expect(document.activeElement).toBe(terminal);
     card.remove();
   });

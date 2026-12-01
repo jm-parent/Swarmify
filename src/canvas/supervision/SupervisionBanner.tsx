@@ -1,7 +1,7 @@
 import { Panel, useReactFlow } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
+import { FIT_PADDING_PX } from "../zoom";
 import { cardStateView, type CardStateView } from "./cardStateView";
-import { centerTarget } from "./centerTarget";
 import { deriveSupervision, type SupervisionEntry, type SupervisionGroup } from "./deriveSupervision";
 import { useHooksEnabled } from "./useHooksEnabled";
 
@@ -62,21 +62,13 @@ export function SupervisionBanner() {
   const signals = useBoardStore((s) => s.signals);
   const launchedAt = useBoardStore((s) => s.launchedAt);
   const setSettingsOpen = useBoardStore((s) => s.setSettingsOpen);
-  const { getInternalNode, getZoom, setCenter } = useReactFlow();
+  const { fitView } = useReactFlow();
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
   const { counts, entries } = deriveSupervision(nodes, signals, launchedAt, hooksEnabled !== false);
 
   const jumpToCard = (cardId: string) => {
-    const internal = getInternalNode(cardId);
-    if (!internal) return;
-    const { x, y } = centerTarget({
-      position: internal.internals.positionAbsolute,
-      measured: internal.measured,
-      width: internal.width,
-      height: internal.height,
-    });
-    void setCenter(x, y, { zoom: getZoom(), duration: 300 });
+    void fitView({ nodes: [{ id: cardId }], padding: FIT_PADDING_PX, duration: 300 });
     // Pas de registre de refs : le terminal est le textarea xterm de la carte, repéré par l'id React Flow (qui vaut l'id de carte).
     // preventScroll : le viewport React Flow est en overflow hidden, le focus ne doit pas le décaler pendant l'animation.
     document

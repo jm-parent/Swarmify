@@ -36,15 +36,15 @@ En tant qu'utilisateur qui fait tourner plusieurs agents, je veux voir en haut �
 
 ### User Story 2 - Aller directement à une carte depuis le bandeau (Priority: P1)
 
-En tant qu'utilisateur, je veux cliquer sur un agent listé dans le bandeau pour que la caméra se centre sur sa carte, afin de ne pas chercher l'agent sur un board qui peut être grand.
+En tant qu'utilisateur, je veux cliquer sur un agent listé dans le bandeau pour que la vue s'ajuste sur sa carte, afin de ne pas chercher l'agent sur un board qui peut être grand.
 
 **Why this priority**: Le bandeau sans navigation oblige à chercher la carte à la main. Le clic est l'action qui rend le bandeau utile.
 
-**Independent Test**: Avec dix cartes réparties sur le board et la caméra à l'opposé d'un agent, cliquer sur cet agent dans le bandeau et vérifier que sa carte est au centre de l'écran.
+**Independent Test**: Avec dix cartes réparties sur le board et la caméra à l'opposé d'un agent, cliquer sur cet agent dans le bandeau et vérifier que la vue s'ajuste sur sa carte.
 
 **Acceptance Scenarios**:
 
-1. **Given** un agent en attente hors de l'écran, **When** l'utilisateur clique son entrée dans le bandeau, **Then** la caméra se déplace pour centrer la carte de cet agent.
+1. **Given** un agent en attente hors de l'écran, **When** l'utilisateur clique son entrée dans le bandeau, **Then** la vue s'ajuste sur la carte de cet agent.
 2. **Given** un agent déjà visible au centre, **When** l'utilisateur clique son entrée, **Then** la caméra ne bouge pas de manière visible et la carte est mise en évidence.
 
 ---
@@ -95,7 +95,7 @@ En tant qu'utilisateur avec beaucoup d'agents, je veux replier une carte agent p
 - **FR-001**: Le système MUST afficher un bandeau de supervision en haut à droite du board, visible à tout moment sans fermer de panneau.
 - **FR-002**: Le bandeau MUST afficher deux compteurs sur deux groupes disjoints, par ordre de priorité : en attente, actif (tout agent en cours d'exécution, avec ou sans focus). Un agent inactif ou en erreur n'est compté dans aucun groupe.
 - **FR-003**: Chaque entrée du bandeau MUST afficher le nom de l'agent et son état, et MUST être cliquable. Les entrées MUST être regroupées par groupe de canevas, sous le titre du groupe ; les agents sans groupe sont listés en dernier, sous « Sans groupe ».
-- **FR-004**: Un clic sur une entrée du bandeau MUST centrer la caméra sur la carte correspondante, à son niveau de zoom courant.
+- **FR-004**: Un clic sur une entrée du bandeau MUST ajuster la vue sur la carte correspondante (fit sur cette seule carte, avec marge), pour que la carte occupe l'écran.
 - **FR-005**: Chaque carte agent MUST afficher l'un des états suivants : actif (agent en cours d'exécution), en attente, erreur, ou inactif quand l'agent n'est pas lancé. Le repli est un indicateur distinct de l'état (voir FR-008).
 - **FR-006**: L'état « erreur » MUST être distinguable de « en cours » et de « en attente » sans dépendre de la couleur seule.
 - **FR-007**: L'état « en attente » MUST être détecté automatiquement quand l'agent attend une décision de l'utilisateur, via des hooks installés dans la config de Claude Code, de Codex et de Copilot CLI. La config d'origine MUST être sauvegardée avant toute modification, et l'utilisateur MUST pouvoir désactiver les hooks depuis l'app. Pour Copilot CLI, le fichier de hooks est dédié (`~/.copilot/hooks/swarmify.json`) : les hooks de l'utilisateur ne sont jamais modifiés. Pour Copilot, « en attente » couvre uniquement la question posée via `ask_user` (événement `preToolUse`) ; Copilot ne documente pas de hook pour les demandes d'approbation d'outil.
@@ -115,7 +115,7 @@ En tant qu'utilisateur avec beaucoup d'agents, je veux replier une carte agent p
 ### Measurable Outcomes
 
 - **SC-001**: L'utilisateur identifie qu'un agent attend une décision en moins de 3 secondes à partir du bandeau, sans parcourir le board.
-- **SC-002**: Un clic sur une entrée du bandeau amène la carte au centre de l'écran en une seule action.
+- **SC-002**: Un clic sur une entrée du bandeau ajuste la vue sur la carte en une seule action.
 - **SC-003**: Le bandeau reflète un changement d'état d'agent en moins de 2 secondes.
 - **SC-004**: Avec dix agents sur le board, le bandeau et les états restent à jour sans ralentissement perceptible du déplacement de la caméra.
 - **SC-005**: Les quatre états (inactif, actif, en attente, erreur) sont distinguables sur la carte par au moins deux indices (couleur, forme, texte), y compris pour un utilisateur daltonien.

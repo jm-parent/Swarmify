@@ -86,7 +86,7 @@
 ### Implémentation US2
 
 - [ ] T026 [US2] Créer `src/canvas/supervision/centerTarget.ts` avec la fonction pure `centerTarget(node)` testée en T025. Dépend de T025.
-- [ ] T027 [US2] Dans `SupervisionBanner.tsx`, le clic appelle `setCenter(cx, cy, { zoom: getZoom(), duration: 300 })` via `useReactFlow`, puis donne le focus au terminal de la carte. Si la carte est déjà au centre, la caméra ne bouge pas de façon visible (FR-004). Dépend de T021 et T026.
+- [ ] T027 [US2] Dans `SupervisionBanner.tsx`, le clic appelle `fitView({ nodes: [{ id }], padding: FIT_PADDING_PX, duration: 300 })` via `useReactFlow`, puis donne le focus au terminal de la carte (FR-004). Remplace le centrage `setCenter` et supprime `centerTarget.ts` (T025/T026 devenus sans objet). Dépend de T021.
 
 **Checkpoint** : un clic sur une entrée amène la carte au centre en une action (quickstart S3).
 

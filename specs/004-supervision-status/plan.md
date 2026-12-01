@@ -14,7 +14,7 @@ Approche technique :
 - **Lecture côté app** : un petit polling (1 s) de ce dossier de signaux, côté Rust, exposé par une commande Tauri. Pas de nouvelle dépendance.
 - **État « actif »** : dérivé de l'état `running`, avec ou sans focus du terminal. Le bandeau est une vue dérivée, il ne stocke rien.
 - **Repli** : un booléen `collapsed` sur `CardData`, persisté avec le board.
-- **Centrage** : `setCenter` de React Flow au zoom courant.
+- **Ajustement** : `fitView` de React Flow sur la seule carte cliquée, avec la marge `FIT_PADDING_PX`.
 
 ## Technical Context
 
@@ -90,7 +90,7 @@ src/canvas/
     ├── deriveSupervision.ts      # fonction pure : cartes -> compteurs et entrées du bandeau
     ├── useCardSignals.ts         # polling de read_card_signals (1 s) -> état « en attente »
     ├── hookConfig.ts             # invoke install/uninstall des hooks, état activé/désactivé
-    └── SupervisionBanner.tsx     # bandeau haut droite, clic -> setCenter
+    └── SupervisionBanner.tsx     # bandeau haut droite, clic -> fitView
 
 src-tauri/src/
 ├── hooks.rs                      # NOUVEAU : parsing événements, fichiers de signal,
