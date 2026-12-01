@@ -38,7 +38,7 @@ Ordre des lignes dans une section : en attente, puis actif, puis erreur, puis in
 | `key` | identifiant du groupe, ou `"none"` pour « Sans groupe » |
 | `title` | titre du groupe ; « Sans groupe » pour la dernière section |
 | `rows` | lignes de la section, après filtrage |
-| `counts` | `{ total, active, waiting }` calculés sur **toutes** les lignes de la section, avant filtrage |
+| `counts` | `{ total, active, waiting }` calculés sur les lignes **affichées** de la section, après filtrage (SC-004) |
 
 Règles :
 - Les sections suivent l'ordre des groupes du canevas. « Sans groupe » est toujours en dernier.
