@@ -1,6 +1,7 @@
 import { Panel } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
 import { deriveSupervision, type SupervisionGroup } from "./deriveSupervision";
+import { useHooksEnabled } from "./useHooksEnabled";
 
 const GROUP_TEXT: Record<SupervisionGroup, string> = {
   waiting: "En attente",
@@ -18,7 +19,10 @@ export function SupervisionBanner() {
   const focusedCardId = useBoardStore((s) => s.focusedCardId);
   const signals = useBoardStore((s) => s.signals);
   const launchedAt = useBoardStore((s) => s.launchedAt);
-  const { counts, entries } = deriveSupervision(nodes, focusedCardId, signals, launchedAt);
+  const setSettingsOpen = useBoardStore((s) => s.setSettingsOpen);
+  // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
+  const hooksEnabled = useHooksEnabled();
+  const { counts, entries } = deriveSupervision(nodes, focusedCardId, signals, launchedAt, hooksEnabled !== false);
 
   return (
     <Panel position="top-right" className="supervision-banner" style={{ pointerEvents: "none" }}>
@@ -29,6 +33,16 @@ export function SupervisionBanner() {
           </span>
         ))}
       </div>
+      {hooksEnabled === false && (
+        <button
+          type="button"
+          className="supervision-banner__settings"
+          style={{ pointerEvents: "auto" }}
+          onClick={() => setSettingsOpen(true)}
+        >
+          Hooks désactivés — ouvrir les réglages
+        </button>
+      )}
       {entries.length > 0 && (
         <ul className="supervision-banner__entries">
           {entries.map((entry) => (

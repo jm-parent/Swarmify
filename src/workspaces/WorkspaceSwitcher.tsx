@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useStore } from "zustand";
 import { ConfirmDialog } from "../canvas/ConfirmDialog";
 import { errorMessage } from "../canvas/images";
+import type { BoardStore } from "../canvas/boardStore";
 import { SettingsScreen } from "../settings/SettingsScreen";
 import { pickWorkspaceFolder, type Workspace } from "./workspaceApi";
 import { useWorkspaceStore } from "./workspaceStore";
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count > 1 ? "s" : ""}`;
+}
+
+// Le drapeau vit dans le store du board actif : WorkspaceSwitcher est hors de BoardContext.
+function ActiveSettings({ store }: { store: BoardStore }) {
+  const settingsOpen = useStore(store, (s) => s.settingsOpen);
+  if (!settingsOpen) return null;
+  return <SettingsScreen onClose={() => store.getState().setSettingsOpen(false)} />;
 }
 
 export function WorkspaceSwitcher({ onOpenHistory }: { onOpenHistory?: () => void }) {
@@ -20,7 +29,6 @@ export function WorkspaceSwitcher({ onOpenHistory }: { onOpenHistory?: () => voi
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -71,6 +79,7 @@ export function WorkspaceSwitcher({ onOpenHistory }: { onOpenHistory?: () => voi
   const nodes = activeId ? (open[activeId]?.store.getState().nodes ?? []) : [];
   const agents = nodes.filter((n) => n.type === "agent");
   const running = agents.filter((n) => n.data.status === "running").length;
+  const activeStore = activeId ? open[activeId]?.store : undefined;
 
   return (
     <div className="workspace-switcher" ref={rootRef}>
@@ -83,10 +92,14 @@ export function WorkspaceSwitcher({ onOpenHistory }: { onOpenHistory?: () => voi
       >
         {active?.name ?? "Workspace"} <span aria-hidden="true">▾</span>
       </button>
-      <button type="button" className="workspace-settings" onClick={() => setSettingsOpen(true)}>
+      <button
+        type="button"
+        className="workspace-settings"
+        onClick={() => activeStore?.getState().setSettingsOpen(true)}
+      >
         Réglages
       </button>
-      {settingsOpen && <SettingsScreen onClose={() => setSettingsOpen(false)} />}
+      {activeStore && <ActiveSettings store={activeStore} />}
       {error && <p className="workspace-error" role="alert">{error}</p>}
       {menuOpen && (
         <div className="workspace-menu" role="menu">

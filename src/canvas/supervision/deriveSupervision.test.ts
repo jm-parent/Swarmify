@@ -65,6 +65,16 @@ describe("deriveSupervision", () => {
     expect(result.entries.every((entry) => entry.group === "waiting")).toBe(true);
   });
 
+  it("ignore l'attente quand les hooks sont désactivés, même avec un état résiduel", () => {
+    const cards = [agent("res", "Résiduel", "running"), agent("stale", "Statut attente", "waiting")];
+    const signals: Record<string, CardSignal> = { res: { state: "waiting", at } };
+
+    const result = deriveSupervision(cards, "res", signals, undefined, false);
+
+    expect(result.counts).toEqual({ active: 1, background: 0, waiting: 0 });
+    expect(result.entries).toEqual([{ cardId: "res", title: "Résiduel", group: "active" }]);
+  });
+
   it("ne compte un agent idle dans aucun groupe", () => {
     const cards = [agent("idle-focus", "Inactif focus", "idle"), agent("idle", "Inactif", "idle")];
     const signals: Record<string, CardSignal> = { idle: { state: "idle", at } };

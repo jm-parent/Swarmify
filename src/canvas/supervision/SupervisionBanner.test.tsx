@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardContext, createBoardStore, type BoardStore } from "../boardStore";
 import type { BoardNode, CardStatus } from "../types";
+import { hooksStatus } from "./hookConfig";
 import { SupervisionBanner } from "./SupervisionBanner";
+
+vi.mock("./hookConfig", () => ({ hooksStatus: vi.fn() }));
 
 function agent(id: string, title: string, status: CardStatus): BoardNode {
   return {
@@ -37,6 +40,10 @@ describe("SupervisionBanner", () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   });
 
+  beforeEach(() => {
+    vi.mocked(hooksStatus).mockResolvedValue({ enabled: true });
+  });
+
   afterEach(() => {
     unmounts.forEach((unmount) => unmount());
     unmounts = [];
@@ -58,5 +65,33 @@ describe("SupervisionBanner", () => {
 
     expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 1");
     expect(container.querySelector(".supervision-banner__entry")?.textContent).toBe("Relecture En attente");
+  });
+
+  it("hooks désactivés : lien vers les réglages, sans entrée en attente", async () => {
+    vi.mocked(hooksStatus).mockResolvedValue({ enabled: false });
+    const store = createBoardStore("ws-1", "C:\\projet", [agent("w1", "Relecture", "running")]);
+    store.setState({ signals: { w1: { state: "waiting", at: 1 } } });
+    const container = render(store);
+    await act(async () => {});
+
+    expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 0");
+    expect(container.querySelector(".supervision-banner__entry .supervision-banner__group")?.textContent).toBe(
+      "En arrière-plan",
+    );
+
+    const link = container.querySelector<HTMLButtonElement>(".supervision-banner__settings");
+    expect(link?.textContent).toBe("Hooks désactivés — ouvrir les réglages");
+    link?.click();
+    expect(store.getState().settingsOpen).toBe(true);
+  });
+
+  it("hooks activés : aucun lien vers les réglages", async () => {
+    const store = createBoardStore("ws-1", "C:\\projet", [agent("w1", "Relecture", "running")]);
+    store.setState({ signals: { w1: { state: "waiting", at: 1 } } });
+    const container = render(store);
+    await act(async () => {});
+
+    expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 1");
+    expect(container.querySelector(".supervision-banner__settings")).toBeNull();
   });
 });

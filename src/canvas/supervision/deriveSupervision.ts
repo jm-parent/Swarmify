@@ -22,11 +22,13 @@ const GROUP_ORDER: Record<SupervisionGroup, number> = {
 };
 
 // `launchedAt` is optional: when a card has no entry, no launch filter applies.
+// Sans hooks installés (`hooksEnabled` faux), aucune carte n'est en attente, même avec un état « waiting » résiduel.
 export function deriveSupervision(
   cards: BoardNode[],
   focusedCardId: string | null,
   signals: Record<string, CardSignal>,
   launchedAt?: Record<string, number>,
+  hooksEnabled = true,
 ): SupervisionResult {
   const counts = { active: 0, background: 0, waiting: 0 };
   const entries: SupervisionEntry[] = [];
@@ -35,7 +37,7 @@ export function deriveSupervision(
     if (card.type !== "agent") continue;
 
     const signal = usableSignal(card.id, signals, launchedAt);
-    const group = classify(card, focusedCardId, signal);
+    const group = classify(card, focusedCardId, signal, hooksEnabled);
     if (group === null) continue;
 
     if (group !== "error") counts[group] += 1;
@@ -67,9 +69,10 @@ function classify(
   card: BoardNode,
   focusedCardId: string | null,
   signal: CardSignal | undefined,
+  hooksEnabled: boolean,
 ): SupervisionGroup | null {
   const status = card.data.status;
-  if (signal?.state === "waiting" || status === "waiting") return "waiting";
+  if (hooksEnabled && (signal?.state === "waiting" || status === "waiting")) return "waiting";
   if (status === "error") return "error";
   if (status === "running" && card.id === focusedCardId) return "active";
   if (status === "running") return "background";

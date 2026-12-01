@@ -84,6 +84,8 @@ export interface BoardState {
   signals: Record<string, CardSignal>;
   // Epoch en millisecondes du dernier lancement PTY réussi de chaque carte.
   launchedAt: Record<string, number>;
+  // Écran Réglages ouvert : partagé entre le sélecteur de workspace et le bandeau du board.
+  settingsOpen: boolean;
   onNodesChange: (changes: NodeChangeset<BoardNode>) => void;
   checkpoint: () => void;
   addCard: (type: CardType, position: XYPosition) => string;
@@ -124,6 +126,7 @@ export interface BoardState {
   markCardLaunched: (id: string) => void;
   // Remplace tout le registre des signaux (appelé par le polling).
   setSignals: (signals: Record<string, CardSignal>) => void;
+  setSettingsOpen: (open: boolean) => void;
 }
 
 export type BoardStore = StoreApi<BoardState>;
@@ -140,6 +143,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     focusedCardId: null,
     signals: {},
     launchedAt: {},
+    settingsOpen: false,
 
     onNodesChange: (changes) => set({ nodes: changes.applyTo(get().nodes) }),
 
@@ -439,6 +443,8 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     markCardLaunched: (id) => set({ launchedAt: { ...get().launchedAt, [id]: Date.now() } }),
 
     setSignals: (signals) => set({ signals }),
+
+    setSettingsOpen: (open) => set({ settingsOpen: open }),
   }));
 }
 

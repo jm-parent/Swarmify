@@ -43,6 +43,15 @@ describe("boardStore", () => {
     expect(getState().past).toHaveLength(0);
   });
 
+  it("garde l'écran Réglages hors du board et de l'historique", () => {
+    const nodes = getState().nodes;
+    getState().setSettingsOpen(true);
+
+    expect(getState().settingsOpen).toBe(true);
+    expect(getState().nodes).toBe(nodes);
+    expect(getState().past).toHaveLength(0);
+  });
+
   it("enregistre l'heure de lancement d'une carte sans toucher aux autres", () => {
     setState({ launchedAt: { n2: 5 } });
     vi.spyOn(Date, "now").mockReturnValue(1234);
