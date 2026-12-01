@@ -1360,8 +1360,11 @@ body,
   gap: 5px;
   min-width: 0;
   overflow: hidden;
-  font-size: 11px;
-  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -1402,6 +1405,8 @@ body,
 .state-color-success { color: var(--success); }
 .state-color-warn { color: var(--warn); }
 .state-color-danger { color: var(--danger); }
+/* #E5483A sur le fond de carte est sous 4,5:1 pour du texte 9 px ; le libellé prend la variante claire, les formes gardent --danger. */
+.state-color-danger .card-state-label { color: #EE6A5D; }
 
 /* Bandeau de supervision (coin haut-droit du canvas). Le conteneur ne capte pas le pointeur ; seul le lien l'attrape. */
 .supervision-banner {
