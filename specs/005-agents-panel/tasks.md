@@ -82,9 +82,9 @@
 
 ### Implémentation de la US2
 
-- [ ] T017 [US2] Ajouter à `src/canvas/agentsPanel/agentsPanelModel.ts` la fonction de filtrage et les compteurs des filtres. Contraintes (data-model §4) : « Les compteurs des filtres sont calculés sur l'ensemble des agents, sans filtre appliqué : `Tous (total)`, `Actifs (active)`, `En attente (waiting)` ». Filtres : `"all" | "active" | "waiting"`, valeur initiale `"all"`. Dépend de T009
-- [ ] T018 [US2] Ajouter la barre de filtres dans `src/canvas/agentsPanel/AgentsPanelCard.tsx`, avec `useState` local (non persisté) et `nodrag`. Masquer les sections sans ligne visible (FR-007). Pas de filtre « Erreur ». Dépend de T012, T017
-- [ ] T019 [US2] Ajouter à `src/canvas/agentsPanel/AgentsPanelCard.test.tsx` le test du clic sur chaque filtre, de la section masquée, du message « Aucun agent dans ce filtre » quand le filtre ne laisse aucune ligne, du cas de deux panneaux indépendants, et du retour du filtre à « Tous » après un nouveau montage (rechargement). Dépend de T015, T018
+- [x] T017 [US2] Ajouter à `src/canvas/agentsPanel/agentsPanelModel.ts` la fonction de filtrage et les compteurs des filtres. Contraintes (data-model §4) : « Les compteurs des filtres sont calculés sur l'ensemble des agents, sans filtre appliqué : `Tous (total)`, `Actifs (active)`, `En attente (waiting)` ». Filtres : `"all" | "active" | "waiting"`, valeur initiale `"all"`. Dépend de T009
+- [x] T018 [US2] Ajouter la barre de filtres dans `src/canvas/agentsPanel/AgentsPanelCard.tsx`, avec `useState` local (non persisté) et `nodrag`. Masquer les sections sans ligne visible (FR-007). Pas de filtre « Erreur ». Dépend de T012, T017
+- [x] T019 [US2] Ajouter à `src/canvas/agentsPanel/AgentsPanelCard.test.tsx` le test du clic sur chaque filtre, de la section masquée, du message « Aucun agent dans ce filtre » quand le filtre ne laisse aucune ligne, du cas de deux panneaux indépendants, et du retour du filtre à « Tous » après un nouveau montage (rechargement). Dépend de T015, T018
 
 **Point de contrôle** : `npx vitest run src/canvas/agentsPanel` passe. Le scénario S2 de quickstart.md fonctionne.
 
