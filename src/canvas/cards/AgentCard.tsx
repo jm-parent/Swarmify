@@ -148,6 +148,16 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       return true;
     });
 
+    // Molette seule : zoom du canvas. Ctrl+molette : défilement du terminal, sans zoom.
+    term.attachCustomWheelEventHandler((e) => {
+      if (!e.ctrlKey) {
+        e.preventDefault();
+        return false;
+      }
+      e.stopPropagation();
+      return true;
+    });
+
     const input = term.onData((data) => {
       const session = sessionRef.current;
       if (session) void ptyWrite(session, data).catch(() => {});
@@ -257,7 +267,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
         {!running && (ended || error) && <button type="button" onClick={() => launch(true)}>Relancer</button>}
         {error && <span className="agent-error">{error}</span>}
       </div>
-      <div ref={hostRef} className="nodrag nowheel terminal-host" />
+      <div ref={hostRef} className="nodrag terminal-host" />
     </CardFrame>
   );
 }
