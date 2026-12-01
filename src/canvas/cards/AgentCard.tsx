@@ -26,7 +26,6 @@ export function statusFromSignal(
 export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const removeCard = useBoardStore((s) => s.removeCard);
-  const setFocusedCard = useBoardStore((s) => s.setFocusedCard);
   const setCollapsed = useBoardStore((s) => s.setCollapsed);
   const markCardLaunched = useBoardStore((s) => s.markCardLaunched);
   const signalState = useBoardStore((s) => s.signals[id]?.state);
@@ -134,15 +133,6 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     termRef.current = term;
     fitRef.current = fit;
 
-    // Le focus de la carte suit le textarea xterm ; le blur ne libère que si la carte détient encore le focus.
-    const textarea = term.textarea;
-    const onFocus = () => setFocusedCard(id);
-    const onBlur = () => {
-      if (boardApi.getState().focusedCardId === id) setFocusedCard(null);
-    };
-    textarea?.addEventListener("focus", onFocus);
-    textarea?.addEventListener("blur", onBlur);
-
     // Ctrl+C reste l'interruption du programme ; copier/coller passent par Ctrl+Maj+C / Ctrl+Maj+V.
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown" || !e.ctrlKey || !e.shiftKey) return true;
@@ -173,9 +163,6 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     observer.observe(hostRef.current as HTMLDivElement);
 
     return () => {
-      textarea?.removeEventListener("focus", onFocus);
-      textarea?.removeEventListener("blur", onBlur);
-      if (boardApi.getState().focusedCardId === id) setFocusedCard(null);
       observer.disconnect();
       input.dispose();
       const session = sessionRef.current;

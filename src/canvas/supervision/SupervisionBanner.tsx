@@ -8,19 +8,22 @@ import { useHooksEnabled } from "./useHooksEnabled";
 const GROUP_TEXT: Record<SupervisionGroup, string> = {
   waiting: "En attente",
   active: "Actif",
-  background: "En arrière-plan",
   error: "Erreur",
 };
 
 // Les erreurs sont listées sans compteur.
-const COUNTED_GROUPS = ["waiting", "active", "background"] as const;
+const COUNTED_GROUPS = ["waiting", "active"] as const;
+
+const GROUP_HINT: Record<(typeof COUNTED_GROUPS)[number], string> = {
+  waiting: "un agent attend votre réponse",
+  active: "agents en cours d'exécution",
+};
 
 // Mêmes forme et couleur que l'indicateur d'état de la carte (cardStateView), pour que le bandeau et la carte se lisent pareil.
 const GROUP_STATE: Record<SupervisionGroup, CardStateView> = {
-  waiting: cardStateView("waiting", false),
-  active: cardStateView("running", true),
-  background: cardStateView("running", false),
-  error: cardStateView("error", false),
+  waiting: cardStateView("waiting"),
+  active: cardStateView("running"),
+  error: cardStateView("error"),
 };
 
 function GroupShape({ group }: { group: SupervisionGroup }) {
@@ -35,14 +38,13 @@ function GroupShape({ group }: { group: SupervisionGroup }) {
 // Le bandeau ne capte pas le pointeur : le canvas et les autres panneaux restent utilisables dessous, sauf le lien et les entrées.
 export function SupervisionBanner() {
   const nodes = useBoardStore((s) => s.nodes);
-  const focusedCardId = useBoardStore((s) => s.focusedCardId);
   const signals = useBoardStore((s) => s.signals);
   const launchedAt = useBoardStore((s) => s.launchedAt);
   const setSettingsOpen = useBoardStore((s) => s.setSettingsOpen);
   const { getInternalNode, getZoom, setCenter } = useReactFlow();
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
-  const { counts, entries } = deriveSupervision(nodes, focusedCardId, signals, launchedAt, hooksEnabled !== false);
+  const { counts, entries } = deriveSupervision(nodes, signals, launchedAt, hooksEnabled !== false);
 
   const jumpToCard = (cardId: string) => {
     const internal = getInternalNode(cardId);
@@ -78,7 +80,14 @@ export function SupervisionBanner() {
             .filter(Boolean)
             .join(" ");
           return (
-            <span key={group} className={`supervision-banner__count ${modifiers}`}>
+            <span
+              key={group}
+              className={`supervision-banner__count ${modifiers}`}
+              role="group"
+              aria-label={`${GROUP_TEXT[group]} : ${counts[group]}`}
+              title={`${GROUP_TEXT[group]} : ${GROUP_HINT[group]}`}
+              style={{ pointerEvents: "auto" }}
+            >
               <GroupShape group={group} />
               {GROUP_TEXT[group]} {counts[group]}
             </span>

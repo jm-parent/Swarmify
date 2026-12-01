@@ -1,7 +1,7 @@
 import type { CardSignal } from "../boardStore";
 import type { BoardNode } from "../types";
 
-export type SupervisionGroup = "waiting" | "active" | "background" | "error";
+export type SupervisionGroup = "waiting" | "active" | "error";
 
 export interface SupervisionEntry {
   cardId: string;
@@ -10,34 +10,32 @@ export interface SupervisionEntry {
 }
 
 export interface SupervisionResult {
-  counts: { active: number; background: number; waiting: number };
+  counts: { active: number; waiting: number };
   entries: SupervisionEntry[];
 }
 
 const GROUP_ORDER: Record<SupervisionGroup, number> = {
   waiting: 0,
   active: 1,
-  background: 2,
-  error: 3,
+  error: 2,
 };
 
 // `launchedAt` is optional: when a card has no entry, no launch filter applies.
 // Sans hooks installés (`hooksEnabled` faux), aucune carte n'est en attente, même avec un état « waiting » résiduel.
 export function deriveSupervision(
   cards: BoardNode[],
-  focusedCardId: string | null,
   signals: Record<string, CardSignal>,
   launchedAt?: Record<string, number>,
   hooksEnabled = true,
 ): SupervisionResult {
-  const counts = { active: 0, background: 0, waiting: 0 };
+  const counts = { active: 0, waiting: 0 };
   const entries: SupervisionEntry[] = [];
 
   for (const card of cards) {
     if (card.type !== "agent") continue;
 
     const signal = usableSignal(card.id, signals, launchedAt);
-    const group = classify(card, focusedCardId, signal, hooksEnabled);
+    const group = classify(card, signal, hooksEnabled);
     if (group === null) continue;
 
     if (group !== "error") counts[group] += 1;
@@ -67,14 +65,12 @@ function usableSignal(
 
 function classify(
   card: BoardNode,
-  focusedCardId: string | null,
   signal: CardSignal | undefined,
   hooksEnabled: boolean,
 ): SupervisionGroup | null {
   const status = card.data.status;
   if (hooksEnabled && (signal?.state === "waiting" || status === "waiting")) return "waiting";
   if (status === "error") return "error";
-  if (status === "running" && card.id === focusedCardId) return "active";
-  if (status === "running") return "background";
+  if (status === "running") return "active";
   return null;
 }

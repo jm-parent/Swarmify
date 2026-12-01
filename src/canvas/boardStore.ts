@@ -80,7 +80,6 @@ export interface BoardState {
   dropPreview: { groupId: string; rect: { x: number; y: number; width: number; height: number } } | null;
   clipboard: BoardNode[];
   // Transitoires, jamais persistés (data-model « État transitoire »).
-  focusedCardId: string | null;
   signals: Record<string, CardSignal>;
   // Epoch en millisecondes du dernier lancement PTY réussi de chaque carte.
   launchedAt: Record<string, number>;
@@ -124,7 +123,6 @@ export interface BoardState {
   updateDropPreview: (agentId: string) => void;
   clearDropPreview: () => void;
   refitGroupOf: (nodeId: string) => void;
-  setFocusedCard: (id: string | null) => void;
   markCardLaunched: (id: string) => void;
   // Remplace tout le registre des signaux (appelé par le polling).
   setSignals: (signals: Record<string, CardSignal>) => void;
@@ -142,7 +140,6 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     future: [],
     dropPreview: null,
     clipboard: [],
-    focusedCardId: null,
     signals: {},
     launchedAt: {},
     settingsOpen: false,
@@ -441,8 +438,6 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       if (parent === undefined) return;
       set({ nodes: refitGroups(get().nodes, new Set([parent])) });
     },
-
-    setFocusedCard: (id) => set({ focusedCardId: id }),
 
     markCardLaunched: (id) => set({ launchedAt: { ...get().launchedAt, [id]: Date.now() } }),
 

@@ -55,12 +55,18 @@ describe("SupervisionBanner", () => {
     unmounts = [];
   });
 
-  it("affiche les trois compteurs à zéro quand aucun groupe n'a d'entrée", () => {
+  it("affiche les deux compteurs à zéro quand aucun groupe n'a d'entrée", () => {
     const store = createBoardStore("ws-1", "C:\\projet", [agent("idle", "Repos", "idle")]);
     const container = render(store);
 
     const counts = Array.from(container.querySelectorAll(".supervision-banner__count"), (el) => el.textContent);
-    expect(counts).toEqual(["En attente 0", "Actif 0", "En arrière-plan 0"]);
+    expect(counts).toEqual(["En attente 0", "Actif 0"]);
+    expect(
+      Array.from(container.querySelectorAll(".supervision-banner__count"), (el) => el.getAttribute("title")),
+    ).toEqual([
+      "En attente : un agent attend votre réponse",
+      "Actif : agents en cours d'exécution",
+    ]);
     expect(container.querySelector(".supervision-banner__entries")).toBeNull();
   });
 
@@ -69,7 +75,9 @@ describe("SupervisionBanner", () => {
     store.setState({ signals: { w1: { state: "waiting", at: 1 } } });
     const container = render(store);
 
-    expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 1");
+    const waitingCount = container.querySelector(".supervision-banner__count");
+    expect(waitingCount?.textContent).toBe("En attente 1");
+    expect(waitingCount?.getAttribute("aria-label")).toBe("En attente : 1");
     expect(container.querySelector(".supervision-banner__entry")?.textContent).toBe("Relecture En attente");
   });
 
@@ -82,7 +90,7 @@ describe("SupervisionBanner", () => {
 
     expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 0");
     expect(container.querySelector(".supervision-banner__entry .supervision-banner__group")?.textContent).toBe(
-      "En arrière-plan",
+      "Actif",
     );
 
     const link = container.querySelector<HTMLButtonElement>(".supervision-banner__settings");
@@ -98,7 +106,6 @@ describe("SupervisionBanner", () => {
     await act(async () => {});
 
     expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 1");
-    expect(container.querySelector(".supervision-banner__settings")).toBeNull();
   });
 
   it("expose une région nommée et un vrai bouton par entrée", () => {

@@ -25,9 +25,8 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, l
   const updateCard = useBoardStore((s) => s.updateCard);
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const refitGroupOf = useBoardStore((s) => s.refitGroupOf);
-  const isFocused = useBoardStore((s) => s.focusedCardId === id);
   const hooksEnabled = useHooksEnabled();
-  const state = cardStateView(data.status, isFocused, hooksEnabled !== false);
+  const state = cardStateView(data.status, hooksEnabled !== false);
 
   return (
     <div className={`card status-${data.status}${selected ? " selected" : ""}${data.collapsed ? " card-collapsed" : ""}`}>

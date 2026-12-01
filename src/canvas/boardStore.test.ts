@@ -31,13 +31,11 @@ function seedNodes() {
 describe("boardStore", () => {
   beforeEach(seedNodes);
 
-  it("garde le focus et les signaux hors du board et de l'historique", () => {
+  it("garde les signaux hors du board et de l'historique", () => {
     const nodes = getState().nodes;
-    getState().setFocusedCard("n1");
     getState().setSignals({ n1: { state: "waiting", at: 1 } });
     getState().setSignals({ n2: { state: "running", at: 2 } });
 
-    expect(getState().focusedCardId).toBe("n1");
     expect(getState().signals).toEqual({ n2: { state: "running", at: 2 } });
     expect(getState().nodes).toBe(nodes);
     expect(getState().past).toHaveLength(0);
