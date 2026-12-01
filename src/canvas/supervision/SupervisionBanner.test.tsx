@@ -101,6 +101,16 @@ describe("SupervisionBanner", () => {
     expect(container.querySelector(".supervision-banner__settings")).toBeNull();
   });
 
+  it("expose une région nommée et un vrai bouton par entrée", () => {
+    const store = createBoardStore("ws-1", "C:\\projet", [agent("w1", "Relecture", "running")]);
+    store.setState({ signals: { w1: { state: "waiting", at: 1 } } });
+    const container = render(store);
+
+    expect(container.querySelector('[role="region"]')?.getAttribute("aria-label")).toBe("Supervision des agents");
+    expect(container.querySelector("li > button.supervision-banner__entry")?.getAttribute("type")).toBe("button");
+    expect(container.querySelector('[role="button"]')).toBeNull();
+  });
+
   it("clic sur une entrée : centre la caméra sur la carte puis donne le focus à son terminal", () => {
     flow.getInternalNode.mockReturnValue({
       position: { x: 0, y: 0 },

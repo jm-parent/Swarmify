@@ -1,6 +1,6 @@
 import { Panel, useReactFlow } from "@xyflow/react";
-import type { KeyboardEvent } from "react";
 import { useBoardStore } from "../boardStore";
+import { cardStateView, type CardStateView } from "./cardStateView";
 import { centerTarget } from "./centerTarget";
 import { deriveSupervision, type SupervisionGroup } from "./deriveSupervision";
 import { useHooksEnabled } from "./useHooksEnabled";
@@ -15,13 +15,22 @@ const GROUP_TEXT: Record<SupervisionGroup, string> = {
 // Les erreurs sont listées sans compteur.
 const COUNTED_GROUPS = ["waiting", "active", "background"] as const;
 
-// Mêmes classes que les cartes : la pastille du bandeau reprend la couleur de `.status-*` dans App.css.
-const GROUP_STATUS_CLASS: Record<SupervisionGroup, string> = {
-  waiting: "status-waiting",
-  active: "status-active",
-  background: "status-running",
-  error: "status-error",
+// Mêmes forme et couleur que l'indicateur d'état de la carte (cardStateView), pour que le bandeau et la carte se lisent pareil.
+const GROUP_STATE: Record<SupervisionGroup, CardStateView> = {
+  waiting: cardStateView("waiting", false),
+  active: cardStateView("running", true),
+  background: cardStateView("running", false),
+  error: cardStateView("error", false),
 };
+
+function GroupShape({ group }: { group: SupervisionGroup }) {
+  const { shapeClass, colorClass } = GROUP_STATE[group];
+  return (
+    <span className={`card-state ${shapeClass} ${colorClass}`} aria-hidden="true">
+      <span className="card-state-shape" />
+    </span>
+  );
+}
 
 // Le bandeau ne capte pas le pointeur : le canvas et les autres panneaux restent utilisables dessous, sauf le lien et les entrées.
 export function SupervisionBanner() {
@@ -52,21 +61,29 @@ export function SupervisionBanner() {
       ?.focus({ preventScroll: true });
   };
 
-  const onEntryKeyDown = (event: KeyboardEvent<HTMLLIElement>, cardId: string) => {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    jumpToCard(cardId);
-  };
-
   return (
-    <Panel position="top-right" className="supervision-banner" style={{ pointerEvents: "none" }}>
+    <Panel
+      position="top-right"
+      className="supervision-banner"
+      style={{ pointerEvents: "none" }}
+      role="region"
+      aria-label="Supervision des agents"
+    >
       <div className="supervision-banner__counts">
-        {COUNTED_GROUPS.map((group) => (
-          <span key={group} className={`supervision-banner__count ${GROUP_STATUS_CLASS[group]}`}>
-            <span className="card-status" aria-hidden="true" />
-            {GROUP_TEXT[group]} {counts[group]}
-          </span>
-        ))}
+        {COUNTED_GROUPS.map((group) => {
+          const modifiers = [
+            group === "waiting" && counts.waiting > 0 ? "supervision-banner__count--attention" : "",
+            counts[group] === 0 ? "supervision-banner__count--zero" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          return (
+            <span key={group} className={`supervision-banner__count ${modifiers}`}>
+              <GroupShape group={group} />
+              {GROUP_TEXT[group]} {counts[group]}
+            </span>
+          );
+        })}
       </div>
       {hooksEnabled === false && (
         <button
@@ -81,18 +98,17 @@ export function SupervisionBanner() {
       {entries.length > 0 && (
         <ul className="supervision-banner__entries">
           {entries.map((entry) => (
-            <li
-              key={entry.cardId}
-              className={`supervision-banner__entry ${GROUP_STATUS_CLASS[entry.group]}`}
-              role="button"
-              tabIndex={0}
-              style={{ pointerEvents: "auto", cursor: "pointer" }}
-              onClick={() => jumpToCard(entry.cardId)}
-              onKeyDown={(event) => onEntryKeyDown(event, entry.cardId)}
-            >
-              <span className="card-status" aria-hidden="true" />
-              <span className="supervision-banner__name">{entry.title}</span>{" "}
-              <span className="supervision-banner__group">{GROUP_TEXT[entry.group]}</span>
+            <li key={entry.cardId}>
+              <button
+                type="button"
+                className="supervision-banner__entry"
+                style={{ pointerEvents: "auto", cursor: "pointer" }}
+                onClick={() => jumpToCard(entry.cardId)}
+              >
+                <GroupShape group={entry.group} />
+                <span className="supervision-banner__name">{entry.title}</span>{" "}
+                <span className="supervision-banner__group">{GROUP_TEXT[entry.group]}</span>
+              </button>
             </li>
           ))}
         </ul>
