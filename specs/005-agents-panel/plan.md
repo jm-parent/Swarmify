@@ -77,6 +77,7 @@ src/canvas/
 ├── AddBar.tsx                     # bouton « Ajouter le panneau des agents »
 ├── supervision/
 │   ├── deriveSupervision.ts       # exporte agentSupervisionState (classification par carte, idle inclus)
+│   ├── deriveSupervision.test.ts  # teste agentSupervisionState (idle, hooks désactivés)
 │   ├── groupSections.ts           # sectionsOf extrait de SupervisionBanner.tsx (rendu générique)
 │   ├── useJumpToCard.ts           # jumpToCard extrait de SupervisionBanner.tsx
 │   └── SupervisionBanner.tsx      # consomme les modules partagés, rendu et comportement inchangés

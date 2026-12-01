@@ -75,16 +75,18 @@ En tant qu'utilisateur, je veux cliquer sur une ligne d'agent pour que la camér
 
 - Un agent appartient à un groupe qui n'existe plus : il est rangé dans « Sans groupe ».
 - Aucun agent sur le canevas : message d'état vide, pas de sections vides, les filtres restent visibles avec des compteurs à zéro.
+- Filtre actif sans aucune ligne : le panneau affiche « Aucun agent dans ce filtre » ; les filtres et leurs compteurs restent visibles.
 - Hooks désactivés dans les réglages : aucun agent n'est classé « En attente », même si la carte attend une décision. Le compteur « En attente » reste à zéro, comme le bandeau (spec 004).
 - Un agent sans nom (carte ancienne créée avant les prénoms) : la ligne affiche le titre de la carte, et l'avatar utilise les initiales de ce titre.
 - Plusieurs panneaux sur le même canevas : chacun affiche les mêmes agents, sans état partagé entre eux.
 - Le filtre sélectionné est réinitialisé à « Tous » au rechargement de l'application.
+- Plusieurs panneaux sur le même canevas : chacun garde son propre filtre, sans état partagé.
 
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
 
-- **FR-001**: Le système MUST proposer un nouveau type de carte « Gestion des agents » (titre par défaut « Gestion des Agents ») ajoutable au canevas comme les autres types de carte.
+- **FR-001**: Le système MUST proposer un nouveau type de carte « Gestion des Agents » (titre par défaut « Gestion des Agents ») ajoutable au canevas comme les autres types de carte.
 - **FR-002**: Le panneau MUST lister tous les agents (cartes de type agent) du canevas courant, et ignorer les autres types de carte.
 - **FR-003**: Le panneau MUST regrouper les agents par groupe du canevas. Chaque section affiche le titre du groupe, le nombre d'agents, le nombre d'agents actifs et le nombre d'agents en attente.
 - **FR-004**: Les agents sans groupe (y compris ceux dont le groupe n'existe plus) MUST apparaître dans une section « Sans groupe », affichée en dernier.

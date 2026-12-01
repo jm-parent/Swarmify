@@ -61,10 +61,10 @@
   - Dépend de T004, T005
 - [ ] T010 [P] [US1] Ajouter le cas `"agents-panel"` dans `createCard` de `src/canvas/boardStore.ts` (ligne 18). Titre « Gestion des Agents ». Ce titre ne passe pas par `pickAgentName`. Le nœud n'a pas de `parentId`. Dépend de T002
 - [ ] T011 [P] [US1] Ajouter un bouton « Ajouter le panneau des agents » dans `src/canvas/AddBar.tsx` (lignes 36 à 51), sur le modèle des boutons existants. Dépend de T002
-- [ ] T012 [US1] Créer `src/canvas/agentsPanel/AgentsPanelCard.tsx` : une carte `CardFrame` avec `showState` désactivé. Elle s'abonne au store (`nodes`, `signals`, `launchedAt`) via `useBoardStore`, sans polling (R4). Elle affiche les sections puis les lignes (initiales, nom, libellé du preset depuis `PROVIDERS`, pastille via `cardStateView`). Les lignes et la liste portent `nodrag` et `nowheel` (R8). Dépend de T004, T009
-- [ ] T013 [P] [US1] Ajouter les styles `.agents-panel-*` dans `src/App.css`, à côté des styles `.supervision-banner`. Les lignes doivent rester sur une ligne et la liste doit défiler. Pas de nouvelle dépendance npm
+- [ ] T012 [US1] Créer `src/canvas/agentsPanel/AgentsPanelCard.tsx` : une carte `CardFrame` avec `showState` désactivé. Elle s'abonne au store (`nodes`, `signals`, `launchedAt`) via `useBoardStore`, sans polling (R4). Elle affiche les sections puis les lignes (initiales, nom, libellé du preset depuis `PROVIDERS`, pastille via `cardStateView`). Les lignes et la liste portent `nodrag` et `nowheel` (R8). Si aucun agent n'existe, afficher le message « Aucun agent sur ce canevas » (FR-011). Dépend de T004, T009
+- [ ] T013 [US1] Ajouter les styles `.agents-panel-*` dans `src/App.css`, à côté des styles `.supervision-banner`. Les lignes doivent rester sur une ligne et la liste doit défiler. Pas de nouvelle dépendance npm. Dépend de T012 (classes posées sur son balisage)
 - [ ] T014 [US1] Brancher `AgentsPanelCard` dans `src/canvas/Board.tsx` : entrée `"agents-panel"` dans `nodeTypes` (ligne 48) et entrée dans le menu radial (lignes 218 à 236). Dépend de T002, T012
-- [ ] T015 [US1] Écrire `src/canvas/agentsPanel/AgentsPanelCard.test.tsx` : test de rendu avec `react-dom/client` et `act` (R9). Mocker `useReactFlow` et `useHooksEnabled`. Vérifier les sections et les lignes. Dépend de T012
+- [ ] T015 [US1] Écrire `src/canvas/agentsPanel/AgentsPanelCard.test.tsx` : test de rendu avec `react-dom/client` et `act` (R9). Mocker `useReactFlow` et `useHooksEnabled`. Vérifier les sections et les lignes, et le message d'état vide sans agent (FR-011). Dépend de T012
 
 **Point de contrôle** : `npx vitest run src/canvas/agentsPanel` passe. Le scénario S1 de quickstart.md fonctionne.
 
@@ -78,13 +78,13 @@
 
 ### Tests de la US2
 
-- [ ] T016 [US2] Ajouter à `src/canvas/agentsPanel/agentsPanelModel.test.ts` les cas de filtrage : filtre `all`, filtre `active`, filtre `waiting`, compteurs calculés avant filtrage, et section sans ligne visible masquée. Dépend de T008
+- [ ] T016 [US2] Ajouter à `src/canvas/agentsPanel/agentsPanelModel.test.ts` les cas de filtrage : filtre `all`, filtre `active`, filtre `waiting`, compteurs calculés avant filtrage, section sans ligne visible masquée, et agent en erreur masqué sous `active` et `waiting` (US2, scénario 4). Dépend de T008
 
 ### Implémentation de la US2
 
 - [ ] T017 [US2] Ajouter à `src/canvas/agentsPanel/agentsPanelModel.ts` la fonction de filtrage et les compteurs des filtres. Contraintes (data-model §4) : « Les compteurs des filtres sont calculés sur l'ensemble des agents, sans filtre appliqué : `Tous (total)`, `Actifs (active)`, `En attente (waiting)` ». Filtres : `"all" | "active" | "waiting"`, valeur initiale `"all"`. Dépend de T009
 - [ ] T018 [US2] Ajouter la barre de filtres dans `src/canvas/agentsPanel/AgentsPanelCard.tsx`, avec `useState` local (non persisté) et `nodrag`. Masquer les sections sans ligne visible (FR-007). Pas de filtre « Erreur ». Dépend de T012, T017
-- [ ] T019 [US2] Ajouter à `src/canvas/agentsPanel/AgentsPanelCard.test.tsx` le test du clic sur chaque filtre et de la section masquée. Dépend de T015, T018
+- [ ] T019 [US2] Ajouter à `src/canvas/agentsPanel/AgentsPanelCard.test.tsx` le test du clic sur chaque filtre, de la section masquée, du message « Aucun agent dans ce filtre » quand le filtre ne laisse aucune ligne, du cas de deux panneaux indépendants, et du retour du filtre à « Tous » après un nouveau montage (rechargement). Dépend de T015, T018
 
 **Point de contrôle** : `npx vitest run src/canvas/agentsPanel` passe. Le scénario S2 de quickstart.md fonctionne.
 
@@ -111,7 +111,7 @@
 ## Phase finale : Finitions transverses
 
 - [ ] T022 Exécuter `npx tsc --noEmit` et `npx vitest run src/canvas src/settings` et vérifier que tout passe (commande de quickstart.md)
-- [ ] T023 Exécuter manuellement les scénarios S1 à S8 de `specs/005-agents-panel/quickstart.md` dans l'app (`npm run tauri dev`)
+- [ ] T023 Exécuter manuellement les scénarios S1 à S8 de `specs/005-agents-panel/quickstart.md` dans l'app (`npm run tauri dev`). Ajouter deux contrôles : un canevas de 9 agents, dont des agents en attente, repéré en moins de 5 s sans clic (SC-001) ; un clic sur une ligne après avoir déplacé et zoomé la caméra loin de la carte cible (SC-005)
 - [ ] T024 Faire une passe `impeccable` sur le panneau et le bandeau après l'implémentation et avant la revue de code (AGENTS.md)
 
 ---
@@ -130,13 +130,14 @@
 - T009 dépend de T004, T005
 - T012 dépend de T004, T009
 - T014 dépend de T002 et T012
+- T013 dépend de T012
 - T017 dépend de T009 et T018 dépend de T017
 - T021 dépend de T006 et T018
 
 ### Opportunités de parallélisme
 
 - Phase 2 : T002 et T003 (fichiers différents), puis T005 et T006 en parallèle
-- Phase 3 : T010, T011 et T013 en parallèle après T002 et T009
+- Phase 3 : T010 et T011 en parallèle après T002 et T009. T013 après T012
 - Les tests (T008, T015) et les implémentations d'un même fichier ne sont pas parallèles entre eux
 
 ---

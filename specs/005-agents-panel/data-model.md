@@ -25,7 +25,7 @@ Produite par `agentsPanelModel.ts` à partir d'une carte de type `agent`, de son
 | `name` | `node.data.title` | Affiché tel quel (FR-005) |
 | `initials` | dérivé de `name` | Première lettre des deux premiers mots, en majuscules. Un seul mot : deux premières lettres. Vide : `?` |
 | `presetLabel` | `PROVIDERS` (`src/canvas/providers.tsx`) | Libellé du preset (Claude Code, Codex, Copilot CLI, Shell seul) |
-| `effectiveStatus` | `agentSupervisionState(card, signal, hooksEnabled)` | `"waiting"`, `"running"` (pour `active`), `"error"` ou `"idle"` |
+| `effectiveStatus` | `agentSupervisionState(card, signal, hooksEnabled)` | `"waiting"`, `"active"`, `"error"` ou `"idle"` |
 | `stateView` | `cardStateView(effectiveStatus, hooksEnabled)` | Libellé de la pastille et ton |
 | `groupId` | `node.parentId` | Absent : section « Sans groupe » |
 
@@ -56,10 +56,15 @@ Règles de filtrage :
 | Filtre | Lignes conservées |
 |--------|-------------------|
 | `all` | toutes |
-| `active` | `effectiveStatus === "running"` |
+| `active` | `effectiveStatus === "active"` |
 | `waiting` | `effectiveStatus === "waiting"` |
 
 Les compteurs des filtres sont calculés sur l'ensemble des agents, sans filtre appliqué : `Tous (total)`, `Actifs (active)`, `En attente (waiting)`.
+
+États vides (FR-011, spec Edge Cases) :
+- Aucun agent sur le canevas : message « Aucun agent sur ce canevas ».
+- Filtre actif sans aucune ligne : message « Aucun agent dans ce filtre ».
+- Dans les deux cas, les filtres et leurs compteurs restent visibles.
 
 ## 5. Comptage et cohérence avec le bandeau
 
