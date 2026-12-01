@@ -13,7 +13,7 @@ export interface SupervisionEntry {
 }
 
 export interface SupervisionResult {
-  counts: { active: number; waiting: number };
+  counts: { active: number; waiting: number; error: number };
   entries: SupervisionEntry[];
 }
 
@@ -31,7 +31,7 @@ export function deriveSupervision(
   launchedAt?: Record<string, number>,
   hooksEnabled = true,
 ): SupervisionResult {
-  const counts = { active: 0, waiting: 0 };
+  const counts = { active: 0, waiting: 0, error: 0 };
   const entries: SupervisionEntry[] = [];
   const groupTitles = new Map(cards.filter((c) => c.type === "group").map((c) => [c.id, c.data.title]));
 
@@ -42,7 +42,7 @@ export function deriveSupervision(
     const group = classify(card, signal, hooksEnabled);
     if (group === null) continue;
 
-    if (group !== "error") counts[group] += 1;
+    counts[group] += 1;
     const groupId = card.parentId ?? null;
     entries.push({
       cardId: card.id,

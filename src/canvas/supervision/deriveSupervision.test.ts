@@ -41,7 +41,7 @@ describe("deriveSupervision", () => {
 
     const ids = result.entries.map((entry) => entry.cardId);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(result.counts).toEqual({ active: 1, waiting: 2 });
+    expect(result.counts).toEqual({ active: 1, waiting: 2, error: 0 });
     expect(result.entries.filter((entry) => entry.group === "waiting")).toHaveLength(2);
     expect(result.entries.filter((entry) => entry.group === "active")).toHaveLength(1);
   });
@@ -60,7 +60,7 @@ describe("deriveSupervision", () => {
 
     const result = deriveSupervision(cards, signals);
 
-    expect(result.counts).toEqual({ active: 1, waiting: 3 });
+    expect(result.counts).toEqual({ active: 1, waiting: 3, error: 0 });
     expect(result.entries.find((entry) => entry.cardId === "plain")?.group).toBe("active");
   });
 
@@ -70,7 +70,7 @@ describe("deriveSupervision", () => {
 
     const result = deriveSupervision(cards, signals, undefined, false);
 
-    expect(result.counts).toEqual({ active: 1, waiting: 0 });
+    expect(result.counts).toEqual({ active: 1, waiting: 0, error: 0 });
     expect(result.entries).toEqual([
       { cardId: "res", title: "Résiduel", group: "active", groupId: null, groupTitle: null },
     ]);
@@ -85,7 +85,7 @@ describe("deriveSupervision", () => {
 
     const result = deriveSupervision(cards, signals);
 
-    expect(result.counts).toEqual({ active: 0, waiting: 0 });
+    expect(result.counts).toEqual({ active: 0, waiting: 0, error: 1 });
     expect(result.entries.some((entry) => entry.group === "waiting")).toBe(false);
     expect(result.entries.find((entry) => entry.cardId === "stopped")).toBeUndefined();
   });
@@ -96,11 +96,11 @@ describe("deriveSupervision", () => {
 
     const result = deriveSupervision(cards, signals);
 
-    expect(result.counts).toEqual({ active: 0, waiting: 0 });
+    expect(result.counts).toEqual({ active: 0, waiting: 0, error: 0 });
     expect(result.entries).toEqual([]);
   });
 
-  it("liste une carte en erreur sans la compter", () => {
+  it("liste une carte en erreur et la compte", () => {
     const cards = [agent("err", "Erreur", "error")];
 
     const result = deriveSupervision(cards, {});
@@ -108,7 +108,7 @@ describe("deriveSupervision", () => {
     expect(result.entries).toEqual([
       { cardId: "err", title: "Erreur", group: "error", groupId: null, groupTitle: null },
     ]);
-    expect(result.counts).toEqual({ active: 0, waiting: 0 });
+    expect(result.counts).toEqual({ active: 0, waiting: 0, error: 1 });
   });
 
   it("trie par groupe puis par titre", () => {
@@ -142,7 +142,7 @@ describe("deriveSupervision", () => {
 
     const afterRunning = deriveSupervision(cards, { c1: { state: "running", at: at + 500 } });
 
-    expect(afterRunning.counts).toEqual({ active: 1, waiting: 0 });
+    expect(afterRunning.counts).toEqual({ active: 1, waiting: 0, error: 0 });
     expect(afterRunning.entries).toEqual([
       { cardId: "c1", title: "Agent", group: "active", groupId: null, groupTitle: null },
     ]);
@@ -172,7 +172,7 @@ describe("deriveSupervision", () => {
     const result = deriveSupervision(cards, { n1: { state: "waiting", at } });
 
     expect(result.entries).toEqual([]);
-    expect(result.counts).toEqual({ active: 0, waiting: 0 });
+    expect(result.counts).toEqual({ active: 0, waiting: 0, error: 0 });
   });
 
   it("ignore un signal dont la carte n'existe pas", () => {
@@ -181,6 +181,6 @@ describe("deriveSupervision", () => {
     const result = deriveSupervision(cards, { ghost: { state: "waiting", at } });
 
     expect(result.entries).toEqual([]);
-    expect(result.counts).toEqual({ active: 0, waiting: 0 });
+    expect(result.counts).toEqual({ active: 0, waiting: 0, error: 0 });
   });
 });

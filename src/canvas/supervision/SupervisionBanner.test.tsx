@@ -49,6 +49,7 @@ describe("SupervisionBanner", () => {
 
   beforeEach(() => {
     vi.mocked(hooksStatus).mockResolvedValue({ enabled: true });
+    flow.fitView.mockClear();
   });
 
   afterEach(() => {
@@ -56,17 +57,18 @@ describe("SupervisionBanner", () => {
     unmounts = [];
   });
 
-  it("affiche les deux compteurs à zéro quand aucun groupe n'a d'entrée", () => {
+  it("affiche les trois compteurs à zéro quand aucun groupe n'a d'entrée", () => {
     const store = createBoardStore("ws-1", "C:\\projet", [agent("idle", "Repos", "idle")]);
     const container = render(store);
 
     const counts = Array.from(container.querySelectorAll(".supervision-banner__count"), (el) => el.textContent);
-    expect(counts).toEqual(["En attente 0", "Actif 0"]);
+    expect(counts).toEqual(["En attente 0", "Actif 0", "Erreur 0"]);
     expect(
       Array.from(container.querySelectorAll(".supervision-banner__count"), (el) => el.getAttribute("title")),
     ).toEqual([
       "En attente : un agent attend votre réponse",
       "Actif : agents en cours d'exécution",
+      "Erreur : agents en erreur",
     ]);
     expect(container.querySelector(".supervision-banner__entries")).toBeNull();
   });
@@ -154,6 +156,30 @@ describe("SupervisionBanner", () => {
 
     container.querySelector<HTMLElement>(".supervision-banner__entry")?.click();
 
+    expect(flow.fitView).toHaveBeenCalledWith({ nodes: [{ id: "w1" }], padding: 80, duration: 300 });
+    expect(document.activeElement).toBe(terminal);
+    card.remove();
+  });
+
+  it("clic sur une entrée d'une carte repliée : la déplie, puis ajuste la vue et donne le focus", async () => {
+    const node = agent("w1", "Relecture", "running");
+    node.data.collapsed = true;
+    const store = createBoardStore("ws-1", "C:\\projet", [node]);
+    store.setState({ signals: { w1: { state: "waiting", at: 1 } } });
+    const container = render(store);
+    const card = document.createElement("div");
+    card.className = "react-flow__node";
+    card.dataset.id = "w1";
+    const terminal = document.createElement("textarea");
+    terminal.className = "xterm-helper-textarea";
+    card.append(terminal);
+    document.body.append(card);
+
+    container.querySelector<HTMLElement>(".supervision-banner__entry")?.click();
+
+    expect(store.getState().nodes.find((n) => n.id === "w1")?.data.collapsed).toBe(false);
+    expect(flow.fitView).not.toHaveBeenCalled();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     expect(flow.fitView).toHaveBeenCalledWith({ nodes: [{ id: "w1" }], padding: 80, duration: 300 });
     expect(document.activeElement).toBe(terminal);
     card.remove();

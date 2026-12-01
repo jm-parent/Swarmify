@@ -93,7 +93,7 @@ En tant qu'utilisateur avec beaucoup d'agents, je veux replier une carte agent p
 ### Functional Requirements
 
 - **FR-001**: Le système MUST afficher un bandeau de supervision en haut à droite du board, visible à tout moment sans fermer de panneau.
-- **FR-002**: Le bandeau MUST afficher deux compteurs sur deux groupes disjoints, par ordre de priorité : en attente, actif (tout agent en cours d'exécution, avec ou sans focus). Un agent inactif ou en erreur n'est compté dans aucun groupe.
+- **FR-002**: Le bandeau MUST afficher trois compteurs sur trois groupes disjoints, par ordre de priorité : en attente, actif (tout agent en cours d'exécution, avec ou sans focus), erreur. Un agent inactif n'est compté dans aucun groupe.
 - **FR-003**: Chaque entrée du bandeau MUST afficher le nom de l'agent et son état, et MUST être cliquable. Les entrées MUST être regroupées par groupe de canevas, sous le titre du groupe ; les agents sans groupe sont listés en dernier, sous « Sans groupe ».
 - **FR-004**: Un clic sur une entrée du bandeau MUST ajuster la vue sur la carte correspondante (fit sur cette seule carte, avec marge), pour que la carte occupe l'écran.
 - **FR-005**: Chaque carte agent MUST afficher l'un des états suivants : actif (agent en cours d'exécution), en attente, erreur, ou inactif quand l'agent n'est pas lancé. Le repli est un indicateur distinct de l'état (voir FR-008).

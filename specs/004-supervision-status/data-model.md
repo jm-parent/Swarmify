@@ -42,7 +42,7 @@ Pour chaque carte agent (type `agent`, avec un PTY lancé) :
 | Groupe | Condition (ordre de priorité) |
 |---|---|
 | `waiting` (en attente) | hooks actifs **et** (signal `waiting` **ou** `status === "waiting"`) |
-| `error` | `status === "error"` (listée, sans compteur) |
+| `error` | `status === "error"` (listée et comptée) |
 | `active` (actif) | `status === "running"`, avec ou sans focus |
 | `inactive` | sinon. Non listée dans le bandeau. |
 

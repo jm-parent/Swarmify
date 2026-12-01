@@ -52,7 +52,7 @@
 
 ### Tests US1 (écrire d'abord, les voir échouer)
 
-- [ ] T012 [P] [US1] Test Vitest dans `src/canvas/supervision/deriveSupervision.test.ts` : les trois groupes sont disjoints ; priorité attente > actif > arrière-plan ; un agent `idle` n'est compté nulle part ; `error` est listé sans compteur ; tri par groupe puis par titre ; un changement d'état intermédiaire (running → waiting → running en moins d'une seconde) ne laisse que le dernier état dans le résultat (edge case « plusieurs changements »).
+- [ ] T012 [P] [US1] Test Vitest dans `src/canvas/supervision/deriveSupervision.test.ts` : les trois groupes sont disjoints ; priorité attente > actif > arrière-plan ; un agent `idle` n'est compté nulle part ; `error` est listé et compté ; tri par groupe puis par titre ; un changement d'état intermédiaire (running → waiting → running en moins d'une seconde) ne laisse que le dernier état dans le résultat (edge case « plusieurs changements »).
 - [ ] T013 [P] [US1] Tests `cargo test` dans `src-tauri/src/hooks.rs` pour la config : la fusion garde les entrées tierces ; l'installation est idempotente ; le retrait ne supprime que les entrées avec `--swarmify-hook` et retire les clés d'événement devenues vides ; un JSON invalide n'écrit rien ; la sauvegarde `*.swarmify-backup` est créée une fois et jamais écrasée.
 
 ### Implémentation US1
@@ -141,7 +141,7 @@
 - [x] T038 Dérouler les scénarios manuels S1 à S6 de `specs/004-supervision-status/quickstart.md`. Dépend de T037.
 - [ ] T039 Vérifier le format Codex : capturer le stdin réel et la forme de `hooks.json`. Ne pas écrire dans `config.toml` (décision utilisateur, T039 : Swarmify n'y écrit rien ; la recherche indique que les hooks sont actifs par défaut depuis la v0.124). Corriger le parseur si `hook_event_name` manque, et noter le résultat dans `specs/004-supervision-status/research.md` §2 et §7. Dépend de T010.
 - [x] T040 Vérifier que `swarmify.exe --swarmify-hook <Event>` n'ouvre aucune fenêtre et sort en moins de 100 ms (research §4). Dépend de T009.
-- [ ] T041 Passe `impeccable` sur `SupervisionBanner.tsx`, `CardFrame.tsx`, `AgentCard.tsx` et `src/App.css`, après exécution et avant la revue de code (constitution, « Passe front »). Dépend de T024, T031 et T036.
+- [x] T041 Passe `impeccable` sur `SupervisionBanner.tsx`, `CardFrame.tsx`, `AgentCard.tsx` et `src/App.css`, après exécution et avant la revue de code (constitution, « Passe front »). Dépend de T024, T031 et T036.
 
 ---
 

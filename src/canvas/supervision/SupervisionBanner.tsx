@@ -11,12 +11,12 @@ const GROUP_TEXT: Record<SupervisionGroup, string> = {
   error: "Erreur",
 };
 
-// Les erreurs sont listées sans compteur.
-const COUNTED_GROUPS = ["waiting", "active"] as const;
+const COUNTED_GROUPS = ["waiting", "active", "error"] as const;
 
 const GROUP_HINT: Record<(typeof COUNTED_GROUPS)[number], string> = {
   waiting: "un agent attend votre réponse",
   active: "agents en cours d'exécution",
+  error: "agents en erreur",
 };
 
 // Mêmes forme et couleur que l'indicateur d'état de la carte (cardStateView), pour que le bandeau et la carte se lisent pareil.
@@ -62,19 +62,29 @@ export function SupervisionBanner() {
   const signals = useBoardStore((s) => s.signals);
   const launchedAt = useBoardStore((s) => s.launchedAt);
   const setSettingsOpen = useBoardStore((s) => s.setSettingsOpen);
+  const setCollapsed = useBoardStore((s) => s.setCollapsed);
   const { fitView } = useReactFlow();
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
   const { counts, entries } = deriveSupervision(nodes, signals, launchedAt, hooksEnabled !== false);
 
   const jumpToCard = (cardId: string) => {
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    void fitView({ nodes: [{ id: cardId }], padding: FIT_PADDING_PX, duration: reducedMotion ? 0 : 300 });
-    // Pas de registre de refs : le terminal est le textarea xterm de la carte, repéré par l'id React Flow (qui vaut l'id de carte).
-    // preventScroll : le viewport React Flow est en overflow hidden, le focus ne doit pas le décaler pendant l'animation.
-    document
-      .querySelector<HTMLTextAreaElement>(`.react-flow__node[data-id="${cardId}"] .xterm-helper-textarea`)
-      ?.focus({ preventScroll: true });
+    const focusAndFit = () => {
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      void fitView({ nodes: [{ id: cardId }], padding: FIT_PADDING_PX, duration: reducedMotion ? 0 : 300 });
+      // Pas de registre de refs : le terminal est le textarea xterm de la carte, repéré par l'id React Flow (qui vaut l'id de carte).
+      // preventScroll : le viewport React Flow est en overflow hidden, le focus ne doit pas le décaler pendant l'animation.
+      document
+        .querySelector<HTMLTextAreaElement>(`.react-flow__node[data-id="${cardId}"] .xterm-helper-textarea`)
+        ?.focus({ preventScroll: true });
+    };
+    if (!nodes.find((node) => node.id === cardId)?.data.collapsed) {
+      focusAndFit();
+      return;
+    }
+    // Une carte repliée doit être remesurée après son dépliage : l'ajustement et le focus attendent deux frames.
+    setCollapsed(cardId, false);
+    requestAnimationFrame(() => requestAnimationFrame(focusAndFit));
   };
 
   return (

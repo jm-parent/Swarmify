@@ -93,7 +93,7 @@ Côté TypeScript, `ptySpawn(id, spec, cwd, cols, rows, env)` transmet `env`. Le
 | Élément | Comportement |
 |---|---|
 | Position | Haut à droite du canvas, par-dessus le board, sans fermer de panneau (FR-001). |
-| Compteurs | Deux chiffres : en attente, actifs. Zéro affiché si vide. Le texte de précision « Actif : agents en cours d'exécution » est en `title`, sur une seule ligne. |
+| Compteurs | Trois chiffres : en attente, actifs, en erreur. Zéro affiché si vide. Le texte de précision « Actif : agents en cours d'exécution » est en `title`, sur une seule ligne. |
 | Regroupement | Une section par groupe de canevas (titre du groupe), dans l'ordre d'apparition de ses entrées. Les agents sans groupe vont dans une section « Sans groupe » en dernier. |
 | Entrée | Nom de la carte, icône ou forme selon le groupe (SC-005), texte du groupe. |
 | Clic | `fitView({ nodes: [{ id }], padding: FIT_PADDING_PX, duration: 300 })` puis focus sur le terminal de la carte. |
