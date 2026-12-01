@@ -156,7 +156,7 @@ describe("SupervisionBanner", () => {
 
     container.querySelector<HTMLElement>(".supervision-banner__entry")?.click();
 
-    expect(flow.fitView).toHaveBeenCalledWith({ nodes: [{ id: "w1" }], padding: 80, duration: 300 });
+    expect(flow.fitView).toHaveBeenCalledWith({ nodes: [{ id: "w1" }], padding: 200, duration: 300 });
     expect(document.activeElement).toBe(terminal);
     card.remove();
   });
@@ -180,7 +180,7 @@ describe("SupervisionBanner", () => {
     expect(store.getState().nodes.find((n) => n.id === "w1")?.data.collapsed).toBe(false);
     expect(flow.fitView).not.toHaveBeenCalled();
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    expect(flow.fitView).toHaveBeenCalledWith({ nodes: [{ id: "w1" }], padding: 80, duration: 300 });
+    expect(flow.fitView).toHaveBeenCalledWith({ nodes: [{ id: "w1" }], padding: 200, duration: 300 });
     expect(document.activeElement).toBe(terminal);
     card.remove();
   });

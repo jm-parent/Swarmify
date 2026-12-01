@@ -1,6 +1,6 @@
 import { useReactFlow } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
-import { FIT_PADDING_PX } from "../zoom";
+import { JUMP_PADDING_PX } from "../zoom";
 
 // Ajuste la vue sur la carte et donne le focus à son terminal ; une carte repliée est dépliée d'abord.
 export function useJumpToCard(): (cardId: string) => void {
@@ -11,7 +11,7 @@ export function useJumpToCard(): (cardId: string) => void {
   return (cardId: string) => {
     const focusAndFit = () => {
       const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      void fitView({ nodes: [{ id: cardId }], padding: FIT_PADDING_PX, duration: reducedMotion ? 0 : 300 });
+      void fitView({ nodes: [{ id: cardId }], padding: JUMP_PADDING_PX, duration: reducedMotion ? 0 : 300 });
       // Pas de registre de refs : le terminal est le textarea xterm de la carte, repéré par l'id React Flow (qui vaut l'id de carte).
       // preventScroll : le viewport React Flow est en overflow hidden, le focus ne doit pas le décaler pendant l'animation.
       document

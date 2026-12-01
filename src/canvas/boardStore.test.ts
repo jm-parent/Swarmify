@@ -490,4 +490,30 @@ describe("boardStore", () => {
     expect(getState().nodes.find((n) => n.id === "n1")?.data.collapsed).toBe(false);
     expect(getState().past).toHaveLength(0);
   });
+
+  it("replier les trois agents resserre le cadre sur leurs en-têtes, et le déplier le rétablit", () => {
+    const base: BoardNode[] = [
+      { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 440, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 600, height: 440 } } } },
+      { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, data: { title: "A", status: "idle", collapsed: false } },
+      { id: "a2", type: "agent", parentId: "g1", position: { x: 100, y: 500 }, width: 560, height: 380, data: { title: "B", status: "idle", collapsed: false } },
+      { id: "a3", type: "agent", parentId: "g1", position: { x: 100, y: 900 }, width: 560, height: 380, data: { title: "C", status: "idle", collapsed: false } },
+    ];
+    setState({ nodes: fitGroup(base, "g1") });
+    const groupHeight = () => getState().nodes.find((n) => n.id === "g1")?.height;
+    expect(groupHeight()).toBe(1228);
+
+    for (const id of ["a1", "a2", "a3"]) getState().setCollapsed(id, true);
+    expect(groupHeight()).toBe(884);
+
+    getState().setCollapsed("a3", false);
+    expect(groupHeight()).toBe(1228);
+  });
+
+  it("un groupe vide à taille minimale nulle garde sa taille par défaut", () => {
+    const [group] = fitGroup(
+      [{ id: "g1", type: "group", position: { x: 0, y: 0 }, width: 0, height: 0, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 0, height: 0 } } } }],
+      "g1",
+    );
+    expect(group).toMatchObject({ width: 600, height: 440 });
+  });
 });
