@@ -42,11 +42,13 @@ describe("SupervisionBanner", () => {
     unmounts = [];
   });
 
-  it("n'affiche rien quand aucun groupe n'a d'entrée", () => {
+  it("affiche les trois compteurs à zéro quand aucun groupe n'a d'entrée", () => {
     const store = createBoardStore("ws-1", "C:\\projet", [agent("idle", "Repos", "idle")]);
     const container = render(store);
 
-    expect(container.innerHTML).toBe("");
+    const counts = Array.from(container.querySelectorAll(".supervision-banner__count"), (el) => el.textContent);
+    expect(counts).toEqual(["En attente 0", "Actif 0", "En arrière-plan 0"]);
+    expect(container.querySelector(".supervision-banner__entries")).toBeNull();
   });
 
   it("affiche le compteur en attente et l'entrée de la carte en attente", () => {

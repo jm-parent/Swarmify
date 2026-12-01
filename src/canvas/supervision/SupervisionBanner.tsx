@@ -20,25 +20,25 @@ export function SupervisionBanner() {
   const launchedAt = useBoardStore((s) => s.launchedAt);
   const { counts, entries } = deriveSupervision(nodes, focusedCardId, signals, launchedAt);
 
-  if (entries.length === 0) return null;
-
   return (
     <Panel position="top-right" className="supervision-banner" style={{ pointerEvents: "none" }}>
       <div className="supervision-banner__counts">
-        {COUNTED_GROUPS.filter((group) => counts[group] > 0).map((group) => (
+        {COUNTED_GROUPS.map((group) => (
           <span key={group} className="supervision-banner__count">
             {GROUP_TEXT[group]} {counts[group]}
           </span>
         ))}
       </div>
-      <ul className="supervision-banner__entries">
-        {entries.map((entry) => (
-          <li key={entry.cardId} className="supervision-banner__entry">
-            <span className="supervision-banner__name">{entry.title}</span>{" "}
-            <span className="supervision-banner__group">{GROUP_TEXT[entry.group]}</span>
-          </li>
-        ))}
-      </ul>
+      {entries.length > 0 && (
+        <ul className="supervision-banner__entries">
+          {entries.map((entry) => (
+            <li key={entry.cardId} className="supervision-banner__entry">
+              <span className="supervision-banner__name">{entry.title}</span>{" "}
+              <span className="supervision-banner__group">{GROUP_TEXT[entry.group]}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </Panel>
   );
 }
