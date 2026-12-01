@@ -45,9 +45,9 @@ Pour chaque carte agent (type `agent`, avec un PTY lancé) :
 | `active` (actif) | `status === "running"`, avec ou sans focus |
 | `inactive` | sinon. Non listée dans le bandeau. |
 
-Sortie : `{ counts: { active, waiting }, entries: [{ cardId, title, group }] }`.
+Sortie : `{ counts: { active, waiting, error }, entries: [{ cardId, title, group }] }`. `entries` n'est plus utilisé par le bandeau depuis le retrait de la liste.
 
-Les entrées sont triées par groupe (en attente, puis actif, puis erreur), puis par titre. Ce tri répond à l'edge case des plus de dix agents. Le bandeau les regroupe ensuite par `groupId` (groupe de canevas) ; les agents sans groupe vont en dernier, sous « Sans groupe ».
+Le tri par groupe et par titre ne sert plus au bandeau, qui n'affiche que les compteurs. La liste et son regroupement par `groupId` (groupe de canevas, « Sans groupe » en dernier) ont été retirés.
 
 ## Transitions d'état
 

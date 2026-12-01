@@ -2,9 +2,7 @@ import { Panel } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
 import { cardStateView, type CardStateView } from "./cardStateView";
 import { deriveSupervision, type SupervisionGroup } from "./deriveSupervision";
-import { sectionsOf } from "./groupSections";
 import { useHooksEnabled } from "./useHooksEnabled";
-import { useJumpToCard } from "./useJumpToCard";
 
 const GROUP_TEXT: Record<SupervisionGroup, string> = {
   waiting: "En attente",
@@ -42,10 +40,9 @@ export function SupervisionBanner() {
   const signals = useBoardStore((s) => s.signals);
   const launchedAt = useBoardStore((s) => s.launchedAt);
   const setSettingsOpen = useBoardStore((s) => s.setSettingsOpen);
-  const jumpToCard = useJumpToCard();
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
-  const { counts, entries } = deriveSupervision(nodes, signals, launchedAt, hooksEnabled !== false);
+  const { counts } = deriveSupervision(nodes, signals, launchedAt, hooksEnabled !== false);
 
   return (
     <Panel
@@ -87,31 +84,6 @@ export function SupervisionBanner() {
         >
           Hooks désactivés — ouvrir les réglages
         </button>
-      )}
-      {entries.length > 0 && (
-        <div className="supervision-banner__entries">
-          {sectionsOf(entries).map((section) => (
-            <section key={section.key || "none"} className="supervision-banner__section">
-              <h3 className="supervision-banner__heading">{section.title}</h3>
-              <ul className="supervision-banner__list">
-                {section.entries.map((entry) => (
-                  <li key={entry.cardId}>
-                    <button
-                      type="button"
-                      className="supervision-banner__entry"
-                      style={{ pointerEvents: "auto", cursor: "pointer" }}
-                      onClick={() => jumpToCard(entry.cardId)}
-                    >
-                      <GroupShape group={entry.group} />
-                      <span className="supervision-banner__name">{entry.title}</span>{" "}
-                      <span className="supervision-banner__group">{GROUP_TEXT[entry.group]}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
       )}
     </Panel>
   );

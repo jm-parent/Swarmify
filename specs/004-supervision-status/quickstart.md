@@ -37,11 +37,9 @@ Résultat attendu : tous les tests passent. Les cas couverts sont ceux qui écho
 3. **Attendu** : la carte passe en « En attente » dans la seconde, et le bandeau compte 1 en attente.
 4. Répondre à la demande. **Attendu** : la carte repasse en « Actif ».
 
-### S3. Clic dans le bandeau (US2)
+### S3. Clic dans le bandeau (US2) — retiré
 
-1. Zoomer sur le board, puis dépasser la carte de l'agent cible.
-2. Cliquer sur son entrée dans le bandeau.
-3. **Attendu** : la caméra cadre la carte de cet agent (fit view avec marge), et le terminal de cette carte reçoit le focus.
+La liste du bandeau a été supprimée : il n'affiche que les compteurs. La navigation vers une carte se vérifie dans le panneau des agents (spec 005).
 
 ### S4. États (US3)
 

@@ -6,14 +6,14 @@
 
 ## Summary
 
-Ajouter un bandeau en haut à droite du board qui compte les agents **actifs** et **en attente**, avec un clic qui centre la caméra sur la carte. Chaque carte agent affiche son état (inactif, actif, en attente, erreur).
+Ajouter un bandeau en haut à droite du board qui compte les agents **actifs**, **en attente** et en **erreur**. Chaque carte agent affiche son état (inactif, actif, en attente, erreur). La liste des agents et le clic de navigation vers une carte sont hors bandeau (liste retirée ; navigation couverte par la spec 005).
 
 Approche technique :
 
 - **État « en attente » via hooks** (FR-007) : un binaire de hook, qui est l'application elle-même lancée avec un argument dédié, est inscrit dans `~/.claude/settings.json` et `~/.codex/hooks.json`. À chaque événement, il lit le JSON sur stdin et écrit l'état de la carte dans un fichier de signal. Les hooks ne font rien quand la variable `SWARMIFY_CARD_ID` est absente, donc les sessions CLI lancées hors Swarmify ne sont pas touchées.
 - **Lecture côté app** : un petit polling (1 s) de ce dossier de signaux, côté Rust, exposé par une commande Tauri. Pas de nouvelle dépendance.
 - **État « actif »** : dérivé de l'état `running`, avec ou sans focus du terminal. Le bandeau est une vue dérivée, il ne stocke rien.
-- **Ajustement** : `fitView` de React Flow sur la seule carte cliquée, avec la marge `FIT_PADDING_PX`.
+- **Ajustement** : `fitView` de React Flow, dans le panneau des agents (spec 005) uniquement, avec la marge `FIT_PADDING_PX`.
 
 ## Technical Context
 
@@ -86,10 +86,10 @@ src/canvas/
 │   ├── ptyBridge.ts              # ptySpawn passe SWARMIFY_CARD_ID en env
 │   └── launch.ts                 # inchangé
 └── supervision/                  # NOUVEAU
-    ├── deriveSupervision.ts      # fonction pure : cartes -> compteurs et entrées du bandeau
+    ├── deriveSupervision.ts      # fonction pure : cartes -> compteurs (entrées non utilisées par le bandeau)
     ├── useCardSignals.ts         # polling de read_card_signals (1 s) -> état « en attente »
     ├── hookConfig.ts             # invoke install/uninstall des hooks, état activé/désactivé
-    └── SupervisionBanner.tsx     # bandeau haut droite, clic -> fitView
+    └── SupervisionBanner.tsx     # bandeau haut droite, compteurs seuls
 
 src-tauri/src/
 ├── hooks.rs                      # NOUVEAU : parsing événements, fichiers de signal,

@@ -64,31 +64,27 @@
 - [ ] T018 [US1] Passer `SWARMIFY_CARD_ID = <cardId>` dans `env` à l'appel de `ptySpawn` dans `src/canvas/cards/AgentCard.tsx` (ligne 94, seul appelant). Dépend de T004.
 - [ ] T019 [US1] Dans `src/canvas/cards/AgentCard.tsx`, le terminal xterm est créé à la ligne 105 (`new Terminal(`). Relier son `focus` et son `blur` à `setFocusedCard` (T006). Dépend de T006.
 - [ ] T020 [US1] Synchroniser `status` depuis les signaux dans `src/canvas/cards/AgentCard.tsx` (zone des transitions, vers les lignes 81 à 100). Règle de priorité : un signal `waiting` l'emporte sur `running` ; `UserPromptSubmit`, `PreToolUse` ou `PostToolUse` ramène à `running` ; `Stop` ramène à `idle`, même si la carte était `waiting` (data-model : transitions). Le comportement existant de `pty-exit` ne change pas. Dépend de T011 et T018.
-- [ ] T021 [US1] Créer `src/canvas/supervision/SupervisionBanner.tsx` : bandeau en haut à droite du canvas, sans fermer de panneau (FR-001). Trois compteurs, zéro affiché si vide. Une entrée par carte avec son nom et le texte de son groupe. Dépend de T017 et T019.
+- [ ] T021 [US1] Créer `src/canvas/supervision/SupervisionBanner.tsx` : bandeau en haut à droite du canvas, sans fermer de panneau (FR-001). Trois compteurs, zéro affiché si vide. Pas de liste d'entrées (retirée). Dépend de T017 et T019.
 - [ ] T022 [US1] Créer l'écran de réglages `src/settings/SettingsScreen.tsx` (il n'existe pas encore dans l'app), avec un interrupteur « Hooks de supervision » (activer ou désactiver). Ouvrir cet écran depuis un bouton de la barre de l'app (localiser le composant de barre avec `grep` avant d'écrire le bouton). L'interrupteur appelle `hookConfig.ts` et affiche le message d'erreur si l'installation échoue (FR-007 : désactivable depuis l'app). Dépend de T016.
 - [ ] T023 [US1] Dans `SupervisionBanner.tsx`, afficher un lien vers les réglages quand les hooks sont désactivés (contrat §5). Dépend de T021 et T022.
-- [ ] T024 [US1] Ajouter les styles du bandeau dans `src/App.css` (compteurs, lignes d'entrées). Réutiliser `.status-waiting` existant (vers la ligne 1323). Dépend de T021.
+- [ ] T024 [US1] Ajouter les styles du bandeau dans `src/App.css` (compteurs). Réutiliser `.status-waiting` existant (vers la ligne 1323). Dépend de T021.
 
 **Checkpoint** : le bandeau affiche les bons compteurs, se met à jour, et une demande de permission fait passer la carte en « en attente » (quickstart S1, S2).
 
 ---
 
-## Phase 4 : User Story 2, aller à une carte depuis le bandeau (P1)
+## Phase 4 : User Story 2, aller à une carte depuis le bandeau (P1) — retirée
 
-**Objectif** : un clic sur une entrée centre la caméra sur la carte, au zoom courant (FR-004, SC-002).
-
-**Test indépendant** : avec dix cartes et la caméra à l'opposé de l'agent cible, cliquer sur son entrée et vérifier que la carte est au centre (quickstart S3).
+La liste du bandeau a été supprimée (demande utilisateur). Les tâches T025 à T027 ne sont plus à faire : la navigation vers une carte est dans le panneau des agents (spec 005, `useJumpToCard`). `centerTarget.ts` a été retiré plus tôt.
 
 ### Tests US2
 
-- [ ] T025 [P] [US2] Test Vitest dans `src/canvas/supervision/centerTarget.test.ts` : `centerTarget(node)` renvoie le centre `(x + w/2, y + h/2)` de la carte, y compris pour une carte à position négative.
+- [ ] T025 [P] [US2] (retirée) Test `centerTarget`.
 
 ### Implémentation US2
 
-- [ ] T026 [US2] Créer `src/canvas/supervision/centerTarget.ts` avec la fonction pure `centerTarget(node)` testée en T025. Dépend de T025.
-- [ ] T027 [US2] Dans `SupervisionBanner.tsx`, le clic appelle `fitView({ nodes: [{ id }], padding: FIT_PADDING_PX, duration: 300 })` via `useReactFlow`, puis donne le focus au terminal de la carte (FR-004). Remplace le centrage `setCenter` et supprime `centerTarget.ts` (T025/T026 devenus sans objet). Dépend de T021.
-
-**Checkpoint** : un clic sur une entrée amène la carte au centre en une action (quickstart S3).
+- [ ] T026 [US2] (retirée) `centerTarget.ts`, supprimé.
+- [ ] T027 [US2] (retirée) Clic du bandeau, remplacé par le clic du panneau des agents (spec 005).
 
 ---
 
@@ -137,7 +133,7 @@ Retirée à la demande de l'utilisateur : les cartes agent ne se replient plus. 
 - **Setup (Phase 1)** : aucun prérequis.
 - **Foundational (Phase 2)** : dépend de Setup. Bloque toutes les stories.
 - **US1 (Phase 3)** : dépend de Foundational. MVP.
-- **US2 (Phase 4)** : dépend de Foundational, et de T021 (bandeau) pour le clic.
+- **US2 (Phase 4)** : retirée (liste du bandeau supprimée).
 - **US3 (Phase 5)** : dépend de Foundational. Indépendante de US1 et US2 sauf pour l'affichage de « Actif » (focus, T019).
 - **US4 (Phase 6)** : retirée (pas de repli).
 - **Polish (Phase 7)** : dépend des stories retenues.
@@ -147,7 +143,7 @@ Retirée à la demande de l'utilisateur : les cartes agent ne se replient plus. 
 - T003 → T004 → T018 (le `SWARMIFY_CARD_ID` n'arrive au PTY qu'une fois `env` ajouté).
 - T008 → T009 et T010 → T011 → T020 (signal écrit, puis lu, puis appliqué à `status`).
 - T013 → T014 → T015 → T016 → T022 (config, commandes, wrappers, réglage).
-- T012 → T017 → T021 → T027 (dérivation, bandeau, clic).
+- T012 → T017 → T021 (dérivation, bandeau).
 
 ### Ordre d'exécution recommandé
 
@@ -174,7 +170,7 @@ T016 (hookConfig.ts) || T017 (deriveSupervision.ts) || T018 (env PTY)
 
 1. Setup et Foundational : le canal hook → app est testable à la main (un `echo` dans stdin puis un fichier de signal).
 2. US1 : MVP. Bandeau et attente. Validation par quickstart S1 et S2.
-3. US2 : clic et centrage. Validation par quickstart S3.
+3. US2 : retirée (voir spec 005 pour la navigation).
 4. US3 : états. Validation par quickstart S3. US4 retirée.
 5. Polish : Codex, latence du hook, passe impeccable, puis revue.
 

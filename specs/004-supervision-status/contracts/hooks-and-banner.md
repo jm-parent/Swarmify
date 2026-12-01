@@ -94,9 +94,7 @@ Côté TypeScript, `ptySpawn(id, spec, cwd, cols, rows, env)` transmet `env`. Le
 |---|---|
 | Position | Haut à droite du canvas, par-dessus le board, sans fermer de panneau (FR-001). |
 | Compteurs | Trois chiffres : en attente, actifs, en erreur. Zéro affiché si vide. Le texte de précision « Actif : agents en cours d'exécution » est en `title`, sur une seule ligne. |
-| Regroupement | Une section par groupe de canevas (titre du groupe), dans l'ordre d'apparition de ses entrées. Les agents sans groupe vont dans une section « Sans groupe » en dernier. |
-| Entrée | Nom de la carte, icône ou forme selon le groupe (SC-005), texte du groupe. |
-| Clic | `fitView({ nodes: [{ id }], padding: FIT_PADDING_PX, duration: 300 })` puis focus sur le terminal de la carte. |
+| Liste | Retirée. Le bandeau n'affiche que les compteurs. La navigation vers une carte est dans le panneau des agents (spec 005). |
 | Mise à jour | Réactive au store et aux signaux. Pas de rechargement (FR-010). |
 | Désactivé | Si les hooks ne sont pas installés, le bandeau reste affiché sans le groupe « en attente » pour les CLI concernés, et un lien mène aux réglages. |
 
