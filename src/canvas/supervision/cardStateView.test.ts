@@ -37,6 +37,16 @@ describe("cardStateView", () => {
     colors.forEach((color) => expect(color).toMatch(/^state-color-/));
   });
 
+  it("n'affiche jamais « En attente » quand les hooks sont désactivés", () => {
+    expect(cardStateView("waiting", false, false).label).toBe("Inactif");
+    expect(cardStateView("waiting", true, false).label).toBe("Inactif");
+  });
+
+  it("affiche « En attente » quand les hooks sont actifs ou non lus", () => {
+    expect(cardStateView("waiting", false, true).label).toBe("En attente");
+    expect(cardStateView("waiting", false).label).toBe("En attente");
+  });
+
   it("n'affiche « Actif » que si la carte a le focus et tourne", () => {
     expect(cardStateView("running", true).label).toBe("Actif");
     expect(cardStateView("running", false).label).toBe("En cours");

@@ -7,8 +7,10 @@ export interface CardStateView {
 }
 
 // « Actif » exige le focus ET un état running. Le statut legacy « active » est traité comme running.
-export function cardStateView(status: CardStatus, isFocused: boolean): CardStateView {
-  switch (status) {
+// Sans hooks installés, « en attente » n'est jamais affiché : même règle que le bandeau.
+export function cardStateView(status: CardStatus, isFocused: boolean, hooksEnabled = true): CardStateView {
+  const effective: CardStatus = status === "waiting" && !hooksEnabled ? "idle" : status;
+  switch (effective) {
     case "waiting":
       return { label: "En attente", shapeClass: "state-shape-triangle", colorClass: "state-color-warn" };
     case "error":

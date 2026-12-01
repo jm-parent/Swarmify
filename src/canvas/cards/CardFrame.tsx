@@ -3,6 +3,7 @@ import { NodeResizer } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
 import type { CardData } from "../types";
 import { cardStateView } from "../supervision/cardStateView";
+import { useHooksEnabled } from "../supervision/useHooksEnabled";
 
 interface CardFrameProps {
   id: string;
@@ -25,7 +26,8 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, l
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const refitGroupOf = useBoardStore((s) => s.refitGroupOf);
   const isFocused = useBoardStore((s) => s.focusedCardId === id);
-  const state = cardStateView(data.status, isFocused);
+  const hooksEnabled = useHooksEnabled();
+  const state = cardStateView(data.status, isFocused, hooksEnabled !== false);
 
   return (
     <div className={`card status-${data.status}${selected ? " selected" : ""}${data.collapsed ? " card-collapsed" : ""}`}>
