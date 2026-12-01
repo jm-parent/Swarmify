@@ -235,7 +235,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           <button
             type="button"
             className="nodrag card-collapse"
-            aria-label={data.collapsed ? "Déplier la carte" : "Replier la carte"}
+            aria-label="Replier / déplier la carte"
             aria-expanded={!data.collapsed}
             title={data.collapsed ? "Déplier la carte" : "Replier la carte"}
             onClick={() => setCollapsed(id, !data.collapsed)}
