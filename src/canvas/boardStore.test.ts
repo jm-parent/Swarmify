@@ -32,6 +32,13 @@ function seedNodes() {
 describe("boardStore", () => {
   beforeEach(seedNodes);
 
+  it("ne notifie pas quand les signaux relus sont identiques", () => {
+    getState().setSignals({ n1: { state: "waiting", at: 1 } });
+    const before = getState().signals;
+    getState().setSignals({ n1: { state: "waiting", at: 1 } });
+    expect(getState().signals).toBe(before);
+  });
+
   it("garde les signaux hors du board et de l'historique", () => {
     const nodes = getState().nodes;
     getState().setSignals({ n1: { state: "waiting", at: 1 } });

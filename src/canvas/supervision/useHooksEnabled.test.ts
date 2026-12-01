@@ -49,4 +49,20 @@ describe("useHooksEnabled", () => {
     });
     expect(hooksStatus).toHaveBeenCalledTimes(2);
   });
+
+  it("sans poll, ne lit jamais l'état", async () => {
+    function Idle(): null {
+      useHooksEnabled(false);
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    await act(async () => {
+      root.render(createElement(Idle));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(hooksStatus).not.toHaveBeenCalled();
+    act(() => root.unmount());
+  });
 });

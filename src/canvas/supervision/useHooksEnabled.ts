@@ -4,10 +4,12 @@ import { hooksStatus } from "./hookConfig";
 const POLL_INTERVAL_MS = 2000;
 
 // `undefined` tant que l'état n'a pas été lu. Une lecture en échec garde la valeur précédente.
-export function useHooksEnabled(): boolean | undefined {
+// `poll` à faux : pas de lecture ni de minuterie, pour les cartes qui n'affichent pas l'état.
+export function useHooksEnabled(poll = true): boolean | undefined {
   const [enabled, setEnabled] = useState<boolean | undefined>(undefined);
 
   useEffect(() => {
+    if (!poll) return;
     let active = true;
     const read = () => {
       hooksStatus()
@@ -23,7 +25,7 @@ export function useHooksEnabled(): boolean | undefined {
       active = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [poll]);
 
   return enabled;
 }

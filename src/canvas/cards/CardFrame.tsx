@@ -25,7 +25,7 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, l
   const updateCard = useBoardStore((s) => s.updateCard);
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const refitGroupOf = useBoardStore((s) => s.refitGroupOf);
-  const hooksEnabled = useHooksEnabled();
+  const hooksEnabled = useHooksEnabled(showState === true);
   const state = cardStateView(data.status, hooksEnabled !== false);
 
   return (

@@ -83,6 +83,13 @@ export interface CardSignal {
   at: number;
 }
 
+// Évite de notifier les abonnés à chaque relecture (1 s) quand rien n'a changé.
+function sameSignals(a: Record<string, CardSignal>, b: Record<string, CardSignal>): boolean {
+  const ids = Object.keys(b);
+  if (Object.keys(a).length !== ids.length) return false;
+  return ids.every((id) => a[id]?.state === b[id].state && a[id]?.at === b[id].at);
+}
+
 export interface BoardState {
   workspaceId: string;
   folder: string;
@@ -454,7 +461,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
 
     markCardLaunched: (id) => set({ launchedAt: { ...get().launchedAt, [id]: Date.now() } }),
 
-    setSignals: (signals) => set({ signals }),
+    setSignals: (signals) => set((state) => (sameSignals(state.signals, signals) ? state : { signals })),
 
     setSettingsOpen: (open) => set({ settingsOpen: open }),
   }));
