@@ -87,6 +87,30 @@ export function agentRows(
   return ranked.map((entry) => entry.row);
 }
 
+export type AgentFilter = "all" | "active" | "waiting";
+
+export type AgentFilterCounts = Record<AgentFilter, number>;
+
+// Compteurs des filtres, calculés sur toutes les lignes avant filtrage. L'erreur n'a pas de filtre : elle n'entre ni dans « active » ni dans « waiting ».
+export function agentFilterCounts(rows: AgentRow[]): AgentFilterCounts {
+  return {
+    all: rows.length,
+    active: rows.filter((row) => row.effectiveStatus === "active").length,
+    waiting: rows.filter((row) => row.effectiveStatus === "waiting").length,
+  };
+}
+
+// Garde les lignes du filtre et retire les sections sans ligne visible. Les compteurs des sections restent ceux d'avant filtrage.
+export function filterAgentSections(sections: AgentSection[], filter: AgentFilter): AgentSection[] {
+  return sections
+    .map((section) => ({
+      ...section,
+      // Les valeurs « active » et « waiting » sont aussi des statuts d'agent : la comparaison suffit.
+      rows: section.rows.filter((row) => filter === "all" || row.effectiveStatus === filter),
+    }))
+    .filter((section) => section.rows.length > 0);
+}
+
 // Les compteurs portent sur toutes les lignes de la section, sans filtrage.
 export function agentSections(rows: AgentRow[]): AgentSection[] {
   return sectionsOf(rows).map((section) => ({
