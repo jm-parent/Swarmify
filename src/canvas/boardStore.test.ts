@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createBoardStore } from "./boardStore";
+import { AGENT_NAMES } from "./agentNames";
 import { fitGroup, GroupError } from "./groups/groupOps";
 import type { BoardNode } from "./types";
 
@@ -69,6 +70,25 @@ describe("boardStore", () => {
 
     getState().redo();
     expect(getState().nodes).toHaveLength(3);
+  });
+
+  it("donne à un nouvel agent un prénom encore libre sur le board", () => {
+    const taken = AGENT_NAMES.filter((name) => name !== "Yuki");
+    setState({
+      nodes: taken.map((title, i) => ({
+        id: `a${i}`,
+        type: "agent" as const,
+        position: { x: 0, y: 0 },
+        width: 560,
+        height: 380,
+        selected: false,
+        data: { title, status: "idle" as const, collapsed: false },
+      })),
+    });
+
+    const id = getState().addCard("agent", { x: 0, y: 0 });
+
+    expect(getState().nodes.find((n) => n.id === id)?.data.title).toBe("Yuki");
   });
 
   it("colle les cartes sélectionnées avec de nouveaux ids et les sélectionne", () => {
