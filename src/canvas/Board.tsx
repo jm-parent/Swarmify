@@ -42,6 +42,8 @@ import { KanbanCard } from "./cards/KanbanCard";
 import { AgentCard } from "./cards/AgentCard";
 import { ImageCard } from "./cards/ImageCard";
 import { GroupCard } from "./cards/GroupCard";
+import { SupervisionBanner } from "./supervision/SupervisionBanner";
+import { useCardSignals } from "./supervision/useCardSignals";
 
 const nodeTypes = { note: NoteCard, kanban: KanbanCard, agent: AgentCard, image: ImageCard, group: GroupCard } satisfies NodeTypes;
 
@@ -144,6 +146,7 @@ export function Board({ onOpenHistory }: { onOpenHistory?: () => void }) {
 
 function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const store = useBoardApi();
+  useCardSignals();
   const nodes = useBoardStore((s) => s.nodes);
   const onNodesChange = useBoardStore((s) => s.onNodesChange);
   const checkpoint = useBoardStore((s) => s.checkpoint);
@@ -312,6 +315,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       <ZoomBar />
       <ChatBar />
       <ProviderRail />
+      <SupervisionBanner />
       <ImportNotice />
       {menu && <RadialMenu x={menu.x} y={menu.y} items={menuItems} moreItems={moreItems} onClose={closeMenu} />}
       {composerAt && <GroupComposer position={composerAt} onClose={() => setComposerAt(null)} />}

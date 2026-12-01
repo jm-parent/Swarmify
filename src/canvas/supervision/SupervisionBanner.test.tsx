@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { BoardContext, createBoardStore, type BoardStore } from "../boardStore";
+import type { BoardNode, CardStatus } from "../types";
+import { SupervisionBanner } from "./SupervisionBanner";
+
+function agent(id: string, title: string, status: CardStatus): BoardNode {
+  return {
+    id,
+    type: "agent",
+    position: { x: 0, y: 0 },
+    data: {
+      title,
+      status,
+      collapsed: false,
+      terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: `session-${id}` },
+    },
+  };
+}
+
+let unmounts: Array<() => void> = [];
+
+function render(store: BoardStore): HTMLDivElement {
+  const container = document.createElement("div");
+  const root: Root = createRoot(container);
+  act(() => {
+    root.render(createElement(BoardContext.Provider, { value: store }, createElement(SupervisionBanner)));
+  });
+  unmounts.push(() => act(() => root.unmount()));
+  return container;
+}
+
+describe("SupervisionBanner", () => {
+  beforeAll(() => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  });
+
+  afterEach(() => {
+    unmounts.forEach((unmount) => unmount());
+    unmounts = [];
+  });
+
+  it("n'affiche rien quand aucun groupe n'a d'entrée", () => {
+    const store = createBoardStore("ws-1", "C:\\projet", [agent("idle", "Repos", "idle")]);
+    const container = render(store);
+
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("affiche le compteur en attente et l'entrée de la carte en attente", () => {
+    const store = createBoardStore("ws-1", "C:\\projet", [agent("w1", "Relecture", "running")]);
+    store.setState({ signals: { w1: { state: "waiting", at: 1 } } });
+    const container = render(store);
+
+    expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 1");
+    expect(container.querySelector(".supervision-banner__entry")?.textContent).toBe("Relecture En attente");
+  });
+});
