@@ -91,7 +91,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       ];
       const cwd = folder;
       const spec = buildLaunch(cfg, resume);
-      await ptySpawn(session, spec, cwd, term.cols, term.rows);
+      await ptySpawn(session, spec, cwd, term.cols, term.rows, { SWARMIFY_CARD_ID: id });
       setRunning(true);
       updateCard(id, { status: "running" });
     } catch (err) {

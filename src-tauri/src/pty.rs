@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -49,10 +50,17 @@ fn kill_session(map: &mut HashMap<String, Session>, id: &str) {
     }
 }
 
+// Le dossier des signaux est fixé par Rust : le webview ne fournit jamais de chemin disque.
+fn with_hooks_dir(mut env: HashMap<String, String>, hooks_dir: &Path) -> HashMap<String, String> {
+    env.insert("SWARMIFY_HOOKS_DIR".into(), hooks_dir.to_string_lossy().into_owned());
+    env
+}
+
 #[tauri::command]
 pub fn pty_spawn(
     app: AppHandle,
     state: State<PtyState>,
+    hooks: State<crate::hooks::HooksState>,
     id: String,
     file: String,
     args: Vec<String>,
@@ -72,7 +80,7 @@ pub fn pty_spawn(
 
     let mut cmd = CommandBuilder::new(file);
     cmd.args(args);
-    for (key, value) in env {
+    for (key, value) in with_hooks_dir(env, &hooks.dir) {
         cmd.env(key, value);
     }
     let cwd = if cwd.is_empty() {
@@ -269,5 +277,18 @@ mod tests {
 
         assert!(String::from_utf8_lossy(&output).contains("conpty-ok"));
         assert_eq!(status.exit_code(), 0);
+    }
+
+    // Le dossier fourni par le webview est remplacé ; la carte et les autres variables sont conservées.
+    #[test]
+    fn hooks_dir_vient_de_rust_et_ecrase_la_valeur_du_webview() {
+        let env = HashMap::from([
+            ("SWARMIFY_CARD_ID".to_string(), "carte-1".to_string()),
+            ("SWARMIFY_HOOKS_DIR".to_string(), "C:\\evil".to_string()),
+        ]);
+        let env = with_hooks_dir(env, Path::new("C:\\data\\hooks"));
+        assert_eq!(env.get("SWARMIFY_HOOKS_DIR").map(String::as_str), Some("C:\\data\\hooks"));
+        assert_eq!(env.get("SWARMIFY_CARD_ID").map(String::as_str), Some("carte-1"));
+        assert_eq!(env.len(), 2);
     }
 }
