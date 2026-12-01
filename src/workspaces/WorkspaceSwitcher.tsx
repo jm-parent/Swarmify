@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ConfirmDialog } from "../canvas/ConfirmDialog";
 import { errorMessage } from "../canvas/images";
+import { SettingsScreen } from "../settings/SettingsScreen";
 import { pickWorkspaceFolder, type Workspace } from "./workspaceApi";
 import { useWorkspaceStore } from "./workspaceStore";
 
@@ -19,6 +20,7 @@ export function WorkspaceSwitcher({ onOpenHistory }: { onOpenHistory?: () => voi
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -81,6 +83,10 @@ export function WorkspaceSwitcher({ onOpenHistory }: { onOpenHistory?: () => voi
       >
         {active?.name ?? "Workspace"} <span aria-hidden="true">▾</span>
       </button>
+      <button type="button" className="workspace-settings" onClick={() => setSettingsOpen(true)}>
+        Réglages
+      </button>
+      {settingsOpen && <SettingsScreen onClose={() => setSettingsOpen(false)} />}
       {error && <p className="workspace-error" role="alert">{error}</p>}
       {menuOpen && (
         <div className="workspace-menu" role="menu">
