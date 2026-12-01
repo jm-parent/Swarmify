@@ -44,6 +44,7 @@ function render(store: BoardStore): HTMLDivElement {
 describe("SupervisionBanner", () => {
   beforeAll(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    window.matchMedia = vi.fn(() => ({ matches: false })) as unknown as typeof window.matchMedia;
   });
 
   beforeEach(() => {

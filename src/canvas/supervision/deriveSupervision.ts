@@ -80,7 +80,9 @@ function classify(
   hooksEnabled: boolean,
 ): SupervisionGroup | null {
   const status = card.data.status;
-  if (hooksEnabled && (signal?.state === "waiting" || status === "waiting")) return "waiting";
+  // Un signal résiduel ne compte que pour une carte en cours : une carte arrêtée n'attend plus rien.
+  const awaiting = status === "waiting" || (status === "running" && signal?.state === "waiting");
+  if (hooksEnabled && awaiting) return "waiting";
   if (status === "error") return "error";
   if (status === "running") return "active";
   return null;

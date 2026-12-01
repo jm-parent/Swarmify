@@ -68,7 +68,8 @@ export function SupervisionBanner() {
   const { counts, entries } = deriveSupervision(nodes, signals, launchedAt, hooksEnabled !== false);
 
   const jumpToCard = (cardId: string) => {
-    void fitView({ nodes: [{ id: cardId }], padding: FIT_PADDING_PX, duration: 300 });
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    void fitView({ nodes: [{ id: cardId }], padding: FIT_PADDING_PX, duration: reducedMotion ? 0 : 300 });
     // Pas de registre de refs : le terminal est le textarea xterm de la carte, repéré par l'id React Flow (qui vaut l'id de carte).
     // preventScroll : le viewport React Flow est en overflow hidden, le focus ne doit pas le décaler pendant l'animation.
     document
@@ -84,7 +85,7 @@ export function SupervisionBanner() {
       role="region"
       aria-label="Supervision des agents"
     >
-      <div className="supervision-banner__counts">
+      <div className="supervision-banner__counts" aria-live="polite">
         {COUNTED_GROUPS.map((group) => {
           const modifiers = [
             group === "waiting" && counts.waiting > 0 ? "supervision-banner__count--attention" : "",

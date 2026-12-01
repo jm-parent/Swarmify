@@ -41,7 +41,7 @@ Résultat attendu : tous les tests passent. Les cas couverts sont ceux qui écho
 
 1. Zoomer sur le board, puis dépasser la carte de l'agent cible.
 2. Cliquer sur son entrée dans le bandeau.
-3. **Attendu** : la caméra se centre sur la carte au zoom courant (sans changement de zoom), et le terminal de cette carte reçoit le focus.
+3. **Attendu** : la caméra cadre la carte de cet agent (fit view avec marge), et le terminal de cette carte reçoit le focus.
 
 ### S4. États et repli (US3, US4)
 

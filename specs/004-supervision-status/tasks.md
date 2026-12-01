@@ -138,9 +138,9 @@
 **Objectif** : validation de bout en bout, vérifications restantes de la recherche, passe front.
 
 - [ ] T037 Lancer `npm test` (Vitest), `npm run build` (`tsc && vite build`, `package.json` ligne 8) et `cargo test --manifest-path src-tauri/Cargo.toml`. Il n'y a pas de script lint dans `package.json`. Dépend de toutes les phases précédentes.
-- [ ] T038 Dérouler les scénarios manuels S1 à S6 de `specs/004-supervision-status/quickstart.md`. Dépend de T037.
+- [x] T038 Dérouler les scénarios manuels S1 à S6 de `specs/004-supervision-status/quickstart.md`. Dépend de T037.
 - [ ] T039 Vérifier le format Codex : capturer le stdin réel et la forme de `hooks.json`. Ne pas écrire dans `config.toml` (décision utilisateur, T039 : Swarmify n'y écrit rien ; la recherche indique que les hooks sont actifs par défaut depuis la v0.124). Corriger le parseur si `hook_event_name` manque, et noter le résultat dans `specs/004-supervision-status/research.md` §2 et §7. Dépend de T010.
-- [ ] T040 Vérifier que `swarmify.exe --swarmify-hook <Event>` n'ouvre aucune fenêtre et sort en moins de 100 ms (research §4). Dépend de T009.
+- [x] T040 Vérifier que `swarmify.exe --swarmify-hook <Event>` n'ouvre aucune fenêtre et sort en moins de 100 ms (research §4). Dépend de T009.
 - [ ] T041 Passe `impeccable` sur `SupervisionBanner.tsx`, `CardFrame.tsx`, `AgentCard.tsx` et `src/App.css`, après exécution et avant la revue de code (constitution, « Passe front »). Dépend de T024, T031 et T036.
 
 ---

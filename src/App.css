@@ -1410,7 +1410,6 @@ body,
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 
-.status-waiting .card-state-shape,
 .state-shape-triangle .card-state-shape { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 
 .state-color-muted { color: var(--text-muted); }
@@ -1473,6 +1472,7 @@ body,
   gap: 4px;
   max-height: min(40vh, 320px);
   overflow-y: auto;
+  pointer-events: auto;
   margin: 0;
   padding: 4px;
   list-style: none;

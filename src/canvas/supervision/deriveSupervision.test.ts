@@ -76,6 +76,20 @@ describe("deriveSupervision", () => {
     ]);
   });
 
+  it("ne compte pas en attente une carte arrêtée avec un signal résiduel", () => {
+    const cards = [agent("stopped", "Arrêté", "idle"), agent("errored", "Erreur", "error")];
+    const signals: Record<string, CardSignal> = {
+      stopped: { state: "waiting", at },
+      errored: { state: "waiting", at },
+    };
+
+    const result = deriveSupervision(cards, signals);
+
+    expect(result.counts).toEqual({ active: 0, waiting: 0 });
+    expect(result.entries.some((entry) => entry.group === "waiting")).toBe(false);
+    expect(result.entries.find((entry) => entry.cardId === "stopped")).toBeUndefined();
+  });
+
   it("ne compte un agent idle dans aucun groupe", () => {
     const cards = [agent("idle", "Inactif", "idle")];
     const signals: Record<string, CardSignal> = { idle: { state: "idle", at } };
