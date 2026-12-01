@@ -93,6 +93,8 @@ export interface BoardState {
   replaceImage: (id: string, asset: ImageAsset) => void;
   patchImageAsset: (id: string, fromFile: string, asset: ImageAsset) => void;
   updateCard: (id: string, patch: Partial<BoardNode["data"]>) => void;
+  // Préférence persistée, hors historique annulable (comme updateCard).
+  setCollapsed: (id: string, value: boolean) => void;
   deleteSelected: (options?: { withAgents?: boolean }) => void;
   removeCard: (id: string) => void;
   clearSelection: () => void;
@@ -209,6 +211,8 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       set((s) => ({
         nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)),
       })),
+
+    setCollapsed: (id, value) => get().updateCard(id, { collapsed: value }),
 
     clearSelection: () => set((s) => ({ nodes: s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)) })),
 

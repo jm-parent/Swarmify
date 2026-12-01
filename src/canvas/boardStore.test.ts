@@ -455,4 +455,14 @@ describe("boardStore", () => {
 
     expect(getState().nodes.some((n) => n.id === groupId || n.parentId === groupId)).toBe(false);
   });
+
+  it("bascule le repli d'une carte sans toucher aux autres ni à l'historique", () => {
+    getState().setCollapsed("n1", true);
+    expect(getState().nodes.find((n) => n.id === "n1")?.data.collapsed).toBe(true);
+    expect(getState().nodes.find((n) => n.id === "n2")?.data.collapsed).toBe(false);
+
+    getState().setCollapsed("n1", false);
+    expect(getState().nodes.find((n) => n.id === "n1")?.data.collapsed).toBe(false);
+    expect(getState().past).toHaveLength(0);
+  });
 });

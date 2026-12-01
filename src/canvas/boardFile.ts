@@ -77,7 +77,7 @@ export function parseBoard(text: string): BoardNode[] {
     if (!valid) throw new Error("Fichier de board invalide.");
     // Aucun processus ne survit à la fermeture de l'app : un statut d'exécution restauré devient « idle ».
     const status = ["running", "active", "waiting"].includes(raw.data.status) ? "idle" : raw.data.status;
-    return { ...raw, selected: false, data: { ...raw.data, status } } as BoardNode;
+    return { ...raw, selected: false, data: { ...raw.data, status, collapsed: raw.data.collapsed === true } } as BoardNode;
   });
 
   // Un membre doit pointer vers un groupe présent dans le fichier.
