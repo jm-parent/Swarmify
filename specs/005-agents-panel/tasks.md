@@ -78,7 +78,7 @@
 
 ### Tests de la US2
 
-- [ ] T016 [US2] Ajouter à `src/canvas/agentsPanel/agentsPanelModel.test.ts` les cas de filtrage : filtre `all`, filtre `active`, filtre `waiting`, compteurs calculés avant filtrage, section sans ligne visible masquée, et agent en erreur masqué sous `active` et `waiting` (US2, scénario 4). Dépend de T008
+- [x] T016 [US2] Ajouter à `src/canvas/agentsPanel/agentsPanelModel.test.ts` les cas de filtrage : filtre `all`, filtre `active`, filtre `waiting`, compteurs calculés avant filtrage, section sans ligne visible masquée, et agent en erreur masqué sous `active` et `waiting` (US2, scénario 4). Dépend de T008
 
 ### Implémentation de la US2
 
