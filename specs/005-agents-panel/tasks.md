@@ -98,11 +98,11 @@
 
 ### Tests de la US3
 
-- [ ] T020 [US3] Ajouter à `src/canvas/agentsPanel/AgentsPanelCard.test.tsx` le test : un clic sur une ligne appelle `useJumpToCard` avec l'identifiant de la carte et n'agit pas sur le glisser du nœud. Dépend de T019
+- [x] T020 [US3] Ajouter à `src/canvas/agentsPanel/AgentsPanelCard.test.tsx` le test : un clic sur une ligne appelle `useJumpToCard` avec l'identifiant de la carte et n'agit pas sur le glisser du nœud. Dépend de T019
 
 ### Implémentation de la US3
 
-- [ ] T021 [US3] Brancher `useJumpToCard` (T006) sur le clic d'une ligne dans `src/canvas/agentsPanel/AgentsPanelCard.tsx`, avec `stopPropagation` pour ne pas déclencher le glisser du nœud. Dépend de T006, T018
+- [x] T021 [US3] Brancher `useJumpToCard` (T006) sur le clic d'une ligne dans `src/canvas/agentsPanel/AgentsPanelCard.tsx`, avec `stopPropagation` pour ne pas déclencher le glisser du nœud. Dépend de T006, T018
 
 **Point de contrôle** : le scénario S3 de quickstart.md fonctionne et le bandeau centre toujours les cartes comme avant.
 
