@@ -1435,7 +1435,16 @@ body,
   padding: 4px 10px;
   border-radius: var(--r-pill);
   color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.supervision-banner__count--attention {
+  border-color: var(--warn);
+}
+
+.supervision-banner__count--zero {
+  color: var(--text-muted);
 }
 
 .supervision-banner__entries {
@@ -1443,9 +1452,15 @@ body,
   flex-direction: column;
   align-items: flex-end;
   gap: 4px;
+  max-height: min(40vh, 320px);
+  overflow-y: auto;
   margin: 0;
-  padding: 0;
+  padding: 4px;
   list-style: none;
+}
+
+.supervision-banner__entries > li {
+  max-width: 100%;
 }
 
 .supervision-banner__entry {
@@ -1453,6 +1468,8 @@ body,
   box-sizing: border-box;
   padding: 3px 10px;
   border-radius: var(--r-card);
+  font: inherit;
+  color: inherit;
 }
 
 .supervision-banner__name {
@@ -1483,6 +1500,14 @@ body,
 }
 
 .supervision-banner__settings:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.supervision-banner__entry:focus-visible,
+.card-close:focus-visible,
+.card-refresh:focus-visible,
+.card-collapse:focus-visible {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
