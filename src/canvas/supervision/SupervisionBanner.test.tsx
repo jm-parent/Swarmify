@@ -161,27 +161,4 @@ describe("SupervisionBanner", () => {
     card.remove();
   });
 
-  it("clic sur une entrée d'une carte repliée : la déplie, puis ajuste la vue et donne le focus", async () => {
-    const node = agent("w1", "Relecture", "running");
-    node.data.collapsed = true;
-    const store = createBoardStore("ws-1", "C:\\projet", [node]);
-    store.setState({ signals: { w1: { state: "waiting", at: 1 } } });
-    const container = render(store);
-    const card = document.createElement("div");
-    card.className = "react-flow__node";
-    card.dataset.id = "w1";
-    const terminal = document.createElement("textarea");
-    terminal.className = "xterm-helper-textarea";
-    card.append(terminal);
-    document.body.append(card);
-
-    container.querySelector<HTMLElement>(".supervision-banner__entry")?.click();
-
-    expect(store.getState().nodes.find((n) => n.id === "w1")?.data.collapsed).toBe(false);
-    expect(flow.fitView).not.toHaveBeenCalled();
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    expect(flow.fitView).toHaveBeenCalledWith({ nodes: [{ id: "w1" }], padding: 200, duration: 300 });
-    expect(document.activeElement).toBe(terminal);
-    card.remove();
-  });
 });

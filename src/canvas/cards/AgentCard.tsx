@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { NodeProps } from "@xyflow/react";
-import { ChevronDown, ChevronUp, RotateCw, X } from "lucide-react";
+import { RotateCw, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -26,7 +26,6 @@ export function statusFromSignal(
 export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const removeCard = useBoardStore((s) => s.removeCard);
-  const setCollapsed = useBoardStore((s) => s.setCollapsed);
   const markCardLaunched = useBoardStore((s) => s.markCardLaunched);
   const signalState = useBoardStore((s) => s.signals[id]?.state);
   const signalAt = useBoardStore((s) => s.signals[id]?.at);
@@ -164,7 +163,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     });
 
     const observer = new ResizeObserver(() => {
-      // Une carte repliée a un terminal masqué : le refit le réduirait à 2 colonnes et enverrait cette taille au PTY.
+      // Le terminal ne doit pas être refité quand la carte est masquée (hôte sans taille).
       if (!hostRef.current?.offsetParent) return;
       fit.fit();
       const session = sessionRef.current;
@@ -229,16 +228,6 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       showState
       headerAction={
         <div className="card-actions">
-          <button
-            type="button"
-            className="nodrag card-collapse"
-            aria-label="Replier / déplier la carte"
-            aria-expanded={!data.collapsed}
-            title={data.collapsed ? "Déplier la carte" : "Replier la carte"}
-            onClick={() => setCollapsed(id, !data.collapsed)}
-          >
-            {data.collapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
-          </button>
           <button
             type="button"
             className="nodrag card-refresh"

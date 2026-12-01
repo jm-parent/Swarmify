@@ -112,8 +112,6 @@ export interface BoardState {
   replaceImage: (id: string, asset: ImageAsset) => void;
   patchImageAsset: (id: string, fromFile: string, asset: ImageAsset) => void;
   updateCard: (id: string, patch: Partial<BoardNode["data"]>) => void;
-  // Préférence persistée, hors historique annulable (comme updateCard).
-  setCollapsed: (id: string, value: boolean) => void;
   deleteSelected: (options?: { withAgents?: boolean }) => void;
   removeCard: (id: string) => void;
   clearSelection: () => void;
@@ -228,22 +226,6 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       set((s) => ({
         nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)),
       })),
-
-    // Le cadre du groupe suit le repli dans les deux sens. Replier remet sa taille minimale à zéro pour qu'il se resserre sur ses membres.
-    setCollapsed: (id, value) =>
-      set((s) => {
-        const parentId = s.nodes.find((n) => n.id === id)?.parentId;
-        let nodes = s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, collapsed: value } } : n));
-        if (parentId === undefined) return { nodes };
-        if (value) {
-          nodes = nodes.map((n) =>
-            n.id === parentId && n.type === "group"
-              ? { ...n, data: { ...n.data, group: { role: n.data.group?.role ?? "general", minSize: { width: 0, height: 0 } } } }
-              : n,
-          );
-        }
-        return { nodes: refitGroups(nodes, new Set([parentId])) };
-      }),
 
     clearSelection: () => set((s) => ({ nodes: s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)) })),
 

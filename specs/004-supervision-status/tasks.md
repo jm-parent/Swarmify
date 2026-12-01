@@ -32,7 +32,7 @@
 
 - [ ] T003 Ajouter le paramètre `env: HashMap<String, String>` à `pty_spawn` dans `src-tauri/src/pty.rs` (ligne 53), appliqué par `CommandBuilder::env` pour chaque entrée (ligne 72). Mettre à jour les appelants existants.
 - [ ] T004 Transmettre `env` dans `ptySpawn(id, spec, cwd, cols, rows, env)` de `src/canvas/terminal/ptyBridge.ts` (ligne 15). Le paramètre est optionnel pour que les appels existants restent valides. Dépend de T003.
-- [ ] T005 [P] Ajouter `collapsed: boolean` à `CardData` dans `src/canvas/types.ts`. Défaut `false`. Les boards anciens sans ce champ sont traités comme `false` (data-model : « collapsed absent dans un board ancien : traité comme false »).
+- [ ] T005 [P] (retirée : pas de repli de carte) Ajouter `collapsed: boolean` à `CardData` dans `src/canvas/types.ts`. Défaut `false`. Les boards anciens sans ce champ sont traités comme `false` (data-model : « collapsed absent dans un board ancien : traité comme false »).
 - [ ] T006 [P] Ajouter à `src/canvas/boardStore.ts` le champ transitoire `focusedCardId: string | null`, son action `setFocusedCard`, et le champ `signals: Record<cardId, { state, at }>` alimenté par le polling. `focusedCardId` ne doit jamais être persisté (data-model : « Jamais persisté »).
 - [ ] T007 Implémenter dans `src-tauri/src/hooks.rs` une fonction pure qui mappe nom d'événement et `notification_type` vers `running | waiting | idle | ignoré`, selon la table de `research.md` §2. Cas à couvrir en `cargo test` : `idle_prompt` ignoré, événement inconnu ignoré, `Notification` sans `permission_prompt` ni `elicitation_dialog` ignoré, `PermissionRequest` → waiting. Dépend de T001.
 - [ ] T008 Implémenter dans `src-tauri/src/hooks.rs` le point d'entrée `run_hook(event_arg)` : lire stdin, prendre `hook_event_name` (repli sur l'argument), écrire `app_data_dir/hooks/<cardId>.json` de façon atomique (fichier temporaire puis renommage) avec `{ event, state, at }`. Sans `SWARMIFY_CARD_ID`, sortir sans rien écrire. Erreur d'écriture avalée et journalisée sur stderr. Toujours code 0 (contrat §2). Dépend de T007.
@@ -112,24 +112,9 @@
 
 ---
 
-## Phase 6 : User Story 4, replier une carte (P3)
+## Phase 6 : User Story 4, replier une carte (P3), retirée
 
-**Objectif** : replier une carte pour ne garder que son en-tête, avec son état (FR-008). Le repli est persisté avec le board.
-
-**Test indépendant** : replier une carte, recharger l'app, vérifier que la carte reste repliée avec son en-tête, puis la déplier (quickstart S4, étapes 2 à 4).
-
-### Tests US4
-
-- [ ] T032 [P] [US4] Tests Vitest : `setCollapsed` bascule `collapsed` dans `src/canvas/boardStore.ts` ; le board sauvegardé puis rechargé garde `collapsed` ; un board ancien sans le champ se charge avec `collapsed: false` (test dans `src/canvas/boardFile.test.ts`). Ajouter le cas FR-009 dans le même fichier : un board chargé avec `status` `running`, `active` ou `waiting` se recharge avec `idle` (comportement existant, `boardFile.ts:79`).
-
-### Implémentation US4
-
-- [ ] T033 [US4] Ajouter l'action `setCollapsed(cardId, value)` dans `src/canvas/boardStore.ts`. Dépend de T032.
-- [ ] T034 [US4] Dans `src/canvas/boardFile.ts`, persister `collapsed` et le défaut à `false` au chargement. Vérifier que la sérialisation ne filtre pas le champ. Dépend de T005 et T032.
-- [ ] T035 [US4] Dans `src/canvas/cards/AgentCard.tsx`, ajouter le bouton de repli dans l'en-tête. Une carte repliée n'affiche que l'en-tête, avec le nom et l'indicateur d'état de T030 (FR-008). Dépend de T033 et T030.
-- [ ] T036 [US4] Ajouter dans `src/App.css` le style de la carte repliée. Dépend de T035.
-
-**Checkpoint** : le repli survit au rechargement, et l'état reste visible (quickstart S4).
+Retirée à la demande de l'utilisateur : les cartes agent ne se replient plus. Les tâches T005 (champ `collapsed`) et T032 à T036 ne sont pas implémentées, et l'indicateur d'état de US3 (T030) reste sur la carte complète.
 
 ---
 
@@ -141,7 +126,7 @@
 - [x] T038 Dérouler les scénarios manuels S1 à S6 de `specs/004-supervision-status/quickstart.md`. Dépend de T037.
 - [ ] T039 Vérifier le format Codex : capturer le stdin réel et la forme de `hooks.json`. Ne pas écrire dans `config.toml` (décision utilisateur, T039 : Swarmify n'y écrit rien ; la recherche indique que les hooks sont actifs par défaut depuis la v0.124). Corriger le parseur si `hook_event_name` manque, et noter le résultat dans `specs/004-supervision-status/research.md` §2 et §7. Dépend de T010.
 - [x] T040 Vérifier que `swarmify.exe --swarmify-hook <Event>` n'ouvre aucune fenêtre et sort en moins de 100 ms (research §4). Dépend de T009.
-- [x] T041 Passe `impeccable` sur `SupervisionBanner.tsx`, `CardFrame.tsx`, `AgentCard.tsx` et `src/App.css`, après exécution et avant la revue de code (constitution, « Passe front »). Dépend de T024, T031 et T036.
+- [x] T041 Passe `impeccable` sur `SupervisionBanner.tsx`, `CardFrame.tsx`, `AgentCard.tsx` et `src/App.css`, après exécution et avant la revue de code (constitution, « Passe front »). Dépend de T024 et T031.
 
 ---
 
@@ -154,7 +139,7 @@
 - **US1 (Phase 3)** : dépend de Foundational. MVP.
 - **US2 (Phase 4)** : dépend de Foundational, et de T021 (bandeau) pour le clic.
 - **US3 (Phase 5)** : dépend de Foundational. Indépendante de US1 et US2 sauf pour l'affichage de « Actif » (focus, T019).
-- **US4 (Phase 6)** : dépend de Foundational (T005) et de l'indicateur de US3 (T030).
+- **US4 (Phase 6)** : retirée (pas de repli).
 - **Polish (Phase 7)** : dépend des stories retenues.
 
 ### Dépendances entre tâches clés
@@ -190,7 +175,7 @@ T016 (hookConfig.ts) || T017 (deriveSupervision.ts) || T018 (env PTY)
 1. Setup et Foundational : le canal hook → app est testable à la main (un `echo` dans stdin puis un fichier de signal).
 2. US1 : MVP. Bandeau et attente. Validation par quickstart S1 et S2.
 3. US2 : clic et centrage. Validation par quickstart S3.
-4. US3 puis US4 : états et repli. Validation par quickstart S4.
+4. US3 : états. Validation par quickstart S3. US4 retirée.
 5. Polish : Codex, latence du hook, passe impeccable, puis revue.
 
 ---

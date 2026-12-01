@@ -6,14 +6,13 @@
 
 ## Summary
 
-Ajouter un bandeau en haut à droite du board qui compte les agents **actifs** et **en attente**, avec un clic qui centre la caméra sur la carte. Chaque carte agent affiche son état (inactif, actif, en attente, erreur) et peut être repliée.
+Ajouter un bandeau en haut à droite du board qui compte les agents **actifs** et **en attente**, avec un clic qui centre la caméra sur la carte. Chaque carte agent affiche son état (inactif, actif, en attente, erreur).
 
 Approche technique :
 
 - **État « en attente » via hooks** (FR-007) : un binaire de hook, qui est l'application elle-même lancée avec un argument dédié, est inscrit dans `~/.claude/settings.json` et `~/.codex/hooks.json`. À chaque événement, il lit le JSON sur stdin et écrit l'état de la carte dans un fichier de signal. Les hooks ne font rien quand la variable `SWARMIFY_CARD_ID` est absente, donc les sessions CLI lancées hors Swarmify ne sont pas touchées.
 - **Lecture côté app** : un petit polling (1 s) de ce dossier de signaux, côté Rust, exposé par une commande Tauri. Pas de nouvelle dépendance.
 - **État « actif »** : dérivé de l'état `running`, avec ou sans focus du terminal. Le bandeau est une vue dérivée, il ne stocke rien.
-- **Repli** : un booléen `collapsed` sur `CardData`, persisté avec le board.
 - **Ajustement** : `fitView` de React Flow sur la seule carte cliquée, avec la marge `FIT_PADDING_PX`.
 
 ## Technical Context
@@ -28,7 +27,7 @@ Approche technique :
 
 **Primary Dependencies**: `@xyflow/react` 13 (caméra, `setCenter`), `@xterm/xterm` 6 (focus du terminal), `portable-pty` 0.9 (env des processus enfants, à ajouter), Tauri 2 (commandes et événements)
 
-**Storage**: board dans SQLite (`persistence.rs`, `save_board`) pour `collapsed`. Signaux des hooks dans un dossier `hooks/` sous `app_data_dir`, effacé au démarrage. Config CLI modifiée : `~/.claude/settings.json` et `~/.codex/hooks.json`, sauvegardées en `*.swarmify-backup` avant la première écriture.
+**Storage**: board dans SQLite (`persistence.rs`, `save_board`). Signaux des hooks dans un dossier `hooks/` sous `app_data_dir`, effacé au démarrage. Config CLI modifiée : `~/.claude/settings.json` et `~/.codex/hooks.json`, sauvegardées en `*.swarmify-backup` avant la première écriture.
 
 **Testing**: Vitest (`npm test`) pour la logique de dérivation et la config ; `cargo test` pour le parsing des événements, la fusion de config et le binaire de hook
 
@@ -77,12 +76,12 @@ specs/004-supervision-status/
 
 ```text
 src/canvas/
-├── types.ts                      # + CardData.collapsed ; CardStatus inchangé
-├── boardFile.ts                  # persistance de collapsed ; reset des états au chargement (existant)
-├── boardStore.ts                 # + focusedCardId transitoire ; action setCollapsed ; centrage
+├── types.ts                      # CardStatus inchangé
+├── boardFile.ts                  # reset des états au chargement (existant)
+├── boardStore.ts                 # + focusedCardId transitoire ; centrage
 ├── cards/
-│   ├── AgentCard.tsx             # transitions d'état via signaux hooks + focus ; bouton replier
-│   └── CardFrame.tsx             # indicateur d'état textuel + forme (FR-005, FR-006) ; corps replié
+│   ├── AgentCard.tsx             # transitions d'état via signaux hooks + focus
+│   └── CardFrame.tsx             # indicateur d'état textuel + forme (FR-005, FR-006)
 ├── terminal/
 │   ├── ptyBridge.ts              # ptySpawn passe SWARMIFY_CARD_ID en env
 │   └── launch.ts                 # inchangé
@@ -99,7 +98,7 @@ src-tauri/src/
 ├── main.rs                       # si argument --swarmify-hook : traiter stdin et quitter avant la fenêtre
 └── lib.rs                        # enregistrement des commandes
 
-src/App.css                       # styles bandeau, états, carte repliée (.status-waiting déjà présent)
+src/App.css                       # styles bandeau, états (.status-waiting déjà présent)
 
 Tests Vitest colocalisés (`*.test.ts(x)`, convention existante). Tests Rust dans `hooks.rs` (`#[cfg(test)]`).
 ```

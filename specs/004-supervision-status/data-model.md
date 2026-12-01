@@ -11,7 +11,6 @@ Source : `src/canvas/types.ts`, persisté via `boardFile.ts`.
 | Champ | Type | Défaut | Règle |
 |---|---|---|---|
 | `status` | `CardStatus` | `idle` | Inchangé : `idle \| active \| running \| waiting \| error`. Remis à `idle` au chargement pour `running`, `active`, `waiting`. |
-| `collapsed` | `boolean` | `false` | Nouveau. Persisté. Indépendant de `status` (research §7.3). |
 
 ### Signal de hook (fichier, non persisté dans le board)
 
@@ -66,6 +65,5 @@ Le groupe « actif » est dérivé de `status === "running"`. Le `status` reste 
 
 ## Règles de validation
 
-- `collapsed` absent dans un board ancien : traité comme `false`.
 - Un signal dont `at` est antérieur au lancement du PTY est ignoré.
 - Un signal dont `cardId` ne correspond à aucune carte est ignoré (et peut être supprimé au polling suivant).

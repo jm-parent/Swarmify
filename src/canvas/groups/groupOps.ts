@@ -15,8 +15,6 @@ export const GROUP_ROLES = [
 export const DEFAULT_GROUP_NAME = "Nouveau groupe";
 export const DEFAULT_GROUP_SIZE = { width: 600, height: 440 };
 export const GROUP_MARGIN = 24;
-// En-tête seul d'une carte repliée (padding 6px + bouton 22px + bordures), hors de la taille stockée du nœud.
-export const COLLAPSED_CARD_HEIGHT = 36;
 
 export type GroupErrorCode = "NOT_FOUND" | "NOT_A_GROUP" | "NOT_AN_AGENT" | "EMPTY_NAME" | "INVALID_ROLE";
 
@@ -170,7 +168,7 @@ function memberBox(nodes: BoardNode[], groupId: string): Box | undefined {
   const box: Box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
   for (const m of members) {
     const at = absolutePosition(nodes, m);
-    const height = m.data.collapsed ? COLLAPSED_CARD_HEIGHT : (m.height ?? 0);
+    const height = m.height ?? 0;
     box.minX = Math.min(box.minX, at.x);
     box.minY = Math.min(box.minY, at.y);
     box.maxX = Math.max(box.maxX, at.x + (m.width ?? 0));
@@ -179,7 +177,7 @@ function memberBox(nodes: BoardNode[], groupId: string): Box | undefined {
   return box;
 }
 
-// Un groupe vide garde sa taille par défaut ; une taille minimale remise à zéro (repli) ne le réduit pas à rien.
+// Un groupe vide garde sa taille par défaut plutôt que de se réduire à zéro (taille minimale nulle héritée d'un ancien board).
 function emptyGroupSize(minSize: { width: number; height: number }) {
   return { width: minSize.width || DEFAULT_GROUP_SIZE.width, height: minSize.height || DEFAULT_GROUP_SIZE.height };
 }

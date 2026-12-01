@@ -77,7 +77,7 @@ Ces trois points viennent de la spec écrite à l'étape précédente. La règle
 
 1. **Autre workspace** : **Résolu**. L'edge case est supprimé de la spec, conformément à l'Assumption.
 2. **Compteurs qui se chevauchent** : **Résolu**. FR-002 définit deux groupes disjoints (attente, actif). Un agent `idle` ne compte dans aucun compteur.
-3. **« Replié » dans FR-005** : **Résolu**. FR-005 liste les états, et le repli est un drapeau (FR-008).
+3. **« Replié » dans FR-005** : **Résolu**. FR-005 liste les états. Le repli a été retiré (demande utilisateur), donc il n'y a pas de drapeau.
 
 
 ## 8. Persistance et reset

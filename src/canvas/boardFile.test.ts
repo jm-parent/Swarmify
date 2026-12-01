@@ -48,6 +48,12 @@ describe("boardFile", () => {
     ]);
   });
 
+  it("restaure un groupe dont le minimum manuel a été remis à 0", () => {
+    const group = { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 120, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 0, height: 0 } } } };
+    const [restored] = parseBoard(JSON.stringify({ version: 1, nodes: [group] }));
+    expect(restored.data.group).toEqual({ role: "general", minSize: { width: 0, height: 0 } });
+  });
+
   it("refuse un parentId qui ne pointe vers aucun groupe", () => {
     const member = { ...node, id: "a1", type: "agent", parentId: "absent", data: { ...node.data, terminal: { sessionId: "s1" } } };
     expect(() => parseBoard(JSON.stringify({ version: 1, nodes: [member] }))).toThrow("invalide");
@@ -181,26 +187,18 @@ describe("boardFile", () => {
     expect(restored.data.image?.file).toBe(`${UUID}.jpg`);
   });
 
-  it("garde collapsed après une sauvegarde puis un rechargement", () => {
-    const [restored] = parseBoard(serializeBoard([{ ...node, data: { ...node.data, collapsed: true } }]));
-    expect(restored.data.collapsed).toBe(true);
-  });
-
-  it("charge un ancien board sans collapsed comme non replié", () => {
-    const legacyData: Record<string, unknown> = { ...node.data };
-    delete legacyData.collapsed;
-    const [restored] = parseBoard(JSON.stringify({ version: 1, nodes: [{ ...node, data: legacyData }] }));
+  it("ramène un board replié par une ancienne version à une carte dépliée", () => {
+    const [restored] = parseBoard(JSON.stringify({ version: 1, nodes: [{ ...node, data: { ...node.data, collapsed: true } }] }));
     expect(restored.data.collapsed).toBe(false);
   });
 
   it.each(["running", "active", "waiting"] as const)(
-    "recharge une carte au statut %s en idle sans perdre son repli (FR-009)",
+    "recharge une carte au statut %s en idle (FR-009)",
     (status) => {
-      const text = serializeBoard([{ ...node, data: { ...node.data, status, collapsed: true } }]);
+      const text = serializeBoard([{ ...node, data: { ...node.data, status } }]);
       expect(text).toContain(`"status": "${status}"`);
       const [restored] = parseBoard(text);
       expect(restored.data.status).toBe("idle");
-      expect(restored.data.collapsed).toBe(true);
     },
   );
 });

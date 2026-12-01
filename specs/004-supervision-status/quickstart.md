@@ -14,7 +14,7 @@
 Depuis la racine du worktree :
 
 ```powershell
-npm test                      # Vitest : deriveSupervision, store (focus, collapsed), boardFile (collapsed)
+npm test                      # Vitest : deriveSupervision, store (focus), boardFile
 cargo test --manifest-path src-tauri/Cargo.toml   # hooks.rs : parsing, fichiers de signal, fusion et retrait de config
 ```
 
@@ -43,12 +43,10 @@ Résultat attendu : tous les tests passent. Les cas couverts sont ceux qui écho
 2. Cliquer sur son entrée dans le bandeau.
 3. **Attendu** : la caméra cadre la carte de cet agent (fit view avec marge), et le terminal de cette carte reçoit le focus.
 
-### S4. États et repli (US3, US4)
+### S4. États (US3)
 
 1. Provoquer une erreur de processus (commande qui sort avec un code non nul). **Attendu** : la carte affiche « Erreur » avec forme et texte, pas seulement une couleur.
-2. Cliquer sur le bouton replier. **Attendu** : seul l'en-tête reste visible, avec le nom et l'état.
-3. Recharger l'app. **Attendu** : la carte est toujours repliée. Son état redevient « Inactif ».
-4. Déplier. **Attendu** : le contenu revient tel qu'il était.
+2. Recharger l'app. **Attendu** : l'état redevient « Inactif » (FR-009).
 
 ### S5. Désinstallation et JSON invalide (hook-config)
 

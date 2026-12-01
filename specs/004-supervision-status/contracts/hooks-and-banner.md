@@ -105,5 +105,3 @@ Côté TypeScript, `ptySpawn(id, spec, cwd, cols, rows, env)` transmet `env`. Le
 | Élément | Comportement |
 |---|---|
 | Indicateur d'état | Texte + forme + couleur : « Inactif », « Actif », « En attente », « Erreur » (SC-005). |
-| Bouton replier | Dans l'en-tête. Bascule `collapsed`. Persisté. |
-| Replié | Seul l'en-tête reste visible, avec le nom et l'état (FR-008). |
