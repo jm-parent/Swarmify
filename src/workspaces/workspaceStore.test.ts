@@ -105,6 +105,16 @@ describe("workspaceStore", () => {
     expect(markOpened).not.toHaveBeenCalled();
   });
 
+  it("activate d'un autre workspace ferme les réglages du board précédent", async () => {
+    setState({ workspaces: [ws({ id: "a" }), ws({ id: "b" })] });
+    await getState().activate("a");
+    getState().open.a.store.getState().setSettingsOpen(true);
+
+    await getState().activate("b");
+
+    expect(getState().open.a.store.getState().settingsOpen).toBe(false);
+  });
+
   it("create refuse un nom vide sans créer le workspace", async () => {
     await getState().create("C:\\projet", "   ");
 
