@@ -226,6 +226,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       data={data}
       selected={selected}
       leading={provider ? <provider.Logo size={14} /> : null}
+      showState
       headerAction={
         <div className="card-actions">
           <button

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { NodeResizer } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
 import type { CardData } from "../types";
+import { cardStateView } from "../supervision/cardStateView";
 
 interface CardFrameProps {
   id: string;
@@ -13,14 +14,18 @@ interface CardFrameProps {
   keepAspectRatio?: boolean;
   // Remplace le point de statut en tête (ex. logo du CLI) ; null n'affiche rien.
   leading?: ReactNode;
+  // Affiche l'indicateur d'état texte + forme + couleur (cartes agent).
+  showState?: boolean;
   children: ReactNode;
 }
 
 // Cadre commun à tous les types de cartes : titre, statut, redimensionnement.
-export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, leading, children }: CardFrameProps) {
+export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, leading, showState, children }: CardFrameProps) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const refitGroupOf = useBoardStore((s) => s.refitGroupOf);
+  const isFocused = useBoardStore((s) => s.focusedCardId === id);
+  const state = cardStateView(data.status, isFocused);
 
   return (
     <div className={`card status-${data.status}${selected ? " selected" : ""}`}>
@@ -34,6 +39,12 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, l
       />
       <div className="card-header">
         {leading !== undefined ? leading : <span className="card-status" aria-label={data.status} />}
+        {showState && (
+          <span className={`card-state ${state.shapeClass} ${state.colorClass}`}>
+            <span className="card-state-shape" aria-hidden="true" />
+            {state.label}
+          </span>
+        )}
         <input
           className="nodrag card-title"
           value={data.title}
