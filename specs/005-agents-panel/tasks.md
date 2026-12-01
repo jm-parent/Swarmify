@@ -49,17 +49,17 @@
 
 ### Tests de la US1
 
-- [ ] T008 [US1] Écrire `src/canvas/agentsPanel/agentsPanelModel.test.ts` avec les cas suivants : initiales, ordre des lignes, regroupement par section, groupe inconnu rangé dans « Sans groupe », et compteur `waiting` à zéro quand les hooks sont désactivés. Dépend de T004, T005
+- [x] T008 [US1] Écrire `src/canvas/agentsPanel/agentsPanelModel.test.ts` avec les cas suivants : initiales, ordre des lignes, regroupement par section, groupe inconnu rangé dans « Sans groupe », et compteur `waiting` à zéro quand les hooks sont désactivés. Dépend de T004, T005
 
 ### Implémentation de la US1
 
-- [ ] T009 [US1] Créer `src/canvas/agentsPanel/agentsPanelModel.ts` avec les fonctions pures de lignes, sections et compteurs. Contraintes à respecter (data-model §2 et §3) :
+- [x] T009 [US1] Créer `src/canvas/agentsPanel/agentsPanelModel.ts` avec les fonctions pures de lignes, sections et compteurs. Contraintes à respecter (data-model §2 et §3) :
   - Initiales : « Première lettre des deux premiers mots, en majuscules. Un seul mot : deux premières lettres. Vide : `?` »
   - Ordre : « en attente, puis actif, puis erreur, puis inactif, puis nom (ordre alphabétique, insensible à la casse) »
   - Compteurs : « `{ total, active, waiting }` calculés sur **toutes** les lignes de la section, avant filtrage »
   - « Un agent dont `groupId` ne correspond à aucun groupe existant tombe dans « Sans groupe » »
   - Dépend de T004, T005
-- [ ] T010 [P] [US1] Ajouter le cas `"agents-panel"` dans `createCard` de `src/canvas/boardStore.ts` (ligne 18). Titre « Gestion des Agents ». Ce titre ne passe pas par `pickAgentName`. Le nœud n'a pas de `parentId`. Dépend de T002
+- [x] T010 [P] [US1] Ajouter le cas `"agents-panel"` dans `createCard` de `src/canvas/boardStore.ts` (ligne 18). Titre « Gestion des Agents ». Ce titre ne passe pas par `pickAgentName`. Le nœud n'a pas de `parentId`. Dépend de T002
 - [ ] T011 [P] [US1] Ajouter un bouton « Ajouter le panneau des agents » dans `src/canvas/AddBar.tsx` (lignes 36 à 51), sur le modèle des boutons existants. Dépend de T002
 - [ ] T012 [US1] Créer `src/canvas/agentsPanel/AgentsPanelCard.tsx` : une carte `CardFrame` avec `showState` désactivé. Elle s'abonne au store (`nodes`, `signals`, `launchedAt`) via `useBoardStore`, sans polling (R4). Elle affiche les sections puis les lignes (initiales, nom, libellé du preset depuis `PROVIDERS`, pastille via `cardStateView`). Les lignes et la liste portent `nodrag` et `nowheel` (R8). Si aucun agent n'existe, afficher le message « Aucun agent sur ce canevas » (FR-011). Dépend de T004, T009
 - [ ] T013 [US1] Ajouter les styles `.agents-panel-*` dans `src/App.css`, à côté des styles `.supervision-banner`. Les lignes doivent rester sur une ligne et la liste doit défiler. Pas de nouvelle dépendance npm. Dépend de T012 (classes posées sur son balisage)
