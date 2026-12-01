@@ -1,9 +1,10 @@
-import { Panel, useReactFlow } from "@xyflow/react";
+import { Panel } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
-import { FIT_PADDING_PX } from "../zoom";
 import { cardStateView, type CardStateView } from "./cardStateView";
-import { deriveSupervision, type SupervisionEntry, type SupervisionGroup } from "./deriveSupervision";
+import { deriveSupervision, type SupervisionGroup } from "./deriveSupervision";
+import { sectionsOf } from "./groupSections";
 import { useHooksEnabled } from "./useHooksEnabled";
+import { useJumpToCard } from "./useJumpToCard";
 
 const GROUP_TEXT: Record<SupervisionGroup, string> = {
   waiting: "En attente",
@@ -26,27 +27,6 @@ const GROUP_STATE: Record<SupervisionGroup, CardStateView> = {
   error: cardStateView("error"),
 };
 
-interface EntrySection {
-  key: string;
-  title: string;
-  entries: SupervisionEntry[];
-}
-
-// Les sections suivent l'ordre de la première entrée de chaque groupe (donc le plus urgent d'abord) ; « Sans groupe » vient en dernier.
-function sectionsOf(entries: SupervisionEntry[]): EntrySection[] {
-  const sections = new Map<string, EntrySection>();
-  for (const entry of entries) {
-    const key = entry.groupId ?? "";
-    let section = sections.get(key);
-    if (!section) {
-      section = { key, title: key === "" ? "Sans groupe" : entry.groupTitle || "Groupe sans nom", entries: [] };
-      sections.set(key, section);
-    }
-    section.entries.push(entry);
-  }
-  return [...sections.values()].sort((a, b) => Number(a.key === "") - Number(b.key === ""));
-}
-
 function GroupShape({ group }: { group: SupervisionGroup }) {
   const { shapeClass, colorClass } = GROUP_STATE[group];
   return (
@@ -62,30 +42,10 @@ export function SupervisionBanner() {
   const signals = useBoardStore((s) => s.signals);
   const launchedAt = useBoardStore((s) => s.launchedAt);
   const setSettingsOpen = useBoardStore((s) => s.setSettingsOpen);
-  const setCollapsed = useBoardStore((s) => s.setCollapsed);
-  const { fitView } = useReactFlow();
+  const jumpToCard = useJumpToCard();
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
   const { counts, entries } = deriveSupervision(nodes, signals, launchedAt, hooksEnabled !== false);
-
-  const jumpToCard = (cardId: string) => {
-    const focusAndFit = () => {
-      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      void fitView({ nodes: [{ id: cardId }], padding: FIT_PADDING_PX, duration: reducedMotion ? 0 : 300 });
-      // Pas de registre de refs : le terminal est le textarea xterm de la carte, repéré par l'id React Flow (qui vaut l'id de carte).
-      // preventScroll : le viewport React Flow est en overflow hidden, le focus ne doit pas le décaler pendant l'animation.
-      document
-        .querySelector<HTMLTextAreaElement>(`.react-flow__node[data-id="${cardId}"] .xterm-helper-textarea`)
-        ?.focus({ preventScroll: true });
-    };
-    if (!nodes.find((node) => node.id === cardId)?.data.collapsed) {
-      focusAndFit();
-      return;
-    }
-    // Une carte repliée doit être remesurée après son dépliage : l'ajustement et le focus attendent deux frames.
-    setCollapsed(cardId, false);
-    requestAnimationFrame(() => requestAnimationFrame(focusAndFit));
-  };
 
   return (
     <Panel
