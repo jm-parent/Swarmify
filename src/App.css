@@ -1318,6 +1318,19 @@ body,
   box-shadow: 0 0 0 1px var(--accent);
 }
 
+/* Une carte repliée ne garde que son en-tête ; le corps reste monté pour conserver la session PTY. */
+.card.card-collapsed {
+  height: auto;
+}
+
+.card-collapsed .card-body {
+  display: none;
+}
+
+.react-flow__node:has(> .card.card-collapsed) {
+  height: auto !important;
+}
+
 .card-header {
   display: flex;
   align-items: center;
@@ -1573,7 +1586,8 @@ body,
   margin-left: auto;
 }
 
-.card-refresh {
+.card-refresh,
+.card-collapse {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1589,7 +1603,8 @@ body,
   cursor: pointer;
 }
 
-.card-refresh:hover {
+.card-refresh:hover,
+.card-collapse:hover {
   background: var(--bg-surface-2);
 }
 
