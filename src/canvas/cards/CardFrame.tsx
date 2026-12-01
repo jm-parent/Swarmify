@@ -42,7 +42,7 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, l
         {showState && (
           <span className={`card-state ${state.shapeClass} ${state.colorClass}`}>
             <span className="card-state-shape" aria-hidden="true" />
-            {state.label}
+            <span className="card-state-label">{state.label}</span>
           </span>
         )}
         <input

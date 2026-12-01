@@ -1358,9 +1358,17 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  flex: none;
+  min-width: 0;
+  overflow: hidden;
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.card-state-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1582,6 +1590,7 @@ body,
 .card-actions {
   display: flex;
   align-items: center;
+  flex: none;
   gap: 2px;
   margin-left: auto;
 }
@@ -1869,7 +1878,7 @@ body,
 .card-title {
   flex: 0 1 auto;
   field-sizing: content;
-  min-width: 6ch;
+  min-width: 0;
   max-width: 100%;
   border: none;
   background: transparent;
