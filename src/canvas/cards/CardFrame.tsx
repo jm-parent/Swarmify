@@ -28,9 +28,9 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, l
   const state = cardStateView(data.status, isFocused);
 
   return (
-    <div className={`card status-${data.status}${selected ? " selected" : ""}`}>
+    <div className={`card status-${data.status}${selected ? " selected" : ""}${data.collapsed ? " card-collapsed" : ""}`}>
       <NodeResizer
-        isVisible={selected}
+        isVisible={selected && !data.collapsed}
         minWidth={180}
         minHeight={120}
         keepAspectRatio={keepAspectRatio}
