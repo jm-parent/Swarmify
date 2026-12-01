@@ -3,7 +3,7 @@ import type { BoardNode, CardStatus, ImageFormat } from "./types";
 
 export const BOARD_FILE_VERSION = 1;
 
-const CARD_TYPES = ["note", "kanban", "agent", "image", "group"];
+const CARD_TYPES = ["note", "kanban", "agent", "image", "group", "agents-panel"];
 const CARD_STATUSES: CardStatus[] = ["idle", "active", "running", "waiting", "error"];
 const IMAGE_FILE_PATTERN = /^[0-9a-f-]{36}\.(png|jpg|gif|webp|svg)$/;
 const IMAGE_FORMATS: ImageFormat[] = ["png", "jpeg", "gif", "webp", "svg"];

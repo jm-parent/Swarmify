@@ -1,7 +1,7 @@
 import type { Node } from "@xyflow/react";
 import type { TerminalConfig } from "./terminal/launch";
 
-export type CardType = "note" | "kanban" | "agent" | "image" | "group";
+export type CardType = "note" | "kanban" | "agent" | "image" | "group" | "agents-panel";
 export type CardStatus = "idle" | "active" | "running" | "waiting" | "error";
 export type ImageFormat = "png" | "jpeg" | "gif" | "webp" | "svg";
 export type GroupRole =
