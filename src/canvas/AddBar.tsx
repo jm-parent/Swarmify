@@ -4,6 +4,7 @@ import { useBoardApi, useBoardStore } from "./boardStore";
 import { DEFAULT_GROUP_SIZE } from "./groups/groupOps";
 import { detectGithubRepo } from "./github/githubApi";
 import { exportBoard, importBoard } from "./persistence";
+import { useImportNotice } from "./ImportNotice";
 import { useReorganizeWorkspace } from "./useReorganizeWorkspace";
 import type { CardType, GithubKind } from "./types";
 
@@ -21,7 +22,11 @@ export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void })
   const addCard = useBoardStore((s) => s.addCard);
   const addGithubCard = useBoardStore((s) => s.addGithubCard);
   const folder = useBoardStore((s) => s.folder);
+  const issuesPresent = useBoardStore((s) => s.nodes.some((n) => n.type === "issues"));
+  const pullsPresent = useBoardStore((s) => s.nodes.some((n) => n.type === "pulls"));
   const reorganize = useReorganizeWorkspace();
+  const issuesLabel = issuesPresent ? "Issues GitHub déjà présentes sur ce board" : "Ajouter les issues GitHub";
+  const pullsLabel = pullsPresent ? "Pull requests GitHub déjà présentes sur ce board" : "Ajouter les pull requests GitHub";
 
   const add = (type: CardType) => {
     const center = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
@@ -32,7 +37,10 @@ export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void })
     const center = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
     const position = { x: center.x - HALF_CARD.x, y: center.y - HALF_CARD.y };
     const repo = await detectGithubRepo(folder).catch(() => null);
-    addGithubCard(kind, repo, position);
+    const id = addGithubCard(kind, repo, position);
+    if (id === null) {
+      useImportNotice.getState().show([kind === "issues" ? "Issues GitHub déjà présentes sur ce board." : "Pull requests GitHub déjà présentes sur ce board."]);
+    }
   };
 
   const addGroup = () => {
@@ -57,10 +65,10 @@ export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void })
       <button type="button" aria-label="Ajouter le panneau des agents" title="Ajouter le panneau des agents" onClick={() => add("agents-panel")}>
         <LayoutList size={18} />
       </button>
-      <button type="button" aria-label="Ajouter les issues GitHub" title="Ajouter les issues GitHub" onClick={() => void addGithubList("issues")}>
+      <button type="button" aria-label={issuesLabel} title={issuesLabel} disabled={issuesPresent} onClick={() => void addGithubList("issues")}>
         <CircleDot size={18} />
       </button>
-      <button type="button" aria-label="Ajouter les pull requests GitHub" title="Ajouter les pull requests GitHub" onClick={() => void addGithubList("pulls")}>
+      <button type="button" aria-label={pullsLabel} title={pullsLabel} disabled={pullsPresent} onClick={() => void addGithubList("pulls")}>
         <GitPullRequest size={18} />
       </button>
       <button type="button" aria-label="Ajouter un groupe" title="Ajouter un groupe" onClick={addGroup}>
