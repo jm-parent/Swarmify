@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -64,11 +65,60 @@ fn read_all<R: Read>(pipe: Option<R>) -> String {
     buf
 }
 
+// Arguments de Copilot CLI : aucun outil intégré, aucun serveur MCP, réponse en flux JSON.
+// Forme validée par le spike S1 (quickstart.md).
+fn copilot_args(prompt: &str) -> Vec<String> {
+    [
+        "-p",
+        prompt,
+        "--model",
+        MODEL,
+        "--no-ask-user",
+        "--no-auto-update",
+        "--output-format",
+        "json",
+        "--available-tools",
+        "",
+        "--disable-builtin-mcps",
+        "--disable-mcp-server",
+        "azure-mcp",
+        "--disable-mcp-server",
+        "playwright-brave",
+        "--disable-mcp-server",
+        "github-mcp-server",
+    ]
+    .iter()
+    .map(|arg| arg.to_string())
+    .collect()
+}
+
+// Texte du dernier message assistant du flux JSONL. Les lignes non JSON sont ignorées.
+fn final_reply(stream: &str) -> Option<String> {
+    stream
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| event["type"] == "assistant.message")
+        .filter_map(|event| event["data"]["content"].as_str().map(str::to_owned))
+        .last()
+}
+
+// Dossier de travail vide, dédié aux demandes du chat : Copilot CLI n'y trouve aucun fichier du projet.
+fn sandbox_dir(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_data_dir().ok()?.join("chat-sandbox");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
 // Lance Copilot CLI en mode non interactif, sans outil : seul le texte de réponse revient à l'app.
 #[tauri::command]
 pub fn chat_send(app: AppHandle, state: State<ChatState>, request_id: String, prompt: String) -> Result<(), String> {
+    let Some(sandbox) = sandbox_dir(&app) else {
+        let _ = app.emit("chat-result", ChatResult::failed(request_id, "unavailable"));
+        return Ok(());
+    };
     let spawned = Command::new("copilot")
-        .args(["-p", &prompt, "--model", MODEL, "--no-ask-user", "--no-auto-update"])
+        .args(copilot_args(&prompt))
+        .current_dir(&sandbox)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -126,7 +176,10 @@ pub fn chat_send(app: AppHandle, state: State<ChatState>, request_id: String, pr
             ChatResult::failed(request_id, "timeout")
         } else {
             match status {
-                Some(status) if status.success() => ChatResult::success(request_id, stdout),
+                Some(status) if status.success() => match final_reply(&stdout) {
+                    Some(text) => ChatResult::success(request_id, text),
+                    None => ChatResult::failed(request_id, "copilot_error"),
+                },
                 Some(_) => ChatResult::failed(request_id, classify_failure(&stderr)),
                 None => ChatResult::failed(request_id, "copilot_error"),
             }
@@ -151,12 +204,40 @@ pub fn chat_cancel(state: State<ChatState>, request_id: String) -> Result<(), St
 
 #[cfg(test)]
 mod tests {
-    use super::classify_failure;
+    use super::{classify_failure, copilot_args, final_reply};
+
 
     #[test]
     fn classe_les_echecs_connus() {
         assert_eq!(classify_failure("You are not logged in. Run /login"), "not_logged_in");
         assert_eq!(classify_failure("quota exceeded for this month"), "quota");
         assert_eq!(classify_failure("unexpected error"), "copilot_error");
+    }
+
+    #[test]
+    fn lance_sans_aucun_outil_ni_mcp() {
+        let args = copilot_args("bonjour");
+        let tools = args.iter().position(|a| a == "--available-tools").expect("--available-tools absent");
+        assert_eq!(args[tools + 1], "");
+        assert!(args.contains(&"--disable-builtin-mcps".to_string()));
+        assert!(args.contains(&"github-mcp-server".to_string()));
+        assert!(args.contains(&"--output-format".to_string()));
+    }
+
+    #[test]
+    fn extrait_le_dernier_message_assistant_du_flux() {
+        let flux = concat!(
+            r#"{"type":"session.start","data":{}}"#, "\n",
+            r#"{"type":"assistant.message","data":{"content":"premier"}}"#, "\n",
+            r#"{"type":"assistant.message_delta","data":{"deltaContent":"x"}}"#, "\n",
+            r#"{"type":"assistant.message","data":{"content":"OK"}}"#, "\n",
+            r#"{"type":"result","exitCode":0}"#,
+        );
+        assert_eq!(final_reply(flux), Some("OK".to_string()));
+    }
+
+    #[test]
+    fn flux_sans_message_assistant_donne_none() {
+        assert_eq!(final_reply("{\"type\":\"result\"}\nligne non JSON"), None);
     }
 }

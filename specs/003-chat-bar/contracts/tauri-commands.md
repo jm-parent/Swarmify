@@ -17,7 +17,8 @@ chat_send(request_id: String, prompt: String) -> Result<(), String>
 - `request_id` : UUID généré par le front.
 - `prompt` : texte complet, déjà assemblé par le front (message, `BoardSnapshot`, format de réponse). Le backend ne l'interprète pas.
 - Erreurs (`Err`) : `copilot_not_found` (aucun `copilot.exe` résolu), `copilot_is_shim` (seul un shim `.cmd` est présent : refus, voir plan), `already_running` (un processus existe déjà pour ce `request_id`).
-- Le processus est lancé avec : `-p <prompt>`, `--output-format json`, `--no-ask-user`, la forme « zéro outil » validée au spike S1, et comme dossier de travail `app_data/chat-sandbox/`.
+- Le processus est lancé avec : `-p <prompt>`, `--model claude-haiku-5.5`, `--no-ask-user`, `--output-format json`, la forme « zéro outil » validée au spike S1b (`--available-tools ""`, `--disable-builtin-mcps`, `--disable-mcp-server` pour `azure-mcp`, `playwright-brave`, `github-mcp-server`), et comme dossier de travail `app_data/chat-sandbox/`.
+- La sortie est du JSONL. Le texte renvoyé est le `data.content` du dernier événement `assistant.message` ; `result` porte le `exitCode`. Un flux sans `assistant.message` donne `copilot_error`.
 - Délai maximal : fixé au spike S3. Au-delà, le processus est tué et `chat-result` porte `error: "timeout"`.
 
 ### `chat_cancel`
