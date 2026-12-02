@@ -480,33 +480,22 @@ describe("boardStore", () => {
     expect(agent?.position).toEqual({ x: 24, y: 24 });
   });
 
-  it("supprime un groupe avec ses agents, de façon annulable", () => {
+  it("supprimer un groupe libère ses agents sans les supprimer, de façon annulable", () => {
     const groupId = getState().createGroupWithAgents({
       name: "G",
       role: "general",
       position: { x: 0, y: 0 },
       presets: ["copilot", "claude"],
     });
+    setState({ nodes: getState().nodes.map((n) => (n.id === groupId ? { ...n, selected: true } : n)) });
 
-    getState().deleteGroupWithAgents(groupId);
-    expect(getState().nodes.some((n) => n.id === groupId || n.parentId === groupId)).toBe(false);
+    getState().deleteSelected();
+    expect(getState().nodes.some((n) => n.id === groupId)).toBe(false);
+    expect(getState().nodes.filter((n) => n.type === "agent")).toHaveLength(2);
+    expect(getState().nodes.some((n) => n.parentId === groupId)).toBe(false);
 
     getState().undo();
     expect(getState().nodes.filter((n) => n.parentId === groupId)).toHaveLength(2);
-  });
-
-  it("supprimer un cadre sélectionné avec son option « agents » retire aussi ses agents", () => {
-    const groupId = getState().createGroupWithAgents({
-      name: "G",
-      role: "general",
-      position: { x: 0, y: 0 },
-      presets: ["copilot"],
-    });
-    setState({ nodes: getState().nodes.map((n) => (n.id === groupId ? { ...n, selected: true } : n)) });
-
-    getState().deleteSelected({ withAgents: true });
-
-    expect(getState().nodes.some((n) => n.id === groupId || n.parentId === groupId)).toBe(false);
   });
 
   it("un groupe vide à taille minimale nulle garde sa taille par défaut", () => {

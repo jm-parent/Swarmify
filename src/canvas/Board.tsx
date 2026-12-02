@@ -31,11 +31,9 @@ import { useReorganizeWorkspace } from "./useReorganizeWorkspace";
 import { viewHistory } from "./viewHistory";
 import { AddBar } from "./AddBar";
 import { ChatBar } from "../chat/ChatBar";
-import { ConfirmDialog } from "./ConfirmDialog";
 import { withFlip } from "./animations/flip";
 import { animateOut, nodeElements } from "./animations/groupMotion";
 import type { BoardNode } from "./types";
-import { GroupComposer } from "./GroupComposer";
 import { ProviderRail } from "./ProviderRail";
 import { ImportNotice } from "./ImportNotice";
 import { RadialMenu, type RadialItem } from "./RadialMenu";
@@ -57,12 +55,10 @@ const nodeTypes = {
   "agents-panel": AgentsPanelCard,
 } satisfies NodeTypes;
 
-// Nœuds qui disparaissent avec la sélection : les nœuds sélectionnés, et les agents de leurs cadres si demandé.
-function vanishingIds(nodes: BoardNode[], withAgents: boolean): string[] {
+// Nœuds qui disparaissent avec la sélection, sauf les agents d'un cadre supprimé : ils sont libérés (FR-012).
+function vanishingIds(nodes: BoardNode[]): string[] {
   const groups = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
-  return nodes
-    .filter((n) => n.selected || (withAgents && n.parentId !== undefined && groups.has(n.parentId)))
-    .map((n) => n.id);
+  return nodes.filter((n) => n.selected && !(n.parentId !== undefined && groups.has(n.parentId))).map((n) => n.id);
 }
 
 function isEditable(target: EventTarget | null) {
@@ -169,8 +165,6 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   }, [isActive]);
   const reorganize = useReorganizeWorkspace();
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
-  const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<{ members: number; groups: number } | null>(null);
   const { screenToFlowPosition } = useReactFlow();
   const closeMenu = useCallback(() => setMenu(null), []);
   const pasteImageBusy = useRef(false);
@@ -240,7 +234,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         onSelect: () => store.getState().addCard("agents-panel", at),
       },
       { id: "note", label: "Note", icon: StickyNote, onSelect: () => store.getState().addCard("note", at) },
-      { id: "group", label: "Groupe", icon: Users, onSelect: () => setComposerAt(at) },
+      { id: "group", label: "Groupe", icon: Users, onSelect: () => store.getState().createGroup({ position: at }) },
       { id: "reorganize", label: "Réorganiser", icon: LayoutGrid, onSelect: () => void reorganize() },
       {
         id: "image",
@@ -281,10 +275,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         store.getState().undo();
       } else if (e.key === "Delete") {
         const { nodes } = store.getState();
-        const groupIds = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
-        const members = nodes.filter((n) => n.parentId !== undefined && groupIds.has(n.parentId)).length;
-        if (members > 0) setPendingDelete({ members, groups: groupIds.size });
-        else animateOut(nodeElements(vanishingIds(nodes, false)), () => store.getState().deleteSelected());
+        animateOut(nodeElements(vanishingIds(nodes)), () => store.getState().deleteSelected());
       } else if (e.key === "Escape") {
         store.getState().clearSelection();
       } else {
@@ -333,35 +324,13 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       }}
     >
       <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#46463c" />
-      <AddBar onGroup={setComposerAt} />
+      <AddBar />
       <ZoomBar />
       <ChatBar />
       <ProviderRail />
       <SupervisionBanner />
       <ImportNotice />
       {menu && <RadialMenu x={menu.x} y={menu.y} items={menuItems} moreItems={moreItems} onClose={closeMenu} />}
-      {composerAt && <GroupComposer position={composerAt} onClose={() => setComposerAt(null)} />}
-      {pendingDelete && (
-        <ConfirmDialog
-          title={pendingDelete.groups > 1 ? "Supprimer les groupes ?" : "Supprimer le groupe ?"}
-          message={`Les groupes sélectionnés contiennent ${pendingDelete.members} agent${pendingDelete.members > 1 ? "s" : ""}. Le groupe seul garde les agents sur le board. Avec eux, leurs sessions s'arrêtent.`}
-          confirmLabel="Supprimer agents"
-          secondaryLabel="Garder agents"
-          onSecondary={() => {
-            setPendingDelete(null);
-            const { nodes } = store.getState();
-            animateOut(nodeElements(vanishingIds(nodes, false)), () => store.getState().deleteSelected());
-          }}
-          onConfirm={() => {
-            setPendingDelete(null);
-            const { nodes } = store.getState();
-            animateOut(nodeElements(vanishingIds(nodes, true)), () =>
-              store.getState().deleteSelected({ withAgents: true }),
-            );
-          }}
-          onCancel={() => setPendingDelete(null)}
-        />
-      )}
     </ReactFlow>
   );
 }
