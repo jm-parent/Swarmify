@@ -1,8 +1,9 @@
 import { Panel, useReactFlow, type XYPosition } from "@xyflow/react";
-import { Bot, Download, Kanban, LayoutList, StickyNote, Upload, Users } from "lucide-react";
+import { Bot, Download, Kanban, LayoutGrid, LayoutList, StickyNote, Upload, Users } from "lucide-react";
 import { useBoardApi, useBoardStore } from "./boardStore";
 import { DEFAULT_GROUP_SIZE } from "./groups/groupOps";
 import { exportBoard, importBoard } from "./persistence";
+import { useReorganizeWorkspace } from "./useReorganizeWorkspace";
 import type { CardType } from "./types";
 
 // Moitié de la taille par défaut d'une carte : la carte est centrée sur la vue.
@@ -17,6 +18,7 @@ export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void })
   const store = useBoardApi();
   const { screenToFlowPosition } = useReactFlow();
   const addCard = useBoardStore((s) => s.addCard);
+  const reorganize = useReorganizeWorkspace();
 
   const add = (type: CardType) => {
     const center = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
@@ -47,6 +49,9 @@ export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void })
       </button>
       <button type="button" aria-label="Ajouter un groupe" title="Ajouter un groupe" onClick={addGroup}>
         <Users size={18} />
+      </button>
+      <button type="button" aria-label="Réorganiser le workspace" title="Réorganiser le workspace" onClick={() => reorganize()}>
+        <LayoutGrid size={18} />
       </button>
       <button type="button" aria-label="Exporter le board" title="Exporter le board" onClick={() => exportBoard(store).catch(reportError)}>
         <Download size={18} />
