@@ -49,7 +49,7 @@ Racine du worktree : `C:\Devs\Swarmify\.worktrees\workspace-layout`. Chemins rel
 - [ ] T004 [US1] Dans `src/canvas/ZoomBar.tsx`, appeler `remember(getViewport())` avant `resetZoom` (« 100 % ») et avant `fitView` (« Ajuster ») (FR-001)
 - [ ] T005 [US1] Dans `src/canvas/ZoomBar.tsx`, ajouter le bouton « Retour », visible seulement si `viewHistory` contient une vue. Au clic : `setViewport(saved, { duration: 200 })` puis `take()` (FR-002, FR-003)
 - [ ] T006 [P] [US1] Dans `src/canvas/Board.tsx` (`BoardCanvas`), appeler `clear()` quand `workspaceId` change, pour qu'une vue d'un autre workspace ne soit jamais restaurée (choix à confirmer, voir Notes)
-- [ ] T007 [US1] Dans `src/canvas/supervision/useJumpToCard.ts`, appeler `remember(getViewport())` avant le `fitView` avec `JUMP_PADDING_PX` (FR-001 : clic sur un agent depuis le bandeau ou le panneau). **BLOQUÉ** : ce fichier n'existe que sur `feature/supervision` ; à faire après rebase (voir Dependencies)
+- [x] T007 [US1] Dans `src/canvas/supervision/useJumpToCard.ts`, appeler `remember(getViewport())` avant le `fitView` avec `JUMP_PADDING_PX` (FR-001 : clic sur un agent depuis le bandeau ou le panneau). **BLOQUÉ** : ce fichier n'existe que sur `feature/supervision` ; à faire après rebase (voir Dependencies)
 
 **Checkpoint**: User Story 1 fonctionnelle et testable seule (sans T007, « Retour » fonctionne pour « 100 % » et « Ajuster »)
 
