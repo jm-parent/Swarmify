@@ -32,9 +32,28 @@ function contextFor(nodes: BoardNode[]) {
     resetZoom: vi.fn(),
     reorganize: vi.fn(() => true),
     openImagePicker: vi.fn(),
+    centerOn: vi.fn(),
   };
   return { store, ctx };
 }
+
+describe("commande move_camera avec target_id", () => {
+  it("centre la vue sur la carte visée sans modifier le board", () => {
+    const { store, ctx } = contextFor([noteNode("n1", "Notes")]);
+    const before = store.getState().nodes;
+    const result = getCommand<{ target_id: string }, ChatContext>("move_camera")!.run({ target_id: "n1" }, ctx);
+    expect(result.status).toBe("done");
+    expect(ctx.centerOn).toHaveBeenCalledWith("n1");
+    expect(store.getState().nodes).toBe(before);
+  });
+
+  it("signale une carte introuvable sans bouger la vue", () => {
+    const { ctx } = contextFor([]);
+    const result = getCommand<{ target_id: string }, ChatContext>("move_camera")!.run({ target_id: "absente" }, ctx);
+    expect(result.status).toBe("target_missing");
+    expect(ctx.centerOn).not.toHaveBeenCalled();
+  });
+});
 
 describe("commande create_card avec kind image", () => {
   it("ouvre le sélecteur d'image sans créer de carte", () => {

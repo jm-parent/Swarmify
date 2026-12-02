@@ -13,6 +13,7 @@ export interface ChatContext {
   screenCenter: () => XYPosition;
   fitView: () => void;
   resetZoom: () => void;
+  centerOn: (cardId: string) => void;
   reorganize: () => boolean;
   openImagePicker: () => void;
 }
@@ -32,7 +33,8 @@ interface CreateCardArgs {
 }
 
 interface MoveCameraArgs {
-  target: "fit" | "reset";
+  target?: "fit" | "reset";
+  target_id?: string;
 }
 
 // Idempotent : le module peut être rechargé à chaud, et le registre refuse les doublons.
@@ -74,9 +76,23 @@ register<CreateCardArgs, ChatContext>({
 
 register<MoveCameraArgs, ChatContext>({
   name: "move_camera",
-  description: "Change la vue. target : fit pour ajuster tout le contenu, reset pour revenir à 100 %.",
-  args: [{ name: "target", type: "enum", required: true, values: ["fit", "reset"], description: "Cadrage demandé" }],
-  run: ({ target }, ctx) => {
+  description:
+    "Change la vue. target : fit pour ajuster tout le contenu, reset pour revenir à 100 %. target_id : centre la vue sur cette carte. Ne modifie pas le board.",
+  args: [
+    { name: "target", type: "enum", required: false, values: ["fit", "reset"], description: "Cadrage demandé" },
+    { name: "target_id", type: "string", required: false, description: "Identifiant de la carte à centrer" },
+  ],
+  run: ({ target, target_id }, ctx) => {
+    if (target_id !== undefined) {
+      if (!ctx.store.getState().nodes.some((n) => n.id === target_id)) {
+        return { name: "move_camera", status: "target_missing", message: `Carte introuvable : ${target_id}.` };
+      }
+      ctx.centerOn(target_id);
+      return { name: "move_camera", status: "done", message: "Vue centrée sur la carte." };
+    }
+    if (target === undefined) {
+      return { name: "move_camera", status: "failed", message: "Indique target ou target_id." };
+    }
     if (target === "fit") ctx.fitView();
     else ctx.resetZoom();
     return { name: "move_camera", status: "done", message: target === "fit" ? "Vue ajustée." : "Zoom à 100 %." };

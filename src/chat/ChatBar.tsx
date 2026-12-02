@@ -14,7 +14,7 @@ import { ConfirmDialog } from "../canvas/ConfirmDialog";
 export function ChatBar({ openImagePicker }: { openImagePicker: () => void }) {
   const board = useBoardApi();
   const workspaceId = useBoardStore((s) => s.workspaceId);
-  const { screenToFlowPosition, fitView, zoomTo } = useReactFlow();
+  const { screenToFlowPosition, fitView, zoomTo, getZoom, getInternalNode, setCenter } = useReactFlow();
   const reorganize = useReorganizeWorkspace();
   const [text, setText] = useState("");
   const [focused, setFocused] = useState(false);
@@ -26,6 +26,13 @@ export function ChatBar({ openImagePicker }: { openImagePicker: () => void }) {
       screenCenter: () => screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 }),
       fitView: () => fitView({ padding: FIT_PADDING_PX, duration: 200 }),
       resetZoom: () => zoomTo(RESET_ZOOM, { duration: 200 }),
+      centerOn: (cardId) => {
+        const node = getInternalNode(cardId);
+        if (!node) return;
+        const x = node.internals.positionAbsolute.x + (node.measured.width ?? 0) / 2;
+        const y = node.internals.positionAbsolute.y + (node.measured.height ?? 0) / 2;
+        setCenter(x, y, { zoom: getZoom(), duration: 200 });
+      },
       reorganize,
       openImagePicker,
     });

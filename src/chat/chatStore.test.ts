@@ -14,6 +14,7 @@ function contextFor() {
     resetZoom: vi.fn(),
     reorganize: vi.fn(() => true),
     openImagePicker: vi.fn(),
+    centerOn: vi.fn(),
   };
   return { store, ctx };
 }
