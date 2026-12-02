@@ -7,7 +7,7 @@ import { layoutWorkspace } from "./groups/workspaceLayout";
 import { markFreshGroup } from "./animations/groupMotion";
 import { pickAgentName } from "./agentNames";
 import type { AgentPreset } from "./terminal/launch";
-import type { BoardNode, CardType, GithubKind, GithubRepo, GroupRole, ImageAsset } from "./types";
+import type { BoardNode, CardType, GithubKind, GithubRepo, GithubStateFilter, GroupRole, ImageAsset } from "./types";
 
 const HISTORY_LIMIT = 100;
 const PASTE_OFFSET = 40;
@@ -121,6 +121,7 @@ export interface BoardState {
   addCard: (type: CardType, position: XYPosition) => string;
   addGithubCard: (kind: GithubKind, repo: GithubRepo | null, position?: XYPosition) => string | null;
   setGithubRepo: (id: string, repo: GithubRepo) => void;
+  setGithubState: (id: string, state: GithubStateFilter) => void;
   addImageCard: (asset: ImageAsset, position: XYPosition, size: { width: number; height: number }) => string;
   replaceImage: (id: string, asset: ImageAsset) => void;
   patchImageAsset: (id: string, fromFile: string, asset: ImageAsset) => void;
@@ -269,6 +270,14 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       set((s) => ({
         nodes: s.nodes.map((n) =>
           n.id === id && n.data.github ? { ...n, data: { ...n.data, github: { ...n.data.github, repo } } } : n,
+        ),
+      })),
+
+    // Changer le filtre d'état est une saisie, comme le repo : pas de point d'annulation.
+    setGithubState: (id, state) =>
+      set((s) => ({
+        nodes: s.nodes.map((n) =>
+          n.id === id && n.data.github ? { ...n, data: { ...n.data, github: { ...n.data.github, state } } } : n,
         ),
       })),
 

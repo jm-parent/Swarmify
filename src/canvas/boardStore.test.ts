@@ -260,6 +260,37 @@ describe("boardStore", () => {
     });
   });
 
+  it("change le filtre d'état d'un module GitHub sans toucher à son repo, à sa position ni à l'historique", () => {
+    setState({
+      nodes: [
+        ...getState().nodes,
+        {
+          id: "gh",
+          type: "pulls",
+          position: { x: 40, y: 80 },
+          width: 380,
+          height: 420,
+          selected: false,
+          data: { title: "Pull requests", status: "idle", collapsed: false, github: { repo: { owner: "jm-parent", repo: "Swarmify" }, state: "open" } },
+        },
+        { id: "plain", type: "note", position: { x: 7, y: 8 }, data: { title: "C", status: "idle", collapsed: false, body: "" }, selected: false },
+      ],
+    });
+    const pastLength = getState().past.length;
+    const plain = getState().nodes[3];
+
+    getState().setGithubState("gh", "closed");
+
+    expect(getState().nodes[2]).toMatchObject({
+      position: { x: 40, y: 80 },
+      width: 380,
+      height: 420,
+      data: { github: { repo: { owner: "jm-parent", repo: "Swarmify" }, state: "closed" } },
+    });
+    expect(getState().nodes[3]).toBe(plain);
+    expect(getState().past).toHaveLength(pastLength);
+  });
+
   it("annule l'ajout d'une carte image", () => {
     getState().addImageCard(imageAsset, { x: 5, y: 6 }, { width: 480, height: 320 });
     expect(getState().nodes).toHaveLength(3);
