@@ -23,6 +23,10 @@ function noteNode(id: string, title: string): BoardNode {
   return { id, type: "note", position: { x: 0, y: 0 }, data: { title, body: "" } } as unknown as BoardNode;
 }
 
+function groupNode(id: string, title: string): BoardNode {
+  return { id, type: "group", position: { x: 0, y: 0 }, data: { title, role: "general" } } as unknown as BoardNode;
+}
+
 function contextFor(nodes: BoardNode[]) {
   const store = createBoardStore("ws-commands", "C:\\projet", nodes);
   const ctx: ChatContext = {
@@ -37,6 +41,27 @@ function contextFor(nodes: BoardNode[]) {
   };
   return { store, ctx };
 }
+
+describe("commande add_agent_to_group", () => {
+  it("rattache un agent existant au groupe", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe"), agentNode("a1", "Relecture")]);
+    const result = getCommand<{ agent_id: string; group_id: string }, ChatContext>("add_agent_to_group")!.run(
+      { agent_id: "a1", group_id: "g1" },
+      ctx,
+    );
+    expect(result.status).toBe("done");
+    expect(store.getState().nodes.find((n) => n.id === "a1")?.parentId).toBe("g1");
+  });
+
+  it("signale un agent ou un groupe introuvable sans rien modifier", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe"), agentNode("a1", "Relecture")]);
+    const before = store.getState().nodes;
+    const add = getCommand<{ agent_id: string; group_id: string }, ChatContext>("add_agent_to_group")!;
+    expect(add.run({ agent_id: "absent", group_id: "g1" }, ctx).status).toBe("target_missing");
+    expect(add.run({ agent_id: "a1", group_id: "absent" }, ctx).status).toBe("target_missing");
+    expect(store.getState().nodes).toBe(before);
+  });
+});
 
 describe("commande move_camera avec zoom", () => {
   it("refuse un zoom hors de 0,22 à 1 sans toucher aux cartes ni à la vue", () => {

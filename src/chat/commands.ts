@@ -271,3 +271,28 @@ register<AddAgentsArgs, ChatContext>({
     };
   },
 });
+
+interface AddAgentToGroupArgs {
+  agent_id: string;
+  group_id: string;
+}
+
+register<AddAgentToGroupArgs, ChatContext>({
+  name: "add_agent_to_group",
+  description:
+    "Rattache un agent existant à un groupe existant. agent_id : identifiant de la carte agent. group_id : identifiant de la carte groupe. Ne crée pas d'agent.",
+  args: [
+    { name: "agent_id", type: "string", required: true, description: "Identifiant de la carte agent" },
+    { name: "group_id", type: "string", required: true, description: "Identifiant de la carte groupe" },
+  ],
+  run: ({ agent_id, group_id }, ctx) => {
+    if (!agentCard(ctx, agent_id)) {
+      return { name: "add_agent_to_group", status: "target_missing", message: `Agent introuvable : ${agent_id}.` };
+    }
+    if (!ctx.store.getState().nodes.some((n) => n.id === group_id && n.type === "group")) {
+      return { name: "add_agent_to_group", status: "target_missing", message: `Groupe introuvable : ${group_id}.` };
+    }
+    ctx.store.getState().addAgentToGroup(agent_id, group_id);
+    return { name: "add_agent_to_group", status: "done", message: "Agent rattaché au groupe.", cardId: agent_id };
+  },
+});
