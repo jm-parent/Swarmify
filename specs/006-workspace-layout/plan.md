@@ -81,7 +81,7 @@ src/canvas/
 ├── viewHistory.ts            # NOUVEAU : store zustand de la vue mémorisée (un niveau, non persisté)
 ├── viewHistory.test.ts       # NOUVEAU
 ├── groups/
-│   ├── groupOps.ts           # MODIFIÉ : grille par groupe (ratio non carré), fitGroup réutilisé
+│   ├── groupOps.ts           # MODIFIÉ : grille par groupe (colonnes ceil(√n)), fitGroup réutilisé
 │   ├── workspaceLayout.ts    # NOUVEAU : mise en page pure de tous les blocs (groupes + hors groupe), sans React
 │   └── workspaceLayout.test.ts  # NOUVEAU
 ├── boardStore.ts             # MODIFIÉ : action reorganizeWorkspace (checkpoint + set nodes)

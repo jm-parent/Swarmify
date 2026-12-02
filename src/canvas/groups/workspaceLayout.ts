@@ -1,6 +1,14 @@
 import type { XYPosition } from "@xyflow/react";
 import type { BoardNode } from "../types";
-import { absolutePosition, columnsFor, DEFAULT_GROUP_SIZE, GROUP_MARGIN, listGroups, membersOf } from "./groupOps";
+import {
+  absolutePosition,
+  columnsFor,
+  DEFAULT_GROUP_SIZE,
+  GROUP_MARGIN,
+  listGroups,
+  membersOf,
+  squareColumns,
+} from "./groupOps";
 
 const BLOCK_GAP = 48;
 
@@ -17,12 +25,15 @@ function readingOrder(a: XYPosition, b: XYPosition): number {
   return a.y - b.y || a.x - b.x;
 }
 
-function gridOf(cards: BoardNode[]): { width: number; height: number; slots: Map<string, XYPosition> } {
+function gridOf(
+  cards: BoardNode[],
+  columnsOf: (count: number, cell: { width: number; height: number }) => number,
+): { width: number; height: number; slots: Map<string, XYPosition> } {
   const cell = {
     width: Math.max(...cards.map((c) => c.width ?? 0)),
     height: Math.max(...cards.map((c) => c.height ?? 0)),
   };
-  const cols = columnsFor(cards.length, cell);
+  const cols = columnsOf(cards.length, cell);
   const rows = Math.ceil(cards.length / cols);
   const slots = new Map(
     cards.map((c, i) => [
@@ -42,7 +53,10 @@ function groupBlock(nodes: BoardNode[], group: BoardNode): Block {
   const members = membersOf(nodes, group.id).sort((a, b) =>
     readingOrder(absolutePosition(nodes, a), absolutePosition(nodes, b)),
   );
-  const grid = members.length > 0 ? gridOf(members) : { width: 0, height: 0, slots: new Map<string, XYPosition>() };
+  const grid =
+    members.length > 0
+      ? gridOf(members, (count) => squareColumns(count))
+      : { width: 0, height: 0, slots: new Map<string, XYPosition>() };
   const slots = new Map([...grid.slots].map(([id, p]) => [id, { x: p.x + GROUP_MARGIN, y: p.y + GROUP_MARGIN }]));
   return {
     width: Math.max(grid.width + 2 * GROUP_MARGIN, minSize.width),
@@ -56,7 +70,7 @@ function groupBlock(nodes: BoardNode[], group: BoardNode): Block {
 function looseBlock(nodes: BoardNode[], cards: BoardNode[]): Block | undefined {
   if (cards.length === 0) return undefined;
   const sorted = [...cards].sort((a, b) => readingOrder(absolutePosition(nodes, a), absolutePosition(nodes, b)));
-  const grid = gridOf(sorted);
+  const grid = gridOf(sorted, columnsFor);
   const topLeft = {
     x: Math.min(...sorted.map((c) => absolutePosition(nodes, c).x)),
     y: Math.min(...sorted.map((c) => absolutePosition(nodes, c).y)),

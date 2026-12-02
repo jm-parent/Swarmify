@@ -48,7 +48,7 @@ L'utilisateur clique sur un bouton « Réorganiser » qui dispose les cartes du 
 **Acceptance Scenarios**:
 
 1. **Given** un board avec plusieurs groupes et des cartes hors groupe, **When** l'utilisateur clique sur « Réorganiser », **Then** chaque groupe devient un bloc en grille contenant toutes ses cartes et les cartes hors groupe forment un bloc séparé.
-2. **Given** un groupe contenant 3 agents, **When** le groupe est réorganisé, **Then** la boîte du groupe est dimensionnée pour ses 3 cartes sans être forcée à un carré.
+2. **Given** un groupe contenant 3 agents, **When** le groupe est réorganisé, **Then** les 3 cartes du groupe sont rangées en grille 2 × 2, la forme la plus carrée possible en nombre de cartes.
 3. **Given** un board réorganisé, **When** l'utilisateur recharge le workspace, **Then** les positions réorganisées sont conservées.
 4. **Given** un board vide, **When** l'utilisateur clique sur « Réorganiser », **Then** rien ne change et aucune erreur n'est affichée.
 5. **Given** un board réorganisé, **When** la réorganisation se termine, **Then** la vue se cadre sur l'ensemble du workspace et le bouton « Retour » permet de revenir à la vue d'avant la réorganisation.
@@ -88,7 +88,7 @@ L'utilisateur lance la réorganisation en tapant une commande dans le chat du wo
 - **FR-003**: Le bouton « Retour » MUST restaurer la vue mémorisée, et ne conserver qu'un seul niveau (le zoom le plus récent).
 - **FR-004**: Le système MUST proposer un bouton « Réorganiser » dans la barre d'outils du workspace.
 - **FR-005**: La réorganisation MUST placer les cartes de chaque groupe de canevas dans un bloc en grille, en respectant leur position actuelle (de haut-gauche vers bas-droite), et les cartes hors groupe dans un bloc séparé.
-- **FR-006**: La réorganisation MUST dimensionner chaque boîte de groupe pour ses cartes, sans forcer une forme carrée.
+- **FR-006**: La réorganisation MUST ranger les cartes de chaque groupe en grille la plus carrée possible en nombre de cartes (colonnes = ceil(√n) : 3 cartes → 2×2, 5 → 3×2).
 - **FR-007**: La réorganisation MUST NOT créer de chevauchement entre blocs, ni interrompre les processus des terminaux.
 - **FR-008**: La réorganisation MUST enregistrer les nouvelles positions dans le board persistant.
 - **FR-009**: Après une réorganisation, le système MUST cadrer la vue sur l'ensemble du workspace et mémoriser la vue précédente pour le bouton « Retour ».

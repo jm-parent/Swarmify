@@ -25,15 +25,15 @@ Aucun point « NEEDS CLARIFICATION » ne reste après la clarification de la spe
 - **Décision** : nouveau module pur `src/canvas/groups/workspaceLayout.ts` exposant `layoutWorkspace(nodes): BoardNode[]`.
   1. Blocs : un bloc par groupe (`listGroups`, `groupOps.ts:52`) avec ses agents, plus un bloc « hors groupe » pour les nœuds non-groupe sans `parentId`.
   2. Dans un bloc, la taille de cellule est le max des membres (comme `arrangeGroup`, `groupOps.ts:232`). L'ordre suit la position actuelle : y puis x (FR-005, clarification Q5).
-  3. Le nombre de colonnes `c` est choisi pour que le rectangle soit le plus proche d'un carré **en pixels**, en minimisant `|c·cellW − ceil(n/c)·cellH|`. Le ratio n'est pas forcé à 1 (FR-006).
+  3. Nombre de colonnes : pour un groupe, `c = ceil(√n)` (3 agents → 2×2, 5 → 3×2), la grille la plus carrée en nombre de cartes (FR-006, `squareColumns`). Pour les cartes hors groupe, `c` est choisi pour que le rectangle soit le plus proche d'un carré **en pixels**, en minimisant `|c·cellW − ceil(n/c)·cellH|` (`columnsFor`).
   4. Le cadre du groupe est dimensionné par `fitGroup` (`groupOps.ts:189`) avec la marge `GROUP_MARGIN`.
   5. Empaquetage en étagères (shelf) : les blocs sont triés par leur coin haut-gauche actuel, puis placés de gauche à droite dans des rangées dont la largeur maximale est choisie parmi les largeurs possibles (pas de `GROUP_MARGIN`, de la plus large au total sur une rangée) : celle dont la boîte englobante est la plus proche d'un écran 16:9 (`|ln((w/h) / (16/9))|` minimal, première retenue à égalité). Un espace `BLOCK_GAP` sépare les blocs. Aucun chevauchement (FR-007).
   6. L'origine est le coin haut-gauche de la boîte englobante actuelle, pour que le résultat reste à l'endroit où était le board.
 - **Justification** : une seule passe déterministe. Un bloc se calcule sans toucher aux autres, et le résultat est idempotent (appeler deux fois donne le même résultat), ce qui répond à l'edge case « commande lancée plusieurs fois ».
 - **Alternatives rejetées** :
-  - Garder `arrangeGroup` tel quel et l'appeler par groupe : ne gère pas les blocs hors groupe ni l'empaquetage entre blocs. Son `cols = ceil(√n)` donne des formes carrées (3 agents = 2×2 avec une case vide), ce que la demande « pas forcément carré » refuse.
+  - Garder `arrangeGroup` tel quel et l'appeler par groupe : ne gère pas les blocs hors groupe ni l'empaquetage entre blocs.
   - Empaquetage 2D complet (MaxRects) : plus de code que le besoin, pas de gain visible sur quelques blocs.
-- **Effet de bord** : `arrangeGroup` gagne le même choix de colonnes, donc le bouton « Réarranger » du groupe suit la même règle. C'est lié à FR-006, pas un changement hors périmètre. À confirmer en revue.
+- **Effet de bord** : `arrangeGroup` et le bloc de groupe partagent `squareColumns` (`ceil(√n)`), donc le bouton « Réarranger » du groupe suit la même règle. Les cartes hors groupe gardent la règle en pixels.
 
 ## R4. Action partagée et persistance
 

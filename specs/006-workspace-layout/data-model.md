@@ -29,7 +29,7 @@ Calculé en mémoire par `workspaceLayout.ts`, jamais stocké.
 | `kind` | `"group" \| "ungrouped"` | `group` pour un cadre de groupe ; `ungrouped` pour les cartes sans `parentId` |
 | `groupId` | string \| undefined | Présent si `kind = "group"` |
 | `memberIds` | string[] | Ordonnés par position actuelle (y puis x) |
-| `cols` | number | Colonnes choisies pour rendre le rectangle proche d'un carré en pixels (R3) |
+| `cols` | number | Colonnes : `ceil(√n)` pour un groupe ; règle en pixels pour les cartes hors groupe (R3) |
 | `width`, `height` | number | Taille du bloc, cadre de groupe inclus (`fitGroup`) |
 | `origin` | `{x, y}` | Coin haut-gauche attribué par l'empaquetage en étagères |
 

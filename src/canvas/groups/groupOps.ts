@@ -235,7 +235,12 @@ export function resizeGroup(nodes: BoardNode[], groupId: string, size: { width: 
   return fitGroup(withSize, groupId);
 }
 
-// Colonnes qui rapprochent la grille d'un carré en pixels, sans forcer le carré (spec 006, FR-006).
+// Grille de groupe la plus carrée possible en nombre de cartes : 3 → 2×2, 5 → 3×2 (spec 006, FR-006).
+export function squareColumns(count: number): number {
+  return Math.ceil(Math.sqrt(count));
+}
+
+// Colonnes qui rapprochent les cartes libres d'un carré en pixels (spec 006, FR-006).
 export function columnsFor(count: number, cell: { width: number; height: number }): number {
   let best = 1;
   let bestGap = Infinity;
@@ -262,7 +267,7 @@ export function arrangeGroup(nodes: BoardNode[], groupId: string): BoardNode[] {
     width: Math.max(...members.map((m) => m.width ?? 0)),
     height: Math.max(...members.map((m) => m.height ?? 0)),
   };
-  const cols = columnsFor(members.length, cell);
+  const cols = squareColumns(members.length);
   const slots = new Map(
     members.map((m, i) => [
       m.id,

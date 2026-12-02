@@ -18,7 +18,7 @@ npm run build
 
 Couverture attendue :
 
-- `workspaceLayout.test.ts` : pas de chevauchement de blocs ; groupe de 3 agents non carré ; carte hors groupe dans son bloc ; board vide inchangé ; idempotence.
+- `workspaceLayout.test.ts` : pas de chevauchement de blocs ; groupe de 3 agents en grille 2 × 2 ; carte hors groupe dans son bloc ; board vide inchangé ; idempotence.
 - `viewHistory.test.ts` : `remember` écrase, `take` vide, `clear` remet à zéro.
 - Chat : `reorganize` renvoie `ok` avec le bon message, sur un contexte factice.
 
@@ -44,7 +44,7 @@ Couverture attendue :
 
 1. Board avec un groupe de 3 agents, un groupe de 5 agents et 2 cartes hors groupe.
 2. Cliquer sur « Réorganiser » dans la barre de zoom.
-3. Attendu : chaque groupe est un bloc en grille, sans chevauchement, les cartes hors groupe forment un bloc séparé. Le groupe de 3 n'est pas carré. La vue se cadre sur le workspace entier, et « Retour » revient à la vue d'avant.
+3. Attendu : chaque groupe est un bloc en grille, sans chevauchement, les cartes hors groupe forment un bloc séparé. Le groupe de 3 forme une grille 2 × 2. La vue se cadre sur le workspace entier, et « Retour » revient à la vue d'avant.
 4. Ouvrir la barre de zoom et la regarder : le bouton « Retour » est visible.
 
 ### 5. Persistance (FR-008, SC-003)

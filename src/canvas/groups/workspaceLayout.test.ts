@@ -76,7 +76,7 @@ describe("layoutWorkspace", () => {
     expect(Math.abs(width / height - 16 / 9)).toBeLessThan(0.2);
   });
 
-  it("dimensionne le groupe de 3 agents sans forcer un carré", () => {
+  it("range les 3 agents d'un groupe en carré 2 × 2", () => {
     const nodes = [
       group("gA", { x: 0, y: 0 }),
       agent("a1", { x: 0, y: 0 }, undefined, "gA"),
@@ -84,12 +84,13 @@ describe("layoutWorkspace", () => {
       agent("a3", { x: 0, y: 0 }, undefined, "gA"),
     ];
 
-    const frame = layoutWorkspace(nodes).find((n) => n.id === "gA")!;
+    const members = layoutWorkspace(nodes).filter((n) => n.parentId === "gA");
 
-    expect(frame.width).not.toBe(frame.height);
+    expect(new Set(members.map((m) => m.position.x)).size).toBe(2);
+    expect(new Set(members.map((m) => m.position.y)).size).toBe(2);
   });
 
-  it("garde sur une seule rangée trois cartes hautes", () => {
+  it("range trois cartes hautes en deux colonnes plutôt qu'en une rangée", () => {
     const tall = { width: 200, height: 400 };
     const nodes = [
       group("gA", { x: 0, y: 0 }),
@@ -101,7 +102,7 @@ describe("layoutWorkspace", () => {
     const members = layoutWorkspace(nodes).filter((n) => n.parentId === "gA");
 
     expect(members).toHaveLength(3);
-    expect(new Set(members.map((m) => m.position.y)).size).toBe(1);
+    expect(new Set(members.map((m) => m.position.x)).size).toBe(2);
   });
 
   it("garde une carte hors groupe sans parent", () => {
