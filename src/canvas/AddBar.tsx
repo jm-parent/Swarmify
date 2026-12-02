@@ -1,11 +1,11 @@
 import { Panel, useReactFlow, type XYPosition } from "@xyflow/react";
-import { Bot, CircleDot, Download, Kanban, LayoutGrid, LayoutList, StickyNote, Upload, Users } from "lucide-react";
+import { Bot, CircleDot, Download, GitPullRequest, Kanban, LayoutGrid, LayoutList, StickyNote, Upload, Users } from "lucide-react";
 import { useBoardApi, useBoardStore } from "./boardStore";
 import { DEFAULT_GROUP_SIZE } from "./groups/groupOps";
 import { detectGithubRepo } from "./github/githubApi";
 import { exportBoard, importBoard } from "./persistence";
 import { useReorganizeWorkspace } from "./useReorganizeWorkspace";
-import type { CardType } from "./types";
+import type { CardType, GithubKind } from "./types";
 
 // Moitié de la taille par défaut d'une carte : la carte est centrée sur la vue.
 const HALF_CARD = { x: 140, y: 100 };
@@ -28,11 +28,11 @@ export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void })
     addCard(type, { x: center.x - HALF_CARD.x, y: center.y - HALF_CARD.y });
   };
 
-  const addIssues = async () => {
+  const addGithubList = async (kind: GithubKind) => {
     const center = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
     const position = { x: center.x - HALF_CARD.x, y: center.y - HALF_CARD.y };
     const repo = await detectGithubRepo(folder).catch(() => null);
-    addGithubCard("issues", repo, position);
+    addGithubCard(kind, repo, position);
   };
 
   const addGroup = () => {
@@ -57,8 +57,11 @@ export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void })
       <button type="button" aria-label="Ajouter le panneau des agents" title="Ajouter le panneau des agents" onClick={() => add("agents-panel")}>
         <LayoutList size={18} />
       </button>
-      <button type="button" aria-label="Ajouter les issues GitHub" title="Ajouter les issues GitHub" onClick={() => void addIssues()}>
+      <button type="button" aria-label="Ajouter les issues GitHub" title="Ajouter les issues GitHub" onClick={() => void addGithubList("issues")}>
         <CircleDot size={18} />
+      </button>
+      <button type="button" aria-label="Ajouter les pull requests GitHub" title="Ajouter les pull requests GitHub" onClick={() => void addGithubList("pulls")}>
+        <GitPullRequest size={18} />
       </button>
       <button type="button" aria-label="Ajouter un groupe" title="Ajouter un groupe" onClick={addGroup}>
         <Users size={18} />
