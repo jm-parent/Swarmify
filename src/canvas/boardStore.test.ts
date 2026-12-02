@@ -197,6 +197,53 @@ describe("boardStore", () => {
     expect(getState().nodes[2].data.image).toEqual(asset);
   });
 
+  it("ajoute un module issues ou pulls avec son filtre ouvert, de façon annulable", () => {
+    const pullsId = getState().addGithubCard("pulls", null, { x: 5, y: 6 });
+    expect(getState().nodes[2]).toMatchObject({
+      id: pullsId,
+      type: "pulls",
+      position: { x: 5, y: 6 },
+      selected: true,
+      data: { title: "Pull requests", status: "idle", github: { repo: null, state: "open" } },
+    });
+
+    const issuesId = getState().addGithubCard("issues", { owner: "jm-parent", repo: "Swarmify" });
+    expect(getState().nodes[3]).toMatchObject({
+      id: issuesId,
+      type: "issues",
+      data: { title: "Issues", github: { repo: { owner: "jm-parent", repo: "Swarmify" }, state: "open" } },
+    });
+
+    getState().undo();
+    expect(getState().nodes).toHaveLength(3);
+  });
+
+  it("change le repo d'un module GitHub sans toucher à son filtre ni à sa position", () => {
+    setState({
+      nodes: [
+        ...getState().nodes,
+        {
+          id: "gh",
+          type: "issues",
+          position: { x: 40, y: 80 },
+          width: 380,
+          height: 420,
+          selected: false,
+          data: { title: "Issues", status: "idle", collapsed: false, github: { repo: null, state: "closed" } },
+        },
+      ],
+    });
+
+    getState().setGithubRepo("gh", { owner: "jm-parent", repo: "Swarmify" });
+
+    expect(getState().nodes[2]).toMatchObject({
+      position: { x: 40, y: 80 },
+      width: 380,
+      height: 420,
+      data: { github: { repo: { owner: "jm-parent", repo: "Swarmify" }, state: "closed" } },
+    });
+  });
+
   it("annule l'ajout d'une carte image", () => {
     getState().addImageCard(imageAsset, { x: 5, y: 6 }, { width: 480, height: 320 });
     expect(getState().nodes).toHaveLength(3);

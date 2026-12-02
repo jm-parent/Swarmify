@@ -230,4 +230,27 @@ describe("boardFile", () => {
   ])("refuse un module GitHub avec %s", (_label, github) => {
     expect(() => parseBoard(githubText(github))).toThrow("invalide");
   });
+
+  it("restaure un module issues avec repo et un module pulls sans repo, filtre et position conservés", () => {
+    const issues: BoardNode = {
+      id: "gh1",
+      type: "issues",
+      position: { x: 40, y: 80 },
+      width: 380,
+      height: 420,
+      data: { title: "Issues", status: "idle", collapsed: false, github: { repo: { owner: "jm-parent", repo: "Swarmify" }, state: "closed" } },
+    };
+    const pulls: BoardNode = {
+      id: "gh2",
+      type: "pulls",
+      position: { x: 460, y: 80 },
+      width: 380,
+      height: 420,
+      data: { title: "Pull requests", status: "idle", collapsed: false, github: { repo: null, state: "open" } },
+    };
+    expect(parseBoard(serializeBoard([issues, pulls]))).toEqual([
+      { ...issues, selected: false },
+      { ...pulls, selected: false },
+    ]);
+  });
 });
