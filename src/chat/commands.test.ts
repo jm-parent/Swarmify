@@ -66,3 +66,36 @@ describe("commande close_agent", () => {
     expect(store.getState().nodes.map((n) => n.id)).toContain("n1");
   });
 });
+
+describe("commande delete_card", () => {
+  it("demande confirmation avec la carte visée et son type", () => {
+    const { ctx } = contextFor([noteNode("n1", "Notes"), agentNode("a1", "Relecture")]);
+    const del = getCommand<{ card_id: string }, ChatContext>("delete_card")!;
+    expect(del.requiresConfirmation!({ card_id: "n1" }, ctx)).toEqual([{ id: "n1", label: "Notes", kind: "note" }]);
+    expect(del.requiresConfirmation!({ card_id: "a1" }, ctx)).toEqual([
+      { id: "a1", label: "Relecture", kind: "agent" },
+    ]);
+  });
+
+  it("retire la carte du board", () => {
+    const { store, ctx } = contextFor([noteNode("n1", "Notes")]);
+    const result = getCommand<{ card_id: string }, ChatContext>("delete_card")!.run({ card_id: "n1" }, ctx);
+    expect(result).toMatchObject({ name: "delete_card", status: "done" });
+    expect(store.getState().nodes.map((n) => n.id)).not.toContain("n1");
+  });
+
+  it("signale une carte absente sans demander confirmation", () => {
+    const { ctx } = contextFor([]);
+    const del = getCommand<{ card_id: string }, ChatContext>("delete_card")!;
+    expect(del.requiresConfirmation!({ card_id: "absent" }, ctx)).toBeNull();
+    expect(del.run({ card_id: "absent" }, ctx)).toMatchObject({ status: "target_missing" });
+  });
+
+  it("ne supprime pas le panneau d'agents, qui n'est pas une carte utilisateur", () => {
+    const { store, ctx } = contextFor([{ id: "p1", type: "agents-panel", position: { x: 0, y: 0 }, data: {} } as unknown as BoardNode]);
+    const del = getCommand<{ card_id: string }, ChatContext>("delete_card")!;
+    expect(del.requiresConfirmation!({ card_id: "p1" }, ctx)).toBeNull();
+    expect(del.run({ card_id: "p1" }, ctx)).toMatchObject({ status: "target_missing" });
+    expect(store.getState().nodes.map((n) => n.id)).toContain("p1");
+  });
+});

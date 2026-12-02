@@ -3,7 +3,7 @@ import type { BoardStore } from "../canvas/boardStore";
 import { DEFAULT_GROUP_NAME, DEFAULT_GROUP_SIZE, GROUP_ROLES } from "../canvas/groups/groupOps";
 import type { AgentPreset } from "../canvas/terminal/launch";
 import type { GroupRole } from "../canvas/types";
-import { getCommand, registerCommand, type CommandDefinition } from "./registry";
+import { getCommand, registerCommand, type CommandDefinition, type Target } from "./registry";
 
 // Moitié de la taille par défaut d'une carte : la carte est centrée sur la vue, comme dans la barre d'ajout.
 const HALF_CARD = { x: 140, y: 100 };
@@ -174,6 +174,33 @@ register<AgentIdArgs, ChatContext>({
     }
     ctx.store.getState().removeCard(agent_id);
     return { name: "close_agent", status: "done", message: "Agent fermé." };
+  },
+});
+
+interface CardIdArgs {
+  card_id: string;
+}
+
+// Le panneau d'agents fait partie du workspace : le chat ne le retire pas.
+function deletableCard(ctx: ChatContext, id: string) {
+  return ctx.store.getState().nodes.find((n) => n.id === id && n.type !== "agents-panel");
+}
+
+register<CardIdArgs, ChatContext>({
+  name: "delete_card",
+  description:
+    "Supprime une carte : note, kanban, image, groupe ou agent. Un agent actif voit sa session arrêtée. card_id : identifiant de la carte. Demande confirmation.",
+  args: [{ name: "card_id", type: "string", required: true, description: "Identifiant de la carte" }],
+  requiresConfirmation: ({ card_id }, ctx) => {
+    const card = deletableCard(ctx, card_id);
+    return card ? [{ id: card.id, label: card.data.title, kind: card.type as Target["kind"] }] : null;
+  },
+  run: ({ card_id }, ctx) => {
+    if (!deletableCard(ctx, card_id)) {
+      return { name: "delete_card", status: "target_missing", message: `Carte introuvable : ${card_id}.` };
+    }
+    ctx.store.getState().removeCard(card_id);
+    return { name: "delete_card", status: "done", message: "Carte supprimée." };
   },
 });
 
