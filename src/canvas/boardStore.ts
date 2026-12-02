@@ -7,7 +7,7 @@ import { layoutWorkspace } from "./groups/workspaceLayout";
 import { markFreshGroup } from "./animations/groupMotion";
 import { pickAgentName } from "./agentNames";
 import type { AgentPreset } from "./terminal/launch";
-import type { BoardNode, CardType, GroupRole, ImageAsset } from "./types";
+import type { BoardNode, CardType, GithubKind, GithubRepo, GithubStateFilter, GroupRole, ImageAsset } from "./types";
 
 const HISTORY_LIMIT = 100;
 const PASTE_OFFSET = 40;
@@ -119,6 +119,9 @@ export interface BoardState {
   onNodesChange: (changes: NodeChangeset<BoardNode>) => void;
   checkpoint: () => void;
   addCard: (type: CardType, position: XYPosition) => string;
+  addGithubCard: (kind: GithubKind, repo: GithubRepo | null, position?: XYPosition) => string | null;
+  setGithubRepo: (id: string, repo: GithubRepo) => void;
+  setGithubState: (id: string, state: GithubStateFilter) => void;
   addImageCard: (asset: ImageAsset, position: XYPosition, size: { width: number; height: number }) => string;
   replaceImage: (id: string, asset: ImageAsset) => void;
   patchImageAsset: (id: string, fromFile: string, asset: ImageAsset) => void;
@@ -190,6 +193,29 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       return card.id;
     },
 
+    addGithubCard: (kind, repo, position = { x: 0, y: 0 }) => {
+      if (get().nodes.some((n) => n.type === kind)) return null;
+      get().checkpoint();
+      const card: BoardNode = {
+        id: crypto.randomUUID(),
+        type: kind,
+        position,
+        width: 360,
+        height: 420,
+        selected: true,
+        data: {
+          title: kind === "issues" ? "Issues" : "Pull requests",
+          status: "idle",
+          collapsed: false,
+          github: { repo, state: "open" },
+        },
+      };
+      set((s) => ({
+        nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), card],
+      }));
+      return card.id;
+    },
+
     addImageCard: (asset, position, size) => {
       get().checkpoint();
       const id = crypto.randomUUID();
@@ -237,6 +263,22 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     updateCard: (id, patch) =>
       set((s) => ({
         nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)),
+      })),
+
+    // Changer le repo est une saisie, comme l'édition d'un texte : pas de point d'annulation.
+    setGithubRepo: (id, repo) =>
+      set((s) => ({
+        nodes: s.nodes.map((n) =>
+          n.id === id && n.data.github ? { ...n, data: { ...n.data, github: { ...n.data.github, repo } } } : n,
+        ),
+      })),
+
+    // Changer le filtre d'état est une saisie, comme le repo : pas de point d'annulation.
+    setGithubState: (id, state) =>
+      set((s) => ({
+        nodes: s.nodes.map((n) =>
+          n.id === id && n.data.github ? { ...n, data: { ...n.data, github: { ...n.data.github, state } } } : n,
+        ),
       })),
 
     clearSelection: () => set((s) => ({ nodes: s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)) })),

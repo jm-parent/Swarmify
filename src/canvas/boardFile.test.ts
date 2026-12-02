@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBoard, serializeBoard } from "./boardFile";
+import { dedupeGithubModules, parseBoard, serializeBoard } from "./boardFile";
 import type { BoardNode } from "./types";
 
 const node: BoardNode = {
@@ -201,4 +201,85 @@ describe("boardFile", () => {
       expect(restored.data.status).toBe("idle");
     },
   );
+
+  const githubText = (github: unknown, type = "issues") =>
+    JSON.stringify({
+      version: 1,
+      nodes: [{ id: "gh1", type, position: { x: 0, y: 0 }, data: { title: "Issues", status: "idle", github } }],
+    });
+
+  it.each(["issues", "pulls"])("accepte un module GitHub %s avec un repo saisi", (type) => {
+    const github = { repo: { owner: "jm-parent", repo: "Swarmify" }, state: "closed" };
+    const [restored] = parseBoard(githubText(github, type));
+    expect(restored.type).toBe(type);
+    expect(restored.data.github).toEqual(github);
+  });
+
+  it.each(["open", "closed", "all"])("accepte le filtre d'état %s sans repo", (state) => {
+    const [restored] = parseBoard(githubText({ repo: null, state }));
+    expect(restored.data.github).toEqual({ repo: null, state });
+  });
+
+  it.each<[string, unknown]>([
+    ["un state hors énumération", { repo: null, state: "merged" }],
+    ["un state absent", { repo: null }],
+    ["un owner vide", { repo: { owner: "", repo: "Swarmify" }, state: "open" }],
+    ["un nom de repo vide", { repo: { owner: "jm-parent", repo: "" }, state: "open" }],
+    ["un repo sous forme de chaîne", { repo: "jm-parent/Swarmify", state: "open" }],
+    ["un objet github absent", undefined],
+  ])("refuse un module GitHub avec %s", (_label, github) => {
+    expect(() => parseBoard(githubText(github))).toThrow("invalide");
+  });
+
+  it("restaure un module issues avec repo et un module pulls sans repo, filtre et position conservés", () => {
+    const issues: BoardNode = {
+      id: "gh1",
+      type: "issues",
+      position: { x: 40, y: 80 },
+      width: 380,
+      height: 420,
+      data: { title: "Issues", status: "idle", collapsed: false, github: { repo: { owner: "jm-parent", repo: "Swarmify" }, state: "closed" } },
+    };
+    const pulls: BoardNode = {
+      id: "gh2",
+      type: "pulls",
+      position: { x: 460, y: 80 },
+      width: 380,
+      height: 420,
+      data: { title: "Pull requests", status: "idle", collapsed: false, github: { repo: null, state: "open" } },
+    };
+    expect(parseBoard(serializeBoard([issues, pulls]))).toEqual([
+      { ...issues, selected: false },
+      { ...pulls, selected: false },
+    ]);
+  });
+
+  it.each(["issues", "pulls"] as const)("garde le premier module GitHub %s et écarte le doublon sans erreur", (type) => {
+    const github = (id: string, state: "open" | "closed" | "all"): BoardNode => ({
+      id,
+      type,
+      position: { x: 0, y: 0 },
+      data: { title: id, status: "idle", collapsed: false, github: { repo: null, state } },
+    });
+    const restored = parseBoard(JSON.stringify({ version: 1, nodes: [github("gh1", "open"), github("gh2", "all")] }));
+    expect(restored.map((n) => n.id)).toEqual(["gh1"]);
+    expect(restored[0].data.github).toEqual({ repo: null, state: "open" });
+  });
+
+  it("renvoie les modules GitHub écartés, un par type, pour l'avertissement", () => {
+    const github = (id: string, type: "issues" | "pulls", state: "open" | "all"): BoardNode => ({
+      id,
+      type,
+      position: { x: 0, y: 0 },
+      data: { title: id, status: "idle", collapsed: false, github: { repo: null, state } },
+    });
+    const { nodes, dropped } = dedupeGithubModules([
+      github("gh1", "issues", "open"),
+      github("gh2", "pulls", "open"),
+      github("gh3", "issues", "all"),
+      github("gh4", "pulls", "all"),
+    ]);
+    expect(nodes.map((n) => n.id)).toEqual(["gh1", "gh2"]);
+    expect(dropped.map((n) => n.id)).toEqual(["gh3", "gh4"]);
+  });
 });

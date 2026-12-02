@@ -1187,8 +1187,13 @@ body,
   cursor: pointer;
 }
 
-.add-bar button:hover {
+.add-bar button:hover:not(:disabled) {
   background: var(--bg-surface-2);
+}
+
+.add-bar button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .radial-backdrop {
@@ -2204,6 +2209,71 @@ body,
 .agent-toolbar button:disabled,
 .agent-toolbar select:disabled {
   opacity: 0.5;
+}
+
+.github-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.github-item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--r-card);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.github-item:hover {
+  background: var(--bg-surface-2);
+}
+
+.github-item:focus-visible,
+.github-filter:focus-visible,
+.github-form input:focus-visible,
+.github-form button:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+
+.github-repo {
+  margin: 0 0 4px;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-weight: 600;
+}
+
+.github-filter {
+  align-self: flex-start;
+  margin-bottom: 6px;
+  font-family: var(--font-ui);
+}
+
+.github-status {
+  margin: 4px 0;
+  color: var(--text-muted);
+}
+
+.github-error {
+  margin: 4px 0;
+  color: var(--danger);
+}
+
+.github-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--font-ui);
 }
 
 .agent-error {
