@@ -218,6 +218,22 @@ describe("boardStore", () => {
     expect(getState().nodes).toHaveLength(3);
   });
 
+  it("refuse un second module du même type sans toucher à l'état ni à l'historique, et le rajoute après suppression", () => {
+    const issuesId = getState().addGithubCard("issues", null);
+    expect(issuesId).not.toBeNull();
+    const nodes = getState().nodes;
+    const pastLength = getState().past.length;
+
+    expect(getState().addGithubCard("issues", null)).toBeNull();
+    expect(getState().nodes).toBe(nodes);
+    expect(getState().past).toHaveLength(pastLength);
+
+    expect(getState().addGithubCard("pulls", null)).not.toBeNull();
+
+    getState().removeCard(issuesId as string);
+    expect(getState().addGithubCard("issues", null)).not.toBeNull();
+  });
+
   it("change le repo d'un module GitHub sans toucher à son filtre ni à sa position", () => {
     setState({
       nodes: [

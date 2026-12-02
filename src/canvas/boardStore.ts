@@ -119,7 +119,7 @@ export interface BoardState {
   onNodesChange: (changes: NodeChangeset<BoardNode>) => void;
   checkpoint: () => void;
   addCard: (type: CardType, position: XYPosition) => string;
-  addGithubCard: (kind: GithubKind, repo: GithubRepo | null, position?: XYPosition) => string;
+  addGithubCard: (kind: GithubKind, repo: GithubRepo | null, position?: XYPosition) => string | null;
   setGithubRepo: (id: string, repo: GithubRepo) => void;
   addImageCard: (asset: ImageAsset, position: XYPosition, size: { width: number; height: number }) => string;
   replaceImage: (id: string, asset: ImageAsset) => void;
@@ -193,6 +193,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     },
 
     addGithubCard: (kind, repo, position = { x: 0, y: 0 }) => {
+      if (get().nodes.some((n) => n.type === kind)) return null;
       get().checkpoint();
       const card: BoardNode = {
         id: crypto.randomUUID(),
