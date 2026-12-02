@@ -35,6 +35,8 @@
     "allow-create-workspace",
     "allow-rename-workspace",
     "allow-mark-opened",
-    "allow-delete-workspace"
+    "allow-delete-workspace",
+    "allow-github-detect-repo",
+    "allow-github-list-items"
   ]
 }

@@ -29,6 +29,8 @@ fn main() {
             "rename_workspace",
             "mark_opened",
             "delete_workspace",
+            "github_detect_repo",
+            "github_list_items",
         ])),
     )
     .expect("échec de la génération des permissions Tauri");

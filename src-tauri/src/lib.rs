@@ -56,6 +56,8 @@ pub fn run() {
             hooks::install_hooks,
             hooks::uninstall_hooks,
             hooks::hooks_status,
+            github::github_detect_repo,
+            github::github_list_items,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
