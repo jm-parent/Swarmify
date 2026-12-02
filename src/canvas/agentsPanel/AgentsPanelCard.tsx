@@ -80,6 +80,7 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
                         <span className="agents-panel-name" title={row.name}>{row.name}</span>
                         <span className="agents-panel-preset" title={row.presetLabel}>
                           {provider ? <provider.Logo size={14} /> : null}
+                          <span className="agents-panel-preset__label">{row.presetLabel}</span>
                         </span>
                         <span className={`card-state ${row.stateView.shapeClass} ${row.stateView.colorClass}`}>
                           <span className="card-state-shape" aria-hidden="true" />

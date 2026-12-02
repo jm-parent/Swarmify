@@ -1335,6 +1335,15 @@ body,
   white-space: nowrap;
   color: var(--text-secondary);
   font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agents-panel-preset__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .agents-panel-row .card-state {

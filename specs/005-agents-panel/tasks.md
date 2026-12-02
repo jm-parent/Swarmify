@@ -163,4 +163,4 @@
 
 **But** : combler les écarts relevés entre le code et la spec, sans toucher aux tâches existantes.
 
-- [ ] T025 Afficher le libellé du preset en texte visible dans chaque ligne de `src/canvas/agentsPanel/AgentsPanelCard.tsx`. Aujourd'hui le span `.agents-panel-preset` ne contient que le logo (pas de libellé, et rien du tout pour « Shell seul »). Garder le logo et afficher `row.presetLabel` à côté. Ajouter un cas au test de rendu de `AgentsPanelCard.test.tsx` qui vérifie le texte du libellé pour un preset CLI et pour le shell. Source : spec.md FR-005 (gap : partial)
+- [x] T025 Afficher le libellé du preset en texte visible dans chaque ligne de `src/canvas/agentsPanel/AgentsPanelCard.tsx`. Aujourd'hui le span `.agents-panel-preset` ne contient que le logo (pas de libellé, et rien du tout pour « Shell seul »). Garder le logo et afficher `row.presetLabel` à côté. Ajouter un cas au test de rendu de `AgentsPanelCard.test.tsx` qui vérifie le texte du libellé pour un preset CLI et pour le shell. Source : spec.md FR-005 (gap : partial)
