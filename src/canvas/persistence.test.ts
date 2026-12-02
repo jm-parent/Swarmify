@@ -122,6 +122,18 @@ describe("persistence", () => {
     expect(invoke).toHaveBeenCalledWith("purge_unused_images", { workspaceId: "ws-1", referenced: [IMAGE_FILE] });
   });
 
+  it("ne purge un workspace qu'une fois par lancement, pas à chaque rechargement", async () => {
+    vi.mocked(invoke).mockImplementation(async (command: string) =>
+      command === "load_board" ? serializeBoard([imageNode()]) : null,
+    );
+
+    await loadWorkspaceNodes("ws-purge-once", "C:\\projet");
+    await loadWorkspaceNodes("ws-purge-once", "C:\\projet");
+
+    const purges = vi.mocked(invoke).mock.calls.filter(([command]) => command === "purge_unused_images");
+    expect(purges).toHaveLength(1);
+  });
+
   it("renvoie undefined quand rien n'est sauvegardé", async () => {
     expect(await loadWorkspaceNodes("ws-1", "C:\\projet")).toBeUndefined();
   });
