@@ -33,9 +33,38 @@ function contextFor(nodes: BoardNode[]) {
     reorganize: vi.fn(() => true),
     openImagePicker: vi.fn(),
     centerOn: vi.fn(),
+    setZoom: vi.fn(),
   };
   return { store, ctx };
 }
+
+describe("commande move_camera avec zoom", () => {
+  it("refuse un zoom hors de 0,22 à 1 sans toucher aux cartes ni à la vue", () => {
+    const { store, ctx } = contextFor([noteNode("n1", "Notes")]);
+    const before = store.getState().nodes;
+    const move = getCommand<{ zoom: number }, ChatContext>("move_camera")!;
+    expect(move.run({ zoom: 0.1 }, ctx).status).toBe("failed");
+    expect(move.run({ zoom: 1.5 }, ctx).status).toBe("failed");
+    expect(ctx.setZoom).not.toHaveBeenCalled();
+    expect(store.getState().nodes).toBe(before);
+  });
+
+  it("transmet un zoom valide à la carte visée", () => {
+    const { ctx } = contextFor([noteNode("n1", "Notes")]);
+    const result = getCommand<{ target_id: string; zoom: number }, ChatContext>("move_camera")!.run(
+      { target_id: "n1", zoom: 0.5 },
+      ctx,
+    );
+    expect(result.status).toBe("done");
+    expect(ctx.centerOn).toHaveBeenCalledWith("n1", 0.5);
+  });
+
+  it("règle seul le zoom quand aucune carte n'est visée", () => {
+    const { ctx } = contextFor([]);
+    getCommand<{ zoom: number }, ChatContext>("move_camera")!.run({ zoom: 0.5 }, ctx);
+    expect(ctx.setZoom).toHaveBeenCalledWith(0.5);
+  });
+});
 
 describe("commande move_camera avec target_id", () => {
   it("centre la vue sur la carte visée sans modifier le board", () => {
@@ -43,7 +72,7 @@ describe("commande move_camera avec target_id", () => {
     const before = store.getState().nodes;
     const result = getCommand<{ target_id: string }, ChatContext>("move_camera")!.run({ target_id: "n1" }, ctx);
     expect(result.status).toBe("done");
-    expect(ctx.centerOn).toHaveBeenCalledWith("n1");
+    expect(ctx.centerOn).toHaveBeenCalledWith("n1", undefined);
     expect(store.getState().nodes).toBe(before);
   });
 

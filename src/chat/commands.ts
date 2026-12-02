@@ -13,7 +13,8 @@ export interface ChatContext {
   screenCenter: () => XYPosition;
   fitView: () => void;
   resetZoom: () => void;
-  centerOn: (cardId: string) => void;
+  centerOn: (cardId: string, zoom?: number) => void;
+  setZoom: (zoom: number) => void;
   reorganize: () => boolean;
   openImagePicker: () => void;
 }
@@ -35,7 +36,12 @@ interface CreateCardArgs {
 interface MoveCameraArgs {
   target?: "fit" | "reset";
   target_id?: string;
+  zoom?: number;
 }
+
+// Plage du contrat action-registry, plus étroite que MIN_ZOOM du canevas.
+const CHAT_ZOOM_MIN = 0.22;
+const CHAT_ZOOM_MAX = 1;
 
 // Idempotent : le module peut être rechargé à chaud, et le registre refuse les doublons.
 function register<A, C>(def: CommandDefinition<A, C>) {
@@ -77,21 +83,32 @@ register<CreateCardArgs, ChatContext>({
 register<MoveCameraArgs, ChatContext>({
   name: "move_camera",
   description:
-    "Change la vue. target : fit pour ajuster tout le contenu, reset pour revenir à 100 %. target_id : centre la vue sur cette carte. Ne modifie pas le board.",
+    "Change la vue. target : fit pour ajuster tout le contenu, reset pour revenir à 100 %. target_id : centre la vue sur cette carte. zoom : niveau de zoom entre 0,22 et 1, seul ou avec target_id. Ne modifie pas le board.",
   args: [
     { name: "target", type: "enum", required: false, values: ["fit", "reset"], description: "Cadrage demandé" },
     { name: "target_id", type: "string", required: false, description: "Identifiant de la carte à centrer" },
+    { name: "zoom", type: "number", required: false, description: "Niveau de zoom, de 0,22 à 1" },
   ],
-  run: ({ target, target_id }, ctx) => {
+  run: ({ target, target_id, zoom }, ctx) => {
+    if (zoom !== undefined && (zoom < CHAT_ZOOM_MIN || zoom > CHAT_ZOOM_MAX)) {
+      return { name: "move_camera", status: "failed", message: "Zoom hors de la plage 0,22 à 1." };
+    }
+    if (zoom !== undefined && target !== undefined) {
+      return { name: "move_camera", status: "failed", message: "Le zoom ne se combine pas avec fit ou reset." };
+    }
     if (target_id !== undefined) {
       if (!ctx.store.getState().nodes.some((n) => n.id === target_id)) {
         return { name: "move_camera", status: "target_missing", message: `Carte introuvable : ${target_id}.` };
       }
-      ctx.centerOn(target_id);
+      ctx.centerOn(target_id, zoom);
       return { name: "move_camera", status: "done", message: "Vue centrée sur la carte." };
     }
-    if (target === undefined) {
-      return { name: "move_camera", status: "failed", message: "Indique target ou target_id." };
+    if (target === undefined && zoom === undefined) {
+      return { name: "move_camera", status: "failed", message: "Indique target, target_id ou zoom." };
+    }
+    if (zoom !== undefined) {
+      ctx.setZoom(zoom);
+      return { name: "move_camera", status: "done", message: `Zoom à ${Math.round(zoom * 100)} %.` };
     }
     if (target === "fit") ctx.fitView();
     else ctx.resetZoom();

@@ -26,13 +26,14 @@ export function ChatBar({ openImagePicker }: { openImagePicker: () => void }) {
       screenCenter: () => screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 }),
       fitView: () => fitView({ padding: FIT_PADDING_PX, duration: 200 }),
       resetZoom: () => zoomTo(RESET_ZOOM, { duration: 200 }),
-      centerOn: (cardId) => {
+      centerOn: (cardId, zoom) => {
         const node = getInternalNode(cardId);
         if (!node) return;
         const x = node.internals.positionAbsolute.x + (node.measured.width ?? 0) / 2;
         const y = node.internals.positionAbsolute.y + (node.measured.height ?? 0) / 2;
-        setCenter(x, y, { zoom: getZoom(), duration: 200 });
+        setCenter(x, y, { zoom: zoom ?? getZoom(), duration: 200 });
       },
+      setZoom: (zoom) => zoomTo(zoom, { duration: 200 }),
       reorganize,
       openImagePicker,
     });
