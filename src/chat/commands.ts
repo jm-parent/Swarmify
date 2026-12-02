@@ -27,6 +27,7 @@ function cardPosition(ctx: ChatContext): XYPosition {
 interface CreateAgentArgs {
   provider: AgentPreset;
   name?: string;
+  group?: string;
 }
 
 interface CreateCardArgs {
@@ -50,17 +51,30 @@ function register<A, C>(def: CommandDefinition<A, C>) {
 
 register<CreateAgentArgs, ChatContext>({
   name: "create_agent",
-  description: "Crée un agent dans la vue courante. provider : claude, codex, copilot ou shell. name : nom optionnel.",
+  description:
+    "Crée un agent dans la vue courante. provider : claude, codex, copilot ou shell. name : nom optionnel. group : nom ou rang d'un groupe existant, optionnel.",
   args: [
     { name: "provider", type: "enum", required: true, values: ["claude", "codex", "copilot", "shell"], description: "CLI de l'agent" },
     { name: "name", type: "string", required: false, description: "Nom affiché sur la carte" },
+    { name: "group", type: "string", required: false, description: "Nom ou rang du groupe d'accueil" },
   ],
-  run: ({ provider, name }, ctx) => {
+  resolve: ({ group }, ctx) => {
+    if (!group) return { ok: true };
+    const found = groupsNamed(ctx, group);
+    if (found.length === 0) throw new Error(`Groupe introuvable : « ${group} ».`);
+    if (found.length > 1) {
+      return { ok: false, candidates: found.map((n) => ({ id: n.id, label: n.data.title, kind: "group" as const })) };
+    }
+    return { ok: true };
+  },
+  run: ({ provider, name, group }, ctx) => {
+    const [target] = group ? groupsNamed(ctx, group) : [];
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
     ctx.store.getState().updateCard(id, {
       ...(name?.trim() ? { title: name.trim() } : {}),
       terminal: { shell: "powershell", preset: provider, cwd: "", sessionId: crypto.randomUUID() },
     });
+    if (target) ctx.store.getState().addAgentToGroup(id, target.id);
     return { name: "create_agent", status: "done", message: `Agent créé (${provider}).`, cardId: id };
   },
 });

@@ -86,6 +86,30 @@ describe("designation d'un groupe par rang", () => {
   });
 });
 
+describe("commande create_agent avec group", () => {
+  const createAgent = () => getCommand<{ provider: string; group?: string }, ChatContext>("create_agent")!;
+
+  it("ajoute le nouvel agent au groupe désigné par son rang", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Alpha"), groupNode("g2", "Beta")]);
+    const result = createAgent().run({ provider: "claude", group: "2" }, ctx);
+    const created = store.getState().nodes.find((n) => n.id === result.cardId);
+    expect(created?.parentId).toBe("g2");
+  });
+
+  it("crée l'agent sans groupe quand group est absent", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Alpha")]);
+    const result = createAgent().run({ provider: "claude" }, ctx);
+    expect(store.getState().nodes.find((n) => n.id === result.cardId)?.parentId).toBeUndefined();
+  });
+
+  it("rejette le lot si le groupe demandé n'existe pas, sans créer d'agent", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Alpha")]);
+    const before = store.getState().nodes;
+    expect(() => createAgent().resolve!({ provider: "claude", group: "9" }, ctx)).toThrow("Groupe introuvable");
+    expect(store.getState().nodes).toBe(before);
+  });
+});
+
 describe("commande move_camera avec zoom", () => {
   it("refuse un zoom hors de 0,22 à 1 sans toucher aux cartes ni à la vue", () => {
     const { store, ctx } = contextFor([noteNode("n1", "Notes")]);
