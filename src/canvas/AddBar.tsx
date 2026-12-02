@@ -1,7 +1,8 @@
 import { Panel, useReactFlow, type XYPosition } from "@xyflow/react";
-import { Bot, Download, Kanban, LayoutGrid, LayoutList, StickyNote, Upload, Users } from "lucide-react";
+import { Bot, CircleDot, Download, Kanban, LayoutGrid, LayoutList, StickyNote, Upload, Users } from "lucide-react";
 import { useBoardApi, useBoardStore } from "./boardStore";
 import { DEFAULT_GROUP_SIZE } from "./groups/groupOps";
+import { detectGithubRepo } from "./github/githubApi";
 import { exportBoard, importBoard } from "./persistence";
 import { useReorganizeWorkspace } from "./useReorganizeWorkspace";
 import type { CardType } from "./types";
@@ -18,11 +19,20 @@ export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void })
   const store = useBoardApi();
   const { screenToFlowPosition } = useReactFlow();
   const addCard = useBoardStore((s) => s.addCard);
+  const addGithubCard = useBoardStore((s) => s.addGithubCard);
+  const folder = useBoardStore((s) => s.folder);
   const reorganize = useReorganizeWorkspace();
 
   const add = (type: CardType) => {
     const center = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
     addCard(type, { x: center.x - HALF_CARD.x, y: center.y - HALF_CARD.y });
+  };
+
+  const addIssues = async () => {
+    const center = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+    const position = { x: center.x - HALF_CARD.x, y: center.y - HALF_CARD.y };
+    const repo = await detectGithubRepo(folder).catch(() => null);
+    addGithubCard("issues", repo, position);
   };
 
   const addGroup = () => {
@@ -46,6 +56,9 @@ export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void })
       </button>
       <button type="button" aria-label="Ajouter le panneau des agents" title="Ajouter le panneau des agents" onClick={() => add("agents-panel")}>
         <LayoutList size={18} />
+      </button>
+      <button type="button" aria-label="Ajouter les issues GitHub" title="Ajouter les issues GitHub" onClick={() => void addIssues()}>
+        <CircleDot size={18} />
       </button>
       <button type="button" aria-label="Ajouter un groupe" title="Ajouter un groupe" onClick={addGroup}>
         <Users size={18} />
