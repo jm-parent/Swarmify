@@ -10,7 +10,7 @@ import {
 } from "@xyflow/react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Bot, History, Image as ImageIcon, LayoutList, Layers, Globe, StickyNote, Users } from "lucide-react";
+import { Bot, History, Image as ImageIcon, LayoutGrid, LayoutList, StickyNote, Users } from "lucide-react";
 import "@xyflow/react/dist/style.css";
 import { useBoardApi, useBoardStore, type BoardStore } from "./boardStore";
 import { useWorkspaceStore } from "../workspaces/workspaceStore";
@@ -249,6 +249,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       },
       { id: "note", label: "Note", icon: StickyNote, onSelect: () => store.getState().addCard("note", at) },
       { id: "group", label: "Groupe", icon: Users, onSelect: () => setComposerAt(at) },
+      { id: "reorganize", label: "Réorganiser", icon: LayoutGrid, onSelect: () => void reorganize() },
       {
         id: "image",
         label: "Image",
@@ -256,10 +257,8 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         onSelect: () =>
           void pickImageFiles(store, screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })),
       },
-      { id: "layers", label: "Calques", icon: Layers },
-      { id: "globe", label: "Web", icon: Globe },
     ];
-  }, [menu, screenToFlowPosition, store]);
+  }, [menu, reorganize, screenToFlowPosition, store]);
 
   const moreItems = useMemo<RadialItem[] | undefined>(
     () =>
