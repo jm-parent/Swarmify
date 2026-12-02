@@ -118,10 +118,10 @@
 
 **Independent Test** : demander « ferme l'agent Claude 1 », annuler, vérifier que rien ne change. Redemander, valider, vérifier la session arrêtée et la carte retirée (spec, scénario 4).
 
-- [ ] T034 [P] [US4] Créer `src/chat/commands/closeAgent.ts` : `close_agent` avec `agent_id`. `requiresConfirmation` retourne la cible (`kind: "agent"`). `run` appelle `ptyKill` puis `removeCard`, comme `AgentCard.tsx:68` et `:181`. Dépend de T007.
-- [ ] T035 [P] [US4] Créer `src/chat/commands/deleteCard.ts` : `delete_card` avec `card_id`, avec confirmation. Si la carte est un agent actif, arrêter la session avant retrait, comme `AgentCard.tsx:155`. Dépend de T007.
-- [ ] T036 [US4] Ajouter le dialogue de confirmation dans `src/chat/ChatBar.tsx` : liste les cibles et leur nombre, réutilise `src/canvas/ConfirmDialog.tsx`. Annuler ne change rien (SC-002). Dépend de T017 et T020.
-- [ ] T037 [US4] Modifier `src/chat/commands/index.ts` : enregistrer `close_agent` et `delete_card`. Dépend de T034, T035, T032.
+- [x] T034 [P] [US4] Créer `src/chat/commands/closeAgent.ts` : `close_agent` avec `agent_id`. `requiresConfirmation` retourne la cible (`kind: "agent"`). `run` appelle `ptyKill` puis `removeCard`, comme `AgentCard.tsx:68` et `:181`. Dépend de T007.
+- [x] T035 [P] [US4] Créer `src/chat/commands/deleteCard.ts` : `delete_card` avec `card_id`, avec confirmation. Si la carte est un agent actif, arrêter la session avant retrait, comme `AgentCard.tsx:155`. Dépend de T007.
+- [x] T036 [US4] Ajouter le dialogue de confirmation dans `src/chat/ChatBar.tsx` : liste les cibles et leur nombre, réutilise `src/canvas/ConfirmDialog.tsx`. Annuler ne change rien (SC-002). Dépend de T017 et T020.
+- [x] T037 [US4] Modifier `src/chat/commands/index.ts` : enregistrer `close_agent` et `delete_card`. Dépend de T034, T035, T032.
 - [ ] T038 [US4] Test dans `src/chat/confirmation.test.ts` : un lot `create_agent` suivi de `close_agent` n'exécute rien avant validation, et l'annulation ne modifie ni le board ni les sessions (clarification 2026-11-27). Cas SC-008 : une erreur moteur laisse le board identique à son état initial. Dépend de T010 et T036.
 
 **Checkpoint** : les quatre stories fonctionnent indépendamment.
