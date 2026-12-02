@@ -66,6 +66,7 @@ export function ImageCard({ id, data, selected }: NodeProps<BoardNode>) {
           className="nodrag image-view"
           src={src}
           alt={name}
+          title={name}
           draggable={false}
           onError={() => setMissing(true)}
         />
