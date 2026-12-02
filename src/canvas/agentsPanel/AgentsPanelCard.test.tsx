@@ -123,10 +123,9 @@ describe("AgentsPanelCard", () => {
     expect(headings).toEqual(["Front", "Sans groupe"]);
     expect(rowNames(container)).toEqual(["Relecture", "Sans rien"]);
     expect(Array.from(container.querySelectorAll(".agents-panel-avatar"), (el) => el.textContent)).toEqual(["RE", "SR"]);
-    expect(Array.from(container.querySelectorAll(".agents-panel-preset"), (el) => el.textContent)).toEqual([
-      "Copilot CLI",
-      "Claude Code",
-    ]);
+    const presets = Array.from(container.querySelectorAll<HTMLElement>(".agents-panel-preset"));
+    expect(presets.map((el) => el.getAttribute("title"))).toEqual(["Copilot CLI", "Claude Code"]);
+    expect(presets.every((el) => el.querySelector("svg") !== null)).toBe(true);
     expect(Array.from(container.querySelectorAll(".card-state-label"), (el) => el.textContent)).toEqual([
       "En attente",
       "Inactif",

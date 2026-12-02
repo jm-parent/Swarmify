@@ -309,11 +309,17 @@ body,
   background: transparent;
   color: var(--text-primary);
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .zoom-bar button:hover {
   background: var(--bg-surface-2);
+}
+
+.zoom-bar button:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
 }
 
 /* Cadre de groupe (DESIGN.md) : rayon 8 px, trait 1,5 px à la couleur du rôle, sans effet lumineux ni dégradé. Seule exception : la lumière d'activité (.group-frame.active::before). */
