@@ -71,8 +71,8 @@ export function serializeBoard(nodes: BoardNode[]): string {
   return JSON.stringify({ version: BOARD_FILE_VERSION, nodes: stored }, null, 2);
 }
 
-// Valide le contenu importé avant de le donner à React Flow.
-export function parseBoard(text: string): BoardNode[] {
+// Valide le contenu importé avant de le donner à React Flow. Les doublons GitHub ne sont pas écartés ici (voir parseBoard).
+export function parseBoardNodes(text: string): BoardNode[] {
   const file = JSON.parse(text) as { version?: unknown; nodes?: unknown };
   if (file.version !== BOARD_FILE_VERSION) {
     throw new Error(`Format de board non supporté (version ${String(file.version)}).`);
@@ -108,4 +108,26 @@ export function parseBoard(text: string): BoardNode[] {
 
   // Invariant I8 : les groupes précèdent leurs membres dans le tableau.
   return [...nodes.filter((n) => n.type === "group"), ...nodes.filter((n) => n.type !== "group")];
+}
+
+// Au plus un module par type issues / pulls : le premier gagne, les suivants sont renvoyés comme écartés.
+export function dedupeGithubModules(nodes: BoardNode[]): { nodes: BoardNode[]; dropped: BoardNode[] } {
+  const seen = new Set<string>();
+  const kept: BoardNode[] = [];
+  const dropped: BoardNode[] = [];
+  for (const node of nodes) {
+    if (!GITHUB_CARD_TYPES.includes(node.type)) {
+      kept.push(node);
+    } else if (seen.has(node.type)) {
+      dropped.push(node);
+    } else {
+      seen.add(node.type);
+      kept.push(node);
+    }
+  }
+  return { nodes: kept, dropped };
+}
+
+export function parseBoard(text: string): BoardNode[] {
+  return dedupeGithubModules(parseBoardNodes(text)).nodes;
 }

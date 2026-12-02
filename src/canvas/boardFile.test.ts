@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBoard, serializeBoard } from "./boardFile";
+import { dedupeGithubModules, parseBoard, serializeBoard } from "./boardFile";
 import type { BoardNode } from "./types";
 
 const node: BoardNode = {
@@ -252,5 +252,34 @@ describe("boardFile", () => {
       { ...issues, selected: false },
       { ...pulls, selected: false },
     ]);
+  });
+
+  it.each(["issues", "pulls"] as const)("garde le premier module GitHub %s et écarte le doublon sans erreur", (type) => {
+    const github = (id: string, state: "open" | "closed" | "all"): BoardNode => ({
+      id,
+      type,
+      position: { x: 0, y: 0 },
+      data: { title: id, status: "idle", collapsed: false, github: { repo: null, state } },
+    });
+    const restored = parseBoard(JSON.stringify({ version: 1, nodes: [github("gh1", "open"), github("gh2", "all")] }));
+    expect(restored.map((n) => n.id)).toEqual(["gh1"]);
+    expect(restored[0].data.github).toEqual({ repo: null, state: "open" });
+  });
+
+  it("renvoie les modules GitHub écartés, un par type, pour l'avertissement", () => {
+    const github = (id: string, type: "issues" | "pulls", state: "open" | "all"): BoardNode => ({
+      id,
+      type,
+      position: { x: 0, y: 0 },
+      data: { title: id, status: "idle", collapsed: false, github: { repo: null, state } },
+    });
+    const { nodes, dropped } = dedupeGithubModules([
+      github("gh1", "issues", "open"),
+      github("gh2", "pulls", "open"),
+      github("gh3", "issues", "all"),
+      github("gh4", "pulls", "all"),
+    ]);
+    expect(nodes.map((n) => n.id)).toEqual(["gh1", "gh2"]);
+    expect(dropped.map((n) => n.id)).toEqual(["gh3", "gh4"]);
   });
 });
