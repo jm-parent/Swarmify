@@ -10,7 +10,7 @@ import {
 } from "@xyflow/react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Bot, History, Image as ImageIcon, LayoutList, Layers, Globe, StickyNote, Users } from "lucide-react";
+import { Bot, History, Image as ImageIcon, LayoutGrid, LayoutList, StickyNote, Users } from "lucide-react";
 import "@xyflow/react/dist/style.css";
 import { useBoardApi, useBoardStore, type BoardStore } from "./boardStore";
 import { useWorkspaceStore } from "../workspaces/workspaceStore";
@@ -25,8 +25,10 @@ import {
 } from "./images";
 import { importClipboardImage } from "./clipboardImage";
 import { useImportNotice } from "./ImportNotice";
-import { MAX_ZOOM, MIN_ZOOM } from "./zoom";
+import { FIT_PADDING_PX, MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { ZoomBar } from "./ZoomBar";
+import { useReorganizeWorkspace } from "./useReorganizeWorkspace";
+import { viewHistory } from "./viewHistory";
 import { AddBar } from "./AddBar";
 import { ChatBar } from "../chat/ChatBar";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -158,7 +160,14 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const nodes = useBoardStore((s) => s.nodes);
   const onNodesChange = useBoardStore((s) => s.onNodesChange);
   const checkpoint = useBoardStore((s) => s.checkpoint);
+  const workspaceId = useBoardStore((s) => s.workspaceId);
   const [spacePressed, setSpacePressed] = useState(false);
+  // Les boards restent montés : la vue mémorisée ne doit pas passer d'un workspace à l'autre.
+  const isActive = useWorkspaceStore((s) => s.activeId === workspaceId);
+  useEffect(() => {
+    if (isActive) viewHistory.getState().clear();
+  }, [isActive]);
+  const reorganize = useReorganizeWorkspace();
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
   const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ members: number; groups: number } | null>(null);
@@ -232,6 +241,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       },
       { id: "note", label: "Note", icon: StickyNote, onSelect: () => store.getState().addCard("note", at) },
       { id: "group", label: "Groupe", icon: Users, onSelect: () => setComposerAt(at) },
+      { id: "reorganize", label: "Réorganiser", icon: LayoutGrid, onSelect: () => void reorganize() },
       {
         id: "image",
         label: "Image",
@@ -239,10 +249,8 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         onSelect: () =>
           void pickImageFiles(store, screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })),
       },
-      { id: "layers", label: "Calques", icon: Layers },
-      { id: "globe", label: "Web", icon: Globe },
     ];
-  }, [menu, screenToFlowPosition, store]);
+  }, [menu, reorganize, screenToFlowPosition, store]);
 
   const moreItems = useMemo<RadialItem[] | undefined>(
     () =>
@@ -315,7 +323,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       minZoom={MIN_ZOOM}
       maxZoom={MAX_ZOOM}
       fitView
-      fitViewOptions={{ padding: 80 }}
+      fitViewOptions={{ padding: FIT_PADDING_PX }}
       selectionOnDrag={!spacePressed}
       panOnDrag={spacePressed ? true : [1]}
       proOptions={{ hideAttribution: true }}

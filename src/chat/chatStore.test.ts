@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createBoardStore } from "../canvas/boardStore";
 import type { ChatContext } from "./commands";
 import "./commands";
+import { getCommand } from "./registry";
 import { keepRecent, messagesFor } from "./chatStore";
 
 function contextFor() {
@@ -11,9 +12,26 @@ function contextFor() {
     screenCenter: () => ({ x: 0, y: 0 }),
     fitView: vi.fn(),
     resetZoom: vi.fn(),
+    reorganize: vi.fn(() => true),
   };
   return { store, ctx };
 }
+
+describe("commande reorganize", () => {
+  it("annonce le workspace réorganisé quand le board a changé", () => {
+    const { ctx } = contextFor();
+    const result = getCommand("reorganize")!.run({}, ctx);
+    expect(ctx.reorganize).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ name: "reorganize", message: "Workspace réorganisé." });
+  });
+
+  it("annonce qu'il n'y a rien à réorganiser quand la disposition est déjà identique", () => {
+    const { ctx } = contextFor();
+    vi.mocked(ctx.reorganize).mockReturnValueOnce(false);
+    const result = getCommand("reorganize")!.run({}, ctx);
+    expect(result).toMatchObject({ name: "reorganize", message: "Rien à réorganiser." });
+  });
+});
 
 describe("messagesFor", () => {
   it("exécute les actions de la réponse et affiche leur résultat dans le fil", () => {

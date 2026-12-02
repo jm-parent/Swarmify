@@ -2,6 +2,7 @@ import type { NodeProps } from "@xyflow/react";
 import { useState } from "react";
 import { useBoardStore } from "../boardStore";
 import { CardFrame } from "../cards/CardFrame";
+import { PROVIDERS } from "../providers";
 import { useHooksEnabled } from "../supervision/useHooksEnabled";
 import { useJumpToCard } from "../supervision/useJumpToCard";
 import type { BoardNode } from "../types";
@@ -58,31 +59,36 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
                 </span>
               </h3>
               <ul className="agents-panel-rows">
-                {section.rows.map((row) => (
-                  <li key={row.cardId} className="agents-panel-row nodrag nowheel">
-                    <button
-                      type="button"
-                      className="agents-panel-row__button"
-                      title="Centrer le canevas sur cet agent"
-                      aria-label={`Aller à l'agent ${row.name}, ${row.stateView.label}, ${row.presetLabel}`}
-                      // stopPropagation : le clic ne doit pas sélectionner ni déplacer le nœud du panneau.
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        jumpToCard(row.cardId);
-                      }}
-                    >
-                      <span className="agents-panel-avatar" aria-hidden="true">
-                        {row.initials}
-                      </span>
-                      <span className="agents-panel-name" title={row.name}>{row.name}</span>
-                      <span className="agents-panel-preset">{row.presetLabel}</span>
-                      <span className={`card-state ${row.stateView.shapeClass} ${row.stateView.colorClass}`}>
-                        <span className="card-state-shape" aria-hidden="true" />
-                        <span className="card-state-label">{row.stateView.label}</span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
+                {section.rows.map((row) => {
+                  const provider = PROVIDERS.find((p) => p.id === row.preset);
+                  return (
+                    <li key={row.cardId} className="agents-panel-row nodrag nowheel">
+                      <button
+                        type="button"
+                        className="agents-panel-row__button"
+                        title="Centrer le canevas sur cet agent"
+                        aria-label={`Aller à l'agent ${row.name}, ${row.stateView.label}, ${row.presetLabel}`}
+                        // stopPropagation : le clic ne doit pas sélectionner ni déplacer le nœud du panneau.
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          jumpToCard(row.cardId);
+                        }}
+                      >
+                        <span className="agents-panel-avatar" aria-hidden="true">
+                          {row.initials}
+                        </span>
+                        <span className="agents-panel-name" title={row.name}>{row.name}</span>
+                        <span className="agents-panel-preset" title={row.presetLabel}>
+                          {provider ? <provider.Logo size={14} /> : null}
+                        </span>
+                        <span className={`card-state ${row.stateView.shapeClass} ${row.stateView.colorClass}`}>
+                          <span className="card-state-shape" aria-hidden="true" />
+                          <span className="card-state-label">{row.stateView.label}</span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           ))}

@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { NodeChangeset, XYPosition } from "@xyflow/react";
 import * as groupOps from "./groups/groupOps";
+import { layoutWorkspace } from "./groups/workspaceLayout";
 import { markFreshGroup } from "./animations/groupMotion";
 import { pickAgentName } from "./agentNames";
 import type { AgentPreset } from "./terminal/launch";
@@ -13,6 +14,16 @@ const PASTE_OFFSET = 40;
 
 function agentTitles(nodes: BoardNode[]): string[] {
   return nodes.filter((n) => n.type === "agent").map((n) => n.data.title);
+}
+
+function sameLayout(a: BoardNode, b: BoardNode): boolean {
+  return (
+    a.position.x === b.position.x &&
+    a.position.y === b.position.y &&
+    a.width === b.width &&
+    a.height === b.height &&
+    a.parentId === b.parentId
+  );
 }
 
 export function createCard(type: CardType, position: XYPosition, takenTitles: readonly string[] = []): BoardNode {
@@ -135,6 +146,7 @@ export interface BoardState {
   deleteGroupWithAgents: (id: string) => void;
   resizeGroup: (id: string, width: number, height: number) => void;
   arrangeGroup: (id: string) => void;
+  reorganizeWorkspace: () => boolean;
   addNewAgentToGroup: (groupId: string) => string;
   addAgentsToGroup: (groupId: string, presets: AgentPreset[]) => string[];
   settleMembership: (agentIds: string[]) => void;
@@ -391,6 +403,16 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       if (nodes === get().nodes) return;
       get().checkpoint();
       set({ nodes });
+    },
+
+    // Renvoie false, sans entrée d'historique, quand la disposition est déjà en place.
+    reorganizeWorkspace: () => {
+      const current = get().nodes;
+      const nodes = layoutWorkspace(current);
+      if (nodes.every((n, i) => sameLayout(n, current[i]))) return false;
+      get().checkpoint();
+      set({ nodes });
+      return true;
     },
 
     // Un seul point d'annulation : création, rattachement et rangement de chaque agent.

@@ -111,6 +111,34 @@ describe("boardStore", () => {
     expect(nodes[1].selected).toBe(false);
   });
 
+  it("réorganise le workspace de façon annulable", () => {
+    const sized = (id: string, position: { x: number; y: number }) => ({
+      id,
+      type: "note" as const,
+      position,
+      width: 300,
+      height: 200,
+      data: { title: id, status: "idle" as const, collapsed: false, body: "" },
+      selected: false,
+    });
+    setState({ nodes: [sized("n1", { x: 0, y: 0 }), sized("n2", { x: 900, y: 500 })] });
+
+    expect(getState().reorganizeWorkspace()).toBe(true);
+    const [a, b] = getState().nodes;
+    expect(a.position).not.toEqual(b.position);
+
+    getState().undo();
+    expect(getState().nodes[1].position).toEqual({ x: 900, y: 500 });
+  });
+
+  it("ne réorganise pas un workspace déjà disposé", () => {
+    getState().reorganizeWorkspace();
+    const historyLength = getState().past.length;
+
+    expect(getState().reorganizeWorkspace()).toBe(false);
+    expect(getState().past).toHaveLength(historyLength);
+  });
+
   it("supprime seulement la sélection, de façon annulable", () => {
     getState().deleteSelected();
     expect(getState().nodes.map((n) => n.id)).toEqual(["n2"]);

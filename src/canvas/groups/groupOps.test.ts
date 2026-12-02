@@ -259,6 +259,16 @@ describe("groupOps", () => {
     expect(arranged.find((n) => n.id === "free")).toEqual(nodes.find((n) => n.id === "free"));
   });
 
+  it("range cinq agents d'un groupe en grille de ceil(√n) colonnes, 3 × 2", () => {
+    const nodes = [
+      group("gA", { x: 500, y: 300 }),
+      ...[1, 2, 3, 4, 5].map((i) => agent(`a${i}`, { x: i * 10, y: 0 }, "idle", "gA")),
+    ];
+    const members = arrangeGroup(nodes, "gA").filter((n) => n.parentId === "gA");
+    expect(new Set(members.map((m) => m.position.x)).size).toBe(3);
+    expect(new Set(members.map((m) => m.position.y)).size).toBe(2);
+  });
+
   it("prévisualise l'emplacement d'un agent qui entre dans un groupe, et rien pour un membre déjà présent", () => {
     const entering = [group("gA", { x: 500, y: 300 }), agent("a1", { x: 600, y: 350 })];
     expect(dropPreview(entering, "a1")).toEqual({
