@@ -27,6 +27,8 @@ const EMPTY_LABEL: Record<GithubKind, string> = {
   pulls: "Aucune pull request",
 };
 
+const STATE_LABEL: Record<string, string> = { OPEN: "ouverte", CLOSED: "fermée", MERGED: "fusionnée" };
+
 const REFRESH_INTERVAL_MS = 300_000;
 
 // Même règle que is_valid_name dans src-tauri/src/github.rs.
@@ -58,7 +60,7 @@ function RepoForm({ initial, onSubmit, onCancel }: RepoFormProps) {
   };
 
   return (
-    <form className="nodrag" onSubmit={submit}>
+    <form className="nodrag github-form" onSubmit={submit}>
       <label>
         Propriétaire
         <input className="nodrag" value={owner} onChange={(e) => setOwner(e.currentTarget.value)} />
@@ -128,15 +130,25 @@ export function GithubListCard({ id, data, selected, kind }: GithubListCardProps
   const showForm = repo === null || editing;
 
   const renderBody = () => {
-    if (current === null) return <p>Chargement…</p>;
-    if ("error" in current) return <p role="alert">{current.error}</p>;
-    if (current.items.length === 0) return <p>{EMPTY_LABEL[kind]}</p>;
+    if (current === null) return <p role="status" className="github-status">Chargement…</p>;
+    if ("error" in current) return <p role="alert" className="github-error">{current.error}</p>;
+    if (current.items.length === 0)
+      return (
+        <p role="status" className="github-status">
+          {EMPTY_LABEL[kind]}
+        </p>
+      );
     return (
-      <ul>
+      <ul className="github-list">
         {current.items.map((item) => (
           <li key={item.number}>
-            <button type="button" className="nodrag" onClick={() => void openUrl(item.url).catch(() => {})}>
-              <span>#{item.number}</span> <span>{item.title}</span> <span>{item.state}</span> <span>{item.author}</span>{" "}
+            <button
+              type="button"
+              className="nodrag github-item"
+              onClick={() => void openUrl(item.url).catch(() => {})}
+            >
+              <span>#{item.number}</span> <span>{item.title}</span>{" "}
+              <span>{STATE_LABEL[item.state] ?? item.state}</span> <span>{item.author}</span>{" "}
               <span>{new Date(item.updatedAt).toLocaleDateString()}</span>
             </button>
           </li>
@@ -152,7 +164,7 @@ export function GithubListCard({ id, data, selected, kind }: GithubListCardProps
       selected={selected}
       headerAction={
         repo !== null && !editing ? (
-          <>
+          <div className="card-actions">
             <button
               type="button"
               className="nodrag card-refresh"
@@ -171,7 +183,7 @@ export function GithubListCard({ id, data, selected, kind }: GithubListCardProps
             >
               <Pencil size={13} />
             </button>
-          </>
+          </div>
         ) : undefined
       }
     >
@@ -186,11 +198,11 @@ export function GithubListCard({ id, data, selected, kind }: GithubListCardProps
         />
       ) : (
         <>
-          <p>
+          <p className="github-repo">
             {owner}/{name}
           </p>
           <select
-            className="nodrag"
+            className="nodrag github-filter"
             aria-label="Filtre d'état"
             value={state}
             onChange={(e) => setGithubState(id, e.currentTarget.value as GithubStateFilter)}

@@ -12,7 +12,7 @@ import {
 describe("errorMessage", () => {
   it("renvoie le message français de chaque kind connu", () => {
     const cases: Array<[GithubError["kind"], string]> = [
-      ["not_connected", "Connecte-toi à GitHub sur cette machine (`gh auth login`)."],
+      ["not_connected", "Connecte-toi à GitHub sur cette machine (gh auth login)."],
       ["repo_not_found", "Repo introuvable ou inaccessible avec ta connexion GitHub."],
       ["rate_limited", "Quota GitHub atteint. Rechargement automatique suspendu."],
       ["offline", "GitHub est injoignable. Vérifie ta connexion."],

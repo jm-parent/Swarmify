@@ -21,7 +21,7 @@ export function isStale(requestId: number, latestId: number): boolean {
 }
 
 const MESSAGES: Record<Exclude<GithubError["kind"], "unknown">, string> = {
-  not_connected: "Connecte-toi à GitHub sur cette machine (`gh auth login`).",
+  not_connected: "Connecte-toi à GitHub sur cette machine (gh auth login).",
   repo_not_found: "Repo introuvable ou inaccessible avec ta connexion GitHub.",
   rate_limited: "Quota GitHub atteint. Rechargement automatique suspendu.",
   offline: "GitHub est injoignable. Vérifie ta connexion.",
