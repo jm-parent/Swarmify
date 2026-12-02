@@ -4,17 +4,33 @@ import { RotateCw, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { useBoardStore } from "../boardStore";
-import type { BoardNode } from "../types";
+import { useBoardApi, useBoardStore, type CardSignalState } from "../boardStore";
+import type { BoardNode, CardStatus } from "../types";
 import { buildLaunch, type AgentPreset, type TerminalConfig } from "../terminal/launch";
 import { onPtyExit, onPtyOutput, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../terminal/ptyBridge";
 import { PROVIDERS, useCliStatus } from "../providers";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { CardFrame } from "./CardFrame";
 
+// Un signal ne vaut que s'il est postérieur au dernier lancement de la carte (sinon il vient d'une session passée).
+export function statusFromSignal(
+  state: CardSignalState | undefined,
+  at: number | undefined,
+  launchedAt: number | undefined,
+): CardStatus | null {
+  if (state === undefined || at === undefined) return null;
+  if (launchedAt !== undefined && at < launchedAt) return null;
+  return state;
+}
+
 export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const removeCard = useBoardStore((s) => s.removeCard);
+  const markCardLaunched = useBoardStore((s) => s.markCardLaunched);
+  const signalState = useBoardStore((s) => s.signals[id]?.state);
+  const signalAt = useBoardStore((s) => s.signals[id]?.at);
+  const launchedAt = useBoardStore((s) => s.launchedAt[id]);
+  const boardApi = useBoardApi();
   const folder = useBoardStore((s) => s.folder);
   const config = data.terminal as TerminalConfig;
   // Logo du CLI en en-tête ; « Shell seul » n'a pas de logo.
@@ -71,7 +87,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     setError(null);
     setEnded(false);
     term.reset();
-    fit.fit();
+    if (hostRef.current?.offsetParent) fit.fit();
 
     const session = `${id}#${++launchCount.current}`;
     sessionRef.current = session;
@@ -91,7 +107,8 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       ];
       const cwd = folder;
       const spec = buildLaunch(cfg, resume);
-      await ptySpawn(session, spec, cwd, term.cols, term.rows);
+      await ptySpawn(session, spec, cwd, term.cols, term.rows, { SWARMIFY_CARD_ID: id });
+      markCardLaunched(id);
       setRunning(true);
       updateCard(id, { status: "running" });
     } catch (err) {
@@ -130,12 +147,24 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       return true;
     });
 
+    // Molette seule : zoom du canvas. Ctrl+molette : défilement du terminal, sans zoom.
+    term.attachCustomWheelEventHandler((e) => {
+      if (!e.ctrlKey) {
+        e.preventDefault();
+        return false;
+      }
+      e.stopPropagation();
+      return true;
+    });
+
     const input = term.onData((data) => {
       const session = sessionRef.current;
       if (session) void ptyWrite(session, data).catch(() => {});
     });
 
     const observer = new ResizeObserver(() => {
+      // Le terminal ne doit pas être refité quand la carte est masquée (hôte sans taille).
+      if (!hostRef.current?.offsetParent) return;
       fit.fit();
       const session = sessionRef.current;
       if (session) void ptyResize(session, term.cols, term.rows).catch(() => {});
@@ -175,6 +204,16 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Pendant une session vivante, le statut suit le dernier signal de la carte. Hors session, pty-exit et stop() gardent la main.
+  useEffect(() => {
+    if (!running) return;
+    const next = statusFromSignal(signalState, signalAt, launchedAt);
+    if (next === null) return;
+    const current = boardApi.getState().nodes.find((n) => n.id === id)?.data.status;
+    if (current !== next) updateCard(id, { status: next });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running, signalState, signalAt, launchedAt]);
+
   const closeAgent = () => {
     if (running) setConfirmClose(true);
     else removeCard(id);
@@ -186,6 +225,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       data={data}
       selected={selected}
       leading={provider ? <provider.Logo size={14} /> : null}
+      showState
       headerAction={
         <div className="card-actions">
           <button
@@ -216,7 +256,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
         {!running && (ended || error) && <button type="button" onClick={() => launch(true)}>Relancer</button>}
         {error && <span className="agent-error">{error}</span>}
       </div>
-      <div ref={hostRef} className="nodrag nowheel terminal-host" />
+      <div ref={hostRef} className="nodrag terminal-host" />
     </CardFrame>
   );
 }

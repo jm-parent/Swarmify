@@ -103,7 +103,7 @@ export function createGroup(
     width: DEFAULT_GROUP_SIZE.width,
     height: DEFAULT_GROUP_SIZE.height,
     selected: false,
-    data: { title, status: "idle", group: { role, minSize: { ...DEFAULT_GROUP_SIZE } } },
+    data: { title, status: "idle", collapsed: false, group: { role, minSize: { ...DEFAULT_GROUP_SIZE } } },
   };
   return { nodes: groupsFirst([group, ...nodes]), id };
 }
@@ -168,12 +168,18 @@ function memberBox(nodes: BoardNode[], groupId: string): Box | undefined {
   const box: Box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
   for (const m of members) {
     const at = absolutePosition(nodes, m);
+    const height = m.height ?? 0;
     box.minX = Math.min(box.minX, at.x);
     box.minY = Math.min(box.minY, at.y);
     box.maxX = Math.max(box.maxX, at.x + (m.width ?? 0));
-    box.maxY = Math.max(box.maxY, at.y + (m.height ?? 0));
+    box.maxY = Math.max(box.maxY, at.y + height);
   }
   return box;
+}
+
+// Un groupe vide garde sa taille par défaut plutôt que de se réduire à zéro (taille minimale nulle héritée d'un ancien board).
+function emptyGroupSize(minSize: { width: number; height: number }) {
+  return { width: minSize.width || DEFAULT_GROUP_SIZE.width, height: minSize.height || DEFAULT_GROUP_SIZE.height };
 }
 
 // Cadre = boîte des membres + marge, sans descendre sous la taille minimale.
@@ -191,7 +197,8 @@ export function fitGroup(nodes: BoardNode[], groupId: string): BoardNode[] {
   const minSize = group.data.group?.minSize ?? DEFAULT_GROUP_SIZE;
   const box = memberBox(nodes, groupId);
   if (!box) {
-    return nodes.map((n) => (n.id === groupId ? { ...n, width: minSize.width, height: minSize.height } : n));
+    const empty = emptyGroupSize(minSize);
+    return nodes.map((n) => (n.id === groupId ? { ...n, width: empty.width, height: empty.height } : n));
   }
   const frame = frameFor(box, minSize);
   return nodes.map((n) => {
@@ -210,7 +217,7 @@ export function minimumGroupSize(nodes: BoardNode[], groupId: string): { width: 
   const group = findGroup(nodes, groupId);
   const minSize = group.data.group?.minSize ?? DEFAULT_GROUP_SIZE;
   const box = memberBox(nodes, groupId);
-  if (!box) return { ...minSize };
+  if (!box) return emptyGroupSize(minSize);
   const frame = frameFor(box, minSize);
   return { width: frame.width, height: frame.height };
 }

@@ -1,4 +1,5 @@
 mod chat;
+pub mod hooks;
 mod images;
 mod persistence;
 mod pty;
@@ -17,6 +18,12 @@ pub fn run() {
             app.manage(db);
             app.manage(pty::PtyState::default());
             app.manage(chat::ChatState::default());
+            let hooks_dir = app.path().app_data_dir()?.join("hooks");
+            hooks::prepare_hooks_dir(&hooks_dir)?;
+            app.manage(hooks::HooksState {
+                dir: hooks_dir,
+                started_at_ms: hooks::now_ms(),
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -44,6 +51,10 @@ pub fn run() {
             pty::pty_resize,
             pty::pty_kill,
             pty::detect_clis,
+            hooks::read_card_signals,
+            hooks::install_hooks,
+            hooks::uninstall_hooks,
+            hooks::hooks_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

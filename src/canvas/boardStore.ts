@@ -4,20 +4,25 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import type { NodeChangeset, XYPosition } from "@xyflow/react";
 import * as groupOps from "./groups/groupOps";
 import { markFreshGroup } from "./animations/groupMotion";
+import { pickAgentName } from "./agentNames";
 import type { AgentPreset } from "./terminal/launch";
 import type { BoardNode, CardType, GroupRole, ImageAsset } from "./types";
 
 const HISTORY_LIMIT = 100;
 const PASTE_OFFSET = 40;
 
-export function createCard(type: CardType, position: XYPosition): BoardNode {
+function agentTitles(nodes: BoardNode[]): string[] {
+  return nodes.filter((n) => n.type === "agent").map((n) => n.data.title);
+}
+
+export function createCard(type: CardType, position: XYPosition, takenTitles: readonly string[] = []): BoardNode {
   const base = { id: crypto.randomUUID(), type, position, selected: false };
   if (type === "note") {
     return {
       ...base,
       width: 280,
       height: 200,
-      data: { title: "Note", status: "idle", body: "" },
+      data: { title: "Note", status: "idle", collapsed: false, body: "" },
     };
   }
   if (type === "agent") {
@@ -26,17 +31,26 @@ export function createCard(type: CardType, position: XYPosition): BoardNode {
       width: 560,
       height: 380,
       data: {
-        title: "Agent",
+        title: pickAgentName(takenTitles),
         status: "idle",
+        collapsed: false,
         terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: crypto.randomUUID() },
       },
+    };
+  }
+  if (type === "agents-panel") {
+    return {
+      ...base,
+      width: 320,
+      height: 360,
+      data: { title: "Gestion des Agents", status: "idle", collapsed: false },
     };
   }
   return {
     ...base,
     width: 280,
     height: 260,
-    data: { title: "Kanban", status: "idle", items: [] },
+    data: { title: "Kanban", status: "idle", collapsed: false, items: [] },
   };
 }
 
@@ -61,6 +75,21 @@ function refitGroups(nodes: BoardNode[], groupIds: Set<string>): BoardNode[] {
   return next;
 }
 
+export type CardSignalState = "running" | "waiting" | "idle";
+
+export interface CardSignal {
+  state: CardSignalState;
+  // Epoch en millisecondes, tel qu'écrit par le hook.
+  at: number;
+}
+
+// Évite de notifier les abonnés à chaque relecture (1 s) quand rien n'a changé.
+function sameSignals(a: Record<string, CardSignal>, b: Record<string, CardSignal>): boolean {
+  const ids = Object.keys(b);
+  if (Object.keys(a).length !== ids.length) return false;
+  return ids.every((id) => a[id]?.state === b[id].state && a[id]?.at === b[id].at);
+}
+
 export interface BoardState {
   workspaceId: string;
   folder: string;
@@ -70,6 +99,12 @@ export interface BoardState {
   // Prévisualisation du dépôt d'un agent pendant le glissement (hors historique).
   dropPreview: { groupId: string; rect: { x: number; y: number; width: number; height: number } } | null;
   clipboard: BoardNode[];
+  // Transitoires, jamais persistés (data-model « État transitoire »).
+  signals: Record<string, CardSignal>;
+  // Epoch en millisecondes du dernier lancement PTY réussi de chaque carte.
+  launchedAt: Record<string, number>;
+  // Écran Réglages ouvert : partagé entre le sélecteur de workspace et le bandeau du board.
+  settingsOpen: boolean;
   onNodesChange: (changes: NodeChangeset<BoardNode>) => void;
   checkpoint: () => void;
   addCard: (type: CardType, position: XYPosition) => string;
@@ -106,6 +141,10 @@ export interface BoardState {
   updateDropPreview: (agentId: string) => void;
   clearDropPreview: () => void;
   refitGroupOf: (nodeId: string) => void;
+  markCardLaunched: (id: string) => void;
+  // Remplace tout le registre des signaux (appelé par le polling).
+  setSignals: (signals: Record<string, CardSignal>) => void;
+  setSettingsOpen: (open: boolean) => void;
 }
 
 export type BoardStore = StoreApi<BoardState>;
@@ -119,6 +158,9 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     future: [],
     dropPreview: null,
     clipboard: [],
+    signals: {},
+    launchedAt: {},
+    settingsOpen: false,
 
     onNodesChange: (changes) => set({ nodes: changes.applyTo(get().nodes) }),
 
@@ -129,7 +171,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
 
     addCard: (type, position) => {
       get().checkpoint();
-      const card = createCard(type, position);
+      const card = createCard(type, position, agentTitles(get().nodes));
       set((s) => ({
         nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), { ...card, selected: true }],
       }));
@@ -146,7 +188,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
         width: size.width,
         height: size.height,
         selected: true,
-        data: { title: asset.originalName, status: "idle", image: asset },
+        data: { title: asset.originalName, status: "idle", collapsed: false, image: asset },
       };
       set((s) => ({
         nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), card],
@@ -288,7 +330,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       markFreshGroup(created.id);
       let nodes = created.nodes;
       for (const preset of presets) {
-        const card = createCard("agent", position);
+        const card = createCard("agent", position, agentTitles(nodes));
         const agent: BoardNode = {
           ...card,
           selected: false,
@@ -359,7 +401,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       let nodes: BoardNode[] = get().nodes.map((n) => ({ ...n, selected: false }));
       const ids: string[] = [];
       for (const preset of presets) {
-        const card = createCard("agent", group.position);
+        const card = createCard("agent", group.position, agentTitles(nodes));
         const agent: BoardNode = {
           ...card,
           selected: false,
@@ -377,7 +419,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       const group = get().nodes.find((n) => n.id === groupId);
       if (!group) return "";
       get().checkpoint();
-      const card = createCard("agent", group.position);
+      const card = createCard("agent", group.position, agentTitles(get().nodes));
       const added = [...get().nodes.map((n) => ({ ...n, selected: false })), { ...card, selected: true }];
       set({ nodes: groupOps.arrangeGroup(groupOps.addAgentToGroup(added, card.id, groupId), groupId) });
       return card.id;
@@ -412,6 +454,12 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       if (parent === undefined) return;
       set({ nodes: refitGroups(get().nodes, new Set([parent])) });
     },
+
+    markCardLaunched: (id) => set({ launchedAt: { ...get().launchedAt, [id]: Date.now() } }),
+
+    setSignals: (signals) => set((state) => (sameSignals(state.signals, signals) ? state : { signals })),
+
+    setSettingsOpen: (open) => set({ settingsOpen: open }),
   }));
 }
 

@@ -12,6 +12,7 @@ const node: BoardNode = {
   data: {
     title: "Tâches",
     status: "idle",
+    collapsed: false,
     items: [{ id: "i1", text: "Socle", done: true }],
   },
 };
@@ -29,7 +30,7 @@ describe("boardFile", () => {
       position: { x: 0, y: 0 },
       width: 600,
       height: 440,
-      data: { title: "Testers", status: "idle", group: { role: "testers", minSize: { width: 600, height: 440 } } },
+      data: { title: "Testers", status: "idle", collapsed: false, group: { role: "testers", minSize: { width: 600, height: 440 } } },
     };
     const member: BoardNode = {
       id: "a1",
@@ -38,13 +39,19 @@ describe("boardFile", () => {
       width: 560,
       height: 380,
       parentId: "g1",
-      data: { title: "Agent", status: "idle", terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: "s1" } },
+      data: { title: "Agent", status: "idle", collapsed: false, terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: "s1" } },
     };
     const restored = parseBoard(serializeBoard([group, member]));
     expect(restored).toEqual([
       { ...group, selected: false },
       { ...member, selected: false },
     ]);
+  });
+
+  it("restaure un groupe dont le minimum manuel a été remis à 0", () => {
+    const group = { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 120, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 0, height: 0 } } } };
+    const [restored] = parseBoard(JSON.stringify({ version: 1, nodes: [group] }));
+    expect(restored.data.group).toEqual({ role: "general", minSize: { width: 0, height: 0 } });
   });
 
   it("refuse un parentId qui ne pointe vers aucun groupe", () => {
@@ -92,6 +99,7 @@ describe("boardFile", () => {
       data: {
         title: "logo.svg",
         status: "idle",
+        collapsed: false,
         image: {
           file: "0b1c2d3e-4f50-4617-8899-aabbccddeeff.svg",
           format: "svg",
@@ -178,4 +186,19 @@ describe("boardFile", () => {
     const [restored] = parseBoard(imageText({ file: `${UUID}.jpg`, format: "jpeg" }));
     expect(restored.data.image?.file).toBe(`${UUID}.jpg`);
   });
+
+  it("ramène un board replié par une ancienne version à une carte dépliée", () => {
+    const [restored] = parseBoard(JSON.stringify({ version: 1, nodes: [{ ...node, data: { ...node.data, collapsed: true } }] }));
+    expect(restored.data.collapsed).toBe(false);
+  });
+
+  it.each(["running", "active", "waiting"] as const)(
+    "recharge une carte au statut %s en idle (FR-009)",
+    (status) => {
+      const text = serializeBoard([{ ...node, data: { ...node.data, status } }]);
+      expect(text).toContain(`"status": "${status}"`);
+      const [restored] = parseBoard(text);
+      expect(restored.data.status).toBe("idle");
+    },
+  );
 });

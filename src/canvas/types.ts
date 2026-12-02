@@ -1,7 +1,7 @@
 import type { Node } from "@xyflow/react";
 import type { TerminalConfig } from "./terminal/launch";
 
-export type CardType = "note" | "kanban" | "agent" | "image" | "group";
+export type CardType = "note" | "kanban" | "agent" | "image" | "group" | "agents-panel";
 export type CardStatus = "idle" | "active" | "running" | "waiting" | "error";
 export type ImageFormat = "png" | "jpeg" | "gif" | "webp" | "svg";
 export type GroupRole =
@@ -40,6 +40,8 @@ export interface ImageAsset {
 export interface CardData extends Record<string, unknown> {
   title: string;
   status: CardStatus;
+  // Absent sur les boards anciens : traité comme false.
+  collapsed: boolean;
   body?: string;
   items?: KanbanItem[];
   terminal?: TerminalConfig;

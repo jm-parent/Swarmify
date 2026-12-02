@@ -1,0 +1,199 @@
+import { describe, expect, it } from "vitest";
+import type { CardSignal } from "../boardStore";
+import type { BoardNode, CardStatus } from "../types";
+import { agentSupervisionState, deriveSupervision } from "./deriveSupervision";
+
+function agent(id: string, title: string, status: CardStatus): BoardNode {
+  return {
+    id,
+    type: "agent",
+    position: { x: 0, y: 0 },
+    data: {
+      title,
+      status,
+      collapsed: false,
+      terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: `session-${id}` },
+    },
+  };
+}
+
+function note(id: string, title: string, status: CardStatus): BoardNode {
+  return {
+    id,
+    type: "note",
+    position: { x: 0, y: 0 },
+    data: { title, status, collapsed: false, body: "" },
+  };
+}
+
+const at = 1_733_059_200_000;
+
+describe("deriveSupervision", () => {
+  it("place chaque carte dans un seul groupe disjoint", () => {
+    const cards = [
+      agent("w1", "Attente", "running"),
+      agent("a1", "En cours", "running"),
+      agent("w2", "Attente statut", "waiting"),
+    ];
+    const signals: Record<string, CardSignal> = { w1: { state: "waiting", at } };
+
+    const result = deriveSupervision(cards, signals);
+
+    const ids = result.entries.map((entry) => entry.cardId);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(result.counts).toEqual({ active: 1, waiting: 2, error: 0 });
+    expect(result.entries.filter((entry) => entry.group === "waiting")).toHaveLength(2);
+    expect(result.entries.filter((entry) => entry.group === "active")).toHaveLength(1);
+  });
+
+  it("applique la priorité attente > actif", () => {
+    const cards = [
+      agent("run-waiting", "Running en attente", "running"),
+      agent("status-waiting", "Statut attente", "waiting"),
+      agent("other-waiting", "Autre en attente", "running"),
+      agent("plain", "Sans signal", "running"),
+    ];
+    const signals: Record<string, CardSignal> = {
+      "run-waiting": { state: "waiting", at },
+      "other-waiting": { state: "waiting", at },
+    };
+
+    const result = deriveSupervision(cards, signals);
+
+    expect(result.counts).toEqual({ active: 1, waiting: 3, error: 0 });
+    expect(result.entries.find((entry) => entry.cardId === "plain")?.group).toBe("active");
+  });
+
+  it("ignore l'attente quand les hooks sont désactivés, même avec un état résiduel", () => {
+    const cards = [agent("res", "Résiduel", "running"), agent("stale", "Statut attente", "waiting")];
+    const signals: Record<string, CardSignal> = { res: { state: "waiting", at } };
+
+    const result = deriveSupervision(cards, signals, undefined, false);
+
+    expect(result.counts).toEqual({ active: 1, waiting: 0, error: 0 });
+    expect(result.entries).toEqual([
+      { cardId: "res", title: "Résiduel", group: "active", groupId: null, groupTitle: null },
+    ]);
+  });
+
+  it("ne compte pas en attente une carte arrêtée avec un signal résiduel", () => {
+    const cards = [agent("stopped", "Arrêté", "idle"), agent("errored", "Erreur", "error")];
+    const signals: Record<string, CardSignal> = {
+      stopped: { state: "waiting", at },
+      errored: { state: "waiting", at },
+    };
+
+    const result = deriveSupervision(cards, signals);
+
+    expect(result.counts).toEqual({ active: 0, waiting: 0, error: 1 });
+    expect(result.entries.some((entry) => entry.group === "waiting")).toBe(false);
+    expect(result.entries.find((entry) => entry.cardId === "stopped")).toBeUndefined();
+  });
+
+  it("ne compte un agent idle dans aucun groupe", () => {
+    const cards = [agent("idle", "Inactif", "idle")];
+    const signals: Record<string, CardSignal> = { idle: { state: "idle", at } };
+
+    const result = deriveSupervision(cards, signals);
+
+    expect(result.counts).toEqual({ active: 0, waiting: 0, error: 0 });
+    expect(result.entries).toEqual([]);
+  });
+
+  it("liste une carte en erreur et la compte", () => {
+    const cards = [agent("err", "Erreur", "error")];
+
+    const result = deriveSupervision(cards, {});
+
+    expect(result.entries).toEqual([
+      { cardId: "err", title: "Erreur", group: "error", groupId: null, groupTitle: null },
+    ]);
+    expect(result.counts).toEqual({ active: 0, waiting: 0, error: 1 });
+  });
+
+  it("trie par groupe puis par titre", () => {
+    const cards = [
+      agent("e", "Alpha", "error"),
+      agent("bg2", "Charlie", "running"),
+      agent("w2", "Zulu", "waiting"),
+      agent("bg1", "Bravo", "running"),
+      agent("act", "Delta", "running"),
+      agent("w1", "Echo", "running"),
+    ];
+    const signals: Record<string, CardSignal> = { w1: { state: "waiting", at } };
+
+    const result = deriveSupervision(cards, signals);
+
+    expect(result.entries.map((entry) => [entry.group, entry.title])).toEqual([
+      ["waiting", "Echo"],
+      ["waiting", "Zulu"],
+      ["active", "Bravo"],
+      ["active", "Charlie"],
+      ["active", "Delta"],
+      ["error", "Alpha"],
+    ]);
+  });
+
+  it("ne garde que le dernier état quand un agent change plusieurs fois", () => {
+    const cards = [agent("c1", "Agent", "running")];
+
+    const duringWaiting = deriveSupervision(cards, { c1: { state: "waiting", at } });
+    expect(duringWaiting.counts.waiting).toBe(1);
+
+    const afterRunning = deriveSupervision(cards, { c1: { state: "running", at: at + 500 } });
+
+    expect(afterRunning.counts).toEqual({ active: 1, waiting: 0, error: 0 });
+    expect(afterRunning.entries).toEqual([
+      { cardId: "c1", title: "Agent", group: "active", groupId: null, groupTitle: null },
+    ]);
+  });
+
+  it("rattache chaque entrée à son groupe de canevas", () => {
+    const group: BoardNode = {
+      id: "g1",
+      type: "group",
+      position: { x: 0, y: 0 },
+      data: { title: "Backend", status: "idle", collapsed: false },
+    };
+    const inGroup = { ...agent("a1", "Dans le groupe", "running"), parentId: "g1" };
+    const loose = agent("a2", "Hors groupe", "running");
+
+    const result = deriveSupervision([group, inGroup, loose], {});
+
+    expect(result.entries).toEqual([
+      { cardId: "a1", title: "Dans le groupe", group: "active", groupId: "g1", groupTitle: "Backend" },
+      { cardId: "a2", title: "Hors groupe", group: "active", groupId: null, groupTitle: null },
+    ]);
+  });
+
+  it("ignore les cartes qui ne sont pas des agents", () => {
+    const cards = [note("n1", "Note", "running")];
+
+    const result = deriveSupervision(cards, { n1: { state: "waiting", at } });
+
+    expect(result.entries).toEqual([]);
+    expect(result.counts).toEqual({ active: 0, waiting: 0, error: 0 });
+  });
+
+  it("ignore un signal dont la carte n'existe pas", () => {
+    const cards = [agent("a1", "Agent", "idle")];
+
+    const result = deriveSupervision(cards, { ghost: { state: "waiting", at } });
+
+    expect(result.entries).toEqual([]);
+    expect(result.counts).toEqual({ active: 0, waiting: 0, error: 0 });
+  });
+});
+
+describe("agentSupervisionState", () => {
+  it("renvoie idle pour un agent sans signal utilisable", () => {
+    expect(agentSupervisionState(agent("i", "Inactif", "idle"), undefined, true)).toBe("idle");
+  });
+
+  it("ne renvoie jamais waiting quand les hooks sont désactivés", () => {
+    const signal: CardSignal = { state: "waiting", at };
+
+    expect(agentSupervisionState(agent("r", "Résiduel", "running"), signal, false)).toBe("active");
+    expect(agentSupervisionState(agent("w", "Statut attente", "waiting"), signal, false)).toBe("idle");
+  });
+});

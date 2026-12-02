@@ -137,6 +137,8 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
           set((s) => ({ open: { ...s.open, [id]: { store, detach } } }));
         }
       }
+      const prevId = get().activeId;
+      if (prevId && prevId !== id) get().open[prevId]?.store.getState().setSettingsOpen(false);
       set({ activeId: id, error: null });
       await markOpened(id);
       const openedAt = Date.now();

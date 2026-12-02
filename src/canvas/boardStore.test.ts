@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createBoardStore } from "./boardStore";
+import { AGENT_NAMES } from "./agentNames";
 import { fitGroup, GroupError } from "./groups/groupOps";
 import type { BoardNode } from "./types";
 
@@ -19,8 +20,8 @@ const imageAsset = {
 function seedNodes() {
   setState({
     nodes: [
-      { id: "n1", type: "note", position: { x: 0, y: 0 }, data: { title: "A", status: "idle", body: "" }, selected: true },
-      { id: "n2", type: "note", position: { x: 300, y: 0 }, data: { title: "B", status: "idle", body: "" }, selected: false },
+      { id: "n1", type: "note", position: { x: 0, y: 0 }, data: { title: "A", status: "idle", collapsed: false, body: "" }, selected: true },
+      { id: "n2", type: "note", position: { x: 300, y: 0 }, data: { title: "B", status: "idle", collapsed: false, body: "" }, selected: false },
     ],
     past: [],
     future: [],
@@ -31,6 +32,42 @@ function seedNodes() {
 describe("boardStore", () => {
   beforeEach(seedNodes);
 
+  it("ne notifie pas quand les signaux relus sont identiques", () => {
+    getState().setSignals({ n1: { state: "waiting", at: 1 } });
+    const before = getState().signals;
+    getState().setSignals({ n1: { state: "waiting", at: 1 } });
+    expect(getState().signals).toBe(before);
+  });
+
+  it("garde les signaux hors du board et de l'historique", () => {
+    const nodes = getState().nodes;
+    getState().setSignals({ n1: { state: "waiting", at: 1 } });
+    getState().setSignals({ n2: { state: "running", at: 2 } });
+
+    expect(getState().signals).toEqual({ n2: { state: "running", at: 2 } });
+    expect(getState().nodes).toBe(nodes);
+    expect(getState().past).toHaveLength(0);
+  });
+
+  it("garde l'écran Réglages hors du board et de l'historique", () => {
+    const nodes = getState().nodes;
+    getState().setSettingsOpen(true);
+
+    expect(getState().settingsOpen).toBe(true);
+    expect(getState().nodes).toBe(nodes);
+    expect(getState().past).toHaveLength(0);
+  });
+
+  it("enregistre l'heure de lancement d'une carte sans toucher aux autres", () => {
+    setState({ launchedAt: { n2: 5 } });
+    vi.spyOn(Date, "now").mockReturnValue(1234);
+
+    getState().markCardLaunched("n1");
+
+    expect(getState().launchedAt).toEqual({ n1: 1234, n2: 5 });
+    vi.restoreAllMocks();
+  });
+
   it("annule et refait un ajout de carte", () => {
     getState().addCard("kanban", { x: 10, y: 10 });
     expect(getState().nodes).toHaveLength(3);
@@ -40,6 +77,25 @@ describe("boardStore", () => {
 
     getState().redo();
     expect(getState().nodes).toHaveLength(3);
+  });
+
+  it("donne à un nouvel agent un prénom encore libre sur le board", () => {
+    const taken = AGENT_NAMES.filter((name) => name !== "Yuki");
+    setState({
+      nodes: taken.map((title, i) => ({
+        id: `a${i}`,
+        type: "agent" as const,
+        position: { x: 0, y: 0 },
+        width: 560,
+        height: 380,
+        selected: false,
+        data: { title, status: "idle" as const, collapsed: false },
+      })),
+    });
+
+    const id = getState().addCard("agent", { x: 0, y: 0 });
+
+    expect(getState().nodes.find((n) => n.id === id)?.data.title).toBe("Yuki");
   });
 
   it("colle les cartes sélectionnées avec de nouveaux ids et les sélectionne", () => {
@@ -240,8 +296,8 @@ describe("boardStore", () => {
   it("supprimer un cadre sélectionné garde ses membres à leur position absolue", () => {
     setState({
       nodes: [
-        { id: "g1", type: "group", position: { x: 500, y: 300 }, width: 600, height: 440, selected: true, data: { title: "G", status: "idle", group: { role: "general", minSize: { width: 600, height: 440 } } } },
-        { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, selected: false, data: { title: "A", status: "running" } },
+        { id: "g1", type: "group", position: { x: 500, y: 300 }, width: 600, height: 440, selected: true, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 600, height: 440 } } } },
+        { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, selected: false, data: { title: "A", status: "running", collapsed: false } },
       ],
     });
 
@@ -256,8 +312,8 @@ describe("boardStore", () => {
   it("annuler la suppression d'un cadre restaure le cadre et ses membres", () => {
     setState({
       nodes: [
-        { id: "g1", type: "group", position: { x: 500, y: 300 }, width: 600, height: 440, selected: true, data: { title: "G", status: "idle", group: { role: "general", minSize: { width: 600, height: 440 } } } },
-        { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, selected: false, data: { title: "A", status: "idle" } },
+        { id: "g1", type: "group", position: { x: 500, y: 300 }, width: 600, height: 440, selected: true, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 600, height: 440 } } } },
+        { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, selected: false, data: { title: "A", status: "idle", collapsed: false } },
       ],
     });
 
@@ -290,8 +346,8 @@ describe("boardStore", () => {
   it("colle un agent membre sans groupe, à sa position absolue, et ne copie pas le cadre", () => {
     setState({
       nodes: [
-        { id: "g1", type: "group", position: { x: 500, y: 300 }, width: 600, height: 440, selected: true, data: { title: "G", status: "idle", group: { role: "general", minSize: { width: 600, height: 440 } } } },
-        { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, selected: true, data: { title: "A", status: "idle" } },
+        { id: "g1", type: "group", position: { x: 500, y: 300 }, width: 600, height: 440, selected: true, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 600, height: 440 } } } },
+        { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, selected: true, data: { title: "A", status: "idle", collapsed: false } },
       ],
     });
 
@@ -308,8 +364,8 @@ describe("boardStore", () => {
   it("supprimer un cadre et ses agents sélectionnés garde les agents", () => {
     setState({
       nodes: [
-        { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 440, selected: true, data: { title: "G", status: "idle", group: { role: "general", minSize: { width: 600, height: 440 } } } },
-        { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, selected: true, data: { title: "A", status: "running" } },
+        { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 440, selected: true, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 600, height: 440 } } } },
+        { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, selected: true, data: { title: "A", status: "running", collapsed: false } },
       ],
     });
 
@@ -322,9 +378,9 @@ describe("boardStore", () => {
 
   it("supprimer un agent membre réduit le cadre à sa boîte", () => {
     const base: BoardNode[] = [
-      { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 440, data: { title: "G", status: "idle", group: { role: "general", minSize: { width: 600, height: 440 } } } },
-      { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, data: { title: "A", status: "idle" } },
-      { id: "a2", type: "agent", parentId: "g1", position: { x: 900, y: 100 }, width: 560, height: 380, selected: true, data: { title: "B", status: "idle" } },
+      { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 440, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 600, height: 440 } } } },
+      { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, data: { title: "A", status: "idle", collapsed: false } },
+      { id: "a2", type: "agent", parentId: "g1", position: { x: 900, y: 100 }, width: 560, height: 380, selected: true, data: { title: "B", status: "idle", collapsed: false } },
     ];
     setState({ nodes: fitGroup(base, "g1") });
 
@@ -335,8 +391,8 @@ describe("boardStore", () => {
 
   it("redimensionner un agent membre fait grandir son cadre", () => {
     const base: BoardNode[] = [
-      { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 440, data: { title: "G", status: "idle", group: { role: "general", minSize: { width: 600, height: 440 } } } },
-      { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, data: { title: "A", status: "idle" } },
+      { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 440, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 600, height: 440 } } } },
+      { id: "a1", type: "agent", parentId: "g1", position: { x: 100, y: 100 }, width: 560, height: 380, data: { title: "A", status: "idle", collapsed: false } },
     ];
     const fitted = fitGroup(base, "g1");
     setState({ nodes: fitted.map((n) => (n.id === "a1" ? { ...n, width: 900 } : n)) });
@@ -423,5 +479,13 @@ describe("boardStore", () => {
     getState().deleteSelected({ withAgents: true });
 
     expect(getState().nodes.some((n) => n.id === groupId || n.parentId === groupId)).toBe(false);
+  });
+
+  it("un groupe vide à taille minimale nulle garde sa taille par défaut", () => {
+    const [group] = fitGroup(
+      [{ id: "g1", type: "group", position: { x: 0, y: 0 }, width: 0, height: 0, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 0, height: 0 } } } }],
+      "g1",
+    );
+    expect(group).toMatchObject({ width: 600, height: 440 });
   });
 });
