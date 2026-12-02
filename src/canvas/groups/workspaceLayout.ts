@@ -64,7 +64,50 @@ function looseBlock(nodes: BoardNode[], cards: BoardNode[]): Block | undefined {
   return { width: grid.width, height: grid.height, topLeft, slots: grid.slots };
 }
 
-// Réorganise le workspace : un bloc par groupe (grille de ses agents), un bloc pour les cartes hors groupe, rangés en étagères sans chevauchement (spec 006, research R3).
+interface Placement {
+  block: Block;
+  at: XYPosition;
+}
+
+// Étagères : chaque bloc part à droite du précédent tant qu'il tient dans rowWidth.
+function pack(sorted: Block[], rowWidth: number): { placements: Placement[]; width: number; height: number } {
+  const placements: Placement[] = [];
+  let x = 0;
+  let y = 0;
+  let rowHeight = 0;
+  let width = 0;
+  for (const block of sorted) {
+    if (x > 0 && x + block.width > rowWidth) {
+      x = 0;
+      y += rowHeight + BLOCK_GAP;
+      rowHeight = 0;
+    }
+    placements.push({ block, at: { x, y } });
+    width = Math.max(width, x + block.width);
+    x += block.width + BLOCK_GAP;
+    rowHeight = Math.max(rowHeight, block.height);
+  }
+  return { placements, width, height: y + rowHeight };
+}
+
+// Largeur de rangée dont la bounding box est la plus proche d'un écran 16/9 (spec 006, research R3).
+function rowWidthFor16x9(sorted: Block[]): number {
+  const widest = Math.max(...sorted.map((b) => b.width));
+  const single = sorted.reduce((sum, b) => sum + b.width + BLOCK_GAP, 0);
+  let best = widest;
+  let bestScore = Infinity;
+  for (let rowWidth = widest; rowWidth <= single; rowWidth += GROUP_MARGIN) {
+    const { width, height } = pack(sorted, rowWidth);
+    const score = Math.abs(Math.log(width / height / (16 / 9)));
+    if (score < bestScore) {
+      bestScore = score;
+      best = rowWidth;
+    }
+  }
+  return best;
+}
+
+// Réorganise le workspace : un bloc par groupe (grille de ses agents), un bloc pour les cartes hors groupe, rangés en étagères sans chevauchement vers un cadre 16/9 (spec 006, research R3).
 export function layoutWorkspace(nodes: BoardNode[]): BoardNode[] {
   const blocks = listGroups(nodes).map((group) => groupBlock(nodes, group));
   const memberIds = new Set(blocks.flatMap((b) => [...b.slots.keys()]));
@@ -76,8 +119,6 @@ export function layoutWorkspace(nodes: BoardNode[]): BoardNode[] {
   if (blocks.length === 0) return nodes;
 
   const sorted = [...blocks].sort((a, b) => readingOrder(a.topLeft, b.topLeft));
-  const area = sorted.reduce((sum, b) => sum + b.width * b.height, 0);
-  const rowWidth = Math.max(...sorted.map((b) => b.width), Math.ceil(Math.sqrt(area)));
   const origin = {
     x: Math.min(...sorted.map((b) => b.topLeft.x)),
     y: Math.min(...sorted.map((b) => b.topLeft.y)),
@@ -85,18 +126,8 @@ export function layoutWorkspace(nodes: BoardNode[]): BoardNode[] {
 
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const placed = new Map<string, BoardNode>();
-  let x = 0;
-  let y = 0;
-  let rowHeight = 0;
-  for (const block of sorted) {
-    if (x > 0 && x + block.width > rowWidth) {
-      x = 0;
-      y += rowHeight + BLOCK_GAP;
-      rowHeight = 0;
-    }
-    const at = { x: origin.x + x, y: origin.y + y };
-    x += block.width + BLOCK_GAP;
-    rowHeight = Math.max(rowHeight, block.height);
+  for (const { block, at: local } of pack(sorted, rowWidthFor16x9(sorted)).placements) {
+    const at = { x: origin.x + local.x, y: origin.y + local.y };
 
     if (block.group) {
       placed.set(block.group.id, { ...block.group, position: at, width: block.width, height: block.height });

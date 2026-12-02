@@ -27,7 +27,7 @@ Aucun point « NEEDS CLARIFICATION » ne reste après la clarification de la spe
   2. Dans un bloc, la taille de cellule est le max des membres (comme `arrangeGroup`, `groupOps.ts:232`). L'ordre suit la position actuelle : y puis x (FR-005, clarification Q5).
   3. Le nombre de colonnes `c` est choisi pour que le rectangle soit le plus proche d'un carré **en pixels**, en minimisant `|c·cellW − ceil(n/c)·cellH|`. Le ratio n'est pas forcé à 1 (FR-006).
   4. Le cadre du groupe est dimensionné par `fitGroup` (`groupOps.ts:189`) avec la marge `GROUP_MARGIN`.
-  5. Empaquetage en étagères (shelf) : les blocs sont triés par leur coin haut-gauche actuel, puis placés de gauche à droite dans des rangées dont la largeur maximale est `max(plus large bloc, ceil(√aire totale))`. Un espace `BLOCK_GAP` sépare les blocs. Aucun chevauchement (FR-007).
+  5. Empaquetage en étagères (shelf) : les blocs sont triés par leur coin haut-gauche actuel, puis placés de gauche à droite dans des rangées dont la largeur maximale est choisie parmi les largeurs possibles (pas de `GROUP_MARGIN`, de la plus large au total sur une rangée) : celle dont la boîte englobante est la plus proche d'un écran 16:9 (`|ln((w/h) / (16/9))|` minimal, première retenue à égalité). Un espace `BLOCK_GAP` sépare les blocs. Aucun chevauchement (FR-007).
   6. L'origine est le coin haut-gauche de la boîte englobante actuelle, pour que le résultat reste à l'endroit où était le board.
 - **Justification** : une seule passe déterministe. Un bloc se calcule sans toucher aux autres, et le résultat est idempotent (appeler deux fois donne le même résultat), ce qui répond à l'edge case « commande lancée plusieurs fois ».
 - **Alternatives rejetées** :

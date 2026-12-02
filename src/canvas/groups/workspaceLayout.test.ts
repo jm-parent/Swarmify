@@ -66,6 +66,16 @@ describe("layoutWorkspace", () => {
     }
   });
 
+  it("range le workspace dans un cadre proche du 16:9", () => {
+    const nodes = Array.from({ length: 9 }, (_, i) => group(`g${i}`, { x: (i % 3) * 700, y: Math.floor(i / 3) * 500 }));
+
+    const list = blocks(layoutWorkspace(nodes));
+    const width = Math.max(...list.map((b) => b.x + b.w)) - Math.min(...list.map((b) => b.x));
+    const height = Math.max(...list.map((b) => b.y + b.h)) - Math.min(...list.map((b) => b.y));
+
+    expect(Math.abs(width / height - 16 / 9)).toBeLessThan(0.2);
+  });
+
   it("dimensionne le groupe de 3 agents sans forcer un carré", () => {
     const nodes = [
       group("gA", { x: 0, y: 0 }),
