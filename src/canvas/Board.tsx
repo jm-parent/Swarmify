@@ -133,13 +133,16 @@ function duplicatePastedImages(store: BoardStore, ids: string[]) {
   }
 }
 
+const GITHUB_NAME: Record<GithubKind, string> = { issues: "Issues", pulls: "Pull requests" };
+
 // Un dépôt non détecté crée quand même le module, qui demande alors le dépôt à saisir.
 async function addGithubListCard(store: BoardStore, kind: GithubKind, at: XYPosition): Promise<void> {
   const repo = await detectGithubRepo(store.getState().folder).catch((err: unknown) => {
     console.error("Détection du dépôt GitHub impossible :", err);
     return null;
   });
-  store.getState().addGithubCard(kind, repo, at);
+  const id = store.getState().addGithubCard(kind, repo, at);
+  if (id === null) useImportNotice.getState().show([`Le module ${GITHUB_NAME[kind]} est déjà présent sur ce board.`]);
 }
 
 function importFiles(store: BoardStore, paths: string[], origin: XYPosition): Promise<void> {
@@ -263,6 +266,9 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const menuItems = useMemo<RadialItem[]>(() => {
     if (!menu) return [];
     const at = menu.flow;
+    // Sans onSelect, RadialMenu désactive le bouton : un module déjà présent ne peut pas être ajouté une seconde fois.
+    const hasIssues = nodes.some((n) => n.type === "issues");
+    const hasPulls = nodes.some((n) => n.type === "pulls");
     return [
       { id: "agent", label: "Agent", icon: Bot, onSelect: () => store.getState().addCard("agent", at) },
       {
@@ -272,12 +278,17 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         onSelect: () => store.getState().addCard("agents-panel", at),
       },
       { id: "note", label: "Note", icon: StickyNote, onSelect: () => store.getState().addCard("note", at) },
-      { id: "issues", label: "Issues", icon: CircleDot, onSelect: () => void addGithubListCard(store, "issues", at) },
+      {
+        id: "issues",
+        label: hasIssues ? `${GITHUB_NAME.issues} (déjà présent)` : GITHUB_NAME.issues,
+        icon: CircleDot,
+        onSelect: hasIssues ? undefined : () => void addGithubListCard(store, "issues", at),
+      },
       {
         id: "pulls",
-        label: "Pull requests",
+        label: hasPulls ? `${GITHUB_NAME.pulls} (déjà présent)` : GITHUB_NAME.pulls,
         icon: GitPullRequest,
-        onSelect: () => void addGithubListCard(store, "pulls", at),
+        onSelect: hasPulls ? undefined : () => void addGithubListCard(store, "pulls", at),
       },
       { id: "group", label: "Groupe", icon: Users, onSelect: () => setComposerAt(at) },
       { id: "reorganize", label: "Réorganiser", icon: LayoutGrid, onSelect: () => void reorganize() },
@@ -289,7 +300,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
           void pickImageFiles(store, screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })),
       },
     ];
-  }, [menu, reorganize, screenToFlowPosition, store]);
+  }, [menu, nodes, reorganize, screenToFlowPosition, store]);
 
   const moreItems = useMemo<RadialItem[] | undefined>(
     () =>
