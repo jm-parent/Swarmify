@@ -1,5 +1,6 @@
 mod chat;
 pub mod hooks;
+mod github;
 mod images;
 mod persistence;
 mod pty;
