@@ -19,13 +19,13 @@ Usage initial : personnel (un seul utilisateur). Distribution à des collègues 
 - Canvas infini : pan (molette/clic milieu/espace+glisser), zoom (molette, affichage du %, reset 100 %, fit to content), sélection multiple au lasso.
 - Cartes déplaçables et redimensionnables, avec barre de titre et états (actif, en cours, en attente, erreur, replié).
 - Types de cartes : **Agent/Terminal**, **Note/Markdown**, **Kanban/Checklist**.
-- Barre flottante d'ajout de cartes et d'outils (centrer, aligner, filtrer).
-- Barre de commande (raccourci clavier) qui cible une carte agent et lui envoie une instruction, ou crée/organise des cartes.
+- Barre flottante d'ajout de cartes.
+- Barre de commande qui crée et organise les cartes (agents, notes, kanban, groupes), propulsée par Copilot CLI en tâche de fond.
 - Bandeau de supervision (coin haut droit) : agents actifs, en arrière-plan, en attente ; clic = centrer la caméra sur la carte.
 - Sauvegarde locale automatique du board et restauration au lancement.
-- Raccourcis Windows : Ctrl+Z / Ctrl+Y / Ctrl+C / Ctrl+V / Ctrl+F / Suppr / Échap.
+- Raccourcis Windows : Ctrl+Z / Ctrl+Y / Ctrl+C / Ctrl+V / Suppr / Échap.
 
-**Non-objectifs (V1)** : liens visuels entre cartes, templates de boards, recherche globale, commandes vocales, cartes Git et Image (prévues en V2, la structure doit les accueillir), macOS, mobile, collaboration temps réel.
+**Non-objectifs (V1)** : liens visuels entre cartes, templates de boards, recherche globale, commandes vocales et dictée Whisper (V2), cartes Git (V2, la structure doit les accueillir), macOS, mobile, collaboration temps réel. La carte Image a été ajoutée hors périmètre initial (voir spec 001).
 
 **Anti-objectifs** : que l'app devienne un nouveau client d'agent IA qui réimplémente la logique des CLI. Elle héberge les CLI, elle ne les remplace pas. Et pas de re-render global du canvas à chaque octet de sortie terminal.
 
@@ -70,29 +70,30 @@ Décisions de l'agent (à valider) :
 - **Sorties terminal** : le backend regroupe les octets par session (batch ~16 ms) et les envoie sur un canal ; xterm.js écrit directement, sans passer par le state React. Seul le statut (actif/attente/erreur) remonte dans le store.
 - **Détection « attend une décision »** : heuristique sur la sortie (inactivité + motif de prompt) et état explicite quand la CLI le fournit. Sans garantie à 100 %, à signaler sur la carte.
 - **Persistance** : SQLite pour l'état, sauvegarde débouncée (~500 ms) après chaque modification. Export/import en JSON.
-- **Commande** : la barre envoie du texte à la session PTY ciblée ; les commandes d'organisation (« crée une note », « aligne la sélection ») passent par un petit parseur de commandes, pas par un LLM en V1.
-- **Tests** : Vitest + Testing Library côté front, `cargo test` côté Rust, un test E2E Playwright sur le parcours clé (créer agent, envoyer commande, sauvegarder, relancer).
+- **Commande** : la barre passe par Copilot CLI en tâche de fond (spec 003), et non par un parseur local envoyant du texte à une session PTY. Les actions de création et d'organisation sont décrites dans `src/chat/commands.ts`.
+- **Tests** : Vitest + Testing Library côté front, `cargo test` côté Rust. Les tests E2E Playwright et de charge sont reportés en V2.
 
 ## 6. Étapes incrémentales (chacune testable)
 
 1. **Socle** : app Tauri + React vide, canvas React Flow avec pan/zoom/fit, reset 100 %, grille.
 2. **Cartes** : carte générique (titre, états, déplacement, redimensionnement), carte Note (Markdown), carte Kanban/Checklist, barre flottante d'ajout, multi-sélection et Suppr/Ctrl+C/Ctrl+V/Ctrl+Z.
 3. **Persistance** : SQLite, sauvegarde débouncée, restauration au lancement, export/import JSON.
-4. **Agent/Terminal** : SessionManager ConPTY, carte avec xterm.js, streaming batché, relancer / stopper / ouvrir le dossier, shell au choix (PowerShell, CMD, WSL, Git Bash).
+4. **Agent/Terminal** : SessionManager ConPTY, carte avec xterm.js, streaming batché, relancer / stopper, shell au choix (PowerShell, CMD, WSL, Git Bash).
 5. **Supervision** : statuts par carte, bandeau haut droit, clic = centrer la caméra.
-6. **Barre de commande** : envoi à une session ciblée, parseur de commandes d'organisation, historique récent.
-7. **Perf et finition** : tests de charge avec 10 terminaux à sortie continue, raccourcis complets, Ctrl+F.
+6. **Barre de commande** : actions de création et d'organisation via Copilot CLI, historique récent.
+7. **Finition** : raccourcis complets. Les tests de charge (10 terminaux à sortie continue) sont reportés en V2.
 
 ## 6bis. Décisions prises pendant le brainstorm
 
 - **Périmètre V1 = le pitch uniquement.** Pas de cartes web, calendrier, dessin, Mission Map, mode Yolo, multi-comptes, ni catalogue de 34 CLIs. Symvibe sert de référence pour la V2+.
-- **Statut « attend une décision » = hooks** dans la config de chaque CLI (`~/.claude/settings.json`, `~/.codex/hooks.json`) qui écrivent sur un canal local. Scripts portés en PowerShell/Node (pas de `.sh`). Le config d'origine est sauvegardée avant modification et la désactivation est possible depuis l'app.
+- **Statut « attend une décision » = hooks** dans la config de chaque CLI (`~/.claude/settings.json`, `~/.codex/hooks.json`) qui écrivent sur un canal local. Le hook est l'application elle-même, lancée avec `--swarmify-hook <événement>` (et non un script PowerShell/Node), voir [specs/004-supervision-status/research.md](../../../specs/004-supervision-status/research.md). La config d'origine est sauvegardée avant modification et la désactivation est possible depuis l'app.
 - **Réouverture = reprise.** Chaque carte Agent stocke l'identifiant de conversation de sa CLI et la relance à la réouverture (`claude --resume <id>`, équivalent Codex et Copilot CLI). Les processus ne survivent pas à la fermeture de l'app.
 - **CLIs V1** : Claude Code, Codex, Copilot CLI, shell (PowerShell, CMD, WSL, Git Bash).
+- **Dictée vocale** (push-to-talk Whisper) : reportée en V2.
 
 ## 7. Points laissés au constructeur (mes décisions, à corriger)
 
-- **Ctrl+C / Ctrl+V dans une carte terminal** : quand le terminal a le focus, les touches vont au programme (Ctrl+C = interruption). Copier/coller utilise Ctrl+Shift+C / Ctrl+Shift+V. Ctrl+Z, Ctrl+F et Suppr restent pour l'app quand aucun terminal n'a le focus.
+- **Ctrl+C / Ctrl+V dans une carte terminal** : quand le terminal a le focus, les touches vont au programme (Ctrl+C = interruption). Copier/coller utilise Ctrl+Shift+C / Ctrl+Shift+V. Ctrl+Z et Suppr restent pour l'app quand aucun terminal n'a le focus.
 - **Rattachement au dossier** : un board n'est lié à aucun repo. Chaque carte Agent a son propre cwd. Les chemins WSL (`\\wsl$\…`) et Windows sont convertis par l'app.
 
 - Format exact du JSON d'export et schéma SQLite (versionné avec migrations).

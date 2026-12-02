@@ -214,3 +214,12 @@ Task: "T014 Ajouter le bouton « + Groupe » dans src/canvas/AddBar.tsx"
 - Ne jamais lancer `/speckit-implement`. L'exécution se fait avec Superpowers sur ce fichier (constitution, principe 3).
 - Commit après chaque point de contrôle.
 - Subagents (y compris Superpowers) : `claude-haiku-5.5`, selon AGENTS.md (B7).
+
+---
+
+## Phase 10: Convergence
+
+**But** : aligner le code sur spec.md (constats de la revue de convergence, non couverts par T001 à T031).
+
+- [ ] T032 [US5] Supprimer le chemin « supprimer les agents avec le groupe » : le bouton de suppression de `src/canvas/cards/GroupCard.tsx` et la touche Suppr de `src/canvas/Board.tsx` ne doivent supprimer que le cadre, sans arrêter ni supprimer ses membres. Retirer le dialogue « Supprimer agents », `deleteGroupWithAgents` et l'option `withAgents` de `deleteSelected` dans `src/canvas/boardStore.ts`, ainsi que leurs tests dans `src/canvas/boardStore.test.ts`. Un agent sélectionné en même temps que son cadre reste supprimé par la sélection (T023). Source : spec.md FR-012, SC-005, US5 (gap-type : comportement contraire à la spec, CRITICAL).
+- [ ] T033 [US1] Créer directement un groupe vide : l'entrée « Groupe » du menu radial de `src/canvas/Board.tsx` appelle `createGroup({ position: at })` au lieu d'ouvrir `GroupComposer`, et `src/canvas/AddBar.tsx` appelle `createGroup` au centre de la vue au lieu de `onGroup`. Retirer le montage de `GroupComposer` dans `Board.tsx` et supprimer `src/canvas/GroupComposer.tsx` et ses styles `.composer-*` de `src/App.css` s'ils n'ont plus d'appelant. Source : spec.md FR-001, US1 scénarios 1 et 5 ; research.md R10 ; T013, T014 (gap-type : écart de comportement, parcours en deux étapes au lieu d'une création directe, HIGH).

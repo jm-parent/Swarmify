@@ -168,3 +168,9 @@ Task: "Créer src/canvas/groups/workspaceLayout.test.ts"
 - `move_camera` du chat n'est pas dans FR-001 : non couvert par cette feature
 - Ne pas exécuter `/speckit-implement` : exécution via Superpowers (`executing-plans` ou `subagent-driven-development`) sur ce fichier
 - [P] = fichiers distincts, sans dépendance non terminée ; [Story] relie chaque tâche à sa user story
+
+---
+
+## Phase 7: Convergence
+
+- [ ] T022 Retirer le glissement animé des cartes lors de la réorganisation (`src/canvas/animations/reorganizeMotion.ts` et son test, appelés par `src/canvas/useReorganizeWorkspace.ts`) : ni la spec ni le plan ne le demandent, et sa séquence (jusqu'à ~1,8 s avant le cadrage final) fait dépasser la limite de 1 s. Ne garder que le cadrage unique de 200 ms prévu par le plan — per SC-002 / plan.md Performance Goals (unrequested, conflict)

@@ -224,3 +224,19 @@ Task: "T030 Créer src/chat/commands/moveCamera.ts"
 - `create_group` et `add_agent_to_group` sont enregistrés par T046, via `groupOps.ts` (feature 002 mergée). Un nom absent du registre est traité comme inconnu.
 - Les tâches qui touchent le board attendent T001.
 - La phase 7 (US5) a été ajoutée après l'analyse. Ses identifiants T047 à T052 suivent T046 ; l'ordre d'exécution suit les phases, pas les identifiants.
+
+## Phase 9: Convergence
+
+Tâches ajoutées par `speckit-converge` après évaluation du code réel. Les tâches existantes ne sont pas modifiées.
+
+- [ ] T053 [US4] Implémenter `close_agent` dans `src/chat/commands/closeAgent.ts` (`agent_id`, confirmation, `ptyKill` puis `removeCard`), et l'enregistrer. Source-ref : spec.md US4 et FR-006 ; contracts/action-registry.md ; T034, T037. Gap-type : missing. Sévérité : HIGH.
+- [ ] T054 [US4] Implémenter `delete_card` dans `src/chat/commands/deleteCard.ts` (`card_id`, confirmation, arrêt de session si carte agent active), et l'enregistrer. Source-ref : spec.md FR-008 ; T035, T037. Gap-type : missing. Sévérité : HIGH.
+- [ ] T055 [US4] Remplacer dans `src/chat/chatStore.ts` le message « non disponible dans la barre » par un vrai dialogue de confirmation dans `src/chat/ChatBar.tsx`, réutilisant `src/canvas/ConfirmDialog.tsx` (liste des cibles et nombre ; annuler ne change rien). Source-ref : spec.md FR-008 ; contracts/action-registry.md (règle de confirmation) ; T036. Gap-type : missing. Sévérité : HIGH.
+- [ ] T056 [US3] Ajouter `kind: "image"` à `create_card` dans `src/chat/commands.ts` et fournir `openImagePicker` au contexte de la barre depuis `src/canvas/Board.tsx`. Source-ref : spec.md US3 AC2 et FR-006 ; T029, T031. Gap-type : missing. Sévérité : HIGH.
+- [ ] T057 [US3] Ajouter `target_id` optionnel à `move_camera` dans `src/chat/commands.ts` (centrage sur une carte ou un agent, via `setCenter`). Source-ref : spec.md US3 AC4 et FR-006 ; T030. Gap-type : missing. Sévérité : HIGH.
+- [ ] T058 [US3] Ajouter `zoom` optionnel (0.22 à 1) à `move_camera`, refuser hors de cette plage, et ajouter le test correspondant (un zoom invalide est refusé, la liste des cartes ne change pas). Source-ref : contracts/action-registry.md ; spec.md US3 AC4 ; T030, T033. Gap-type : missing. Sévérité : HIGH.
+- [ ] T059 [US3] Ajouter `add_agent_to_group` (par `agent_id` existant et `group_id`) dans `src/chat/groupOps.ts`, en plus de `add_agents_to_group` qui crée de nouveaux agents. Source-ref : spec.md US3 AC3 et FR-006 ; contracts/action-registry.md ligne 65 ; T046. Gap-type : missing. Sévérité : HIGH.
+- [ ] T060 [US3] Permettre de désigner un groupe par son rang dans l'ordre d'affichage, en plus du nom, dans la résolution de `src/chat/groupOps.ts` (`groupsNamed`). Source-ref : spec.md FR-026 ; T046. Gap-type : partial. Sévérité : MEDIUM.
+- [ ] T061 [US1] Rendre `group` optionnel dans `create_agent` (`src/chat/commands.ts`) : le groupe est résolu par nom ou rang, sinon l'agent est créé sans groupe. Source-ref : spec.md FR-027 ; contracts/action-registry.md ligne 59 ; T018. Gap-type : missing. Sévérité : HIGH.
+- [ ] T062 [US1] Appliquer dans `src-tauri/src/chat.rs` la forme « zéro outil » et `--output-format json`, avec le dossier de travail `app_data/chat-sandbox/`, telle que validée par le spike S1 (`--available-tools` / `--excluded-tools`). Source-ref : spec.md ligne 221-222 (FR-004, FR-019) ; contracts/tauri-commands.md ligne 20. Gap-type : missing. Sévérité : HIGH (sécurité : le moteur ne doit recevoir aucun outil).
+- [ ] T063 [US1] Aligner le plafond du fil sur 200 messages par workspace dans `src/chat/chatStore.ts` (`MAX_MESSAGES` est à 50 aujourd'hui), et ajouter un test de `keepRecent`. Source-ref : data-model.md ligne 20 ; FR-019 et persistance `workspace_chat`. Gap-type : partial. Sévérité : MEDIUM.

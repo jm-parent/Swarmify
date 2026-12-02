@@ -15,7 +15,8 @@ Chaque agent tourne dans une carte terminal réelle (PTY). Les CLI sont héberg�
 - **Supervision** : bandeau qui indique les agents actifs, en arrière-plan ou en attente, avec centrage de la caméra au clic.
 - **Groupes d'agents** : un cadre nommé contient des agents et les déplace avec lui. Il affiche le compteur `N · M actifs` et un rôle à couleur. Création depuis le menu radial ou la barre d'ajout.
 - **Sauvegarde automatique** du board, restauré au lancement.
-- **Raccourcis Windows** : Ctrl+Z / Ctrl+Y / Ctrl+C / Ctrl+V / Ctrl+F / Suppr / Échap.
+- **Barre de commande** : crée et organise les cartes via Copilot CLI, en tâche de fond.
+- **Raccourcis Windows** : Ctrl+Z / Ctrl+Y / Ctrl+C / Ctrl+V / Suppr / Échap.
 
 La conception est dans [`docs/superpowers/specs/2026-11-24-swarmify-design.md`](docs/superpowers/specs/2026-11-24-swarmify-design.md). Le plan du socle canvas est dans [`docs/superpowers/plans/2026-11-24-canvas-foundation.md`](docs/superpowers/plans/2026-11-24-canvas-foundation.md).
 
@@ -79,6 +80,7 @@ Les groupes d'agents sont stockés dans le JSON du board. Une version de Swarmif
 
 - Usage personnel pour l'instant : pas d'installeur signé ni d'auto-update en V1.
 - Cartes Git prévues en V2.
+- Dictée vocale (push-to-talk Whisper), tests E2E et tests de charge : prévus en V2.
 - Carte Image : taille maximale de 20 Mo par image.
 - Carte Image : formats acceptés PNG, JPEG, GIF (animé), WebP et SVG (assaini).
 - Carte Image : l'export JSON crée un dossier `<nom>-images/` à côté du fichier exporté.
