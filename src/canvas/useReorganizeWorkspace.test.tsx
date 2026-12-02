@@ -44,7 +44,8 @@ describe("useReorganizeWorkspace", () => {
     state.nodes = [card(0)];
   });
 
-  it("une réorganisation fait un seul cadrage de 200 ms, sans glissement des cartes", () => {
+  it("cadre la zone des déplacements, puis l'ensemble une fois la séquence terminée", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     state.reorganizeWorkspace.mockImplementation(() => {
       state.nodes = [card(300)];
       return true;
@@ -52,9 +53,13 @@ describe("useReorganizeWorkspace", () => {
 
     expect(mountReorganize()()).toBe(true);
 
-    expect(fitView).toHaveBeenCalledTimes(1);
+    expect(fitBounds).toHaveBeenCalledTimes(1);
+    expect(fitBounds).toHaveBeenCalledWith(expect.anything(), { padding: 80, duration: 200 });
+    expect(fitView).not.toHaveBeenCalled();
+
+    vi.runAllTimers();
     expect(fitView).toHaveBeenCalledWith({ padding: 80, duration: 200 });
-    expect(fitBounds).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 
   it("sans changement, ne cadre pas la vue", () => {

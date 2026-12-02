@@ -36,7 +36,7 @@ Approche : une logique pure de mise en page (testable sans React), un store de v
 
 **Project Type**: desktop-app (Tauri + React)
 
-**Performance Goals**: réorganisation d'un board de 4 groupes et 10 cartes hors groupe en moins de 1 s (SC-002) ; animation de cadrage 200 ms
+**Performance Goals**: réorganisation d'un board de 4 groupes et 10 cartes hors groupe en moins de 2 s (SC-002) ; cartes déplacées en séquence (décalage de 110 ms, plafond de 2 s pour la séquence) ; cadrages de 200 ms
 
 **Constraints**: aucune interruption des processus terminaux (FR-007) ; la réorganisation ne change ni la taille ni le contenu des cartes ; pas de persistance de la vue mémorisée ; pas d'exposition au shell des agents ni à la CLI (FR-012)
 
