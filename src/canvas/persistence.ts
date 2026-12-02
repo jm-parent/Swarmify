@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { parseBoard, serializeBoard } from "./boardFile";
+import { dedupeGithubModules, parseBoard, parseBoardNodes, serializeBoard } from "./boardFile";
 import type { BoardStore } from "./boardStore";
 import { errorMessage, imagesFolderFor, importImageAsset, joinImagePath } from "./images";
 import { useImportNotice } from "./ImportNotice";
@@ -75,13 +75,20 @@ export function attachAutosave(store: BoardStore): () => void {
 
 // Board sauvegardé d'un workspace, prêt à être donné au store. undefined si rien n'est sauvegardé ; lève une erreur si le board existe mais ne se lit pas.
 export async function loadWorkspaceNodes(workspaceId: string, folder: string): Promise<BoardNode[] | undefined> {
-  let nodes: BoardNode[];
+  let loaded: { nodes: BoardNode[]; dropped: BoardNode[] };
   try {
     const saved = await invoke<string | null>("load_board", { workspaceId });
     if (!saved) return undefined;
-    nodes = withFolder(parseBoard(saved), folder);
+    loaded = dedupeGithubModules(parseBoardNodes(saved));
   } catch (err) {
     throw new Error(`Chargement du board impossible : ${errorMessage(err)}`);
+  }
+  const nodes = withFolder(loaded.nodes, folder);
+  // Le doublon écarté reste dans le fichier : il n'est réécrit qu'à la prochaine sauvegarde normale.
+  if (loaded.dropped.length > 0) {
+    useImportNotice
+      .getState()
+      .show(loaded.dropped.map((node) => `Module en double écarté (${node.type}) : un seul module par type est gardé.`));
   }
   // Une seule purge par workspace et par lancement : un rechargement pendant la session ne doit pas effacer une image encore annulable.
   if (!purgedWorkspaces.has(workspaceId)) {

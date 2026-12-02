@@ -5,12 +5,23 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  type NodeProps,
   type NodeTypes,
   type XYPosition,
 } from "@xyflow/react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Bot, History, Image as ImageIcon, LayoutGrid, LayoutList, StickyNote, Users } from "lucide-react";
+import {
+  Bot,
+  CircleDot,
+  GitPullRequest,
+  History,
+  Image as ImageIcon,
+  LayoutGrid,
+  LayoutList,
+  StickyNote,
+  Users,
+} from "lucide-react";
 import "@xyflow/react/dist/style.css";
 import { useBoardApi, useBoardStore, type BoardStore } from "./boardStore";
 import { useWorkspaceStore } from "../workspaces/workspaceStore";
@@ -33,7 +44,8 @@ import { AddBar } from "./AddBar";
 import { ChatBar } from "../chat/ChatBar";
 import { withFlip } from "./animations/flip";
 import { animateOut, nodeElements } from "./animations/groupMotion";
-import type { BoardNode } from "./types";
+import type { BoardNode, GithubKind } from "./types";
+import { GroupComposer } from "./GroupComposer";
 import { ProviderRail } from "./ProviderRail";
 import { ImportNotice } from "./ImportNotice";
 import { RadialMenu, type RadialItem } from "./RadialMenu";
@@ -42,9 +54,19 @@ import { KanbanCard } from "./cards/KanbanCard";
 import { AgentCard } from "./cards/AgentCard";
 import { ImageCard } from "./cards/ImageCard";
 import { GroupCard } from "./cards/GroupCard";
+import { GithubListCard } from "./github/GithubListCard";
+import { detectGithubRepo } from "./github/githubApi";
 import { AgentsPanelCard } from "./agentsPanel/AgentsPanelCard";
 import { SupervisionBanner } from "./supervision/SupervisionBanner";
 import { useCardSignals } from "./supervision/useCardSignals";
+
+function IssuesCard(props: NodeProps<BoardNode>) {
+  return <GithubListCard {...props} kind="issues" />;
+}
+
+function PullsCard(props: NodeProps<BoardNode>) {
+  return <GithubListCard {...props} kind="pulls" />;
+}
 
 const nodeTypes = {
   note: NoteCard,
@@ -53,6 +75,8 @@ const nodeTypes = {
   image: ImageCard,
   group: GroupCard,
   "agents-panel": AgentsPanelCard,
+  issues: IssuesCard,
+  pulls: PullsCard,
 } satisfies NodeTypes;
 
 // Nœuds qui disparaissent avec la sélection, sauf les agents d'un cadre supprimé : ils sont libérés (FR-012).
@@ -104,6 +128,18 @@ function duplicatePastedImages(store: BoardStore, ids: string[]) {
       })
       .catch((err: unknown) => showImportErrors([`Copie du collage impossible : ${errorMessage(err)}`]));
   }
+}
+
+const GITHUB_NAME: Record<GithubKind, string> = { issues: "Issues", pulls: "Pull requests" };
+
+// Un dépôt non détecté crée quand même le module, qui demande alors le dépôt à saisir.
+async function addGithubListCard(store: BoardStore, kind: GithubKind, at: XYPosition): Promise<void> {
+  const repo = await detectGithubRepo(store.getState().folder).catch((err: unknown) => {
+    console.error("Détection du dépôt GitHub impossible :", err);
+    return null;
+  });
+  const id = store.getState().addGithubCard(kind, repo, at);
+  if (id === null) useImportNotice.getState().show([`Le module ${GITHUB_NAME[kind]} est déjà présent sur ce board.`]);
 }
 
 function importFiles(store: BoardStore, paths: string[], origin: XYPosition): Promise<void> {
@@ -165,6 +201,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   }, [isActive]);
   const reorganize = useReorganizeWorkspace();
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
+  const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
   const { screenToFlowPosition } = useReactFlow();
   const closeMenu = useCallback(() => setMenu(null), []);
   const pasteImageBusy = useRef(false);
@@ -230,6 +267,9 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const menuItems = useMemo<RadialItem[]>(() => {
     if (!menu) return [];
     const at = menu.flow;
+    // Sans onSelect, RadialMenu désactive le bouton : un module déjà présent ne peut pas être ajouté une seconde fois.
+    const hasIssues = nodes.some((n) => n.type === "issues");
+    const hasPulls = nodes.some((n) => n.type === "pulls");
     return [
       { id: "agent", label: "Agent", icon: Bot, onSelect: () => store.getState().addCard("agent", at) },
       {
@@ -239,11 +279,23 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         onSelect: () => store.getState().addCard("agents-panel", at),
       },
       { id: "note", label: "Note", icon: StickyNote, onSelect: () => store.getState().addCard("note", at) },
-      { id: "group", label: "Groupe", icon: Users, onSelect: () => store.getState().createGroup({ position: at }) },
+      {
+        id: "issues",
+        label: hasIssues ? `${GITHUB_NAME.issues} (déjà présent)` : GITHUB_NAME.issues,
+        icon: CircleDot,
+        onSelect: hasIssues ? undefined : () => void addGithubListCard(store, "issues", at),
+      },
+      {
+        id: "pulls",
+        label: hasPulls ? `${GITHUB_NAME.pulls} (déjà présent)` : GITHUB_NAME.pulls,
+        icon: GitPullRequest,
+        onSelect: hasPulls ? undefined : () => void addGithubListCard(store, "pulls", at),
+      },
+      { id: "group", label: "Groupe", icon: Users, onSelect: () => setComposerAt(at) },
       { id: "reorganize", label: "Réorganiser", icon: LayoutGrid, onSelect: () => void reorganize() },
       { id: "image", label: "Image", icon: ImageIcon, onSelect: openImagePicker },
     ];
-  }, [menu, openImagePicker, reorganize, store]);
+  }, [menu, nodes, openImagePicker, reorganize, screenToFlowPosition, store]);
 
   const moreItems = useMemo<RadialItem[] | undefined>(
     () =>
@@ -323,13 +375,14 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       }}
     >
       <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#46463c" />
-      <AddBar />
+      <AddBar onGroup={setComposerAt} />
       <ZoomBar />
       <ChatBar openImagePicker={openImagePicker} />
       <ProviderRail />
       <SupervisionBanner />
       <ImportNotice />
       {menu && <RadialMenu x={menu.x} y={menu.y} items={menuItems} moreItems={moreItems} onClose={closeMenu} />}
+      {composerAt && <GroupComposer position={composerAt} onClose={() => setComposerAt(null)} />}
     </ReactFlow>
   );
 }
