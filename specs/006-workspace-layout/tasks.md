@@ -93,8 +93,8 @@ Racine du worktree : `C:\Devs\Swarmify\.worktrees\workspace-layout`. Chemins rel
 - [ ] T017 Lancer `npm test -- src/canvas/groups/workspaceLayout.test.ts src/canvas/viewHistory.test.ts`, puis `npm test -- src/chat`, puis `npm test` complet et `npm run build`
 - [ ] T018 [P] Vérifier FR-012 : aucun code de `src-tauri/` ni d'exposition au shell des agents ne lit le registre de commandes ni n'appelle `reorganize`
 - [ ] T019 Exécuter les 10 scénarios manuels de `quickstart.md` sur l'app Tauri en mode dev (`npm run tauri dev` ou la commande habituelle du projet)
-- [ ] T020 Passe impeccable sur les composants modifiés (`ZoomBar.tsx`, `Board.tsx`, `ChatBar.tsx`) après implémentation et avant la revue de code (exigence de `AGENTS.md`)
-- [ ] T021 Relire le Constitution Check de `plan.md` après implémentation et consigner tout écart
+- [x] T020 Passe impeccable sur les composants modifiés (`ZoomBar.tsx`, `Board.tsx`, `ChatBar.tsx`) après implémentation et avant la revue de code (exigence de `AGENTS.md`) — corrections appliquées : vue Retour vidée au changement de workspace, aria/title du Retour, focus-visible, nowrap, constante FIT_PADDING_PX, prefers-reduced-motion. Point « cadrage après réorganisation » reporté à T019.
+- [x] T021 Relire le Constitution Check de `plan.md` après implémentation et consigner tout écart (relu : aucun écart ; périmètre vérifié sur le diff, 3 fichiers de logique nouveaux et 7 fichiers source modifiés)
 
 ---
 

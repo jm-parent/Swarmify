@@ -25,7 +25,7 @@ import {
 } from "./images";
 import { importClipboardImage } from "./clipboardImage";
 import { useImportNotice } from "./ImportNotice";
-import { MAX_ZOOM, MIN_ZOOM } from "./zoom";
+import { FIT_PADDING_PX, MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { ZoomBar } from "./ZoomBar";
 import { viewHistory } from "./viewHistory";
 import { AddBar } from "./AddBar";
@@ -161,7 +161,11 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const workspaceId = useBoardStore((s) => s.workspaceId);
   const [spacePressed, setSpacePressed] = useState(false);
-  useEffect(() => viewHistory.getState().clear(), [workspaceId]);
+  // Les boards restent montés : la vue mémorisée ne doit pas passer d'un workspace à l'autre.
+  const isActive = useWorkspaceStore((s) => s.activeId === workspaceId);
+  useEffect(() => {
+    if (isActive) viewHistory.getState().clear();
+  }, [isActive]);
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
   const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ members: number; groups: number } | null>(null);
@@ -318,7 +322,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       minZoom={MIN_ZOOM}
       maxZoom={MAX_ZOOM}
       fitView
-      fitViewOptions={{ padding: 80 }}
+      fitViewOptions={{ padding: FIT_PADDING_PX }}
       selectionOnDrag={!spacePressed}
       panOnDrag={spacePressed ? true : [1]}
       proOptions={{ hideAttribution: true }}

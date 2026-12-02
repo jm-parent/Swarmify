@@ -1,7 +1,7 @@
 import { Panel, useReactFlow, useViewport } from "@xyflow/react";
 import { viewHistory } from "./viewHistory";
 import { useReorganizeWorkspace } from "./useReorganizeWorkspace";
-import { FIT_PADDING_PX, formatZoom, RESET_ZOOM } from "./zoom";
+import { animationDuration, FIT_PADDING_PX, formatZoom, RESET_ZOOM } from "./zoom";
 
 export function ZoomBar() {
   const { zoom } = useViewport();
@@ -11,14 +11,14 @@ export function ZoomBar() {
 
   const restore = () => {
     const view = viewHistory.getState().take();
-    if (view) setViewport(view, { duration: 200 });
+    if (view) setViewport(view, { duration: animationDuration(200) });
   };
 
   return (
-    <Panel position="bottom-right" className="zoom-bar">
+    <Panel position="bottom-right" className="zoom-bar" aria-label="Contrôles de zoom">
       <span className="zoom-value">{formatZoom(zoom)}</span>
       {saved && (
-        <button type="button" onClick={restore}>
+        <button type="button" title="Revenir à la vue précédente" onClick={restore}>
           Retour
         </button>
       )}
@@ -26,7 +26,7 @@ export function ZoomBar() {
         type="button"
         onClick={() => {
           viewHistory.getState().remember(getViewport());
-          zoomTo(RESET_ZOOM, { duration: 200 });
+          zoomTo(RESET_ZOOM, { duration: animationDuration(200) });
         }}
       >
         100 %
@@ -35,7 +35,7 @@ export function ZoomBar() {
         type="button"
         onClick={() => {
           viewHistory.getState().remember(getViewport());
-          fitView({ padding: FIT_PADDING_PX, duration: 200 });
+          fitView({ padding: FIT_PADDING_PX, duration: animationDuration(200) });
         }}
       >
         Ajuster
