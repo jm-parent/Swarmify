@@ -1,9 +1,20 @@
 import type { Node } from "@xyflow/react";
 import type { TerminalConfig } from "./terminal/launch";
 
-export type CardType = "note" | "kanban" | "agent" | "image" | "group" | "agents-panel";
+export type CardType = "note" | "kanban" | "agent" | "image" | "group" | "agents-panel" | "issues" | "pulls";
 export type CardStatus = "idle" | "active" | "running" | "waiting" | "error";
 export type ImageFormat = "png" | "jpeg" | "gif" | "webp" | "svg";
+export type GithubKind = "issues" | "pulls";
+export type GithubStateFilter = "open" | "closed" | "all";
+export interface GithubRepo {
+  owner: string;
+  repo: string;
+}
+// `repo` vaut null tant que owner/repo n'a pas été saisi.
+export interface GithubModuleData {
+  repo: GithubRepo | null;
+  state: GithubStateFilter;
+}
 export type GroupRole =
   | "frontend"
   | "backend"
@@ -50,6 +61,8 @@ export interface CardData extends Record<string, unknown> {
   image?: ImageAsset;
   // Présent uniquement sur les nœuds de type "group".
   group?: GroupMeta;
+  // Présent uniquement sur les nœuds de type "issues" et "pulls".
+  github?: GithubModuleData;
 }
 
 export type BoardNode = Node<CardData, CardType>;

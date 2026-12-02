@@ -3,7 +3,9 @@ import type { BoardNode, CardStatus, ImageFormat } from "./types";
 
 export const BOARD_FILE_VERSION = 1;
 
-const CARD_TYPES = ["note", "kanban", "agent", "image", "group", "agents-panel"];
+const CARD_TYPES = ["note", "kanban", "agent", "image", "group", "agents-panel", "issues", "pulls"];
+const GITHUB_CARD_TYPES = ["issues", "pulls"];
+const GITHUB_STATES = ["open", "closed", "all"];
 const CARD_STATUSES: CardStatus[] = ["idle", "active", "running", "waiting", "error"];
 const IMAGE_FILE_PATTERN = /^[0-9a-f-]{36}\.(png|jpg|gif|webp|svg)$/;
 const IMAGE_FORMATS: ImageFormat[] = ["png", "jpeg", "gif", "webp", "svg"];
@@ -41,6 +43,20 @@ function isValidGroup(group: any): boolean {
   );
 }
 
+function isValidGithub(github: any): boolean {
+  return (
+    typeof github === "object" &&
+    github !== null &&
+    GITHUB_STATES.includes(github.state) &&
+    (github.repo === null ||
+      (typeof github.repo === "object" &&
+        typeof github.repo.owner === "string" &&
+        github.repo.owner !== "" &&
+        typeof github.repo.repo === "string" &&
+        github.repo.repo !== ""))
+  );
+}
+
 export function serializeBoard(nodes: BoardNode[]): string {
   // parentId vaut undefined hors groupe : JSON.stringify l'omet, le fichier reste identique à la version 1 sans groupe.
   const stored = nodes.map(({ id, type, position, width, height, data, parentId }) => ({
@@ -74,6 +90,7 @@ export function parseBoard(text: string): BoardNode[] {
       (raw.type !== "agent" || typeof raw.data?.terminal?.sessionId === "string") &&
       (raw.type !== "image" || isValidImage(raw.data?.image)) &&
       (raw.type !== "group" || isValidGroup(raw.data?.group)) &&
+      (!GITHUB_CARD_TYPES.includes(raw.type) || isValidGithub(raw.data?.github)) &&
       (raw.parentId === undefined || (raw.type === "agent" && typeof raw.parentId === "string"));
     if (!valid) throw new Error("Fichier de board invalide.");
     // Aucun processus ne survit à la fermeture de l'app : un statut d'exécution restauré devient « idle ».

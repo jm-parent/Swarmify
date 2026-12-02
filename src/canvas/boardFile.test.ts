@@ -201,4 +201,33 @@ describe("boardFile", () => {
       expect(restored.data.status).toBe("idle");
     },
   );
+
+  const githubText = (github: unknown, type = "issues") =>
+    JSON.stringify({
+      version: 1,
+      nodes: [{ id: "gh1", type, position: { x: 0, y: 0 }, data: { title: "Issues", status: "idle", github } }],
+    });
+
+  it.each(["issues", "pulls"])("accepte un module GitHub %s avec un repo saisi", (type) => {
+    const github = { repo: { owner: "jm-parent", repo: "Swarmify" }, state: "closed" };
+    const [restored] = parseBoard(githubText(github, type));
+    expect(restored.type).toBe(type);
+    expect(restored.data.github).toEqual(github);
+  });
+
+  it.each(["open", "closed", "all"])("accepte le filtre d'état %s sans repo", (state) => {
+    const [restored] = parseBoard(githubText({ repo: null, state }));
+    expect(restored.data.github).toEqual({ repo: null, state });
+  });
+
+  it.each<[string, unknown]>([
+    ["un state hors énumération", { repo: null, state: "merged" }],
+    ["un state absent", { repo: null }],
+    ["un owner vide", { repo: { owner: "", repo: "Swarmify" }, state: "open" }],
+    ["un nom de repo vide", { repo: { owner: "jm-parent", repo: "" }, state: "open" }],
+    ["un repo sous forme de chaîne", { repo: "jm-parent/Swarmify", state: "open" }],
+    ["un objet github absent", undefined],
+  ])("refuse un module GitHub avec %s", (_label, github) => {
+    expect(() => parseBoard(githubText(github))).toThrow("invalide");
+  });
 });
