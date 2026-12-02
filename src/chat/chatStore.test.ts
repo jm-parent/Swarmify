@@ -159,13 +159,13 @@ describe("confirmationText", () => {
 });
 
 describe("keepRecent", () => {
-  it("ne garde que les 50 messages les plus récents", () => {
-    const messages = Array.from({ length: 60 }, (_, i) => ({ id: `m${i}`, role: "user" as const, text: `${i}` }));
+  it("ne garde que les 200 messages les plus récents", () => {
+    const messages = Array.from({ length: 210 }, (_, i) => ({ id: `m${i}`, role: "user" as const, text: `${i}` }));
 
     const kept = keepRecent(messages);
 
-    expect(kept).toHaveLength(50);
+    expect(kept).toHaveLength(200);
     expect(kept[0].id).toBe("m10");
-    expect(kept[49].id).toBe("m59");
+    expect(kept[199].id).toBe("m209");
   });
 });

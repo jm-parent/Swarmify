@@ -46,7 +46,7 @@ function message(role: ChatMessage["role"], text: string): ChatMessage {
   return { id: crypto.randomUUID(), role, text };
 }
 
-const MAX_MESSAGES = 50;
+const MAX_MESSAGES = 200;
 
 // Garde les messages les plus récents : le fil ne grandit pas sans limite, en mémoire comme dans la sauvegarde.
 export function keepRecent(messages: ChatMessage[]): ChatMessage[] {
