@@ -1,11 +1,17 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Pencil } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Pencil, RefreshCw } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useBoardStore } from "../boardStore";
 import { CardFrame } from "../cards/CardFrame";
-import type { CardData, GithubKind, GithubRepo } from "../types";
+import type { CardData, GithubKind, GithubRepo, GithubStateFilter } from "../types";
 import { listGithubItems, type GithubError, type GithubItem } from "./githubApi";
-import { errorMessage } from "./githubList";
+import {
+  errorMessage,
+  FILTER_OPTIONS,
+  isStale,
+  nextRefreshState,
+  type RefreshState,
+} from "./githubList";
 
 interface GithubListCardProps {
   id: string;
@@ -20,6 +26,8 @@ const EMPTY_LABEL: Record<GithubKind, string> = {
   issues: "Aucune issue",
   pulls: "Aucune pull request",
 };
+
+const REFRESH_INTERVAL_MS = 300_000;
 
 // Même règle que is_valid_name dans src-tauri/src/github.rs.
 const NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
@@ -74,31 +82,47 @@ function RepoForm({ initial, onSubmit, onCancel }: RepoFormProps) {
 
 export function GithubListCard({ id, data, selected, kind }: GithubListCardProps) {
   const setGithubRepo = useBoardStore((s) => s.setGithubRepo);
+  const setGithubState = useBoardStore((s) => s.setGithubState);
   const repo = data.github?.repo ?? null;
   const state = data.github?.state ?? "open";
   const owner = repo?.owner ?? null;
   const name = repo?.repo ?? null;
   const [editing, setEditing] = useState(false);
   const [listing, setListing] = useState<Listing | null>(null);
+  const [refreshState, setRefreshState] = useState<RefreshState>("running");
+  const [reloadTick, setReloadTick] = useState(0);
+  const requestIdRef = useRef(0);
 
   const key = owner !== null && name !== null ? `${kind}:${owner}/${name}:${state}` : null;
 
   useEffect(() => {
+    const requestId = ++requestIdRef.current;
     if (owner === null || name === null) return;
-    let cancelled = false;
     const requestKey = `${kind}:${owner}/${name}:${state}`;
     listGithubItems(kind, { owner, repo: name }, state).then(
       (items) => {
-        if (!cancelled) setListing({ key: requestKey, items });
+        if (isStale(requestId, requestIdRef.current)) return;
+        setListing({ key: requestKey, items });
+        setRefreshState((s) => nextRefreshState(s, { type: "success" }));
       },
       (error: GithubError) => {
-        if (!cancelled) setListing({ key: requestKey, error: errorMessage(error) });
+        if (isStale(requestId, requestIdRef.current)) return;
+        setListing({ key: requestKey, error: errorMessage(error) });
+        setRefreshState((s) => nextRefreshState(s, { type: "error", kind: error.kind }));
       },
     );
-    return () => {
-      cancelled = true;
-    };
-  }, [kind, owner, name, state]);
+  }, [kind, owner, name, state, reloadTick]);
+
+  useEffect(() => {
+    if (refreshState !== "running") return;
+    const timer = setInterval(() => setReloadTick((t) => t + 1), REFRESH_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [refreshState]);
+
+  const refreshNow = () => {
+    setRefreshState((s) => nextRefreshState(s, { type: "manual" }));
+    setReloadTick((t) => t + 1);
+  };
 
   const current = listing !== null && listing.key === key ? listing : null;
   const showForm = repo === null || editing;
@@ -128,15 +152,26 @@ export function GithubListCard({ id, data, selected, kind }: GithubListCardProps
       selected={selected}
       headerAction={
         repo !== null && !editing ? (
-          <button
-            type="button"
-            className="nodrag card-refresh"
-            aria-label="Changer de repo"
-            title="Changer de repo"
-            onClick={() => setEditing(true)}
-          >
-            <Pencil size={13} />
-          </button>
+          <>
+            <button
+              type="button"
+              className="nodrag card-refresh"
+              aria-label="Actualiser"
+              title="Actualiser"
+              onClick={refreshNow}
+            >
+              <RefreshCw size={13} />
+            </button>
+            <button
+              type="button"
+              className="nodrag card-refresh"
+              aria-label="Changer de repo"
+              title="Changer de repo"
+              onClick={() => setEditing(true)}
+            >
+              <Pencil size={13} />
+            </button>
+          </>
         ) : undefined
       }
     >
@@ -154,6 +189,18 @@ export function GithubListCard({ id, data, selected, kind }: GithubListCardProps
           <p>
             {owner}/{name}
           </p>
+          <select
+            className="nodrag"
+            aria-label="Filtre d'état"
+            value={state}
+            onChange={(e) => setGithubState(id, e.currentTarget.value as GithubStateFilter)}
+          >
+            {FILTER_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
           {renderBody()}
         </>
       )}
