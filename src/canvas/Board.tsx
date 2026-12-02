@@ -168,6 +168,11 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const { screenToFlowPosition } = useReactFlow();
   const closeMenu = useCallback(() => setMenu(null), []);
   const pasteImageBusy = useRef(false);
+  // Le centre de la vue est lu à l'ouverture : la carte image apparaît là où l'utilisateur regarde.
+  const openImagePicker = useCallback(
+    () => void pickImageFiles(store, screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })),
+    [screenToFlowPosition, store],
+  );
 
   // Priorité R12 : des cartes copiées passent avant l'image système, collage synchrone (le presse-papiers OS n'est pas lu).
   // Sans carte copiée, une image du presse-papiers système est importée au centre de la vue. Un Ctrl+V maintenu
@@ -236,15 +241,9 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       { id: "note", label: "Note", icon: StickyNote, onSelect: () => store.getState().addCard("note", at) },
       { id: "group", label: "Groupe", icon: Users, onSelect: () => store.getState().createGroup({ position: at }) },
       { id: "reorganize", label: "Réorganiser", icon: LayoutGrid, onSelect: () => void reorganize() },
-      {
-        id: "image",
-        label: "Image",
-        icon: ImageIcon,
-        onSelect: () =>
-          void pickImageFiles(store, screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })),
-      },
+      { id: "image", label: "Image", icon: ImageIcon, onSelect: openImagePicker },
     ];
-  }, [menu, reorganize, screenToFlowPosition, store]);
+  }, [menu, openImagePicker, reorganize, store]);
 
   const moreItems = useMemo<RadialItem[] | undefined>(
     () =>
@@ -326,7 +325,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#46463c" />
       <AddBar />
       <ZoomBar />
-      <ChatBar />
+      <ChatBar openImagePicker={openImagePicker} />
       <ProviderRail />
       <SupervisionBanner />
       <ImportNotice />

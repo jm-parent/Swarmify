@@ -14,6 +14,7 @@ export interface ChatContext {
   fitView: () => void;
   resetZoom: () => void;
   reorganize: () => boolean;
+  openImagePicker: () => void;
 }
 
 function cardPosition(ctx: ChatContext): XYPosition {
@@ -27,7 +28,7 @@ interface CreateAgentArgs {
 }
 
 interface CreateCardArgs {
-  kind: "note" | "kanban";
+  kind: "note" | "kanban" | "image";
 }
 
 interface MoveCameraArgs {
@@ -58,9 +59,14 @@ register<CreateAgentArgs, ChatContext>({
 
 register<CreateCardArgs, ChatContext>({
   name: "create_card",
-  description: "Ajoute une carte note ou kanban dans la vue courante. kind : note ou kanban.",
-  args: [{ name: "kind", type: "enum", required: true, values: ["note", "kanban"], description: "Type de carte" }],
+  description:
+    "Ajoute une carte note, kanban ou image dans la vue courante. kind : note, kanban ou image (ouvre le sélecteur de fichiers).",
+  args: [{ name: "kind", type: "enum", required: true, values: ["note", "kanban", "image"], description: "Type de carte" }],
   run: ({ kind }, ctx) => {
+    if (kind === "image") {
+      ctx.openImagePicker();
+      return { name: "create_card", status: "done", message: "Sélecteur d'image ouvert." };
+    }
     const id = ctx.store.getState().addCard(kind, cardPosition(ctx));
     return { name: "create_card", status: "done", message: `Carte ${kind} ajoutée.`, cardId: id };
   },

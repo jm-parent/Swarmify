@@ -13,6 +13,7 @@ function contextFor() {
     fitView: vi.fn(),
     resetZoom: vi.fn(),
     reorganize: vi.fn(() => true),
+    openImagePicker: vi.fn(),
   };
   return { store, ctx };
 }

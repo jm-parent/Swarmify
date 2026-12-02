@@ -31,9 +31,20 @@ function contextFor(nodes: BoardNode[]) {
     fitView: vi.fn(),
     resetZoom: vi.fn(),
     reorganize: vi.fn(() => true),
+    openImagePicker: vi.fn(),
   };
   return { store, ctx };
 }
+
+describe("commande create_card avec kind image", () => {
+  it("ouvre le sélecteur d'image sans créer de carte", () => {
+    const { store, ctx } = contextFor([]);
+    const result = getCommand<{ kind: string }, ChatContext>("create_card")!.run({ kind: "image" }, ctx);
+    expect(ctx.openImagePicker).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ name: "create_card", status: "done" });
+    expect(store.getState().nodes).toHaveLength(0);
+  });
+});
 
 describe("commande close_agent", () => {
   it("demande confirmation avec l'agent visé", () => {

@@ -11,7 +11,7 @@ import "./commands";
 import { ConfirmDialog } from "../canvas/ConfirmDialog";
 
 // Barre de demande au board. Le fil n'est pas affiché ici : il vit dans l'écran Historique.
-export function ChatBar() {
+export function ChatBar({ openImagePicker }: { openImagePicker: () => void }) {
   const board = useBoardApi();
   const workspaceId = useBoardStore((s) => s.workspaceId);
   const { screenToFlowPosition, fitView, zoomTo } = useReactFlow();
@@ -27,6 +27,7 @@ export function ChatBar() {
       fitView: () => fitView({ padding: FIT_PADDING_PX, duration: 200 }),
       resetZoom: () => zoomTo(RESET_ZOOM, { duration: 200 }),
       reorganize,
+      openImagePicker,
     });
   });
 
