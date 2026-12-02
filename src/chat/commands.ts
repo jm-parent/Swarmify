@@ -151,6 +151,32 @@ register<CreateGroupArgs, ChatContext>({
   },
 });
 
+interface AgentIdArgs {
+  agent_id: string;
+}
+
+function agentCard(ctx: ChatContext, id: string) {
+  return ctx.store.getState().nodes.find((n) => n.id === id && n.type === "agent");
+}
+
+// Retirer la carte démonte AgentCard, dont le nettoyage arrête la session PTY.
+register<AgentIdArgs, ChatContext>({
+  name: "close_agent",
+  description: "Ferme un agent : arrête sa session puis retire sa carte. agent_id : identifiant de la carte agent.",
+  args: [{ name: "agent_id", type: "string", required: true, description: "Identifiant de la carte agent" }],
+  requiresConfirmation: ({ agent_id }, ctx) => {
+    const card = agentCard(ctx, agent_id);
+    return card ? [{ id: card.id, label: card.data.title, kind: "agent" }] : null;
+  },
+  run: ({ agent_id }, ctx) => {
+    if (!agentCard(ctx, agent_id)) {
+      return { name: "close_agent", status: "target_missing", message: `Agent introuvable : ${agent_id}.` };
+    }
+    ctx.store.getState().removeCard(agent_id);
+    return { name: "close_agent", status: "done", message: "Agent fermé." };
+  },
+});
+
 register<AddAgentsArgs, ChatContext>({
   name: "add_agents_to_group",
   description:
