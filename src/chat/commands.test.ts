@@ -63,6 +63,29 @@ describe("commande add_agent_to_group", () => {
   });
 });
 
+describe("designation d'un groupe par rang", () => {
+  const addToGroup = () => getCommand<{ group: string; copilot: number }, ChatContext>("add_agents_to_group")!;
+
+  it("resout le rang 2 vers le deuxième groupe du board", () => {
+    const { ctx } = contextFor([groupNode("g1", "Alpha"), groupNode("g2", "Beta")]);
+    const cmd = addToGroup();
+    expect(cmd.resolve!({ group: "2", copilot: 1 }, ctx)).toEqual({ ok: true });
+    expect(cmd.run({ group: "2", copilot: 1 }, ctx).message).toContain("« Beta »");
+  });
+
+  it("rejette un rang hors liste comme cible inconnue", () => {
+    const { ctx } = contextFor([groupNode("g1", "Alpha")]);
+    expect(() => addToGroup().resolve!({ group: "3", copilot: 1 }, ctx)).toThrow("Groupe introuvable");
+  });
+
+  it("privilegie le nom sur le rang", () => {
+    const { ctx } = contextFor([groupNode("g1", "Alpha"), groupNode("g2", "2")]);
+    const cmd = addToGroup();
+    expect(cmd.resolve!({ group: "2", copilot: 1 }, ctx)).toEqual({ ok: true });
+    expect(cmd.run({ group: "2", copilot: 1 }, ctx).message).toContain("« 2 »");
+  });
+});
+
 describe("commande move_camera avec zoom", () => {
   it("refuse un zoom hors de 0,22 à 1 sans toucher aux cartes ni à la vue", () => {
     const { store, ctx } = contextFor([noteNode("n1", "Notes")]);

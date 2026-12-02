@@ -1,6 +1,6 @@
 import type { XYPosition } from "@xyflow/react";
 import type { BoardStore } from "../canvas/boardStore";
-import { DEFAULT_GROUP_NAME, DEFAULT_GROUP_SIZE, GROUP_ROLES } from "../canvas/groups/groupOps";
+import { DEFAULT_GROUP_NAME, DEFAULT_GROUP_SIZE, GROUP_ROLES, listGroups } from "../canvas/groups/groupOps";
 import type { AgentPreset } from "../canvas/terminal/launch";
 import type { GroupRole } from "../canvas/types";
 import { getCommand, registerCommand, type CommandDefinition, type Target } from "./registry";
@@ -146,11 +146,14 @@ const CLI_COUNT_ARGS = [
   { name: "shell", type: "number", required: false, description: "Nombre de shells seuls" },
 ] as const;
 
+// Nom d'abord ; sans nom correspondant, un entier désigne le rang dans listGroups (1 pour le premier).
 function groupsNamed(ctx: ChatContext, name: string) {
+  const nodes = ctx.store.getState().nodes;
   const wanted = name.trim().toLowerCase();
-  return ctx.store
-    .getState()
-    .nodes.filter((n) => n.type === "group" && n.data.title.trim().toLowerCase() === wanted);
+  const byName = nodes.filter((n) => n.type === "group" && n.data.title.trim().toLowerCase() === wanted);
+  if (byName.length > 0 || !/^\d+$/.test(wanted)) return byName;
+  const group = listGroups(nodes)[Number(wanted) - 1];
+  return group ? [group] : [];
 }
 
 interface CreateGroupArgs extends Partial<Record<AgentPreset, number>> {
