@@ -99,6 +99,15 @@ export function WorkspaceSwitcher({ onOpenHistory }: { onOpenHistory?: () => voi
       >
         Réglages
       </button>
+      <button
+        type="button"
+        className="workspace-reorganize"
+        title="Réorganiser les agents et groupes du workspace"
+        disabled={!activeStore}
+        onClick={() => activeStore?.getState().requestReorganize()}
+      >
+        Réorganiser
+      </button>
       {activeStore && <ActiveSettings store={activeStore} />}
       {error && <p className="workspace-error" role="alert">{error}</p>}
       {menuOpen && (

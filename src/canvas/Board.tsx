@@ -27,6 +27,7 @@ import { importClipboardImage } from "./clipboardImage";
 import { useImportNotice } from "./ImportNotice";
 import { FIT_PADDING_PX, MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { ZoomBar } from "./ZoomBar";
+import { useReorganizeWorkspace } from "./useReorganizeWorkspace";
 import { viewHistory } from "./viewHistory";
 import { AddBar } from "./AddBar";
 import { ChatBar } from "../chat/ChatBar";
@@ -166,6 +167,15 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   useEffect(() => {
     if (isActive) viewHistory.getState().clear();
   }, [isActive]);
+  // Demande venant de la barre du workspace : seul le board actif réagit, la valeur initiale n'est pas une demande.
+  const reorganize = useReorganizeWorkspace();
+  const reorganizeRequests = useBoardStore((s) => s.reorganizeRequests);
+  const seenReorganizeRequests = useRef(reorganizeRequests);
+  useEffect(() => {
+    if (reorganizeRequests === seenReorganizeRequests.current) return;
+    seenReorganizeRequests.current = reorganizeRequests;
+    if (isActive) reorganize();
+  }, [reorganizeRequests, isActive, reorganize]);
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
   const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ members: number; groups: number } | null>(null);
