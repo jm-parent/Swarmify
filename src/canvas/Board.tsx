@@ -11,7 +11,17 @@ import {
 } from "@xyflow/react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Bot, CircleDot, History, Image as ImageIcon, LayoutGrid, LayoutList, StickyNote, Users } from "lucide-react";
+import {
+  Bot,
+  CircleDot,
+  GitPullRequest,
+  History,
+  Image as ImageIcon,
+  LayoutGrid,
+  LayoutList,
+  StickyNote,
+  Users,
+} from "lucide-react";
 import "@xyflow/react/dist/style.css";
 import { useBoardApi, useBoardStore, type BoardStore } from "./boardStore";
 import { useWorkspaceStore } from "../workspaces/workspaceStore";
@@ -35,7 +45,7 @@ import { ChatBar } from "../chat/ChatBar";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { withFlip } from "./animations/flip";
 import { animateOut, nodeElements } from "./animations/groupMotion";
-import type { BoardNode } from "./types";
+import type { BoardNode, GithubKind } from "./types";
 import { GroupComposer } from "./GroupComposer";
 import { ProviderRail } from "./ProviderRail";
 import { ImportNotice } from "./ImportNotice";
@@ -55,6 +65,10 @@ function IssuesCard(props: NodeProps<BoardNode>) {
   return <GithubListCard {...props} kind="issues" />;
 }
 
+function PullsCard(props: NodeProps<BoardNode>) {
+  return <GithubListCard {...props} kind="pulls" />;
+}
+
 const nodeTypes = {
   note: NoteCard,
   kanban: KanbanCard,
@@ -63,6 +77,7 @@ const nodeTypes = {
   group: GroupCard,
   "agents-panel": AgentsPanelCard,
   issues: IssuesCard,
+  pulls: PullsCard,
 } satisfies NodeTypes;
 
 // Nœuds qui disparaissent avec la sélection : les nœuds sélectionnés, et les agents de leurs cadres si demandé.
@@ -119,12 +134,12 @@ function duplicatePastedImages(store: BoardStore, ids: string[]) {
 }
 
 // Un dépôt non détecté crée quand même le module, qui demande alors le dépôt à saisir.
-async function addIssuesCard(store: BoardStore, at: XYPosition): Promise<void> {
+async function addGithubListCard(store: BoardStore, kind: GithubKind, at: XYPosition): Promise<void> {
   const repo = await detectGithubRepo(store.getState().folder).catch((err: unknown) => {
     console.error("Détection du dépôt GitHub impossible :", err);
     return null;
   });
-  store.getState().addGithubCard("issues", repo, at);
+  store.getState().addGithubCard(kind, repo, at);
 }
 
 function importFiles(store: BoardStore, paths: string[], origin: XYPosition): Promise<void> {
@@ -257,7 +272,13 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         onSelect: () => store.getState().addCard("agents-panel", at),
       },
       { id: "note", label: "Note", icon: StickyNote, onSelect: () => store.getState().addCard("note", at) },
-      { id: "issues", label: "Issues", icon: CircleDot, onSelect: () => void addIssuesCard(store, at) },
+      { id: "issues", label: "Issues", icon: CircleDot, onSelect: () => void addGithubListCard(store, "issues", at) },
+      {
+        id: "pulls",
+        label: "Pull requests",
+        icon: GitPullRequest,
+        onSelect: () => void addGithubListCard(store, "pulls", at),
+      },
       { id: "group", label: "Groupe", icon: Users, onSelect: () => setComposerAt(at) },
       { id: "reorganize", label: "Réorganiser", icon: LayoutGrid, onSelect: () => void reorganize() },
       {
