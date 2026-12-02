@@ -478,6 +478,45 @@ mod tests {
     }
 
     #[test]
+    fn list_args_pulls_matches_issue_options() {
+        assert_eq!(
+            list_args("pulls", "octo-cat", "hello", "open"),
+            [
+                "pr",
+                "list",
+                "-R",
+                "octo-cat/hello",
+                "--state",
+                "open",
+                "--search",
+                "sort:updated-desc",
+                "--limit",
+                "30",
+                "--json",
+                "number,title,state,author,updatedAt,url",
+            ]
+            .map(String::from)
+        );
+    }
+
+    #[test]
+    fn parse_items_reads_merged_pull_request_with_author_object() {
+        let json = r#"[{"number":9,"title":"Ajoute le filtre","state":"MERGED","author":{"login":"octo-cat"},"updatedAt":"2026-11-29T08:00:00Z","url":"https://github.com/octo-cat/hello/pull/9"}]"#;
+        let items = parse_items(json).expect("JSON valide");
+        assert_eq!(
+            items,
+            vec![GithubItem {
+                number: 9,
+                title: "Ajoute le filtre".into(),
+                state: "MERGED".into(),
+                author: "octo-cat".into(),
+                updated_at: "2026-11-29T08:00:00Z".into(),
+                url: "https://github.com/octo-cat/hello/pull/9".into(),
+            }]
+        );
+    }
+
+    #[test]
     fn parse_items_accepts_author_as_plain_login_and_empty_list() {
         let json = r#"[{"number":7,"title":"Bug","state":"OPEN","author":"octo-cat","updatedAt":"2026-11-30T10:00:00Z","url":"https://github.com/octo-cat/hello/pull/7"}]"#;
         let items = parse_items(json).expect("JSON valide");
