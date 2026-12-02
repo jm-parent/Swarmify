@@ -43,7 +43,7 @@ Couverture attendue :
 ### 4. Réorganisation par bouton (User Story 2, SC-002)
 
 1. Board avec un groupe de 3 agents, un groupe de 5 agents et 2 cartes hors groupe.
-2. Cliquer sur « Réorganiser » dans la barre de zoom.
+2. Cliquer sur l'icône « Réorganiser » de la barre d'outils de droite.
 3. Attendu : chaque groupe est un bloc en grille, sans chevauchement, les cartes hors groupe forment un bloc séparé. Le groupe de 3 forme une grille 2 × 2. La vue se cadre sur le workspace entier, et « Retour » revient à la vue d'avant.
 4. Ouvrir la barre de zoom et la regarder : le bouton « Retour » est visible.
 

@@ -86,7 +86,7 @@ L'utilisateur lance la réorganisation en tapant une commande dans le chat du wo
 - **FR-001**: Le système MUST mémoriser la vue (position et niveau de zoom) juste avant chaque zoom déclenché par un clic sur un agent, par le panneau des agents ou par les contrôles de zoom.
 - **FR-002**: Le système MUST afficher un bouton « Retour » tant qu'une vue précédente est mémorisée, et le masquer après son utilisation.
 - **FR-003**: Le bouton « Retour » MUST restaurer la vue mémorisée, et ne conserver qu'un seul niveau (le zoom le plus récent).
-- **FR-004**: Le système MUST proposer un bouton « Réorganiser » dans la barre d'outils du workspace.
+- **FR-004**: Le système MUST proposer un bouton « Réorganiser » dans la barre d'outils de droite du canevas.
 - **FR-005**: La réorganisation MUST placer les cartes de chaque groupe de canevas dans un bloc en grille, en respectant leur position actuelle (de haut-gauche vers bas-droite), et les cartes hors groupe dans un bloc séparé.
 - **FR-006**: La réorganisation MUST ranger les cartes de chaque groupe en grille la plus carrée possible en nombre de cartes (colonnes = ceil(√n) : 3 cartes → 2×2, 5 → 3×2).
 - **FR-007**: La réorganisation MUST NOT créer de chevauchement entre blocs, ni interrompre les processus des terminaux.

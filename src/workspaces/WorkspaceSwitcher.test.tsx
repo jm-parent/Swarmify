@@ -33,7 +33,7 @@ describe("WorkspaceSwitcher", () => {
     useWorkspaceStore.setState({ workspaces: [], activeId: null, open: {}, error: null });
   });
 
-  it("demande la réorganisation du board actif depuis le bouton Réorganiser", async () => {
+  it("n'affiche pas de bouton Réorganiser dans la barre du workspace", async () => {
     const store = createBoardStore("ws-1", "C:\\projet", []);
     useWorkspaceStore.setState({
       workspaces: [
@@ -43,14 +43,7 @@ describe("WorkspaceSwitcher", () => {
       open: { "ws-1": { store, detach: () => {} } },
     });
     const container = await render();
-    const button = container.querySelector<HTMLButtonElement>(".workspace-reorganize");
-    const before = store.getState().reorganizeRequests;
 
-    await act(async () => {
-      button?.click();
-    });
-
-    expect(button?.textContent).toBe("Réorganiser");
-    expect(store.getState().reorganizeRequests).toBe(before + 1);
+    expect(container.querySelector(".workspace-reorganize")).toBeNull();
   });
 });

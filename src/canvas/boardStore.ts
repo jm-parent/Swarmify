@@ -116,8 +116,6 @@ export interface BoardState {
   launchedAt: Record<string, number>;
   // Écran Réglages ouvert : partagé entre le sélecteur de workspace et le bandeau du board.
   settingsOpen: boolean;
-  // Incrémenté pour demander une réorganisation depuis l'extérieur de BoardContext (barre du workspace).
-  reorganizeRequests: number;
   onNodesChange: (changes: NodeChangeset<BoardNode>) => void;
   checkpoint: () => void;
   addCard: (type: CardType, position: XYPosition) => string;
@@ -149,7 +147,6 @@ export interface BoardState {
   resizeGroup: (id: string, width: number, height: number) => void;
   arrangeGroup: (id: string) => void;
   reorganizeWorkspace: () => boolean;
-  requestReorganize: () => void;
   addNewAgentToGroup: (groupId: string) => string;
   addAgentsToGroup: (groupId: string, presets: AgentPreset[]) => string[];
   settleMembership: (agentIds: string[]) => void;
@@ -176,7 +173,6 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     signals: {},
     launchedAt: {},
     settingsOpen: false,
-    reorganizeRequests: 0,
 
     onNodesChange: (changes) => set({ nodes: changes.applyTo(get().nodes) }),
 
@@ -486,8 +482,6 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     setSignals: (signals) => set((state) => (sameSignals(state.signals, signals) ? state : { signals })),
 
     setSettingsOpen: (open) => set({ settingsOpen: open }),
-
-    requestReorganize: () => set((state) => ({ reorganizeRequests: state.reorganizeRequests + 1 })),
   }));
 }
 

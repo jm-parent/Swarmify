@@ -131,15 +131,6 @@ describe("boardStore", () => {
     expect(getState().nodes[1].position).toEqual({ x: 900, y: 500 });
   });
 
-  it("requestReorganize incrémente le compteur de demandes", () => {
-    const before = getState().reorganizeRequests;
-
-    getState().requestReorganize();
-    getState().requestReorganize();
-
-    expect(getState().reorganizeRequests).toBe(before + 2);
-  });
-
   it("ne réorganise pas un workspace déjà disposé", () => {
     getState().reorganizeWorkspace();
     const historyLength = getState().past.length;
