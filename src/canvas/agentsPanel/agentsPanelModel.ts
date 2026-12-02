@@ -11,6 +11,7 @@ export interface AgentRow {
   cardId: string;
   name: string;
   initials: string;
+  preset: AgentPreset;
   presetLabel: string;
   effectiveStatus: AgentStatus;
   stateView: CardStateView;
@@ -69,6 +70,7 @@ export function agentRows(
         cardId: card.id,
         name: card.data.title,
         initials: initialsOf(card.data.title),
+        preset: card.data.terminal?.preset ?? "shell",
         presetLabel: PRESET_LABELS[card.data.terminal?.preset ?? "shell"],
         effectiveStatus,
         stateView: cardStateView(effectiveStatus, hooksEnabled),
