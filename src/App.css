@@ -947,8 +947,16 @@ body,
 }
 
 .radial-center {
+  left: -42px;
+  top: -42px;
+  width: 84px;
+  height: 84px;
+  padding: 8px;
   transform: none;
+  font-size: 12px;
   font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
 }
 
 .radial-item {
@@ -1019,11 +1027,6 @@ body,
 .radial-item:disabled {
   opacity: 0.45;
   cursor: default;
-}
-
-.radial-label {
-  font-size: 10px;
-  line-height: 1;
 }
 
 .card {

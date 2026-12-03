@@ -32,10 +32,12 @@ interface RingProps {
   items: RadialItem[];
   leaving?: boolean;
   onClose: () => void;
+  // Libellé affiché au centre pendant le survol ou le focus d'un bouton ; null à la sortie.
+  onPreview: (label: string | null) => void;
 }
 
 // Un anneau de boutons : chaque bouton se déploie depuis le centre, décalé de son rang.
-function Ring({ id, items, leaving, onClose }: RingProps) {
+function Ring({ id, items, leaving, onClose, onPreview }: RingProps) {
   const offsets = radialOffsets(items.length, RADIUS);
   return (
     <div className={`radial-ring${leaving ? " leaving" : ""}`} data-ring={id}>
@@ -47,7 +49,6 @@ function Ring({ id, items, leaving, onClose }: RingProps) {
             key={item.id}
             type="button"
             className="radial-item"
-            title={item.label}
             aria-label={item.label}
             disabled={!item.onSelect || leaving}
             style={
@@ -57,13 +58,16 @@ function Ring({ id, items, leaving, onClose }: RingProps) {
                 animationDelay: `${i * 25}ms`,
               } as CSSProperties
             }
+            onMouseEnter={() => onPreview(item.label)}
+            onMouseLeave={() => onPreview(null)}
+            onFocus={() => onPreview(item.label)}
+            onBlur={() => onPreview(null)}
             onClick={() => {
               item.onSelect?.();
               onClose();
             }}
           >
             <Icon size={20} />
-            <span className="radial-label">{item.label}</span>
           </button>
         );
       })}
@@ -74,6 +78,7 @@ function Ring({ id, items, leaving, onClose }: RingProps) {
 export function RadialMenu({ x, y, items, moreItems, onClose }: RadialMenuProps) {
   const [inMore, setInMore] = useState(false);
   const [leaving, setLeaving] = useState<{ id: string; items: RadialItem[] } | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
   const current = inMore && moreItems ? { id: "more", items: moreItems } : { id: "main", items };
 
   useEffect(() => {
@@ -96,6 +101,7 @@ export function RadialMenu({ x, y, items, moreItems, onClose }: RadialMenuProps)
   const toggleMore = () => {
     setLeaving({ id: current.id, items: current.items });
     setInMore((v) => !v);
+    setPreview(null);
   };
 
   return (
@@ -108,8 +114,8 @@ export function RadialMenu({ x, y, items, moreItems, onClose }: RadialMenuProps)
       }}
     >
       <div className="radial-hub" style={{ left: cx, top: cy }} onMouseDown={(e) => e.stopPropagation()}>
-        {leaving && <Ring id={leaving.id} items={leaving.items} leaving onClose={onClose} />}
-        <Ring id={current.id} items={current.items} onClose={onClose} />
+        {leaving && <Ring id={leaving.id} items={leaving.items} leaving onClose={onClose} onPreview={setPreview} />}
+        <Ring id={current.id} items={current.items} onClose={onClose} onPreview={setPreview} />
         <button
           type="button"
           className="radial-center"
@@ -118,7 +124,7 @@ export function RadialMenu({ x, y, items, moreItems, onClose }: RadialMenuProps)
           disabled={!moreItems}
           onClick={toggleMore}
         >
-          More
+          {preview ?? "More"}
         </button>
       </div>
     </div>
