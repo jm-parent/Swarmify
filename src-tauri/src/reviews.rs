@@ -77,3 +77,34 @@ pub(crate) fn review_dir(
         .join("reviews")
         .join(review_id))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{is_valid_reviewer_name, is_valid_review_id, is_valid_workspace_id};
+
+    #[test]
+    fn review_id_rejects_path_traversal_characters() {
+        assert!(!is_valid_review_id(".."));
+        assert!(!is_valid_review_id("abc..def"));
+        assert!(!is_valid_review_id("abc/def"));
+        assert!(!is_valid_review_id("abc\\def"));
+        assert!(!is_valid_review_id(""));
+    }
+
+    #[test]
+    fn review_id_accepts_plain_identifier() {
+        assert!(is_valid_review_id("abc-123_XY"));
+    }
+
+    #[test]
+    fn workspace_id_applies_same_rules() {
+        assert!(!is_valid_workspace_id("../evil"));
+        assert!(is_valid_workspace_id("550e8400-e29b-41d4-a716-446655440000"));
+    }
+
+    #[test]
+    fn reviewer_name_applies_same_rules() {
+        assert!(!is_valid_reviewer_name("security/../x"));
+        assert!(is_valid_reviewer_name("security-reviewer_1"));
+    }
+}
