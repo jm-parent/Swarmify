@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { serializeBoard } from "./boardFile";
 import { createBoardStore, createCard } from "./boardStore";
 import { createGroup } from "./groups/groupOps";
-import { attachAutosave, attachReviewDiscovery, loadWorkspaceNodes, withFolder } from "./persistence";
+import { attachAutosave, attachReviewDiscovery, dismissReviewReports, loadWorkspaceNodes, withFolder } from "./persistence";
+import { createReportCard } from "./reports/reportOps";
 import type { BoardNode } from "./types";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -213,6 +214,52 @@ describe("persistence", () => {
 
       expect(store.getState().nodes.filter((n) => n.type === "pr-report")).toHaveLength(1);
       expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "read_review_report")).toHaveLength(1);
+    });
+  });
+
+  describe("fermeture d'une carte de rapport", () => {
+    const CLOSED_REVIEW = {
+      reviewId: "rev-closed",
+      groupId: "g-closed",
+      prRef: { owner: "o", repo: "r", number: 9 },
+      state: "done" as const,
+      failedReviewers: [],
+      dismissed: false,
+    };
+
+    function groupNode(id: string): BoardNode {
+      return createGroup([], { id }).nodes[0];
+    }
+
+    it("marque dismissed uniquement les cartes de rapport transmises", () => {
+      const card = createReportCard(groupNode("g-closed"), CLOSED_REVIEW, { kind: "missing", expectedPath: "rapport.md" });
+
+      dismissReviewReports("ws-close", [card, createCard("note", { x: 0, y: 0 }), agentNode("a", "C:\\projet")]);
+
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(invoke).toHaveBeenCalledWith("dismiss_review_report", { workspaceId: "ws-close", reviewId: "rev-closed" });
+    });
+
+    it("ne recrée pas la carte d'une review fermée au polling suivant", async () => {
+      vi.useFakeTimers();
+      vi.mocked(invoke).mockImplementation(async (command: string) => {
+        if (command === "list_review_reports") return [CLOSED_REVIEW];
+        if (command === "read_review_report")
+          return { review: CLOSED_REVIEW, report: { kind: "missing", expectedPath: "rapport.md" } };
+        return null;
+      });
+      const store = createBoardStore("ws-close-poll", "C:\\projet", [groupNode("g-closed")]);
+      const detach = attachReviewDiscovery(store);
+
+      dismissReviewReports("ws-close-poll", [
+        createReportCard(groupNode("g-closed"), CLOSED_REVIEW, { kind: "missing", expectedPath: "rapport.md" }),
+      ]);
+      await vi.advanceTimersByTimeAsync(2000);
+      detach();
+
+      expect(invoke).toHaveBeenCalledWith("list_review_reports", { workspaceId: "ws-close-poll" });
+      expect(store.getState().nodes.some((n) => n.type === "pr-report")).toBe(false);
+      expect(invoke).not.toHaveBeenCalledWith("read_review_report", expect.anything());
     });
   });
 });

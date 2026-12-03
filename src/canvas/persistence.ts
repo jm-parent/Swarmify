@@ -13,6 +13,9 @@ export const REVIEW_POLL_MS = 2000;
 // Workspaces déjà purgés pendant ce lancement de l'application.
 const purgedWorkspaces = new Set<string>();
 
+// Reviews dont la carte a été fermée pendant ce lancement : le polling ne doit pas recréer la carte.
+const dismissedReviewIds = new Set<string>();
+
 // Images référencées par un nœud, quel que soit son type : un nœud d'un autre type peut porter une image.
 function referencedImages(nodes: BoardNode[]): ImageAsset[] {
   return nodes.flatMap((node) => {
@@ -139,7 +142,10 @@ function missingReviews(nodes: BoardNode[], listed: ReviewRecord[]): ReviewRecor
   const onBoard = reviewIdsOnBoard(nodes);
   const groupIds = new Set(nodes.filter((n) => n.type === "group").map((n) => n.id));
   return listed
-    .filter((record) => !onBoard.has(record.reviewId) && groupIds.has(record.groupId))
+    .filter(
+      (record) =>
+        !onBoard.has(record.reviewId) && !dismissedReviewIds.has(record.reviewId) && groupIds.has(record.groupId),
+    )
     .sort((a, b) => a.startedAt - b.startedAt);
 }
 
@@ -156,7 +162,8 @@ function addReportCards(nodes: BoardNode[], discovered: DiscoveredReview[]): Boa
   const fresh: { group: BoardNode; card: BoardNode }[] = [];
   for (const { review, report } of discovered) {
     const group = groups.get(review.groupId);
-    if (!group || onBoard.has(review.reviewId)) continue;
+    // Une lecture déjà en cours avant la fermeture peut encore ramener la review : le contrôle se fait ici.
+    if (!group || onBoard.has(review.reviewId) || dismissedReviewIds.has(review.reviewId)) continue;
     onBoard.add(review.reviewId);
     fresh.push({ group, card: createReportCard(group, review, report) });
   }
@@ -178,6 +185,18 @@ async function withDiscoveredReports(workspaceId: string, nodes: BoardNode[]): P
   } catch (err) {
     console.error("Découverte des rapports de revue impossible :", err);
     return nodes;
+  }
+}
+
+// Marque dismissed la review de chaque carte de rapport fermée (FR-011). L'id entre dans l'ensemble avant l'appel IPC.
+export function dismissReviewReports(workspaceId: string, nodes: BoardNode[]): void {
+  for (const node of nodes) {
+    if (node.type !== "pr-report" || !node.data.review) continue;
+    const reviewId = node.data.review.reviewId;
+    dismissedReviewIds.add(reviewId);
+    invoke("dismiss_review_report", { workspaceId, reviewId }).catch((err) =>
+      console.error("Fermeture du rapport de revue impossible :", err),
+    );
   }
 }
 

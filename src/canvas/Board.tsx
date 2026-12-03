@@ -35,6 +35,7 @@ import {
   type ImportedImage,
 } from "./images";
 import { importClipboardImage } from "./clipboardImage";
+import { dismissReviewReports } from "./persistence";
 import { useImportNotice } from "./ImportNotice";
 import { FIT_PADDING_PX, MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { ZoomBar } from "./ZoomBar";
@@ -354,7 +355,8 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       } else if (mod && key === "z") {
         store.getState().undo();
       } else if (e.key === "Delete") {
-        const { nodes } = store.getState();
+        const { nodes, workspaceId } = store.getState();
+        dismissReviewReports(workspaceId, nodes.filter((n) => n.selected && n.type === "pr-report"));
         animateOut(nodeElements(vanishingIds(nodes)), () => store.getState().deleteSelected());
       } else if (e.key === "Escape") {
         store.getState().clearSelection();
