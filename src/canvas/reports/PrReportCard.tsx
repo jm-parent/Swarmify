@@ -115,6 +115,20 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
             </span>
           </div>
           <div className="nodrag nowheel report-body">
+            {review.state === "error" && (
+              <>
+                {review.errorReason && <p className="report-error-reason">{review.errorReason}</p>}
+                {review.failedReviewers.length > 0 && (
+                  <ul className="report-failed-reviewers">
+                    {review.failedReviewers.map((reviewer) => (
+                      <li key={reviewer.name}>
+                        <strong>{reviewer.name}</strong> : {reviewer.reason}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
             <ReportBody report={review.report} />
           </div>
         </>

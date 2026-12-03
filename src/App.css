@@ -2062,6 +2062,17 @@ body,
   color: var(--danger);
 }
 
+.report-error-reason {
+  margin: 4px 0;
+  color: var(--danger);
+}
+
+.report-failed-reviewers {
+  margin: 4px 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+}
+
 .agent-error {
   color: var(--danger);
   font-size: 12px;
