@@ -645,15 +645,15 @@ mod tests {
         tmp.write_review("rev-1", &review_json("rev-1", "done", 1, false));
         let dir = tmp.0.join("rev-1");
         let locks = ReviewLocks::default();
-        dismiss_review_in(&locks, "rev-1", &dir).unwrap();
         std::thread::scope(|scope| {
+            let (locks, dir) = (&locks, &dir);
+            scope.spawn(move || dismiss_review_in(locks, "rev-1", dir).unwrap());
             for i in 0..20 {
-                let (locks, dir) = (&locks, &dir);
                 scope.spawn(move || {
-                    update_review_in(locks, "rev-1", dir, |record| {
+                    // Errors are ignored so a lost write shows up in the assertions below, not as a panic.
+                    let _ = update_review_in(locks, "rev-1", dir, |record| {
                         record.modified_files.push(format!("file-{i}.rs"));
-                    })
-                    .unwrap();
+                    });
                 });
             }
         });
