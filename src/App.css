@@ -2073,6 +2073,38 @@ body,
   color: var(--text-secondary);
 }
 
+.report-title {
+  margin: 4px 0;
+  font-weight: 600;
+}
+
+.report-level h3 {
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+
+.report-level ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.report-location {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.report-warning {
+  margin: 4px 0;
+  color: var(--warn);
+}
+
+.report-raw {
+  margin: 4px 0;
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .agent-error {
   color: var(--danger);
   font-size: 12px;

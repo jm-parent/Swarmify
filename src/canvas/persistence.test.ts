@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { serializeBoard } from "./boardFile";
 import { createBoardStore, createCard } from "./boardStore";
 import { createGroup } from "./groups/groupOps";
-import { attachAutosave, attachReviewDiscovery, dismissReviewReports, loadWorkspaceNodes, withFolder } from "./persistence";
+import { attachAutosave, attachReviewDiscovery, dismissReviewReports, loadWorkspaceNodes, toReportContent, withFolder } from "./persistence";
 import { createReportCard } from "./reports/reportOps";
 import type { BoardNode } from "./types";
 
@@ -148,6 +148,20 @@ describe("persistence", () => {
     await expect(loadWorkspaceNodes("ws-1", "C:\\projet")).rejects.toThrow("Chargement du board impossible");
   });
 
+  describe("conversion du rapport", () => {
+    it("analyse un rapport bien formé et rend malformé un rapport hors format", () => {
+      expect(toReportContent({ kind: "text", raw: "# Titre\n\n## critique\n- `a.ts:1` — Texte." })).toEqual({
+        kind: "ok",
+        title: "Titre",
+        levels: [{ severity: "critique", findings: [{ severity: "critique", location: "a.ts:1", text: "Texte." }] }],
+      });
+      expect(toReportContent({ kind: "text", raw: "## inconnu\n- a" })).toEqual({
+        kind: "malformed",
+        raw: "## inconnu\n- a",
+      });
+    });
+  });
+
   describe("découverte des rapports de revue", () => {
     const REVIEW = {
       reviewId: "rev-1",
@@ -179,7 +193,7 @@ describe("persistence", () => {
       expect(card?.data.review).toMatchObject({
         reviewId: "rev-1",
         groupId: "g1",
-        report: { kind: "malformed", raw: "# Rapport" },
+        report: { kind: "ok", title: "Rapport", levels: [] },
       });
       expect(invoke).toHaveBeenCalledWith("read_review_report", { workspaceId: "ws-review", reviewId: "rev-1" });
     });

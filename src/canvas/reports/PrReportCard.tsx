@@ -1,11 +1,10 @@
 import { useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeProps } from "@xyflow/react";
-import ReactMarkdown from "react-markdown";
 import { useBoardApi } from "../boardStore";
 import { CardFrame } from "../cards/CardFrame";
 import { REVIEW_POLL_MS, toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
-import type { BoardNode, Level, PrRef, ReportContent, ReviewState, Severity } from "../types";
+import type { BoardNode, PrRef, ReportContent, ReviewState, Severity } from "../types";
 
 const STATE_LABEL: Record<ReviewState, string> = {
   running: "review en cours",
@@ -25,24 +24,41 @@ function formatPrRef({ owner, repo, number }: PrRef): string {
   return `${owner}/${repo}#${number}`;
 }
 
-// Corps provisoire jusqu'à parseRapport (T031) : les niveaux sont rendus en markdown.
-function levelsToMarkdown(levels: Level[]): string {
-  return levels
-    .map((level) =>
-      [
-        `## ${SEVERITY_LABEL[level.severity]}`,
-        ...level.findings.map((finding) => `- ${finding.location ? `\`${finding.location}\` — ` : ""}${finding.text}`),
-      ].join("\n"),
-    )
-    .join("\n\n");
-}
-
 function ReportBody({ report }: { report: ReportContent }) {
   switch (report.kind) {
     case "ok":
-      return <ReactMarkdown>{levelsToMarkdown(report.levels)}</ReactMarkdown>;
+      return (
+        <>
+          {report.title && <p className="report-title">{report.title}</p>}
+          {report.levels.length === 0 && <p className="report-message">Aucun constat dans ce rapport.</p>}
+          {report.levels.map((level) => (
+            <section key={level.severity} className="report-level" data-severity={level.severity}>
+              <h3>{SEVERITY_LABEL[level.severity]}</h3>
+              <ul>
+                {level.findings.map((finding, index) => (
+                  <li key={index}>
+                    {finding.location && (
+                      <>
+                        <code className="report-location">{finding.location}</code>{" "}
+                      </>
+                    )}
+                    {finding.text}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </>
+      );
     case "malformed":
-      return <ReactMarkdown>{report.raw}</ReactMarkdown>;
+      return (
+        <>
+          <div role="alert" className="report-warning">
+            Rapport mal formé : le contenu brut est affiché tel quel.
+          </div>
+          {report.raw && <pre className="report-raw">{report.raw}</pre>}
+        </>
+      );
     case "missing":
       return (
         <div role="status" className="report-message">
