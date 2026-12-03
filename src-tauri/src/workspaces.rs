@@ -124,7 +124,7 @@ fn now_ms() -> Result<i64, String> {
         .as_millis() as i64)
 }
 
-fn workspace_dir(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+pub(crate) fn workspace_dir(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     Ok(root.join("workspaces").join(id))
 }
