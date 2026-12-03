@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { NodeProps } from "@xyflow/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardContext, createBoardStore } from "../boardStore";
+import { imageSrc } from "../images";
 import type { BoardNode } from "../types";
 import { ImageCard } from "./ImageCard";
 
@@ -69,5 +70,43 @@ describe("ImageCard", () => {
     });
 
     expect(container.querySelector("img")?.getAttribute("title")).toBe("capture-ecran.png");
+  });
+
+  describe("image introuvable", () => {
+    const missingButton = (label: string) =>
+      [...container.querySelectorAll("button")].find((b) => b.textContent === label);
+
+    async function renderMissing() {
+      vi.mocked(imageSrc).mockRejectedValueOnce(new Error("introuvable"));
+      const node = imageNode();
+      const store = createBoardStore("ws-image-card-delete", "C:\\projet", [node]);
+      const props = { id: node.id, data: node.data, selected: false } as unknown as NodeProps<BoardNode>;
+      await act(async () => {
+        root.render(createElement(BoardContext.Provider, { value: store }, createElement(ImageCard, props)));
+      });
+      return store;
+    }
+
+    it("garde la carte si la suppression est annulée", async () => {
+      const store = await renderMissing();
+
+      await act(async () => missingButton("Supprimer")?.click());
+      expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+
+      await act(async () => document.querySelector<HTMLButtonElement>(".confirm-cancel")?.click());
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(store.getState().nodes.map((n) => n.id)).toEqual(["img1"]);
+    });
+
+    it("retire la carte après confirmation, annulable avec Ctrl+Z", async () => {
+      const store = await renderMissing();
+
+      await act(async () => missingButton("Supprimer")?.click());
+      await act(async () => document.querySelector<HTMLButtonElement>(".confirm-danger")?.click());
+      expect(store.getState().nodes).toEqual([]);
+
+      act(() => store.getState().undo());
+      expect(store.getState().nodes.map((n) => n.id)).toEqual(["img1"]);
+    });
   });
 });
