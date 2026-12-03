@@ -76,16 +76,21 @@ function checkArgs(command: { name: string; args: readonly ArgSpec[] }, args: Re
   return null;
 }
 
+export interface PlanOptions {
+  // Seul le dispatch des reviews l'active : une commande interne est sinon traitée comme inconnue.
+  allowInternal?: boolean;
+}
+
 /**
  * Valide le lot entier avant toute exécution. Un seul défaut rejette tout le lot.
  * Si une commande demande confirmation, rien n'est exécuté et les cibles sont renvoyées.
  */
-export function planLot<C>(lot: readonly LotAction[], ctx: C): PlanResult<C> {
+export function planLot<C>(lot: readonly LotAction[], ctx: C, options: PlanOptions = {}): PlanResult<C> {
   const plan: PlannedAction<C>[] = [];
 
   for (const action of lot) {
     const command = getCommand<Record<string, unknown>, C>(action.name);
-    if (!command) {
+    if (!command || (command.internal && !options.allowInternal)) {
       return rejected("unknown_command", `Commande inconnue : "${action.name}".`);
     }
     if (!isPlainObject(action.args)) {
