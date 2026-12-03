@@ -57,6 +57,7 @@ import { GroupCard } from "./cards/GroupCard";
 import { GithubListCard } from "./github/GithubListCard";
 import { detectGithubRepo } from "./github/githubApi";
 import { AgentsPanelCard } from "./agentsPanel/AgentsPanelCard";
+import { PrReportCard } from "./reports/PrReportCard";
 import { SupervisionBanner } from "./supervision/SupervisionBanner";
 import { useCardSignals } from "./supervision/useCardSignals";
 
@@ -77,6 +78,7 @@ const nodeTypes = {
   "agents-panel": AgentsPanelCard,
   issues: IssuesCard,
   pulls: PullsCard,
+  "pr-report": PrReportCard,
 } satisfies NodeTypes;
 
 // Nœuds qui disparaissent avec la sélection, sauf les agents d'un cadre supprimé : ils sont libérés (FR-012).
