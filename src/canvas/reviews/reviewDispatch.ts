@@ -47,22 +47,32 @@ function planRequest(d: Dispatch): string {
   ].join(" ");
 }
 
-function sendLine(cardId: string, line: string): Promise<void> {
+async function sendLine(cardId: string, line: string): Promise<void> {
   const session = sessionForCard(cardId);
   if (!session) throw new Error("Terminal de l'orchestrateur introuvable.");
-  return ptyWrite(session, `${line}\r`);
+  await ptyWrite(session, `${line}\r`);
 }
 
-function fail(d: Dispatch, reason: string) {
+// Une ligne sûre pour le PTY : sans caractères de contrôle, espaces normalisés, 300 caractères au plus.
+function ptyLine(text: string): string {
+  return Array.from(text.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim())
+    .slice(0, 300)
+    .join("");
+}
+
+function markError(d: Dispatch, reason: string) {
   phases.set(d.reviewId, "error");
   void invoke("record_review_outcome", {
     workspaceId: d.workspaceId,
     reviewId: d.reviewId,
     outcome: { state: "error", errorReason: reason },
   }).catch(() => {});
-  // Message 3 : une seule ligne, envoyée une seule fois.
-  const line = `Review ${d.reviewId} : ${reason}`.replace(/\s+/g, " ");
-  sendLine(d.orchestratorCardId, line).catch(() => {});
+}
+
+// Refus de plan : passage en erreur puis message 3, une seule fois.
+function fail(d: Dispatch, reason: string) {
+  markError(d, reason);
+  sendLine(d.orchestratorCardId, ptyLine(`Review ${d.reviewId} : ${reason}`)).catch(() => {});
 }
 
 function schedule(d: Dispatch) {
@@ -72,7 +82,8 @@ function schedule(d: Dispatch) {
 function invalidRead(d: Dispatch) {
   d.invalidReads += 1;
   if (d.invalidReads >= MAX_INVALID_READS) {
-    fail(d, `Plan refusé : plan.json illisible ou JSON invalide après ${MAX_INVALID_READS} lectures successives.`);
+    // Pas de message 3 : le contrat le réserve au refus de plan, l'erreur est visible dans l'UI.
+    markError(d, `Plan refusé : plan.json illisible ou JSON invalide après ${MAX_INVALID_READS} lectures successives.`);
     return;
   }
   schedule(d);
@@ -167,7 +178,12 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     .getState()
     .nodes.find((n) => n.type === "pr-report" && n.data.review?.reviewId === reviewId)?.data.review;
   if (!review) throw new Error(`Review introuvable sur le board : ${reviewId}.`);
-  const { folder, sep } = await reviewFolder(activeId, reviewId);
+  // Posée avant le premier await : un appel concurrent voit la phase et sort.
+  phases.set(reviewId, "awaiting_plan");
+  const { folder, sep } = await reviewFolder(activeId, reviewId).catch((err: unknown) => {
+    phases.delete(reviewId);
+    throw err;
+  });
   const d: Dispatch = {
     workspaceId: activeId,
     store,
@@ -179,7 +195,6 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     sep,
     invalidReads: 0,
   };
-  phases.set(reviewId, "awaiting_plan");
   try {
     await sendLine(orchestratorCardId, planRequest(d));
   } catch (err) {
