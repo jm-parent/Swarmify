@@ -313,3 +313,52 @@ register<AddAgentToGroupArgs, ChatContext>({
     return { name: "add_agent_to_group", status: "done", message: "Agent rattaché au groupe.", cardId: agent_id };
   },
 });
+
+interface AddReviewerArgs {
+  reviewer: string;
+  title: string;
+  cli: AgentPreset;
+  brief: string;
+  reviewId: string;
+  groupId: string;
+  briefPath: string;
+}
+
+// `brief` est accepté pour le plan mais non lu : l'existence du fichier est vérifiée par le dispatcher (T010).
+register<AddReviewerArgs, ChatContext>({
+  name: "add_reviewer",
+  description:
+    "Crée la carte d'un reviewer de la review courante. Commande interne du dispatch : ne pas l'appeler directement.",
+  args: [
+    { name: "reviewer", type: "string", required: true, description: "Nom du reviewer" },
+    { name: "title", type: "string", required: true, description: "Titre de la carte" },
+    { name: "cli", type: "enum", required: true, values: CLI_ORDER, description: "CLI du reviewer" },
+    { name: "brief", type: "string", required: true, description: "Brief du reviewer, tel que dans le plan" },
+    { name: "reviewId", type: "string", required: true, description: "Identifiant de la review" },
+    { name: "groupId", type: "string", required: true, description: "Identifiant du groupe de review" },
+    { name: "briefPath", type: "string", required: true, description: "Chemin absolu du brief du reviewer" },
+  ],
+  resolve: ({ reviewId, groupId, reviewer }, ctx) => {
+    const nodes = ctx.store.getState().nodes;
+    if (!nodes.some((n) => n.id === groupId && n.type === "group")) {
+      throw new Error(`Groupe de review introuvable : ${groupId}.`);
+    }
+    const wanted = reviewer.toLowerCase();
+    if (nodes.some((n) => n.data.reviewId === reviewId && n.data.reviewer?.toLowerCase() === wanted)) {
+      throw new Error(`Reviewer déjà présent sur la review : « ${reviewer} ».`);
+    }
+    return { ok: true };
+  },
+  run: ({ reviewer, title, cli, reviewId, groupId, briefPath }, ctx) => {
+    const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
+    ctx.store.getState().updateCard(id, {
+      title,
+      reviewId,
+      reviewer,
+      terminal: { shell: "powershell", preset: cli, cwd: "", sessionId: crypto.randomUUID() },
+      startCommand: "Lis le brief de review puis applique-le : " + briefPath,
+    });
+    ctx.store.getState().addAgentToGroup(id, groupId);
+    return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} créé.`, cardId: id };
+  },
+});
