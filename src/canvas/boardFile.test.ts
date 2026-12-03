@@ -73,7 +73,7 @@ describe("boardFile", () => {
     expect(serializeBoard([node])).not.toContain("parentId");
   });
 
-  it("n'écrit jamais une carte pr-report dans board.json", () => {
+  it("un nœud pr-report n'est jamais sérialisé", () => {
     const report: BoardNode = { ...node, id: "r1", type: "pr-report" };
     const stored = JSON.parse(serializeBoard([node, report])) as { nodes: { id: string }[] };
     expect(stored.nodes.map((n) => n.id)).toEqual(["k1"]);
