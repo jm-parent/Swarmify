@@ -325,10 +325,24 @@ interface AddReviewerArgs {
 }
 
 // `brief` est accepté pour le plan mais non lu : l'existence du fichier est vérifiée par le dispatcher (T010).
+const SHELL_REVIEWER_REFUSED =
+  "cli shell non supporté pour un reviewer : le brief doit être appliqué par un agent (copilot, claude ou codex)";
+
+// La commande est tapée dans PowerShell : le chemin est entre guillemets doubles, donc `"`, `$` et le backtick sont refusés, avec les caractères de contrôle.
+function checkBriefPath(briefPath: string, reviewId: string, reviewer: string) {
+  const normalized = briefPath.replace(/\\/g, "/");
+  const absolute = /^([A-Za-z]:)?\//.test(normalized);
+  const tail = `/reviews/${reviewId}/briefs/${reviewer}.md`;
+  if (!absolute || !normalized.endsWith(tail) || /\p{Cc}|["$`]/u.test(briefPath)) {
+    throw new Error(`Chemin de brief invalide : « ${briefPath} ».`);
+  }
+}
+
 register<AddReviewerArgs, ChatContext>({
   name: "add_reviewer",
   description:
     "Crée la carte d'un reviewer de la review courante. Commande interne du dispatch : ne pas l'appeler directement.",
+  internal: true,
   args: [
     { name: "reviewer", type: "string", required: true, description: "Nom du reviewer" },
     { name: "title", type: "string", required: true, description: "Titre de la carte" },
@@ -338,7 +352,9 @@ register<AddReviewerArgs, ChatContext>({
     { name: "groupId", type: "string", required: true, description: "Identifiant du groupe de review" },
     { name: "briefPath", type: "string", required: true, description: "Chemin absolu du brief du reviewer" },
   ],
-  resolve: ({ reviewId, groupId, reviewer }, ctx) => {
+  resolve: ({ cli, reviewId, groupId, reviewer, briefPath }, ctx) => {
+    if (cli === "shell") throw new Error(SHELL_REVIEWER_REFUSED);
+    checkBriefPath(briefPath, reviewId, reviewer);
     const nodes = ctx.store.getState().nodes;
     if (!nodes.some((n) => n.id === groupId && n.type === "group")) {
       throw new Error(`Groupe de review introuvable : ${groupId}.`);
@@ -356,9 +372,10 @@ register<AddReviewerArgs, ChatContext>({
       reviewId,
       reviewer,
       terminal: { shell: "powershell", preset: cli, cwd: "", sessionId: crypto.randomUUID() },
-      startCommand: "Lis le brief de review puis applique-le : " + briefPath,
+      startCommand: `Lis le brief de review puis applique-le : "${briefPath}"`,
     });
     ctx.store.getState().addAgentToGroup(id, groupId);
     return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} créé.`, cardId: id };
   },
 });
+

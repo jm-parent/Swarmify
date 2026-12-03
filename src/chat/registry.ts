@@ -26,6 +26,8 @@ export interface CommandDefinition<A = Record<string, unknown>, C = unknown> {
   requiresConfirmation?: (args: A, ctx: C) => Target[] | null;
   resolve?: (args: A, ctx: C) => { ok: true } | { ok: false; candidates: Target[] };
   run: (args: A, ctx: C) => ActionResult;
+  // Commande réservée au code applicatif : absente du catalogue envoyé au modèle.
+  internal?: boolean;
 }
 
 const NAME_PATTERN = /^[a-z][a-z0-9_]*$/;
@@ -49,5 +51,7 @@ export function getCommand<A = Record<string, unknown>, C = unknown>(
 }
 
 export function listCommands(): { name: string; description: string; args: readonly ArgSpec[] }[] {
-  return [...commands.values()].map(({ name, description, args }) => ({ name, description, args }));
+  return [...commands.values()]
+    .filter((def) => !def.internal)
+    .map(({ name, description, args }) => ({ name, description, args }));
 }
