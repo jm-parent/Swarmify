@@ -61,6 +61,7 @@ pub fn run() {
             github::github_list_items,
             reviews::list_review_reports,
             reviews::read_review_report,
+            reviews::dismiss_review_report,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
