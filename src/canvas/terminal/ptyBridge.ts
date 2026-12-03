@@ -12,7 +12,6 @@ interface ExitPayload {
   code: number | null;
 }
 
-// Registre cardId -> session PTY, alimenté par ptySpawn et vidé par ptyKill.
 const sessionByCard = new Map<string, string>();
 
 // La session est `${cardId}#${n}` : l'identifiant de carte précède le dernier '#'.

@@ -14,6 +14,7 @@ describe("registre cardId -> session", () => {
 
   it("ne retrouve plus la session après ptyKill", async () => {
     await ptySpawn("card-b#1", spec, "C:\\work", 80, 24);
+    expect(sessionForCard("card-b")).toBe("card-b#1");
     await ptyKill("card-b#1");
     expect(sessionForCard("card-b")).toBeUndefined();
   });
