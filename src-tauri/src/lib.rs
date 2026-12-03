@@ -4,6 +4,7 @@ mod github;
 mod images;
 mod persistence;
 mod pty;
+mod reviews;
 mod workspaces;
 
 use tauri::Manager;
