@@ -47,7 +47,7 @@ export interface Level {
   findings: Finding[];
 }
 export type ReportContent =
-  | { kind: "ok"; levels: Level[] }
+  | { kind: "ok"; title?: string; levels: Level[] }
   | { kind: "malformed"; raw: string }
   | { kind: "missing"; expectedPath: string }
   | { kind: "unreadable"; reason: string };
