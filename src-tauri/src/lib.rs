@@ -20,6 +20,7 @@ pub fn run() {
             app.manage(db);
             app.manage(pty::PtyState::default());
             app.manage(chat::ChatState::default());
+            app.manage(reviews::ReviewLocks::default());
             let hooks_dir = app.path().app_data_dir()?.join("hooks");
             hooks::prepare_hooks_dir(&hooks_dir)?;
             app.manage(hooks::HooksState {
