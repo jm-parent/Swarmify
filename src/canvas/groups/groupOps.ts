@@ -149,7 +149,6 @@ export function removeAgentFromGroup(nodes: BoardNode[], agentId: string): Board
 }
 
 // Les membres ne sont jamais supprimés : ils deviennent libres à leur position absolue (FR-012).
-// Les membres ne sont jamais supprimés : ils deviennent libres à leur position absolue (FR-012).
 export function deleteGroup(nodes: BoardNode[], groupId: string): BoardNode[] {
   findGroup(nodes, groupId);
   const released = nodes
