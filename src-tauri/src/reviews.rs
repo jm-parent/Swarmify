@@ -229,7 +229,8 @@ mod tests {
 
     use super::{
         is_valid_review_id, is_valid_reviewer_name, is_valid_workspace_id, read_review_report_in,
-        read_review_reports, review_dir_in, ReportContent,
+        read_review_reports, reconcile_interrupted, review_dir_in, ReportContent, ReviewRecord,
+        ReviewState,
     };
 
     struct TempReviews(PathBuf);
@@ -357,6 +358,63 @@ mod tests {
     fn list_returns_empty_when_reviews_folder_is_missing() {
         let tmp = TempReviews::new("missing");
         assert!(read_review_reports(&tmp.0.join("absent"), &HashSet::new()).is_empty());
+    }
+
+    fn record(state: &str) -> ReviewRecord {
+        serde_json::from_str(&review_json("rev-1", state, 1, false)).unwrap()
+    }
+
+    #[test]
+    fn reconcile_marks_running_review_missing_from_active_ids_as_error() {
+        let mut record = record("running");
+        assert!(reconcile_interrupted(&mut record, &HashSet::new()));
+        assert_eq!(record.state, ReviewState::Error);
+        assert_eq!(record.error_reason.as_deref(), Some("review interrompue"));
+        assert!(record.ended_at.is_some());
+    }
+
+    #[test]
+    fn reconcile_keeps_running_review_that_is_still_active() {
+        let mut record = record("running");
+        let before = record.clone();
+        let active = HashSet::from(["rev-1".to_string()]);
+        assert!(!reconcile_interrupted(&mut record, &active));
+        assert_eq!(record, before);
+    }
+
+    #[test]
+    fn reconcile_never_changes_done_or_error_reviews() {
+        for state in ["done", "error"] {
+            let mut record = record(state);
+            let before = record.clone();
+            assert!(!reconcile_interrupted(&mut record, &HashSet::new()));
+            assert_eq!(record, before);
+        }
+    }
+
+    #[test]
+    fn list_persists_only_interrupted_reviews_to_disk() {
+        let tmp = TempReviews::new("reconcile-disk");
+        tmp.write_review("rev-gone", &review_json("rev-gone", "running", 1, false));
+        tmp.write_review("rev-live", &review_json("rev-live", "running", 1, false));
+        tmp.write_review("rev-done", &review_json("rev-done", "done", 1, false));
+        tmp.write_review("rev-error", &review_json("rev-error", "error", 1, false));
+        let read =
+            |folder: &str| fs::read_to_string(tmp.0.join(folder).join("review.json")).unwrap();
+        let live_before = read("rev-live");
+        let done_before = read("rev-done");
+        let error_before = read("rev-error");
+
+        let active = HashSet::from(["rev-live".to_string()]);
+        assert_eq!(read_review_reports(&tmp.0, &active).len(), 4);
+
+        let stored: ReviewRecord = serde_json::from_str(&read("rev-gone")).unwrap();
+        assert_eq!(stored.state, ReviewState::Error);
+        assert_eq!(stored.error_reason.as_deref(), Some("review interrompue"));
+        assert!(stored.ended_at.is_some());
+        assert_eq!(read("rev-live"), live_before);
+        assert_eq!(read("rev-done"), done_before);
+        assert_eq!(read("rev-error"), error_before);
     }
 
     #[test]
