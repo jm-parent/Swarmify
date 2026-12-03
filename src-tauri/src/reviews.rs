@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -81,12 +82,14 @@ pub(crate) fn review_dir(
     if !is_valid_workspace_id(workspace_id) {
         return Err("Identifiant de workspace invalide".to_string());
     }
+    review_dir_in(&workspace_dir(app, workspace_id)?, review_id)
+}
+
+fn review_dir_in(workspace_root: &Path, review_id: &str) -> Result<PathBuf, String> {
     if !is_valid_review_id(review_id) {
         return Err("Identifiant de review invalide".to_string());
     }
-    Ok(workspace_dir(app, workspace_id)?
-        .join("reviews")
-        .join(review_id))
+    Ok(workspace_root.join("reviews").join(review_id))
 }
 
 #[tauri::command]
@@ -119,13 +122,81 @@ fn is_listed(record: &ReviewRecord) -> bool {
     record.version == REVIEW_VERSION && !record.dismissed
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ReportContent {
+    Text {
+        raw: String,
+    },
+    Missing {
+        #[serde(rename = "expectedPath")]
+        expected_path: String,
+    },
+    Unreadable {
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewReport {
+    pub review: ReviewRecord,
+    pub report: ReportContent,
+}
+
+#[tauri::command]
+pub fn read_review_report(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<ReviewReport, String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    read_review_report_in(&dir)
+}
+
+fn read_review_report_in(dir: &Path) -> Result<ReviewReport, String> {
+    let review = read_review_record(dir)?;
+    Ok(ReviewReport {
+        review,
+        report: read_report_content(dir),
+    })
+}
+
+fn read_review_record(dir: &Path) -> Result<ReviewRecord, String> {
+    let body = fs::read_to_string(dir.join("review.json"))
+        .map_err(|err| format!("review.json illisible : {err}"))?;
+    let record: ReviewRecord =
+        serde_json::from_str(&body).map_err(|err| format!("review.json invalide : {err}"))?;
+    if record.version != REVIEW_VERSION {
+        return Err(format!(
+            "version de review.json non prise en charge : {}",
+            record.version
+        ));
+    }
+    Ok(record)
+}
+
+fn read_report_content(dir: &Path) -> ReportContent {
+    let path = dir.join("rapport.md");
+    match fs::read_to_string(&path) {
+        Ok(raw) => ReportContent::Text { raw },
+        Err(err) if err.kind() == ErrorKind::NotFound => ReportContent::Missing {
+            expected_path: path.to_string_lossy().into_owned(),
+        },
+        Err(err) => ReportContent::Unreadable {
+            reason: format!("rapport.md illisible : {err}"),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
     use super::{
-        is_valid_reviewer_name, is_valid_review_id, is_valid_workspace_id, read_review_reports,
+        is_valid_review_id, is_valid_reviewer_name, is_valid_workspace_id, read_review_report_in,
+        read_review_reports, review_dir_in, ReportContent,
     };
 
     struct TempReviews(PathBuf);
@@ -253,5 +324,87 @@ mod tests {
     fn list_returns_empty_when_reviews_folder_is_missing() {
         let tmp = TempReviews::new("missing");
         assert!(read_review_reports(&tmp.0.join("absent")).is_empty());
+    }
+
+    #[test]
+    fn review_dir_rejects_invalid_and_reserved_review_ids() {
+        let tmp = TempReviews::new("dir-ids");
+        assert!(review_dir_in(&tmp.0, "CON").is_err());
+        assert!(review_dir_in(&tmp.0, "../escape").is_err());
+        assert_eq!(
+            review_dir_in(&tmp.0, "rev-1").unwrap(),
+            tmp.0.join("reviews").join("rev-1")
+        );
+    }
+
+    #[test]
+    fn report_returns_text_when_rapport_exists() {
+        let tmp = TempReviews::new("report-text");
+        tmp.write_review("rev-1", &review_json("rev-1", "done", 1, false));
+        fs::write(tmp.0.join("rev-1").join("rapport.md"), "# Rapport\n").unwrap();
+        let report = read_review_report_in(&tmp.0.join("rev-1")).unwrap();
+        assert_eq!(report.review.review_id, "rev-1");
+        assert_eq!(
+            report.report,
+            ReportContent::Text {
+                raw: "# Rapport\n".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn report_returns_missing_with_expected_path_when_rapport_absent() {
+        let tmp = TempReviews::new("report-missing");
+        tmp.write_review("rev-1", &review_json("rev-1", "running", 1, false));
+        let dir = tmp.0.join("rev-1");
+        let report = read_review_report_in(&dir).unwrap();
+        assert_eq!(
+            report.report,
+            ReportContent::Missing {
+                expected_path: dir.join("rapport.md").to_string_lossy().into_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn report_returns_unreadable_when_rapport_is_not_utf8() {
+        let tmp = TempReviews::new("report-bad-utf8");
+        tmp.write_review("rev-1", &review_json("rev-1", "done", 1, false));
+        fs::write(tmp.0.join("rev-1").join("rapport.md"), [0xff, 0xfe, 0x00]).unwrap();
+        let report = read_review_report_in(&tmp.0.join("rev-1")).unwrap();
+        assert!(matches!(report.report, ReportContent::Unreadable { .. }));
+    }
+
+    #[test]
+    fn report_fails_when_review_json_is_missing_or_version_unknown() {
+        let tmp = TempReviews::new("report-review-errors");
+        assert!(read_review_report_in(&tmp.0.join("absent")).is_err());
+        tmp.write_review("rev-2", &review_json("rev-2", "done", 2, false));
+        assert!(read_review_report_in(&tmp.0.join("rev-2")).is_err());
+    }
+
+    #[test]
+    fn report_content_serializes_kind_tags_in_camel_case() {
+        let text = serde_json::to_value(ReportContent::Text {
+            raw: "x".to_string(),
+        })
+        .unwrap();
+        assert_eq!(text, serde_json::json!({ "kind": "text", "raw": "x" }));
+        let missing = serde_json::to_value(ReportContent::Missing {
+            expected_path: "/a/rapport.md".to_string(),
+        })
+        .unwrap();
+        assert_eq!(
+            missing,
+            serde_json::json!({ "kind": "missing", "expectedPath": "/a/rapport.md" })
+        );
+        let unreadable = serde_json::to_value(ReportContent::Unreadable {
+            reason: "r".to_string(),
+        })
+        .unwrap();
+        assert_eq!(
+            unreadable,
+            serde_json::json!({ "kind": "unreadable", "reason": "r" })
+        );
     }
 }
