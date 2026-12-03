@@ -124,13 +124,7 @@ pub fn chat_send(app: AppHandle, state: State<ChatState>, request_id: String, pr
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(_) => {
-            let _ = app.emit("chat-result", ChatResult::failed(request_id, "unavailable"));
-            return Ok(());
-        }
-    };
+    let mut child = spawned.map_err(|_| "copilot_not_found".to_string())?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
