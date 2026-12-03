@@ -113,6 +113,11 @@ export interface CardData extends Record<string, unknown> {
   github?: GithubModuleData;
   // Présent uniquement sur les nœuds de type "pr-report".
   review?: ReviewData;
+  // Présents uniquement sur les cartes reviewer créées par le plan d'orchestration.
+  reviewId?: string;
+  reviewer?: string;
+  // Horodatage (ms) du dernier lancement de la carte.
+  spawnedAt?: number;
 }
 
 export type BoardNode = Node<CardData, CardType>;

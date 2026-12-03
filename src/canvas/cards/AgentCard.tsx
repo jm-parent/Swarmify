@@ -107,6 +107,8 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       ];
       const cwd = folder;
       const spec = buildLaunch(cfg, resume);
+      // Avant ptySpawn : les signaux écrits après ce lancement ont at >= spawnedAt.
+      updateCard(id, { spawnedAt: Date.now() });
       await ptySpawn(session, spec, cwd, term.cols, term.rows, { SWARMIFY_CARD_ID: id });
       markCardLaunched(id);
       setRunning(true);
