@@ -1,6 +1,6 @@
 # Contrat : messages envoyés à l'orchestrateur
 
-Swarmify envoie ces messages dans le terminal (PTY) de la carte orchestrateur, avec `ptyWrite` sur la session courante de la carte (research.md §2). Ils sont en français. Ils ne sont ni parsés ni renvoyés : Swarmify ne lit que les fichiers produits.
+Swarmify envoie ces messages dans le terminal (PTY) de la carte orchestrateur, avec `ptyWrite` sur la session courante de la carte (research.md §2). Ils sont en français. Swarmify ne parse pas ces messages et n'attend pas de réponse textuelle : il ne lit que les fichiers produits. Seule exception : la raison d'un refus de plan est renvoyée une fois à l'orchestrateur (message 3).
 
 ## Message 1 : demande de plan
 
@@ -11,6 +11,7 @@ Contenu attendu :
 - l'identifiant de la review et le dossier absolu `reviews/<reviewId>/`
 - la référence de la PR (`owner/repo#number`) et le chemin absolu du worktree, en lecture seule pour les reviewers
 - l'ordre d'écriture : d'abord un fichier `briefs/<reviewer>.md` par reviewer, puis `plan.json` en dernier
+- chaque fichier est écrit dans un fichier temporaire puis renommé (FR-020) ; un brief existant n'est jamais réécrit (FR-008)
 - le format de `plan.json` (renvoi au [contrat](./plan-json.md), pas de copie intégrale)
 - le plafond de 4 reviewers
 - la règle : une seule commande de build ou de test à la fois, à tout moment, dans le worktree (FR-010)
@@ -33,6 +34,17 @@ Contenu attendu :
 - la fin attendue : l'orchestrateur n'écrit rien d'autre que `rapport.md` (FR-017)
 
 Swarmify ne vérifie que l'écriture et la validité du format. Le contenu technique reste à la charge de l'orchestrateur.
+
+## Message 3 : refus de plan
+
+Envoyé une seule fois, quand un plan est refusé. La review passe en `error` : aucun nouveau plan n'est attendu.
+
+Contenu attendu :
+
+- l'identifiant de la review
+- la raison du refus, telle qu'écrite dans `review.json.errorReason` (français)
+
+Contrainte d'envoi : une seule ligne, comme les autres messages.
 
 ## Ce que Swarmify n'envoie pas
 

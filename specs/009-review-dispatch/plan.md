@@ -39,8 +39,9 @@ Approche technique (détail dans [research.md](./research.md)) : le canal vers l
 | 1. Cadrage avant code | spec, clarify (5 questions), plan et research faits ; checklist 16/16 | PASS |
 | 2. Brainstorming en conversation | pas de skill `brainstorming` dans ce repo | PASS |
 | 3. Exécution confiée à Superpowers | exécution prévue via `subagent-driven-development` ou `executing-plans` sur `tasks.md`, sans re-planifier | PASS (à réaliser) |
-| 4. Le plan est tasks.md | `tasks.md` reste à produire par `/speckit-tasks` ; `plan.md` ne porte pas de liste de tâches | PASS (en attente) |
+| 4. Le plan est tasks.md | `tasks.md` produit (30 tâches) ; `plan.md` ne porte pas de liste de tâches | PASS |
 | 5. La spec suit le code | le spec 009 doit être corrigé si l'implémentation diverge (ex. O-4, décision reviewer en échec) | PASS (à surveiller) |
+| Passe impeccable (UI) | T030 planifiée après T025 et T029, avant la revue de code (constitution, lignes 20–22) | PASS (T030 planifiée) |
 | Calibrage | multi-composant (Rust, pty, chat, canvas) et plus de 2 h : cadre complet | PASS |
 
 Aucune violation. Pas d'entrée dans Complexity Tracking.
@@ -84,12 +85,13 @@ src/canvas/reviews/                    # NOUVEAU dossier
 ├── planValidation.ts        # validation pure de plan.json (+ .test.ts)
 ├── reviewerTracking.ts      # fin d'un reviewer : signal Stop + findings (+ .test.ts)
 └── reviewDispatch.ts        # machine de phases, lecture 2 s, appels Tauri (+ .test.ts)
+├── devTrigger.ts            # TEMPORAIRE : window.__swarmifyStartReview (retiré en 010)
 
-src/canvas/terminal/ptyBridge.ts     # MODIFIÉ : registre cardId -> session PTY
+src/canvas/terminal/ptyBridge.ts     # MODIFIÉ : registre cardId -> session PTY (+ ptyBridge.test.ts)
 src/canvas/cards/AgentCard.tsx       # MODIFIÉ : publie la session, horodate spawnedAt
 src/canvas/reports/PrReportCard.tsx  # MODIFIÉ : bouton « Clore » (FR-021)
 src/canvas/types.ts                  # MODIFIÉ : champs reviewer sur la carte
-src/chat/commands.ts                 # MODIFIÉ : commande add_reviewer (idempotent)
+src/chat/commands.ts                 # MODIFIÉ : commande add_reviewer (idempotent, + commands.test.ts)
 ```
 
 Fichiers partagés avec 010 : `src/chat/commands.ts` et le store du board. Les tâches qui les touchent ne doivent pas tourner en parallèle.

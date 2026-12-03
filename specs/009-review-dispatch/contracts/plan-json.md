@@ -40,7 +40,7 @@ Fichier écrit par l'agent orchestrateur dans `reviews/<reviewId>/plan.json`. Lu
 
 ## Refus
 
-Un seul défaut refuse tout le plan. Aucune carte n'est créée (FR-002). Le motif est écrit dans `review.json.errorReason`, en français, et nomme le premier défaut trouvé. Exemple : `Plan refusé : reviewer "securite" : brief absent (briefs/securite.md).`
+Un seul défaut refuse tout le plan. Aucune carte n'est créée (FR-002). Le motif est écrit dans `review.json.errorReason`, en français, et nomme le premier défaut trouvé. Exemple : `Plan refusé : reviewer "securite" : brief absent (briefs/securite.md).` Le même motif est renvoyé une fois à l'orchestrateur sur une ligne (message 3 de [orchestrator-messages.md](./orchestrator-messages.md)).
 
 ## Plan unique
 
@@ -48,8 +48,8 @@ Le plan est consommé une fois par review. Un second `plan.json` après le premi
 
 ## Ordre de vérification
 
-1. Lecture du fichier (absent ou illisible → `error`, FR-014).
-2. Parse JSON et forme (version, actions, noms, champs).
+1. Lecture du fichier : absent → attendre le sondage suivant, sans limite de temps (la review reste `running` jusqu'à Clore, cas de bord de spec.md).
+2. Parse JSON et forme (version, actions, noms, champs). JSON invalide → relire au sondage suivant ; `error` après 5 lectures invalides consécutives (≈ 10 s avec le sondage de 2 s, FR-014). Une forme invalide est refusée tout de suite.
 3. Règles de nom, unicité, plafond.
 4. Existence des briefs (`review_files_exist`, Rust).
 5. Pas de doublon avec le plateau.

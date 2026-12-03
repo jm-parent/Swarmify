@@ -64,14 +64,14 @@ Le plafond de 4 reviewers par review est appliqué par Swarmify, pas seulement p
 
 **Why this priority**: Ces règles empêchent un orchestrateur défaillant de saturer le canvas ou de laisser une review bloquée.
 
-**Independent Test**: Émettre un plan avec 5 actions `add_reviewer`, puis un plan avec une action inconnue. Vérifier qu'aucune carte n'est créée dans les deux cas et que l'orchestrateur reçoit une erreur. Faire échouer un reviewer et vérifier que les autres se terminent.
+**Independent Test**: Émettre un plan avec 5 actions `add_reviewer`, puis un plan avec une action inconnue. Vérifier qu'aucune carte n'est créée dans les deux cas et que la raison du refus est renvoyée à l'orchestrateur. Faire échouer un reviewer et vérifier que les autres se terminent.
 
 **Acceptance Scenarios**:
 
-1. **Given** un plan de 5 actions `add_reviewer`, **When** il est validé, **Then** le plan est refusé entièrement, aucune carte n'est créée et l'erreur est visible sur la carte orchestrateur.
+1. **Given** un plan de 5 actions `add_reviewer`, **When** il est validé, **Then** le plan est refusé entièrement, aucune carte n'est créée, et la raison du refus est visible sur la review et renvoyée à l'orchestrateur.
 2. **Given** un plan contenant une action inconnue, **When** il est validé, **Then** le plan est refusé entièrement et aucune carte n'est créée.
 3. **Given** une review avec trois reviewers dont un échoue, **When** les autres se terminent, **Then** la review passe à l'état `error` avec la liste des reviewers en échec, et l'orchestrateur ne reçoit aucune demande de `rapport.md`.
-4. **Given** un plan présent mais illisible (JSON invalide), **When** Swarmify le lit, **Then** aucun reviewer n'est créé et la review passe à `error` avec une raison lisible.
+4. **Given** un plan présent mais illisible (JSON invalide), **When** Swarmify le relit à chaque sondage et que 5 lectures consécutives sont invalides, **Then** aucun reviewer n'est créé et la review passe à `error` avec une raison lisible.
 
 ---
 
@@ -114,7 +114,7 @@ Quand tous les reviewers ont fini, Swarmify demande à l'orchestrateur de rédig
 - **FR-007**: System MUST accept reviewer and review identifiers only when they contain `[A-Za-z0-9_-]`, and MUST reject any other value.
 - **FR-008**: System MUST refuse an action that reuses the name of an existing reviewer in the same review, and MUST NOT overwrite an existing brief.
 - **FR-009**: System MUST create one isolated worktree per review, from the branch of the pull request, and MUST share it between all reviewers of that review.
-- **FR-010**: Each reviewer's brief MUST tell it to run at most one build or test command at a time on the shared worktree, and not to start one while another reviewer's build or test is running. Swarmify does not enforce this lock; it is verified only through the final check in FR-011.
+- **FR-010**: Each reviewer's brief MUST tell it to run at most one build or test command at a time on the shared worktree, and not to start one while another reviewer's build or test is running. Swarmify neither enforces nor verifies this rule; FR-011 only checks tracked-file modifications.
 - **FR-011**: System MUST check once, after all reviewers of a review have finished, whether a tracked file of the worktree was modified, and MUST record any modification on the review with the affected files. Modifications are not attributed to a reviewer. Untracked files are not checked.
 - **FR-012**: System MUST NOT modify the user's repository or the pull request branch as part of a review.
 - **FR-013**: System MUST treat a reviewer as finished when its hook reports idle AND `findings/<reviewer>.md` exists. When the hook reports idle and the file is missing, the reviewer MUST be set to `error` immediately, with no waiting period.

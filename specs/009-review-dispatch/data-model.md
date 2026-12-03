@@ -81,14 +81,14 @@ Résultat unique, après la fin de tous les reviewers (FR-011) :
 ## Transitions de `state`
 
 ```text
-running --(plan refusé / lecture impossible / worktree KO)--> error
+running --(plan refusé / JSON invalide après 5 lectures / worktree KO)--> error
 running --(rapport.md écrit et valide)--> done
 running --(au moins un reviewer en error, tous les autres terminés)--> error, failedReviewers renseigné (FR-015) ; pas de demande de rapport
 running --(reviewer idle sans findings)--> error du reviewer (carte) ; la review continue jusqu'à la fin des autres
 running --(Clore, FR-021)--> error "annulée par l'utilisateur"
 ```
 
-Règle : `done` exige `rapport.md` valide (FR-017). Un reviewer en échec ne produit donc pas de `done`. Le choix de ne pas demander de rapport dans ce cas est consigné dans [research.md](./research.md) (décision à confirmer).
+Règle : `done` exige `rapport.md` valide (FR-017). Un reviewer en échec ne produit donc pas de `done`. Le choix de ne pas demander de rapport dans ce cas est consigné dans [research.md](./research.md) (O-4, tranché).
 
 ## Phase de dispatch (en mémoire, non persistée)
 

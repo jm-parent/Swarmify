@@ -101,5 +101,5 @@ Idle sans `findings/<reviewer>.md` → `error` immédiatement (FR-013, réponse 
 
 - **O-1 (redémarrage)** : tranché. Au redémarrage, `claim_startup_sweep` (`reviews.rs:112-116`) passe une review `running` en `error`, comme en 008. Pas de reprise automatique en 009.
 - **O-2 (reviewers après Clore)** : tranché. « Clore » ne touche pas aux reviewers déjà lancés. Ils continuent de tourner.
-- **O-3 (`session` et PTY)** : la clé `cardId → session` est nouvelle. Elle n'a pas encore été testée à l'exécution. La vérifier avec `npm run tauri dev`.
+- **O-3 (`session` et PTY)** : la clé `cardId → session` est nouvelle. Elle n'a pas encore été testée à l'exécution. La vérifier avec `npm run tauri dev`. Gate : T029.
 - **O-4 (reviewer en échec et rapport)** : tranché. Si un reviewer échoue, la review passe en `error` et Swarmify ne demande pas de `rapport.md`.
