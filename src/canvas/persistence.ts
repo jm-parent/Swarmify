@@ -4,9 +4,11 @@ import { dedupeGithubModules, parseBoard, parseBoardNodes, serializeBoard } from
 import type { BoardStore } from "./boardStore";
 import { errorMessage, imagesFolderFor, importImageAsset, joinImagePath } from "./images";
 import { useImportNotice } from "./ImportNotice";
-import type { BoardNode, ImageAsset } from "./types";
+import { createReportCard, stackReportCards } from "./reports/reportOps";
+import type { BoardNode, ImageAsset, ReportContent, ReviewData } from "./types";
 
 const SAVE_DEBOUNCE_MS = 500;
+const REVIEW_POLL_MS = 2000;
 
 // Workspaces déjà purgés pendant ce lancement de l'application.
 const purgedWorkspaces = new Set<string>();
@@ -73,6 +75,140 @@ export function attachAutosave(store: BoardStore): () => void {
   };
 }
 
+// Forme de list_review_reports : camelCase, sans corps de rapport ; errorReason vaut null quand il est absent côté Rust.
+type ReviewRecord = Omit<ReviewData, "report" | "errorReason"> & { startedAt: number; errorReason: string | null };
+
+// Forme de report renvoyée par read_review_report (tag `kind`).
+type RawReport =
+  | { kind: "text"; raw: string }
+  | { kind: "missing"; expectedPath: string }
+  | { kind: "unreadable"; reason: string };
+
+type DiscoveredReview = { review: Omit<ReviewData, "report">; report: ReportContent };
+
+function toReview(record: ReviewRecord): Omit<ReviewData, "report"> {
+  return {
+    reviewId: record.reviewId,
+    groupId: record.groupId,
+    prRef: record.prRef,
+    state: record.state,
+    errorReason: record.errorReason ?? undefined,
+    failedReviewers: record.failedReviewers,
+    dismissed: record.dismissed,
+  };
+}
+
+function toReportContent(report: RawReport): ReportContent {
+  switch (report.kind) {
+    case "text":
+      // Placeholder : le texte brut est gardé tel quel jusqu'à parseRapport (T029).
+      return { kind: "malformed", raw: report.raw };
+    case "missing":
+      return { kind: "missing", expectedPath: report.expectedPath };
+    case "unreadable":
+      return { kind: "unreadable", reason: report.reason };
+  }
+}
+
+// Un résultat qui n'est pas un tableau compte comme une liste vide.
+async function listReviews(workspaceId: string): Promise<ReviewRecord[]> {
+  const listed = await invoke<unknown>("list_review_reports", { workspaceId });
+  return Array.isArray(listed) ? (listed as ReviewRecord[]) : [];
+}
+
+// Une lecture qui échoue donne une carte « illisible » plutôt qu'une nouvelle tentative toutes les 2 s.
+async function readDiscoveredReview(workspaceId: string, record: ReviewRecord): Promise<DiscoveredReview> {
+  const review = toReview(record);
+  try {
+    const { report } = await invoke<{ report: RawReport }>("read_review_report", {
+      workspaceId,
+      reviewId: record.reviewId,
+    });
+    return { review, report: toReportContent(report) };
+  } catch (err) {
+    return { review, report: { kind: "unreadable", reason: errorMessage(err) } };
+  }
+}
+
+function reviewIdsOnBoard(nodes: BoardNode[]): Set<string> {
+  return new Set(nodes.flatMap((n) => (n.type === "pr-report" && n.data.review ? [n.data.review.reviewId] : [])));
+}
+
+// Reviews sans carte sur le canvas dont le groupe existe, dans l'ordre de création.
+function missingReviews(nodes: BoardNode[], listed: ReviewRecord[]): ReviewRecord[] {
+  const onBoard = reviewIdsOnBoard(nodes);
+  const groupIds = new Set(nodes.filter((n) => n.type === "group").map((n) => n.id));
+  return listed
+    .filter((record) => !onBoard.has(record.reviewId) && groupIds.has(record.groupId))
+    .sort((a, b) => a.startedAt - b.startedAt);
+}
+
+async function readNewReports(workspaceId: string, nodes: BoardNode[]): Promise<DiscoveredReview[]> {
+  const missing = missingReviews(nodes, await listReviews(workspaceId));
+  return Promise.all(missing.map((record) => readDiscoveredReview(workspaceId, record)));
+}
+
+// Recontrôle le groupe et les doublons au moment d'écrire : le board a pu changer pendant les appels IPC.
+// Renvoie `nodes` tel quel si rien n'est ajouté.
+function addReportCards(nodes: BoardNode[], discovered: DiscoveredReview[]): BoardNode[] {
+  const onBoard = reviewIdsOnBoard(nodes);
+  const groups = new Map(nodes.filter((n) => n.type === "group").map((n): [string, BoardNode] => [n.id, n]));
+  const fresh: { group: BoardNode; card: BoardNode }[] = [];
+  for (const { review, report } of discovered) {
+    const group = groups.get(review.groupId);
+    if (!group || onBoard.has(review.reviewId)) continue;
+    onBoard.add(review.reviewId);
+    fresh.push({ group, card: createReportCard(group, review, report) });
+  }
+  if (fresh.length === 0) return nodes;
+
+  // Une carte nouvelle est placée après les existantes du tableau : inverser donne la plus récente en tête.
+  const all = [...nodes, ...fresh.map(({ card }) => card)];
+  const stacked = new Map<string, BoardNode>();
+  for (const group of new Set(fresh.map(({ group }) => group))) {
+    const cards = all.filter((n) => n.type === "pr-report" && n.data.review?.groupId === group.id).reverse();
+    for (const card of stackReportCards(group, cards)) stacked.set(card.id, card);
+  }
+  return all.map((n) => stacked.get(n.id) ?? n);
+}
+
+async function withDiscoveredReports(workspaceId: string, nodes: BoardNode[]): Promise<BoardNode[]> {
+  try {
+    return addReportCards(nodes, await readNewReports(workspaceId, nodes));
+  } catch (err) {
+    console.error("Découverte des rapports de revue impossible :", err);
+    return nodes;
+  }
+}
+
+// Crée les cartes des reviews qui apparaissent pendant que le canvas est ouvert (FR-003). Le retour arrête le polling.
+export function attachReviewDiscovery(store: BoardStore): () => void {
+  const { workspaceId } = store.getState();
+  let inFlight = false;
+  let stopped = false;
+
+  async function poll() {
+    if (inFlight) return;
+    inFlight = true;
+    try {
+      const entries = await readNewReports(workspaceId, store.getState().nodes);
+      if (stopped) return;
+      const nodes = addReportCards(store.getState().nodes, entries);
+      if (nodes !== store.getState().nodes) store.setState({ nodes });
+    } catch (err) {
+      if (!stopped) console.error("Découverte des rapports de revue impossible :", err);
+    } finally {
+      inFlight = false;
+    }
+  }
+
+  const timer = setInterval(poll, REVIEW_POLL_MS);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
+}
+
 // Board sauvegardé d'un workspace, prêt à être donné au store. undefined si rien n'est sauvegardé ; lève une erreur si le board existe mais ne se lit pas.
 export async function loadWorkspaceNodes(workspaceId: string, folder: string): Promise<BoardNode[] | undefined> {
   let loaded: { nodes: BoardNode[]; dropped: BoardNode[] };
@@ -83,7 +219,7 @@ export async function loadWorkspaceNodes(workspaceId: string, folder: string): P
   } catch (err) {
     throw new Error(`Chargement du board impossible : ${errorMessage(err)}`);
   }
-  const nodes = withFolder(loaded.nodes, folder);
+  const nodes = await withDiscoveredReports(workspaceId, withFolder(loaded.nodes, folder));
   // Le doublon écarté reste dans le fichier : il n'est réécrit qu'à la prochaine sauvegarde normale.
   if (loaded.dropped.length > 0) {
     useImportNotice

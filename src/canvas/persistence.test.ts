@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { serializeBoard } from "./boardFile";
 import { createBoardStore, createCard } from "./boardStore";
-import { attachAutosave, loadWorkspaceNodes, withFolder } from "./persistence";
+import { createGroup } from "./groups/groupOps";
+import { attachAutosave, attachReviewDiscovery, loadWorkspaceNodes, withFolder } from "./persistence";
 import type { BoardNode } from "./types";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -144,5 +145,74 @@ describe("persistence", () => {
 
     vi.mocked(invoke).mockResolvedValueOnce("pas du json");
     await expect(loadWorkspaceNodes("ws-1", "C:\\projet")).rejects.toThrow("Chargement du board impossible");
+  });
+
+  describe("découverte des rapports de revue", () => {
+    const REVIEW = {
+      reviewId: "rev-1",
+      groupId: "g1",
+      prRef: { owner: "o", repo: "r", number: 7 },
+      state: "done",
+      errorReason: null,
+      failedReviewers: [],
+      dismissed: false,
+      startedAt: 1,
+      endedAt: 2,
+    };
+
+    function groupNode(id: string): BoardNode {
+      return createGroup([], { id }).nodes[0];
+    }
+
+    it("crée au chargement la carte d'une review listée dont le groupe existe", async () => {
+      vi.mocked(invoke).mockImplementation(async (command: string) => {
+        if (command === "load_board") return serializeBoard([groupNode("g1")]);
+        if (command === "list_review_reports") return [REVIEW];
+        if (command === "read_review_report") return { review: REVIEW, report: { kind: "text", raw: "# Rapport" } };
+        return null;
+      });
+
+      const nodes = await loadWorkspaceNodes("ws-review", "C:\\projet");
+
+      const card = nodes?.find((n) => n.type === "pr-report");
+      expect(card?.data.review).toMatchObject({
+        reviewId: "rev-1",
+        groupId: "g1",
+        report: { kind: "malformed", raw: "# Rapport" },
+      });
+      expect(invoke).toHaveBeenCalledWith("read_review_report", { workspaceId: "ws-review", reviewId: "rev-1" });
+    });
+
+    it("ne crée pas de carte pour une review dont le groupe est absent, et ne la lit pas", async () => {
+      vi.mocked(invoke).mockImplementation(async (command: string) => {
+        if (command === "load_board") return serializeBoard([groupNode("autre")]);
+        if (command === "list_review_reports") return [REVIEW];
+        return null;
+      });
+
+      const nodes = await loadWorkspaceNodes("ws-review-absent", "C:\\projet");
+
+      expect(nodes?.some((n) => n.type === "pr-report")).toBe(false);
+      expect(invoke).not.toHaveBeenCalledWith("read_review_report", expect.anything());
+    });
+
+    it("ne duplique pas la carte d'une review à la passe de découverte suivante", async () => {
+      vi.useFakeTimers();
+      vi.mocked(invoke).mockImplementation(async (command: string) => {
+        if (command === "list_review_reports") return [REVIEW];
+        if (command === "read_review_report") return { review: REVIEW, report: { kind: "missing", expectedPath: "rapport.md" } };
+        return null;
+      });
+      const store = createBoardStore("ws-review-live", "C:\\projet", [groupNode("g1")]);
+      const detach = attachReviewDiscovery(store);
+
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(store.getState().nodes.filter((n) => n.type === "pr-report")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      detach();
+
+      expect(store.getState().nodes.filter((n) => n.type === "pr-report")).toHaveLength(1);
+      expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "read_review_report")).toHaveLength(1);
+    });
   });
 });

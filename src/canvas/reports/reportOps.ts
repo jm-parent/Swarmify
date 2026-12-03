@@ -69,3 +69,14 @@ export function createReportEdge(groupId: string, cardId: string, state: ReviewS
     markerEnd: { type: MarkerType.ArrowClosed },
   };
 }
+
+// Flèches dérivées à chaque rendu, jamais stockées : une carte dont le groupe n'existe plus n'en reçoit pas.
+export function reportEdgesOf(nodes: BoardNode[], reducedMotion: boolean): Edge[] {
+  const groupIds = new Set(nodes.filter((n) => n.type === "group").map((n) => n.id));
+  return nodes.flatMap((node) => {
+    const review = node.type === "pr-report" ? node.data.review : undefined;
+    return review && groupIds.has(review.groupId)
+      ? [createReportEdge(review.groupId, node.id, review.state, reducedMotion)]
+      : [];
+  });
+}

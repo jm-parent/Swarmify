@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoardNode, ReviewState } from "../types";
-import { createReportEdge, followReportCards, stackReportCards } from "./reportOps";
+import { createReportEdge, followReportCards, reportEdgesOf, stackReportCards } from "./reportOps";
 
 function report(id: string, groupId: string, position = { x: 0, y: 0 }): BoardNode {
   return {
@@ -80,6 +80,19 @@ describe("createReportEdge", () => {
 
   it("garde la flèche immobile en running quand le mouvement est réduit", () => {
     expect(createReportEdge("gA", "r1", "running", true).animated).toBe(false);
+  });
+});
+
+describe("reportEdgesOf", () => {
+  it("ne relie que les cartes dont le groupe existe, sans animation en mouvement réduit", () => {
+    const running = report("r1", "gA");
+    running.data.review = { ...running.data.review!, state: "running" };
+    const nodes = [group("gA", { x: 0, y: 0 }), running, report("r2", "gGone")];
+
+    const edges = reportEdgesOf(nodes, true);
+
+    expect(edges.map((e) => [e.source, e.target])).toEqual([["gA", "r1"]]);
+    expect(edges[0].animated).toBe(false);
   });
 });
 

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { forgetChat } from "../chat/chatRegistry";
 import { createBoardStore, type BoardStore } from "../canvas/boardStore";
 import { basename, errorMessage } from "../canvas/images";
-import { attachAutosave, loadWorkspaceNodes } from "../canvas/persistence";
+import { attachAutosave, attachReviewDiscovery, loadWorkspaceNodes } from "../canvas/persistence";
 import {
   createWorkspace,
   deleteWorkspace,
@@ -28,6 +28,16 @@ export function pickStartupWorkspace(list: Workspace[]): Workspace | undefined {
     if (!best || recency(ws) > recency(best)) best = ws;
   }
   return best;
+}
+
+// L'autosave et la découverte des rapports vont ensemble : un seul détachement les coupe.
+function attachBoard(store: BoardStore): () => void {
+  const detachAutosave = attachAutosave(store);
+  const detachDiscovery = attachReviewDiscovery(store);
+  return () => {
+    detachAutosave();
+    detachDiscovery();
+  };
 }
 
 export interface OpenBoard {
@@ -102,7 +112,7 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
     } catch (err) {
       // La suppression a échoué : le workspace existe toujours, on reprend la sauvegarde.
       if (entry) {
-        set((s) => ({ open: { ...s.open, [id]: { store: entry.store, detach: attachAutosave(entry.store) } } }));
+        set((s) => ({ open: { ...s.open, [id]: { store: entry.store, detach: attachBoard(entry.store) } } }));
         // Les modifications faites avant l'échec ont été abandonnées au détachement : nouvelle référence pour les resauvegarder.
         entry.store.setState({ nodes: [...entry.store.getState().nodes] });
       }
@@ -133,7 +143,7 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
         // Un activate concurrent a pu ouvrir le board pendant le chargement.
         if (!get().open[id]) {
           const store = createBoardStore(id, ws.folder, nodes);
-          const detach = attachAutosave(store);
+          const detach = attachBoard(store);
           set((s) => ({ open: { ...s.open, [id]: { store, detach } } }));
         }
       }

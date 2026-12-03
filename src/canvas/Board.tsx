@@ -58,6 +58,7 @@ import { GithubListCard } from "./github/GithubListCard";
 import { detectGithubRepo } from "./github/githubApi";
 import { AgentsPanelCard } from "./agentsPanel/AgentsPanelCard";
 import { PrReportCard } from "./reports/PrReportCard";
+import { reportEdgesOf } from "./reports/reportOps";
 import { SupervisionBanner } from "./supervision/SupervisionBanner";
 import { useCardSignals } from "./supervision/useCardSignals";
 
@@ -192,6 +193,8 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const store = useBoardApi();
   useCardSignals();
   const nodes = useBoardStore((s) => s.nodes);
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const edges = useMemo(() => reportEdgesOf(nodes, reducedMotion), [nodes, reducedMotion]);
   const onNodesChange = useBoardStore((s) => s.onNodesChange);
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const workspaceId = useBoardStore((s) => s.workspaceId);
@@ -357,7 +360,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
     <ReactFlow
       className={highlightType ? `radial-highlight-${highlightType}` : undefined}
       nodes={nodes}
-      edges={[]}
+      edges={edges}
       nodesFocusable={false}
       nodeTypes={nodeTypes}
       onNodesChange={onNodesChange}
