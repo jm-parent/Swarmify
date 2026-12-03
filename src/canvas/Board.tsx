@@ -88,6 +88,18 @@ function vanishingIds(nodes: BoardNode[]): string[] {
   return nodes.filter((n) => n.selected && !(n.parentId !== undefined && groups.has(n.parentId))).map((n) => n.id);
 }
 
+// Les cartes de rapport suivent leur groupe : `origins` garde la dernière position vue de chaque groupe glissé.
+function followGroupReports(store: BoardStore, origins: Map<string, XYPosition>, dragged: BoardNode[]) {
+  for (const node of dragged) {
+    const origin = origins.get(node.id);
+    if (!origin) continue;
+    const delta = { x: node.position.x - origin.x, y: node.position.y - origin.y };
+    if (delta.x === 0 && delta.y === 0) continue;
+    origins.set(node.id, { ...node.position });
+    store.getState().moveReportCards(node.id, delta);
+  }
+}
+
 function isEditable(target: EventTarget | null) {
   return (
     target instanceof HTMLElement &&
@@ -197,6 +209,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const edges = useMemo(() => reportEdgesOf(nodes, reducedMotion), [nodes, reducedMotion]);
   const onNodesChange = useBoardStore((s) => s.onNodesChange);
   const checkpoint = useBoardStore((s) => s.checkpoint);
+  const groupOrigins = useRef(new Map<string, XYPosition>());
   const workspaceId = useBoardStore((s) => s.workspaceId);
   const [spacePressed, setSpacePressed] = useState(false);
   // Les boards restent montés : la vue mémorisée ne doit pas passer d'un workspace à l'autre.
@@ -364,9 +377,15 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       nodesFocusable={false}
       nodeTypes={nodeTypes}
       onNodesChange={onNodesChange}
-      onNodeDragStart={checkpoint}
-      onNodeDrag={(_event, node) => {
+      onNodeDragStart={(_event, _node, dragged) => {
+        checkpoint();
+        groupOrigins.current = new Map(
+          dragged.filter((n) => n.type === "group").map((n): [string, XYPosition] => [n.id, { ...n.position }]),
+        );
+      }}
+      onNodeDrag={(_event, node, dragged) => {
         if (node.type === "agent") store.getState().updateDropPreview(node.id);
+        followGroupReports(store, groupOrigins.current, dragged);
       }}
       onNodeDragStop={(_event, _node, draggedNodes) =>
         withFlip(() =>
