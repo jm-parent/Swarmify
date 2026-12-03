@@ -14,6 +14,10 @@ export function setChatContext(workspaceId: string, ctx: ChatContext) {
   contexts.set(workspaceId, ctx);
 }
 
+export function getChatContext(workspaceId: string): ChatContext | undefined {
+  return contexts.get(workspaceId);
+}
+
 function persist(workspaceId: string, store: StoreApi<ChatState>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const unsubscribe = store.subscribe((state, previous) => {
