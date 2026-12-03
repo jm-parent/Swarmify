@@ -593,7 +593,7 @@ fn backup_original(path: &Path) -> Result<(), String> {
         .map_err(|err| format!("could not back up {}: {err}", path.display()))
 }
 
-fn write_atomic(path: &Path, body: &str) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, body: &str) -> Result<(), String> {
     let tmp = sibling(path, ".swarmify-tmp");
     let result = fs::write(&tmp, body).and_then(|()| fs::rename(&tmp, path));
     if result.is_err() {
