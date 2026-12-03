@@ -2025,6 +2025,7 @@ body,
 .report-ref {
   min-width: 0;
   margin: 0;
+  font: inherit;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2046,6 +2047,7 @@ body,
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-wrap: anywhere;
   cursor: text;
 }
 
@@ -2079,8 +2081,25 @@ body,
 }
 
 .report-level h3 {
-  margin: 8px 0 4px;
-  font-size: 13px;
+  margin: 10px 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.report-level[data-severity="critique"] h3 {
+  color: var(--danger);
+}
+
+.report-level[data-severity="majeur"] h3 {
+  color: var(--accent);
+}
+
+.report-level[data-severity="mineur"] h3 {
+  color: var(--warn);
+}
+
+.report-level[data-severity="suggestion"] h3 {
+  color: var(--text-secondary);
 }
 
 .report-level ul {
@@ -2095,7 +2114,11 @@ body,
 
 .report-warning {
   margin: 4px 0;
+  padding: 6px 8px;
+  border-left: 2px solid var(--warn);
+  background: rgba(230, 180, 80, 0.08);
   color: var(--warn);
+  font-weight: 600;
 }
 
 .report-raw {

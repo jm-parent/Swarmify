@@ -125,8 +125,8 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
       ) : (
         <>
           <div className="report-header">
-            <p className="report-ref">{formatPrRef(review.prRef)}</p>
-            <span className="report-state" data-state={review.state}>
+            <h2 className="report-ref">{formatPrRef(review.prRef)}</h2>
+            <span className="report-state" data-state={review.state} aria-live="polite">
               {STATE_LABEL[review.state]}
             </span>
           </div>
