@@ -1,7 +1,16 @@
 import type { Node } from "@xyflow/react";
 import type { TerminalConfig } from "./terminal/launch";
 
-export type CardType = "note" | "kanban" | "agent" | "image" | "group" | "agents-panel" | "issues" | "pulls";
+export type CardType =
+  | "note"
+  | "kanban"
+  | "agent"
+  | "image"
+  | "group"
+  | "agents-panel"
+  | "issues"
+  | "pulls"
+  | "pr-report";
 export type CardStatus = "idle" | "active" | "running" | "waiting" | "error";
 export type ImageFormat = "png" | "jpeg" | "gif" | "webp" | "svg";
 export type GithubKind = "issues" | "pulls";
@@ -15,6 +24,44 @@ export interface GithubModuleData {
   repo: GithubRepo | null;
   state: GithubStateFilter;
 }
+export interface PrRef {
+  owner: string;
+  repo: string;
+  number: number;
+}
+export type ReviewState = "running" | "done" | "error";
+export interface FailedReviewer {
+  name: string;
+  reason: string;
+}
+export type Severity = "critique" | "majeur" | "mineur" | "suggestion";
+export interface Finding {
+  severity: Severity;
+  // Texte brut après le séparateur « — ».
+  text: string;
+  // « chemin:ligne » si présent.
+  location?: string;
+}
+export interface Level {
+  severity: Severity;
+  findings: Finding[];
+}
+export type ReportContent =
+  | { kind: "ok"; levels: Level[] }
+  | { kind: "malformed"; raw: string }
+  | { kind: "missing"; expectedPath: string }
+  | { kind: "unreadable"; reason: string };
+export interface ReviewData {
+  reviewId: string;
+  groupId: string;
+  prRef: PrRef;
+  state: ReviewState;
+  errorReason?: string;
+  failedReviewers: FailedReviewer[];
+  dismissed: boolean;
+  report?: ReportContent;
+}
+
 export type GroupRole =
   | "frontend"
   | "backend"
@@ -63,6 +110,8 @@ export interface CardData extends Record<string, unknown> {
   group?: GroupMeta;
   // Présent uniquement sur les nœuds de type "issues" et "pulls".
   github?: GithubModuleData;
+  // Présent uniquement sur les nœuds de type "pr-report".
+  review?: ReviewData;
 }
 
 export type BoardNode = Node<CardData, CardType>;
