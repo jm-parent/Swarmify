@@ -1,5 +1,5 @@
 import { MarkerType, type Edge, type XYPosition } from "@xyflow/react";
-import type { BoardNode, CardStatus, ReportContent, ReviewData, ReviewState } from "../types";
+import type { BoardNode, ReportContent, ReviewData, ReviewState } from "../types";
 
 export const REPORT_CARD_GAP = 12;
 export const REPORT_CARD_SIZE = { width: 360, height: 320 };
@@ -23,10 +23,6 @@ function isReportOf(node: BoardNode, groupId: string): boolean {
   return node.type === "pr-report" && node.data.review?.groupId === groupId;
 }
 
-export function cardStatus(state: ReviewState): CardStatus {
-  return state === "done" ? "idle" : state;
-}
-
 export function createReportCard(group: BoardNode, review: ReviewWithoutReport, report: ReportContent): BoardNode {
   return {
     id: crypto.randomUUID(),
@@ -37,7 +33,7 @@ export function createReportCard(group: BoardNode, review: ReviewWithoutReport, 
     selected: false,
     data: {
       title: "Rapport de revue",
-      status: cardStatus(review.state),
+      status: "idle",
       collapsed: false,
       review: { ...review, report },
     },

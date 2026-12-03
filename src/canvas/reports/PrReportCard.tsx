@@ -6,7 +6,6 @@ import { useBoardApi } from "../boardStore";
 import { CardFrame } from "../cards/CardFrame";
 import { REVIEW_POLL_MS, toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
 import type { BoardNode, Level, PrRef, ReportContent, ReviewState, Severity } from "../types";
-import { cardStatus } from "./reportOps";
 
 const STATE_LABEL: Record<ReviewState, string> = {
   running: "review en cours",
@@ -88,7 +87,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
         // Une lecture identique ne réécrit pas le board, sinon la sauvegarde se déclencherait toutes les 2 s.
         const current = nodes.find((n) => n.id === id)?.data.review;
         if (JSON.stringify(current) === JSON.stringify(next)) return;
-        updateCard(id, { review: next, status: cardStatus(next.state) });
+        updateCard(id, { review: next });
       } catch (err) {
         if (!stopped) console.error("Lecture du rapport de revue impossible :", err);
       } finally {
