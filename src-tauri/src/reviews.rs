@@ -53,6 +53,8 @@ pub struct ReviewRecord {
     pub error_reason: Option<String>,
     pub failed_reviewers: Vec<FailedReviewer>,
     pub dismissed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modified_files: Vec<String>,
 }
 
 fn is_valid_id(id: &str) -> bool {
@@ -400,6 +402,15 @@ mod tests {
 
     fn record(state: &str) -> ReviewRecord {
         serde_json::from_str(&review_json("rev-1", state, 1, false)).unwrap()
+    }
+
+    #[test]
+    fn modified_files_defaults_to_empty_and_is_omitted_when_empty() {
+        let record = record("done");
+        assert!(record.modified_files.is_empty());
+        assert!(!serde_json::to_string(&record)
+            .unwrap()
+            .contains("modifiedFiles"));
     }
 
     #[test]

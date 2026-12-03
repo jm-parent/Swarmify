@@ -59,6 +59,7 @@ export interface ReviewData {
   errorReason?: string;
   failedReviewers: FailedReviewer[];
   dismissed: boolean;
+  modifiedFiles?: string[];
   report: ReportContent;
 }
 
