@@ -32,17 +32,24 @@ export function validatePlan(
     return refuse("JSON invalide.");
   }
 
-  if (!isRecord(plan) || plan.version !== 1) {
+  if (!isRecord(plan)) {
+    return refuse("Le plan n'est pas un objet JSON.");
+  }
+  if (plan.version !== 1) {
     return refuse("version différente de 1.");
   }
   if (!Array.isArray(plan.actions)) {
     return refuse("actions absent ou non tableau.");
+  }
+  if (plan.actions.length === 0) {
+    return refuse("Le plan ne contient aucune action.");
   }
   if (plan.actions.length > MAX_REVIEWERS) {
     return refuse(`plus de ${MAX_REVIEWERS} actions.`);
   }
 
   const reviewers: PlanReviewer[] = [];
+  // Les noms sont comparés sans casse : "Security" et "security" sont des doublons.
   const names = new Set<string>();
   for (const action of plan.actions) {
     if (
@@ -59,10 +66,11 @@ export function validatePlan(
     if (typeof reviewer !== "string" || !REVIEWER_NAME.test(reviewer)) {
       return refuse(`${label} : nom invalide (attendu [A-Za-z0-9_-]+).`);
     }
-    if (names.has(reviewer)) {
+    const key = reviewer.toLowerCase();
+    if (names.has(key)) {
       return refuse(`${label} : présent plusieurs fois dans le plan.`);
     }
-    names.add(reviewer);
+    names.add(key);
     if (typeof title !== "string" || title.trim() === "") {
       return refuse(`${label} : titre absent ou vide.`);
     }
@@ -84,8 +92,9 @@ export function validatePlan(
   }
 
   // Contrôle du plateau en dernier : la forme du plan est vérifiée d'abord (contracts/plan-json.md).
+  const existingKeys = new Set(existingReviewerNames.map((n) => n.toLowerCase()));
   for (const { reviewer } of reviewers) {
-    if (existingReviewerNames.includes(reviewer)) {
+    if (existingKeys.has(reviewer.toLowerCase())) {
       return refuse(`reviewer "${reviewer}" : existe déjà sur le plateau de la review.`);
     }
   }
