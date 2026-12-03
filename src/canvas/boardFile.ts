@@ -58,8 +58,9 @@ function isValidGithub(github: any): boolean {
 }
 
 export function serializeBoard(nodes: BoardNode[]): string {
+  // Les cartes de rapport sont recréées depuis reviews/ au chargement : elles ne sont jamais écrites dans board.json.
   // parentId vaut undefined hors groupe : JSON.stringify l'omet, le fichier reste identique à la version 1 sans groupe.
-  const stored = nodes.map(({ id, type, position, width, height, data, parentId }) => ({
+  const stored = nodes.filter((node) => node.type !== "pr-report").map(({ id, type, position, width, height, data, parentId }) => ({
     id,
     type,
     position,
