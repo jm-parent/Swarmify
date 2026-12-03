@@ -63,6 +63,13 @@ describe("followReportCards", () => {
     expect(moved.find((n) => n.id === "n1")?.position).toEqual({ x: 70, y: 80 });
   });
 
+  it("ne déplace pas les cartes listées dans skip", () => {
+    const nodes = [report("r1", "gA", { x: 10, y: 20 }), report("r2", "gA", { x: 30, y: 40 })];
+    const moved = followReportCards(nodes, "gA", { x: 5, y: 5 }, new Set(["r2"]));
+    expect(moved.find((n) => n.id === "r1")?.position).toEqual({ x: 15, y: 25 });
+    expect(moved.find((n) => n.id === "r2")?.position).toEqual({ x: 30, y: 40 });
+  });
+
   it("renvoie les nœuds inchangés quand le groupe n'a aucune carte de rapport", () => {
     const nodes = [group("gA", { x: 0, y: 0 }), report("r1", "gB", { x: 10, y: 10 }), note("n1")];
     expect(followReportCards(nodes, "gA", { x: 100, y: 100 })).toEqual(nodes);

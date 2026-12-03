@@ -155,7 +155,7 @@ export interface BoardState {
   settleMembership: (agentIds: string[]) => void;
   updateDropPreview: (agentId: string) => void;
   clearDropPreview: () => void;
-  moveReportCards: (groupId: string, delta: XYPosition) => void;
+  moveReportCards: (groupId: string, delta: XYPosition, skip?: ReadonlySet<string>) => void;
   refitGroupOf: (nodeId: string) => void;
   markCardLaunched: (id: string) => void;
   // Remplace tout le registre des signaux (appelé par le polling).
@@ -499,7 +499,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
 
     clearDropPreview: () => set({ dropPreview: null }),
 
-    moveReportCards: (groupId, delta) => set({ nodes: followReportCards(get().nodes, groupId, delta) }),
+    moveReportCards: (groupId, delta, skip) => set({ nodes: followReportCards(get().nodes, groupId, delta, skip) }),
 
     // Pas de checkpoint : le point d'annulation est déjà pris au début du geste (CardFrame, onResizeStart).
     refitGroupOf: (nodeId) => {

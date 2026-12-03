@@ -89,14 +89,19 @@ function vanishingIds(nodes: BoardNode[]): string[] {
 }
 
 // Les cartes de rapport suivent leur groupe : `origins` garde la dernière position vue de chaque groupe glissé.
-function followGroupReports(store: BoardStore, origins: Map<string, XYPosition>, dragged: BoardNode[]) {
-  for (const node of dragged) {
+function followGroupReports(
+  store: BoardStore,
+  origins: Map<string, XYPosition>,
+  groups: BoardNode[],
+  skip: ReadonlySet<string>,
+) {
+  for (const node of groups) {
     const origin = origins.get(node.id);
     if (!origin) continue;
     const delta = { x: node.position.x - origin.x, y: node.position.y - origin.y };
     if (delta.x === 0 && delta.y === 0) continue;
     origins.set(node.id, { ...node.position });
-    store.getState().moveReportCards(node.id, delta);
+    store.getState().moveReportCards(node.id, delta, skip);
   }
 }
 
@@ -385,13 +390,18 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       }}
       onNodeDrag={(_event, node, dragged) => {
         if (node.type === "agent") store.getState().updateDropPreview(node.id);
-        followGroupReports(store, groupOrigins.current, dragged);
+        // React Flow déplace déjà les nœuds sélectionnés (cartes de rapport incluses) : pas de double déplacement.
+        followGroupReports(store, groupOrigins.current, dragged, new Set(dragged.map((n) => n.id)));
       }}
-      onNodeDragStop={(_event, _node, draggedNodes) =>
+      onNodeDragStop={(_event, _node, draggedNodes) => {
         withFlip(() =>
           store.getState().settleMembership(draggedNodes.filter((n) => n.type === "agent").map((n) => n.id)),
-        )
-      }
+        );
+        // Le rangement peut déplacer le groupe au dépôt, sans passer par onNodeDrag.
+        const groups = store.getState().nodes.filter((n) => groupOrigins.current.has(n.id));
+        followGroupReports(store, groupOrigins.current, groups, new Set());
+        groupOrigins.current.clear();
+      }}
       deleteKeyCode={null}
       minZoom={MIN_ZOOM}
       maxZoom={MAX_ZOOM}

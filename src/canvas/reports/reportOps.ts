@@ -49,9 +49,17 @@ export function stackReportCards(group: BoardNode, cards: BoardNode[]): BoardNod
   return cards.map((card, index) => ({ ...card, position: slotPosition(group, index) }));
 }
 
-export function followReportCards(nodes: BoardNode[], groupId: string, delta: XYPosition): BoardNode[] {
+// `skip` : cartes dont la position est déjà gérée par React Flow (sélectionnées pendant un glissement).
+export function followReportCards(
+  nodes: BoardNode[],
+  groupId: string,
+  delta: XYPosition,
+  skip: ReadonlySet<string> = new Set(),
+): BoardNode[] {
   return nodes.map((n) =>
-    isReportOf(n, groupId) ? { ...n, position: { x: n.position.x + delta.x, y: n.position.y + delta.y } } : n,
+    isReportOf(n, groupId) && !skip.has(n.id)
+      ? { ...n, position: { x: n.position.x + delta.x, y: n.position.y + delta.y } }
+      : n,
   );
 }
 
