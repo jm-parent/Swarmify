@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
@@ -104,7 +105,20 @@ pub fn list_review_reports(
     }
     let reviews_dir = workspace_dir(&app, &workspace_id)?.join("reviews");
     let active_ids = active_review_ids();
-    Ok(read_review_reports(&reviews_dir, &active_ids))
+    let sweep = claim_startup_sweep(&SWEPT_REVIEWS_DIRS, &reviews_dir);
+    Ok(read_review_reports(&reviews_dir, &active_ids, sweep))
+}
+
+static SWEPT_REVIEWS_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Grants the interrupted-review sweep to the first list of each reviews directory in this process.
+fn claim_startup_sweep(swept: &Mutex<Vec<PathBuf>>, reviews_dir: &Path) -> bool {
+    let mut swept = swept.lock().unwrap_or_else(|err| err.into_inner());
+    if swept.iter().any(|dir| dir == reviews_dir) {
+        return false;
+    }
+    swept.push(reviews_dir.to_path_buf());
+    true
 }
 
 /// Ids of reviews still running in this process. Always empty in 008; feature 009 feeds it.
@@ -112,7 +126,11 @@ pub fn active_review_ids() -> HashSet<String> {
     HashSet::new()
 }
 
-fn read_review_reports(reviews_dir: &Path, active_ids: &HashSet<String>) -> Vec<ReviewRecord> {
+fn read_review_reports(
+    reviews_dir: &Path,
+    active_ids: &HashSet<String>,
+    sweep: bool,
+) -> Vec<ReviewRecord> {
     let Ok(entries) = fs::read_dir(reviews_dir) else {
         return Vec::new();
     };
@@ -125,7 +143,10 @@ fn read_review_reports(reviews_dir: &Path, active_ids: &HashSet<String>) -> Vec<
             let body = fs::read_to_string(&path).ok()?;
             let mut record = serde_json::from_str::<ReviewRecord>(&body).ok()?;
             // Rewrite only records this version understands, so no unknown field is lost.
-            if record.version == REVIEW_VERSION && reconcile_interrupted(&mut record, active_ids) {
+            if sweep
+                && record.version == REVIEW_VERSION
+                && reconcile_interrupted(&mut record, active_ids)
+            {
                 let _ = persist_review(&path, &record);
             }
             Some(record)
@@ -242,11 +263,12 @@ mod tests {
     use std::collections::HashSet;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
 
     use super::{
-        dismiss_review_in, is_valid_review_id, is_valid_reviewer_name, is_valid_workspace_id,
-        read_review_record, read_review_report_in, read_review_reports, reconcile_interrupted,
-        review_dir_in, ReportContent, ReviewRecord, ReviewState,
+        claim_startup_sweep, dismiss_review_in, is_valid_review_id, is_valid_reviewer_name,
+        is_valid_workspace_id, read_review_record, read_review_report_in, read_review_reports,
+        reconcile_interrupted, review_dir_in, ReportContent, ReviewRecord, ReviewState,
     };
 
     struct TempReviews(PathBuf);
@@ -332,7 +354,7 @@ mod tests {
     fn list_keeps_valid_running_review() {
         let tmp = TempReviews::new("keep");
         tmp.write_review("rev-1", &review_json("rev-1", "running", 1, false));
-        let records = read_review_reports(&tmp.0, &HashSet::new());
+        let records = read_review_reports(&tmp.0, &HashSet::new(), false);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].review_id, "rev-1");
         assert_eq!(records[0].version, 1);
@@ -342,21 +364,21 @@ mod tests {
     fn list_skips_dismissed_review() {
         let tmp = TempReviews::new("dismissed");
         tmp.write_review("rev-1", &review_json("rev-1", "done", 1, true));
-        assert!(read_review_reports(&tmp.0, &HashSet::new()).is_empty());
+        assert!(read_review_reports(&tmp.0, &HashSet::new(), false).is_empty());
     }
 
     #[test]
     fn list_skips_unknown_version() {
         let tmp = TempReviews::new("version");
         tmp.write_review("rev-1", &review_json("rev-1", "done", 2, false));
-        assert!(read_review_reports(&tmp.0, &HashSet::new()).is_empty());
+        assert!(read_review_reports(&tmp.0, &HashSet::new(), false).is_empty());
     }
 
     #[test]
     fn list_skips_unknown_state() {
         let tmp = TempReviews::new("state");
         tmp.write_review("rev-1", &review_json("rev-1", "weird", 1, false));
-        assert!(read_review_reports(&tmp.0, &HashSet::new()).is_empty());
+        assert!(read_review_reports(&tmp.0, &HashSet::new(), false).is_empty());
     }
 
     #[test]
@@ -365,7 +387,7 @@ mod tests {
         tmp.write_review("CON", &review_json("CON", "running", 1, false));
         tmp.write_review("rev-bad", "{ not json");
         tmp.write_review("rev-ok", &review_json("rev-ok", "error", 1, false));
-        let records = read_review_reports(&tmp.0, &HashSet::new());
+        let records = read_review_reports(&tmp.0, &HashSet::new(), false);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].review_id, "rev-ok");
     }
@@ -373,7 +395,7 @@ mod tests {
     #[test]
     fn list_returns_empty_when_reviews_folder_is_missing() {
         let tmp = TempReviews::new("missing");
-        assert!(read_review_reports(&tmp.0.join("absent"), &HashSet::new()).is_empty());
+        assert!(read_review_reports(&tmp.0.join("absent"), &HashSet::new(), false).is_empty());
     }
 
     fn record(state: &str) -> ReviewRecord {
@@ -422,7 +444,7 @@ mod tests {
         let error_before = read("rev-error");
 
         let active = HashSet::from(["rev-live".to_string()]);
-        assert_eq!(read_review_reports(&tmp.0, &active).len(), 4);
+        assert_eq!(read_review_reports(&tmp.0, &active, true).len(), 4);
 
         let stored: ReviewRecord = serde_json::from_str(&read("rev-gone")).unwrap();
         assert_eq!(stored.state, ReviewState::Error);
@@ -431,6 +453,28 @@ mod tests {
         assert_eq!(read("rev-live"), live_before);
         assert_eq!(read("rev-done"), done_before);
         assert_eq!(read("rev-error"), error_before);
+    }
+
+    #[test]
+    fn startup_sweep_runs_once_and_later_lists_keep_running_review() {
+        let tmp = TempReviews::new("sweep-once");
+        let swept = Mutex::new(Vec::new());
+        tmp.write_review("rev-1", &review_json("rev-1", "running", 1, false));
+
+        let first = claim_startup_sweep(&swept, &tmp.0);
+        let records = read_review_reports(&tmp.0, &HashSet::new(), first);
+        assert!(first);
+        assert_eq!(records[0].state, ReviewState::Error);
+
+        tmp.write_review("rev-1", &review_json("rev-1", "running", 1, false));
+        let later = claim_startup_sweep(&swept, &tmp.0);
+        let records = read_review_reports(&tmp.0, &HashSet::new(), later);
+        assert!(!later);
+        assert_eq!(records[0].state, ReviewState::Running);
+        assert_eq!(
+            read_review_record(&tmp.0.join("rev-1")).unwrap().state,
+            ReviewState::Running
+        );
     }
 
     #[test]
