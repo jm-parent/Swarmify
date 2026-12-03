@@ -31,6 +31,9 @@ fn main() {
             "delete_workspace",
             "github_detect_repo",
             "github_list_items",
+            "list_review_reports",
+            "read_review_report",
+            "dismiss_review_report",
         ])),
     )
     .expect("échec de la génération des permissions Tauri");

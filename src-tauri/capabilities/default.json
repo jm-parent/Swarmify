@@ -37,6 +37,9 @@
     "allow-mark-opened",
     "allow-delete-workspace",
     "allow-github-detect-repo",
-    "allow-github-list-items"
+    "allow-github-list-items",
+    "allow-list-review-reports",
+    "allow-read-review-report",
+    "allow-dismiss-review-report"
   ]
 }
