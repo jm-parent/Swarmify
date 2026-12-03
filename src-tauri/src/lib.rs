@@ -66,6 +66,7 @@ pub fn run() {
             reviews::dismiss_review_report,
             reviews::record_review_outcome,
             review_dispatch::read_review_plan,
+            review_dispatch::review_files_exist,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
