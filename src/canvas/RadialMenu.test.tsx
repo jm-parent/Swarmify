@@ -45,3 +45,30 @@ describe("RadialMenu", () => {
     expect(container.querySelector('[aria-label="Image"]')!.textContent).toBe("");
   });
 });
+
+describe("RadialMenu — modules déjà présents", () => {
+  it("grise l'entrée sans action et signale le module à mettre en surbrillance au survol", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const onHighlight = vi.fn();
+    const present: RadialItem[] = [
+      { id: "issues", label: "Issues", icon: Icon, highlight: "issues" },
+    ];
+    act(() =>
+      root.render(
+        <RadialMenu x={300} y={300} items={present} onClose={vi.fn()} onHighlight={onHighlight} />,
+      ),
+    );
+
+    const issues = container.querySelector<HTMLButtonElement>('[aria-label="Issues"]')!;
+    expect(issues.getAttribute("aria-disabled")).toBe("true");
+    act(() => issues.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    expect(onHighlight).toHaveBeenLastCalledWith("issues");
+    act(() => issues.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })));
+    expect(onHighlight).toHaveBeenLastCalledWith(null);
+
+    act(() => root.unmount());
+    container.remove();
+  });
+});

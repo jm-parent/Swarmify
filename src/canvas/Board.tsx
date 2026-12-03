@@ -201,9 +201,13 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   }, [isActive]);
   const reorganize = useReorganizeWorkspace();
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
+  const [highlightType, setHighlightType] = useState<string | null>(null);
   const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
   const { screenToFlowPosition } = useReactFlow();
-  const closeMenu = useCallback(() => setMenu(null), []);
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+    setHighlightType(null);
+  }, []);
   const pasteImageBusy = useRef(false);
   // Le centre de la vue est lu à l'ouverture : la carte image apparaît là où l'utilisateur regarde.
   const openImagePicker = useCallback(
@@ -284,12 +288,14 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         label: hasIssues ? `${GITHUB_NAME.issues} (déjà présent)` : GITHUB_NAME.issues,
         icon: CircleDot,
         onSelect: hasIssues ? undefined : () => void addGithubListCard(store, "issues", at),
+        highlight: "issues",
       },
       {
         id: "pulls",
         label: hasPulls ? `${GITHUB_NAME.pulls} (déjà présent)` : GITHUB_NAME.pulls,
         icon: GitPullRequest,
         onSelect: hasPulls ? undefined : () => void addGithubListCard(store, "pulls", at),
+        highlight: "pulls",
       },
       { id: "group", label: "Groupe", icon: Users, onSelect: () => setComposerAt(at) },
       { id: "reorganize", label: "Réorganiser", icon: LayoutGrid, onSelect: () => void reorganize() },
@@ -347,6 +353,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
 
   return (
     <ReactFlow
+      className={highlightType ? `radial-highlight-${highlightType}` : undefined}
       nodes={nodes}
       edges={[]}
       nodesFocusable={false}
@@ -381,7 +388,16 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       <ProviderRail />
       <SupervisionBanner />
       <ImportNotice />
-      {menu && <RadialMenu x={menu.x} y={menu.y} items={menuItems} moreItems={moreItems} onClose={closeMenu} />}
+      {menu && (
+        <RadialMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems}
+          moreItems={moreItems}
+          onClose={closeMenu}
+          onHighlight={setHighlightType}
+        />
+      )}
       {composerAt && <GroupComposer position={composerAt} onClose={() => setComposerAt(null)} />}
     </ReactFlow>
   );

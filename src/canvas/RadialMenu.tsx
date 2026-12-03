@@ -5,8 +5,10 @@ export interface RadialItem {
   id: string;
   label: string;
   icon: ComponentType<{ size?: number }>;
-  // Absent = bouton sans action pour l'instant.
+  // Absent = bouton sans action : grisé, il ne fait rien au clic.
   onSelect?: () => void;
+  // Type de carte mis en avant sur le board pendant le survol.
+  highlight?: string;
 }
 
 interface RadialMenuProps {
@@ -16,6 +18,7 @@ interface RadialMenuProps {
   // Anneau ouvert par le bouton central « More ». Absent = pas de bouton utile.
   moreItems?: RadialItem[];
   onClose: () => void;
+  onHighlight?: (nodeType: string | null) => void;
 }
 
 const RADIUS = 96;
@@ -32,8 +35,8 @@ interface RingProps {
   items: RadialItem[];
   leaving?: boolean;
   onClose: () => void;
-  // Libellé affiché au centre pendant le survol ou le focus d'un bouton ; null à la sortie.
-  onPreview: (label: string | null) => void;
+  // Bouton survolé ou focalisé ; null à la sortie.
+  onPreview: (item: RadialItem | null) => void;
 }
 
 // Un anneau de boutons : chaque bouton se déploie depuis le centre, décalé de son rang.
@@ -50,7 +53,7 @@ function Ring({ id, items, leaving, onClose, onPreview }: RingProps) {
             type="button"
             className="radial-item"
             aria-label={item.label}
-            disabled={!item.onSelect || leaving}
+            aria-disabled={!item.onSelect || leaving || undefined}
             style={
               {
                 "--dx": `${dx}px`,
@@ -58,12 +61,13 @@ function Ring({ id, items, leaving, onClose, onPreview }: RingProps) {
                 animationDelay: `${i * 25}ms`,
               } as CSSProperties
             }
-            onMouseEnter={() => onPreview(item.label)}
+            onMouseEnter={() => onPreview(item)}
             onMouseLeave={() => onPreview(null)}
-            onFocus={() => onPreview(item.label)}
+            onFocus={() => onPreview(item)}
             onBlur={() => onPreview(null)}
             onClick={() => {
-              item.onSelect?.();
+              if (!item.onSelect || leaving) return;
+              item.onSelect();
               onClose();
             }}
           >
@@ -75,10 +79,14 @@ function Ring({ id, items, leaving, onClose, onPreview }: RingProps) {
   );
 }
 
-export function RadialMenu({ x, y, items, moreItems, onClose }: RadialMenuProps) {
+export function RadialMenu({ x, y, items, moreItems, onClose, onHighlight }: RadialMenuProps) {
   const [inMore, setInMore] = useState(false);
   const [leaving, setLeaving] = useState<{ id: string; items: RadialItem[] } | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [preview, setPreview] = useState<RadialItem | null>(null);
+  const hover = (item: RadialItem | null) => {
+    setPreview(item);
+    onHighlight?.(item?.highlight ?? null);
+  };
   const current = inMore && moreItems ? { id: "more", items: moreItems } : { id: "main", items };
 
   useEffect(() => {
@@ -101,7 +109,7 @@ export function RadialMenu({ x, y, items, moreItems, onClose }: RadialMenuProps)
   const toggleMore = () => {
     setLeaving({ id: current.id, items: current.items });
     setInMore((v) => !v);
-    setPreview(null);
+    hover(null);
   };
 
   return (
@@ -114,8 +122,8 @@ export function RadialMenu({ x, y, items, moreItems, onClose }: RadialMenuProps)
       }}
     >
       <div className="radial-hub" style={{ left: cx, top: cy }} onMouseDown={(e) => e.stopPropagation()}>
-        {leaving && <Ring id={leaving.id} items={leaving.items} leaving onClose={onClose} onPreview={setPreview} />}
-        <Ring id={current.id} items={current.items} onClose={onClose} onPreview={setPreview} />
+        {leaving && <Ring id={leaving.id} items={leaving.items} leaving onClose={onClose} onPreview={hover} />}
+        <Ring id={current.id} items={current.items} onClose={onClose} onPreview={hover} />
         <button
           type="button"
           className="radial-center"
@@ -124,7 +132,7 @@ export function RadialMenu({ x, y, items, moreItems, onClose }: RadialMenuProps)
           disabled={!moreItems}
           onClick={toggleMore}
         >
-          {preview ?? "More"}
+          {preview?.label ?? "More"}
         </button>
       </div>
     </div>

@@ -1020,13 +1020,23 @@ body,
 }
 
 
-.radial-item:hover:not(:disabled) {
+.radial-item:hover:not([aria-disabled="true"]) {
   background: var(--bg-surface-2);
 }
 
-.radial-item:disabled {
+/* aria-disabled et non disabled : le survol doit rester actif pour mettre le module en surbrillance. */
+.radial-item[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.radial-highlight-issues .react-flow__node-issues .card,
+.radial-highlight-pulls .react-flow__node-pulls .card {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 18px 2px rgba(250, 98, 50, 0.45);
+  transition: box-shadow 150ms ease;
 }
 
 .card {
