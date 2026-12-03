@@ -194,6 +194,22 @@ fn read_review_report_in(dir: &Path) -> Result<ReviewReport, String> {
     })
 }
 
+#[tauri::command]
+pub fn dismiss_review_report(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<(), String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    dismiss_review_in(&dir)
+}
+
+fn dismiss_review_in(dir: &Path) -> Result<(), String> {
+    let mut record = read_review_record(dir)?;
+    record.dismissed = true;
+    persist_review(&dir.join("review.json"), &record)
+}
+
 fn read_review_record(dir: &Path) -> Result<ReviewRecord, String> {
     let body = fs::read_to_string(dir.join("review.json"))
         .map_err(|err| format!("review.json illisible : {err}"))?;
@@ -228,9 +244,9 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        is_valid_review_id, is_valid_reviewer_name, is_valid_workspace_id, read_review_report_in,
-        read_review_reports, reconcile_interrupted, review_dir_in, ReportContent, ReviewRecord,
-        ReviewState,
+        dismiss_review_in, is_valid_review_id, is_valid_reviewer_name, is_valid_workspace_id,
+        read_review_record, read_review_report_in, read_review_reports, reconcile_interrupted,
+        review_dir_in, ReportContent, ReviewRecord, ReviewState,
     };
 
     struct TempReviews(PathBuf);
@@ -472,6 +488,27 @@ mod tests {
         assert!(read_review_report_in(&tmp.0.join("absent")).is_err());
         tmp.write_review("rev-2", &review_json("rev-2", "done", 2, false));
         assert!(read_review_report_in(&tmp.0.join("rev-2")).is_err());
+    }
+
+    #[test]
+    fn dismiss_marks_review_dismissed_and_keeps_other_fields() {
+        let tmp = TempReviews::new("dismiss");
+        tmp.write_review("rev-1", &review_json("rev-1", "done", 1, false));
+        dismiss_review_in(&tmp.0.join("rev-1")).unwrap();
+        let record = read_review_record(&tmp.0.join("rev-1")).unwrap();
+        assert!(record.dismissed);
+        assert_eq!(record.state, ReviewState::Done);
+        assert_eq!(record.version, 1);
+        assert_eq!(record.review_id, "rev-1");
+    }
+
+    #[test]
+    fn dismiss_fails_when_review_json_is_missing() {
+        let tmp = TempReviews::new("dismiss-missing");
+        let dir = tmp.0.join("empty");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(dismiss_review_in(&dir).is_err());
+        assert!(!dir.join("review.json").exists());
     }
 
     #[test]
