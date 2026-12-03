@@ -59,7 +59,7 @@ export interface ReviewData {
   errorReason?: string;
   failedReviewers: FailedReviewer[];
   dismissed: boolean;
-  report?: ReportContent;
+  report: ReportContent;
 }
 
 export type GroupRole =
