@@ -42,7 +42,6 @@ import { useReorganizeWorkspace } from "./useReorganizeWorkspace";
 import { viewHistory } from "./viewHistory";
 import { AddBar } from "./AddBar";
 import { ChatBar } from "../chat/ChatBar";
-import { ConfirmDialog } from "./ConfirmDialog";
 import { withFlip } from "./animations/flip";
 import { animateOut, nodeElements } from "./animations/groupMotion";
 import type { BoardNode, GithubKind } from "./types";
@@ -80,12 +79,10 @@ const nodeTypes = {
   pulls: PullsCard,
 } satisfies NodeTypes;
 
-// Nœuds qui disparaissent avec la sélection : les nœuds sélectionnés, et les agents de leurs cadres si demandé.
-function vanishingIds(nodes: BoardNode[], withAgents: boolean): string[] {
+// Nœuds qui disparaissent avec la sélection, sauf les agents d'un cadre supprimé : ils sont libérés (FR-012).
+function vanishingIds(nodes: BoardNode[]): string[] {
   const groups = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
-  return nodes
-    .filter((n) => n.selected || (withAgents && n.parentId !== undefined && groups.has(n.parentId)))
-    .map((n) => n.id);
+  return nodes.filter((n) => n.selected && !(n.parentId !== undefined && groups.has(n.parentId))).map((n) => n.id);
 }
 
 function isEditable(target: EventTarget | null) {
@@ -204,11 +201,19 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   }, [isActive]);
   const reorganize = useReorganizeWorkspace();
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
+  const [highlightType, setHighlightType] = useState<string | null>(null);
   const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<{ members: number; groups: number } | null>(null);
   const { screenToFlowPosition } = useReactFlow();
-  const closeMenu = useCallback(() => setMenu(null), []);
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+    setHighlightType(null);
+  }, []);
   const pasteImageBusy = useRef(false);
+  // Le centre de la vue est lu à l'ouverture : la carte image apparaît là où l'utilisateur regarde.
+  const openImagePicker = useCallback(
+    () => void pickImageFiles(store, screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })),
+    [screenToFlowPosition, store],
+  );
 
   // Priorité R12 : des cartes copiées passent avant l'image système, collage synchrone (le presse-papiers OS n'est pas lu).
   // Sans carte copiée, une image du presse-papiers système est importée au centre de la vue. Un Ctrl+V maintenu
@@ -283,24 +288,20 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         label: hasIssues ? `${GITHUB_NAME.issues} (déjà présent)` : GITHUB_NAME.issues,
         icon: CircleDot,
         onSelect: hasIssues ? undefined : () => void addGithubListCard(store, "issues", at),
+        highlight: "issues",
       },
       {
         id: "pulls",
         label: hasPulls ? `${GITHUB_NAME.pulls} (déjà présent)` : GITHUB_NAME.pulls,
         icon: GitPullRequest,
         onSelect: hasPulls ? undefined : () => void addGithubListCard(store, "pulls", at),
+        highlight: "pulls",
       },
       { id: "group", label: "Groupe", icon: Users, onSelect: () => setComposerAt(at) },
       { id: "reorganize", label: "Réorganiser", icon: LayoutGrid, onSelect: () => void reorganize() },
-      {
-        id: "image",
-        label: "Image",
-        icon: ImageIcon,
-        onSelect: () =>
-          void pickImageFiles(store, screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })),
-      },
+      { id: "image", label: "Image", icon: ImageIcon, onSelect: openImagePicker },
     ];
-  }, [menu, nodes, reorganize, screenToFlowPosition, store]);
+  }, [menu, nodes, openImagePicker, reorganize, screenToFlowPosition, store]);
 
   const moreItems = useMemo<RadialItem[] | undefined>(
     () =>
@@ -331,10 +332,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         store.getState().undo();
       } else if (e.key === "Delete") {
         const { nodes } = store.getState();
-        const groupIds = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
-        const members = nodes.filter((n) => n.parentId !== undefined && groupIds.has(n.parentId)).length;
-        if (members > 0) setPendingDelete({ members, groups: groupIds.size });
-        else animateOut(nodeElements(vanishingIds(nodes, false)), () => store.getState().deleteSelected());
+        animateOut(nodeElements(vanishingIds(nodes)), () => store.getState().deleteSelected());
       } else if (e.key === "Escape") {
         store.getState().clearSelection();
       } else {
@@ -355,6 +353,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
 
   return (
     <ReactFlow
+      className={highlightType ? `radial-highlight-${highlightType}` : undefined}
       nodes={nodes}
       edges={[]}
       nodesFocusable={false}
@@ -383,35 +382,23 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       }}
     >
       <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#46463c" />
-      <AddBar onGroup={setComposerAt} />
+      <AddBar onGroup={setComposerAt} onImage={openImagePicker} />
       <ZoomBar />
-      <ChatBar />
+      <ChatBar openImagePicker={openImagePicker} />
       <ProviderRail />
       <SupervisionBanner />
       <ImportNotice />
-      {menu && <RadialMenu x={menu.x} y={menu.y} items={menuItems} moreItems={moreItems} onClose={closeMenu} />}
-      {composerAt && <GroupComposer position={composerAt} onClose={() => setComposerAt(null)} />}
-      {pendingDelete && (
-        <ConfirmDialog
-          title={pendingDelete.groups > 1 ? "Supprimer les groupes ?" : "Supprimer le groupe ?"}
-          message={`Les groupes sélectionnés contiennent ${pendingDelete.members} agent${pendingDelete.members > 1 ? "s" : ""}. Le groupe seul garde les agents sur le board. Avec eux, leurs sessions s'arrêtent.`}
-          confirmLabel="Supprimer agents"
-          secondaryLabel="Garder agents"
-          onSecondary={() => {
-            setPendingDelete(null);
-            const { nodes } = store.getState();
-            animateOut(nodeElements(vanishingIds(nodes, false)), () => store.getState().deleteSelected());
-          }}
-          onConfirm={() => {
-            setPendingDelete(null);
-            const { nodes } = store.getState();
-            animateOut(nodeElements(vanishingIds(nodes, true)), () =>
-              store.getState().deleteSelected({ withAgents: true }),
-            );
-          }}
-          onCancel={() => setPendingDelete(null)}
+      {menu && (
+        <RadialMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems}
+          moreItems={moreItems}
+          onClose={closeMenu}
+          onHighlight={setHighlightType}
         />
       )}
+      {composerAt && <GroupComposer position={composerAt} onClose={() => setComposerAt(null)} />}
     </ReactFlow>
   );
 }

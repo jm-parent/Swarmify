@@ -13,7 +13,7 @@ vi.mock("../supervision/useJumpToCard", () => ({ useJumpToCard: vi.fn() }));
 
 const jumpToCard = vi.fn<(cardId: string) => void>();
 
-function agent(id: string, title: string, status: CardStatus, preset: "copilot" | "claude" = "copilot"): BoardNode {
+function agent(id: string, title: string, status: CardStatus, preset: "copilot" | "claude" | "shell" = "copilot"): BoardNode {
   return {
     id,
     type: "agent",
@@ -134,6 +134,18 @@ describe("AgentsPanelCard", () => {
       "1 agent · 0 actif · 1 en attente",
       "1 agent · 0 actif · 0 en attente",
     ]);
+  });
+
+  it("affiche le libellé du preset en texte visible à côté du logo, y compris « Shell seul »", () => {
+    const store = createBoardStore("ws-1", "C:\\projet", [
+      agent("c1", "Relecture", "idle", "copilot"),
+      agent("s1", "Terminal", "idle", "shell"),
+      panel,
+    ]);
+    const { container } = render(store);
+
+    const labels = Array.from(container.querySelectorAll(".agents-panel-preset__label"), (el) => el.textContent);
+    expect(labels).toEqual(["Copilot CLI", "Shell seul"]);
   });
 
   it("affiche le message d'état vide sans agent, sans section", () => {

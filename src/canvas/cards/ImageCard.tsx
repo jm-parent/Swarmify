@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { NodeProps } from "@xyflow/react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useBoardStore } from "../boardStore";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { errorMessage, IMAGE_DIALOG_FILTERS, imageSrc, importImageAsset } from "../images";
 import { useImportNotice } from "../ImportNotice";
 import type { BoardNode } from "../types";
@@ -13,6 +14,7 @@ export function ImageCard({ id, data, selected }: NodeProps<BoardNode>) {
   const name = data.image?.originalName ?? data.title;
   const [src, setSrc] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const removeCard = useBoardStore((s) => s.removeCard);
   const replaceImage = useBoardStore((s) => s.replaceImage);
   const workspaceId = useBoardStore((s) => s.workspaceId);
@@ -53,19 +55,29 @@ export function ImageCard({ id, data, selected }: NodeProps<BoardNode>) {
         <div className="image-missing">
           <p>Image introuvable</p>
           <div className="image-missing-actions">
-            <button type="button" className="nodrag" onClick={() => removeCard(id)}>
+            <button type="button" className="nodrag" onClick={() => setConfirmDelete(true)}>
               Supprimer
             </button>
             <button type="button" className="nodrag" onClick={() => void replaceFile()}>
               Remplacer
             </button>
           </div>
+          {confirmDelete && (
+            <ConfirmDialog
+              title="Supprimer la carte ?"
+              message="La carte sera retirée du tableau. Ctrl+Z permet de l'annuler."
+              confirmLabel="Supprimer la carte"
+              onConfirm={() => removeCard(id)}
+              onCancel={() => setConfirmDelete(false)}
+            />
+          )}
         </div>
       ) : src ? (
         <img
           className="nodrag image-view"
           src={src}
           alt={name}
+          title={name}
           draggable={false}
           onError={() => setMissing(true)}
         />

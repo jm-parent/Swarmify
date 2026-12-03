@@ -3,7 +3,7 @@ import { createBoardStore } from "../canvas/boardStore";
 import type { ChatContext } from "./commands";
 import "./commands";
 import { getCommand } from "./registry";
-import { keepRecent, messagesFor } from "./chatStore";
+import { confirmationText, interpret, keepRecent } from "./chatStore";
 
 function contextFor() {
   const store = createBoardStore("ws-chat", "C:\\projet", []);
@@ -13,8 +13,15 @@ function contextFor() {
     fitView: vi.fn(),
     resetZoom: vi.fn(),
     reorganize: vi.fn(() => true),
+    openImagePicker: vi.fn(),
+    centerOn: vi.fn(),
+    setZoom: vi.fn(),
   };
   return { store, ctx };
+}
+
+function messagesFor(payload: Parameters<typeof interpret>[0], ctx: ChatContext) {
+  return interpret(payload, ctx).messages;
 }
 
 describe("commande reorganize", () => {
@@ -114,16 +121,51 @@ describe("messagesFor", () => {
       .sort();
     expect(presets).toEqual(["claude", "codex", "copilot"]);
   });
+
+  it("garde un lot qui demande confirmation sans l'exécuter", () => {
+    const { store, ctx } = contextFor();
+    messagesFor(
+      {
+        requestId: "r7",
+        ok: true,
+        text: JSON.stringify({ reply: "Agent créé.", actions: [{ name: "create_agent", args: { provider: "claude", name: "Revue" } }] }),
+      },
+      ctx,
+    );
+    const agentId = store.getState().nodes.find((n) => n.type === "agent")!.id;
+    const text = JSON.stringify({ reply: "Je ferme l'agent.", actions: [{ name: "close_agent", args: { agent_id: agentId } }] });
+
+    const result = interpret({ requestId: "r8", ok: true, text }, ctx);
+
+    expect(result.messages).toHaveLength(1);
+    expect(result.confirmation?.targets[0]).toMatchObject({ id: agentId, kind: "agent" });
+    expect(store.getState().nodes.some((n) => n.type === "agent")).toBe(true);
+  });
+});
+
+describe("confirmationText", () => {
+  it("nomme les cibles et leur nombre", () => {
+    expect(
+      confirmationText([
+        { id: "a", label: "Revue", kind: "agent" },
+        { id: "b", label: "Idées", kind: "note" },
+      ]),
+    ).toBe("2 cibles : « Revue », « Idées ».");
+  });
+
+  it("signale un lot sans cible identifiée", () => {
+    expect(confirmationText([])).toBe("Aucune cible identifiée.");
+  });
 });
 
 describe("keepRecent", () => {
-  it("ne garde que les 50 messages les plus récents", () => {
-    const messages = Array.from({ length: 60 }, (_, i) => ({ id: `m${i}`, role: "user" as const, text: `${i}` }));
+  it("ne garde que les 200 messages les plus récents", () => {
+    const messages = Array.from({ length: 210 }, (_, i) => ({ id: `m${i}`, role: "user" as const, text: `${i}` }));
 
     const kept = keepRecent(messages);
 
-    expect(kept).toHaveLength(50);
+    expect(kept).toHaveLength(200);
     expect(kept[0].id).toBe("m10");
-    expect(kept[49].id).toBe("m59");
+    expect(kept[199].id).toBe("m209");
   });
 });

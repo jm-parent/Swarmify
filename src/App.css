@@ -357,246 +357,6 @@ body,
   outline: none;
 }
 
-/* Composeur de groupe : dialogue au centre du veil, nom, rôle, puis un CLI par agent. */
-.composer {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: 460px;
-  padding: 16px;
-  border-radius: 12px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  color: var(--text-primary);
-  animation: composer-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.composer-title-field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-}
-
-.composer-title {
-  flex: 1;
-  min-width: 0;
-  padding: 2px 6px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-primary);
-  font: 600 15px/1.2 var(--font-ui);
-}
-
-.composer-title:hover {
-  border-color: var(--border-subtle);
-}
-
-.composer-title:focus {
-  outline: none;
-  border-color: var(--border-strong);
-  background: var(--bg-card);
-}
-
-.composer-roles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.composer-role {
-  padding: 3px 10px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--border-subtle);
-  background: transparent;
-  color: var(--text-secondary);
-  font: 12px/1.4 var(--font-ui);
-  cursor: pointer;
-}
-
-.composer-role[aria-pressed="true"] {
-  border-color: var(--text-secondary);
-  background: var(--bg-surface-2);
-  color: var(--text-primary);
-}
-
-.composer-count {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.composer-count button {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-card);
-  color: var(--text-primary);
-  cursor: pointer;
-}
-
-.composer-count button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.composer-count-value {
-  min-width: 2ch;
-  text-align: center;
-  font-family: var(--font-mono);
-  color: var(--text-primary);
-}
-
-.composer-fill-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.composer-label {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.composer-logos {
-  display: flex;
-  gap: 6px;
-}
-
-.composer-logo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-card);
-  color: var(--text-primary);
-  cursor: pointer;
-}
-
-.composer-logo:hover,
-.composer-tile:hover {
-  background: var(--bg-surface-2);
-}
-
-.composer-tile.claude,
-.composer-logo.claude {
-  background: var(--accent-tint);
-  border-color: var(--accent-border);
-  color: var(--accent);
-}
-
-.composer-tile.codex,
-.composer-logo.codex {
-  background: var(--codex-tint);
-  border-color: var(--codex-border);
-  color: var(--codex);
-}
-
-.composer-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
-.composer-role {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.composer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.composer-divider {
-  height: 1px;
-  margin: 0;
-  background: var(--border-subtle);
-}
-
-.composer-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.composer-slots {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-  max-height: 260px;
-  margin: 0;
-  padding: 0;
-  overflow: auto;
-  list-style: none;
-}
-
-.composer-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 10px 4px 8px;
-  border-radius: 10px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  font: 11px/1.2 var(--font-ui);
-  cursor: pointer;
-  animation: tile-in 260ms ease-out both;
-  animation-delay: calc(var(--i, 0) * 45ms + 120ms);
-}
-
-.composer-tile:hover {
-  border-color: var(--border-strong);
-}
-
-.composer-tile-label {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.composer-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.composer-actions button {
-  padding: 6px 14px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text-primary);
-  font: 13px var(--font-ui);
-  cursor: pointer;
-}
-
-.composer-actions button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.composer-primary {
-  background: var(--bg-surface-2);
-}
-
 /* Barre de demande au board (DESIGN.md, « Barre de commande ») : pilule en bas, fil au-dessus. */
 .chat-dock {
   display: flex;
@@ -690,7 +450,7 @@ body,
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #ffd2a6 0, #fa6232 45%, #6e2510 100%);
+  background: radial-gradient(circle at 35% 30%, var(--accent) 0, var(--accent-border) 100%);
   animation: orb-pulse 1.6s ease-in-out infinite;
 }
 
@@ -929,55 +689,6 @@ body,
   opacity: 1;
 }
 
-.composer {
-  animation: composer-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.composer.closing {
-  animation: composer-out 160ms ease-in forwards;
-}
-
-.composer-veil {
-  animation: veil-in 180ms ease-out;
-}
-
-.composer-veil.closing {
-  animation: veil-out 160ms ease-in forwards;
-}
-
-@keyframes composer-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-
-@keyframes composer-out {
-  to {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-
-@keyframes veil-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes veil-out {
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes tile-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-
 @keyframes ghost-pulse {
   0%,
   100% {
@@ -1000,6 +711,10 @@ body,
   transition: border-color 200ms ease;
 }
 
+.chat-bar:focus-within {
+  border-color: var(--accent);
+}
+
 .chat-send.pulse {
   animation: send-pulse 300ms ease-out;
 }
@@ -1012,11 +727,6 @@ body,
 
 @media (prefers-reduced-motion: reduce) {
   .group-frame.intro .group-trace,
-  .composer,
-  .composer.closing,
-  .composer-veil,
-  .composer-veil.closing,
-  .composer-tile,
   .group-drop-ghost,
   .chat-dock,
   .chat-send.pulse {
@@ -1078,6 +788,7 @@ body,
   align-items: center;
   gap: 8px;
   height: 20px;
+  max-width: calc(100% - 80px);
   padding: 0 6px;
   background: var(--bg-pane);
   font: 700 13px/1 var(--font-ui);
@@ -1089,6 +800,7 @@ body,
 
 .group-dot {
   display: inline-block;
+  flex-shrink: 0;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -1099,8 +811,9 @@ body,
 .group-name {
   width: auto;
   field-sizing: content;
-  min-width: 8ch;
+  min-width: 0;
   max-width: 24ch;
+  text-overflow: ellipsis;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1112,6 +825,7 @@ body,
 }
 
 .group-role {
+  flex-shrink: 0;
   padding: 0 6px;
   height: 20px;
   border: 1px solid var(--border-subtle);
@@ -1155,6 +869,7 @@ body,
 
 /* Compteur du groupe : mono gris, chiffres tabulaires (DESIGN.md, « Méta de statut »). */
 .group-count {
+  flex-shrink: 0;
   font: 13px/1 var(--font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
@@ -1232,8 +947,16 @@ body,
 }
 
 .radial-center {
+  left: -42px;
+  top: -42px;
+  width: 84px;
+  height: 84px;
+  padding: 8px;
   transform: none;
+  font-size: 12px;
   font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
 }
 
 .radial-item {
@@ -1297,18 +1020,23 @@ body,
 }
 
 
-.radial-item:hover:not(:disabled) {
+.radial-item:hover:not([aria-disabled="true"]) {
   background: var(--bg-surface-2);
 }
 
-.radial-item:disabled {
+/* aria-disabled et non disabled : le survol doit rester actif pour mettre le module en surbrillance. */
+.radial-item[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
+  border-style: dashed;
+  color: var(--text-muted);
 }
 
-.radial-label {
-  font-size: 10px;
-  line-height: 1;
+.radial-highlight-issues .react-flow__node-issues .card,
+.radial-highlight-pulls .react-flow__node-pulls .card {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 18px 2px rgba(250, 98, 50, 0.45);
+  transition: box-shadow 150ms ease;
 }
 
 .card {
@@ -1543,7 +1271,7 @@ body,
   gap: 8px;
   margin: 0;
   padding: 0 4px;
-  font: 700 9px/1.3 var(--font-ui);
+  font: 700 11px/1.3 var(--font-ui);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-secondary);
@@ -1634,6 +1362,15 @@ body,
   white-space: nowrap;
   color: var(--text-secondary);
   font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agents-panel-preset__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .agents-panel-row .card-state {

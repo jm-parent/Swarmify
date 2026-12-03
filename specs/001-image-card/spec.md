@@ -136,7 +136,7 @@ En tant qu'utilisateur, je veux déplacer, redimensionner et supprimer une carte
 - Un seul utilisateur, sur une seule machine : pas de synchronisation d'images entre appareils.
 - Taille maximale par image : 20 Mo (confirmée à la clarification). Cette valeur est modifiable ultérieurement sans changer le modèle de données.
 - Chaque carte possède sa propre copie : aucune déduplication entre cartes.
-- Suppression d'une carte : la carte disparaît immédiatement et Ctrl+Z la restaure avec son image. La copie fichier n'est supprimée qu'à la purge des fichiers non référencés, au démarrage suivant de l'application (jamais pendant la session, pour préserver l'annulation).
+- Suppression d'une carte : la carte disparaît immédiatement et Ctrl+Z la restaure avec son image. La copie fichier n'est supprimée qu'à la purge des fichiers non référencés, une fois par workspace et par lancement de l'application (jamais pendant la session, pour préserver l'annulation).
 - L'annulation (Ctrl+Z) fait partie des actions existantes du board et doit couvrir les cartes Image sans nouveau mécanisme.
 - Le GIF est joué en boucle comme dans un navigateur, sans contrôle de lecture en V1.
 - Le SVG est affiché en lecture seule : pas d'édition du contenu depuis le canvas.

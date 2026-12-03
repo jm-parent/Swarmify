@@ -1,0 +1,232 @@
+import { describe, expect, it, vi } from "vitest";
+import { createBoardStore } from "../canvas/boardStore";
+import type { BoardNode } from "../canvas/types";
+import type { ChatContext } from "./commands";
+import "./commands";
+import { getCommand } from "./registry";
+
+function agentNode(id: string, title: string): BoardNode {
+  return {
+    id,
+    type: "agent",
+    position: { x: 0, y: 0 },
+    data: {
+      title,
+      status: "idle",
+      collapsed: false,
+      terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: `session-${id}` },
+    },
+  } as BoardNode;
+}
+
+function noteNode(id: string, title: string): BoardNode {
+  return { id, type: "note", position: { x: 0, y: 0 }, data: { title, body: "" } } as unknown as BoardNode;
+}
+
+function groupNode(id: string, title: string): BoardNode {
+  return { id, type: "group", position: { x: 0, y: 0 }, data: { title, role: "general" } } as unknown as BoardNode;
+}
+
+function contextFor(nodes: BoardNode[]) {
+  const store = createBoardStore("ws-commands", "C:\\projet", nodes);
+  const ctx: ChatContext = {
+    store,
+    screenCenter: () => ({ x: 0, y: 0 }),
+    fitView: vi.fn(),
+    resetZoom: vi.fn(),
+    reorganize: vi.fn(() => true),
+    openImagePicker: vi.fn(),
+    centerOn: vi.fn(),
+    setZoom: vi.fn(),
+  };
+  return { store, ctx };
+}
+
+describe("commande add_agent_to_group", () => {
+  it("rattache un agent existant au groupe", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe"), agentNode("a1", "Relecture")]);
+    const result = getCommand<{ agent_id: string; group_id: string }, ChatContext>("add_agent_to_group")!.run(
+      { agent_id: "a1", group_id: "g1" },
+      ctx,
+    );
+    expect(result.status).toBe("done");
+    expect(store.getState().nodes.find((n) => n.id === "a1")?.parentId).toBe("g1");
+  });
+
+  it("signale un agent ou un groupe introuvable sans rien modifier", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe"), agentNode("a1", "Relecture")]);
+    const before = store.getState().nodes;
+    const add = getCommand<{ agent_id: string; group_id: string }, ChatContext>("add_agent_to_group")!;
+    expect(add.run({ agent_id: "absent", group_id: "g1" }, ctx).status).toBe("target_missing");
+    expect(add.run({ agent_id: "a1", group_id: "absent" }, ctx).status).toBe("target_missing");
+    expect(store.getState().nodes).toBe(before);
+  });
+});
+
+describe("designation d'un groupe par rang", () => {
+  const addToGroup = () => getCommand<{ group: string; copilot: number }, ChatContext>("add_agents_to_group")!;
+
+  it("resout le rang 2 vers le deuxième groupe du board", () => {
+    const { ctx } = contextFor([groupNode("g1", "Alpha"), groupNode("g2", "Beta")]);
+    const cmd = addToGroup();
+    expect(cmd.resolve!({ group: "2", copilot: 1 }, ctx)).toEqual({ ok: true });
+    expect(cmd.run({ group: "2", copilot: 1 }, ctx).message).toContain("« Beta »");
+  });
+
+  it("rejette un rang hors liste comme cible inconnue", () => {
+    const { ctx } = contextFor([groupNode("g1", "Alpha")]);
+    expect(() => addToGroup().resolve!({ group: "3", copilot: 1 }, ctx)).toThrow("Groupe introuvable");
+  });
+
+  it("privilegie le nom sur le rang", () => {
+    const { ctx } = contextFor([groupNode("g1", "Alpha"), groupNode("g2", "2")]);
+    const cmd = addToGroup();
+    expect(cmd.resolve!({ group: "2", copilot: 1 }, ctx)).toEqual({ ok: true });
+    expect(cmd.run({ group: "2", copilot: 1 }, ctx).message).toContain("« 2 »");
+  });
+});
+
+describe("commande create_agent avec group", () => {
+  const createAgent = () => getCommand<{ provider: string; group?: string }, ChatContext>("create_agent")!;
+
+  it("ajoute le nouvel agent au groupe désigné par son rang", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Alpha"), groupNode("g2", "Beta")]);
+    const result = createAgent().run({ provider: "claude", group: "2" }, ctx);
+    const created = store.getState().nodes.find((n) => n.id === result.cardId);
+    expect(created?.parentId).toBe("g2");
+  });
+
+  it("crée l'agent sans groupe quand group est absent", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Alpha")]);
+    const result = createAgent().run({ provider: "claude" }, ctx);
+    expect(store.getState().nodes.find((n) => n.id === result.cardId)?.parentId).toBeUndefined();
+  });
+
+  it("rejette le lot si le groupe demandé n'existe pas, sans créer d'agent", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Alpha")]);
+    const before = store.getState().nodes;
+    expect(() => createAgent().resolve!({ provider: "claude", group: "9" }, ctx)).toThrow("Groupe introuvable");
+    expect(store.getState().nodes).toBe(before);
+  });
+});
+
+describe("commande move_camera avec zoom", () => {
+  it("refuse un zoom hors de 0,22 à 1 sans toucher aux cartes ni à la vue", () => {
+    const { store, ctx } = contextFor([noteNode("n1", "Notes")]);
+    const before = store.getState().nodes;
+    const move = getCommand<{ zoom: number }, ChatContext>("move_camera")!;
+    expect(move.run({ zoom: 0.1 }, ctx).status).toBe("failed");
+    expect(move.run({ zoom: 1.5 }, ctx).status).toBe("failed");
+    expect(ctx.setZoom).not.toHaveBeenCalled();
+    expect(store.getState().nodes).toBe(before);
+  });
+
+  it("transmet un zoom valide à la carte visée", () => {
+    const { ctx } = contextFor([noteNode("n1", "Notes")]);
+    const result = getCommand<{ target_id: string; zoom: number }, ChatContext>("move_camera")!.run(
+      { target_id: "n1", zoom: 0.5 },
+      ctx,
+    );
+    expect(result.status).toBe("done");
+    expect(ctx.centerOn).toHaveBeenCalledWith("n1", 0.5);
+  });
+
+  it("règle seul le zoom quand aucune carte n'est visée", () => {
+    const { ctx } = contextFor([]);
+    getCommand<{ zoom: number }, ChatContext>("move_camera")!.run({ zoom: 0.5 }, ctx);
+    expect(ctx.setZoom).toHaveBeenCalledWith(0.5);
+  });
+});
+
+describe("commande move_camera avec target_id", () => {
+  it("centre la vue sur la carte visée sans modifier le board", () => {
+    const { store, ctx } = contextFor([noteNode("n1", "Notes")]);
+    const before = store.getState().nodes;
+    const result = getCommand<{ target_id: string }, ChatContext>("move_camera")!.run({ target_id: "n1" }, ctx);
+    expect(result.status).toBe("done");
+    expect(ctx.centerOn).toHaveBeenCalledWith("n1", undefined);
+    expect(store.getState().nodes).toBe(before);
+  });
+
+  it("signale une carte introuvable sans bouger la vue", () => {
+    const { ctx } = contextFor([]);
+    const result = getCommand<{ target_id: string }, ChatContext>("move_camera")!.run({ target_id: "absente" }, ctx);
+    expect(result.status).toBe("target_missing");
+    expect(ctx.centerOn).not.toHaveBeenCalled();
+  });
+});
+
+describe("commande create_card avec kind image", () => {
+  it("ouvre le sélecteur d'image sans créer de carte", () => {
+    const { store, ctx } = contextFor([]);
+    const result = getCommand<{ kind: string }, ChatContext>("create_card")!.run({ kind: "image" }, ctx);
+    expect(ctx.openImagePicker).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ name: "create_card", status: "done" });
+    expect(store.getState().nodes).toHaveLength(0);
+  });
+});
+
+describe("commande close_agent", () => {
+  it("demande confirmation avec l'agent visé", () => {
+    const { ctx } = contextFor([agentNode("a1", "Relecture")]);
+    const close = getCommand<{ agent_id: string }, ChatContext>("close_agent")!;
+    expect(close.requiresConfirmation!({ agent_id: "a1" }, ctx)).toEqual([
+      { id: "a1", label: "Relecture", kind: "agent" },
+    ]);
+  });
+
+  it("ne demande pas confirmation quand l'agent n'existe pas, pour signaler target_missing", () => {
+    const { ctx } = contextFor([]);
+    const close = getCommand<{ agent_id: string }, ChatContext>("close_agent")!;
+    expect(close.requiresConfirmation!({ agent_id: "absent" }, ctx)).toBeNull();
+    expect(close.run({ agent_id: "absent" }, ctx)).toMatchObject({ name: "close_agent", status: "target_missing" });
+  });
+
+  it("retire la carte agent du board", () => {
+    const { store, ctx } = contextFor([agentNode("a1", "Relecture")]);
+    const result = getCommand<{ agent_id: string }, ChatContext>("close_agent")!.run({ agent_id: "a1" }, ctx);
+    expect(result).toMatchObject({ name: "close_agent", status: "done" });
+    expect(store.getState().nodes.map((n) => n.id)).not.toContain("a1");
+  });
+
+  it("refuse une carte qui n'est pas un agent, sans la retirer", () => {
+    const { store, ctx } = contextFor([noteNode("n1", "Notes")]);
+    const close = getCommand<{ agent_id: string }, ChatContext>("close_agent")!;
+    expect(close.requiresConfirmation!({ agent_id: "n1" }, ctx)).toBeNull();
+    expect(close.run({ agent_id: "n1" }, ctx)).toMatchObject({ status: "target_missing" });
+    expect(store.getState().nodes.map((n) => n.id)).toContain("n1");
+  });
+});
+
+describe("commande delete_card", () => {
+  it("demande confirmation avec la carte visée et son type", () => {
+    const { ctx } = contextFor([noteNode("n1", "Notes"), agentNode("a1", "Relecture")]);
+    const del = getCommand<{ card_id: string }, ChatContext>("delete_card")!;
+    expect(del.requiresConfirmation!({ card_id: "n1" }, ctx)).toEqual([{ id: "n1", label: "Notes", kind: "note" }]);
+    expect(del.requiresConfirmation!({ card_id: "a1" }, ctx)).toEqual([
+      { id: "a1", label: "Relecture", kind: "agent" },
+    ]);
+  });
+
+  it("retire la carte du board", () => {
+    const { store, ctx } = contextFor([noteNode("n1", "Notes")]);
+    const result = getCommand<{ card_id: string }, ChatContext>("delete_card")!.run({ card_id: "n1" }, ctx);
+    expect(result).toMatchObject({ name: "delete_card", status: "done" });
+    expect(store.getState().nodes.map((n) => n.id)).not.toContain("n1");
+  });
+
+  it("signale une carte absente sans demander confirmation", () => {
+    const { ctx } = contextFor([]);
+    const del = getCommand<{ card_id: string }, ChatContext>("delete_card")!;
+    expect(del.requiresConfirmation!({ card_id: "absent" }, ctx)).toBeNull();
+    expect(del.run({ card_id: "absent" }, ctx)).toMatchObject({ status: "target_missing" });
+  });
+
+  it("ne supprime pas le panneau d'agents, qui n'est pas une carte utilisateur", () => {
+    const { store, ctx } = contextFor([{ id: "p1", type: "agents-panel", position: { x: 0, y: 0 }, data: {} } as unknown as BoardNode]);
+    const del = getCommand<{ card_id: string }, ChatContext>("delete_card")!;
+    expect(del.requiresConfirmation!({ card_id: "p1" }, ctx)).toBeNull();
+    expect(del.run({ card_id: "p1" }, ctx)).toMatchObject({ status: "target_missing" });
+    expect(store.getState().nodes.map((n) => n.id)).toContain("p1");
+  });
+});

@@ -1,9 +1,9 @@
 import type { XYPosition } from "@xyflow/react";
 import type { BoardStore } from "../canvas/boardStore";
-import { DEFAULT_GROUP_NAME, DEFAULT_GROUP_SIZE, GROUP_ROLES } from "../canvas/groups/groupOps";
+import { DEFAULT_GROUP_NAME, DEFAULT_GROUP_SIZE, GROUP_ROLES, listGroups } from "../canvas/groups/groupOps";
 import type { AgentPreset } from "../canvas/terminal/launch";
 import type { GroupRole } from "../canvas/types";
-import { getCommand, registerCommand, type CommandDefinition } from "./registry";
+import { getCommand, registerCommand, type CommandDefinition, type Target } from "./registry";
 
 // Moitié de la taille par défaut d'une carte : la carte est centrée sur la vue, comme dans la barre d'ajout.
 const HALF_CARD = { x: 140, y: 100 };
@@ -13,7 +13,10 @@ export interface ChatContext {
   screenCenter: () => XYPosition;
   fitView: () => void;
   resetZoom: () => void;
+  centerOn: (cardId: string, zoom?: number) => void;
+  setZoom: (zoom: number) => void;
   reorganize: () => boolean;
+  openImagePicker: () => void;
 }
 
 function cardPosition(ctx: ChatContext): XYPosition {
@@ -24,15 +27,22 @@ function cardPosition(ctx: ChatContext): XYPosition {
 interface CreateAgentArgs {
   provider: AgentPreset;
   name?: string;
+  group?: string;
 }
 
 interface CreateCardArgs {
-  kind: "note" | "kanban";
+  kind: "note" | "kanban" | "image";
 }
 
 interface MoveCameraArgs {
-  target: "fit" | "reset";
+  target?: "fit" | "reset";
+  target_id?: string;
+  zoom?: number;
 }
+
+// Plage du contrat action-registry, plus étroite que MIN_ZOOM du canevas.
+const CHAT_ZOOM_MIN = 0.22;
+const CHAT_ZOOM_MAX = 1;
 
 // Idempotent : le module peut être rechargé à chaud, et le registre refuse les doublons.
 function register<A, C>(def: CommandDefinition<A, C>) {
@@ -41,26 +51,44 @@ function register<A, C>(def: CommandDefinition<A, C>) {
 
 register<CreateAgentArgs, ChatContext>({
   name: "create_agent",
-  description: "Crée un agent dans la vue courante. provider : claude, codex, copilot ou shell. name : nom optionnel.",
+  description:
+    "Crée un agent dans la vue courante. provider : claude, codex, copilot ou shell. name : nom optionnel. group : nom ou rang d'un groupe existant, optionnel.",
   args: [
     { name: "provider", type: "enum", required: true, values: ["claude", "codex", "copilot", "shell"], description: "CLI de l'agent" },
     { name: "name", type: "string", required: false, description: "Nom affiché sur la carte" },
+    { name: "group", type: "string", required: false, description: "Nom ou rang du groupe d'accueil" },
   ],
-  run: ({ provider, name }, ctx) => {
+  resolve: ({ group }, ctx) => {
+    if (!group) return { ok: true };
+    const found = groupsNamed(ctx, group);
+    if (found.length === 0) throw new Error(`Groupe introuvable : « ${group} ».`);
+    if (found.length > 1) {
+      return { ok: false, candidates: found.map((n) => ({ id: n.id, label: n.data.title, kind: "group" as const })) };
+    }
+    return { ok: true };
+  },
+  run: ({ provider, name, group }, ctx) => {
+    const [target] = group ? groupsNamed(ctx, group) : [];
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
     ctx.store.getState().updateCard(id, {
       ...(name?.trim() ? { title: name.trim() } : {}),
       terminal: { shell: "powershell", preset: provider, cwd: "", sessionId: crypto.randomUUID() },
     });
+    if (target) ctx.store.getState().addAgentToGroup(id, target.id);
     return { name: "create_agent", status: "done", message: `Agent créé (${provider}).`, cardId: id };
   },
 });
 
 register<CreateCardArgs, ChatContext>({
   name: "create_card",
-  description: "Ajoute une carte note ou kanban dans la vue courante. kind : note ou kanban.",
-  args: [{ name: "kind", type: "enum", required: true, values: ["note", "kanban"], description: "Type de carte" }],
+  description:
+    "Ajoute une carte note, kanban ou image dans la vue courante. kind : note, kanban ou image (ouvre le sélecteur de fichiers).",
+  args: [{ name: "kind", type: "enum", required: true, values: ["note", "kanban", "image"], description: "Type de carte" }],
   run: ({ kind }, ctx) => {
+    if (kind === "image") {
+      ctx.openImagePicker();
+      return { name: "create_card", status: "done", message: "Sélecteur d'image ouvert." };
+    }
     const id = ctx.store.getState().addCard(kind, cardPosition(ctx));
     return { name: "create_card", status: "done", message: `Carte ${kind} ajoutée.`, cardId: id };
   },
@@ -68,9 +96,34 @@ register<CreateCardArgs, ChatContext>({
 
 register<MoveCameraArgs, ChatContext>({
   name: "move_camera",
-  description: "Change la vue. target : fit pour ajuster tout le contenu, reset pour revenir à 100 %.",
-  args: [{ name: "target", type: "enum", required: true, values: ["fit", "reset"], description: "Cadrage demandé" }],
-  run: ({ target }, ctx) => {
+  description:
+    "Change la vue. target : fit pour ajuster tout le contenu, reset pour revenir à 100 %. target_id : centre la vue sur cette carte. zoom : niveau de zoom entre 0,22 et 1, seul ou avec target_id. Ne modifie pas le board.",
+  args: [
+    { name: "target", type: "enum", required: false, values: ["fit", "reset"], description: "Cadrage demandé" },
+    { name: "target_id", type: "string", required: false, description: "Identifiant de la carte à centrer" },
+    { name: "zoom", type: "number", required: false, description: "Niveau de zoom, de 0,22 à 1" },
+  ],
+  run: ({ target, target_id, zoom }, ctx) => {
+    if (zoom !== undefined && (zoom < CHAT_ZOOM_MIN || zoom > CHAT_ZOOM_MAX)) {
+      return { name: "move_camera", status: "failed", message: "Zoom hors de la plage 0,22 à 1." };
+    }
+    if (zoom !== undefined && target !== undefined) {
+      return { name: "move_camera", status: "failed", message: "Le zoom ne se combine pas avec fit ou reset." };
+    }
+    if (target_id !== undefined) {
+      if (!ctx.store.getState().nodes.some((n) => n.id === target_id)) {
+        return { name: "move_camera", status: "target_missing", message: `Carte introuvable : ${target_id}.` };
+      }
+      ctx.centerOn(target_id, zoom);
+      return { name: "move_camera", status: "done", message: "Vue centrée sur la carte." };
+    }
+    if (target === undefined && zoom === undefined) {
+      return { name: "move_camera", status: "failed", message: "Indique target, target_id ou zoom." };
+    }
+    if (zoom !== undefined) {
+      ctx.setZoom(zoom);
+      return { name: "move_camera", status: "done", message: `Zoom à ${Math.round(zoom * 100)} %.` };
+    }
     if (target === "fit") ctx.fitView();
     else ctx.resetZoom();
     return { name: "move_camera", status: "done", message: target === "fit" ? "Vue ajustée." : "Zoom à 100 %." };
@@ -107,11 +160,14 @@ const CLI_COUNT_ARGS = [
   { name: "shell", type: "number", required: false, description: "Nombre de shells seuls" },
 ] as const;
 
+// Nom d'abord ; sans nom correspondant, un entier désigne le rang dans listGroups (1 pour le premier).
 function groupsNamed(ctx: ChatContext, name: string) {
+  const nodes = ctx.store.getState().nodes;
   const wanted = name.trim().toLowerCase();
-  return ctx.store
-    .getState()
-    .nodes.filter((n) => n.type === "group" && n.data.title.trim().toLowerCase() === wanted);
+  const byName = nodes.filter((n) => n.type === "group" && n.data.title.trim().toLowerCase() === wanted);
+  if (byName.length > 0 || !/^\d+$/.test(wanted)) return byName;
+  const group = listGroups(nodes)[Number(wanted) - 1];
+  return group ? [group] : [];
 }
 
 interface CreateGroupArgs extends Partial<Record<AgentPreset, number>> {
@@ -151,6 +207,59 @@ register<CreateGroupArgs, ChatContext>({
   },
 });
 
+interface AgentIdArgs {
+  agent_id: string;
+}
+
+function agentCard(ctx: ChatContext, id: string) {
+  return ctx.store.getState().nodes.find((n) => n.id === id && n.type === "agent");
+}
+
+// Retirer la carte démonte AgentCard, dont le nettoyage arrête la session PTY.
+register<AgentIdArgs, ChatContext>({
+  name: "close_agent",
+  description: "Ferme un agent : arrête sa session puis retire sa carte. agent_id : identifiant de la carte agent.",
+  args: [{ name: "agent_id", type: "string", required: true, description: "Identifiant de la carte agent" }],
+  requiresConfirmation: ({ agent_id }, ctx) => {
+    const card = agentCard(ctx, agent_id);
+    return card ? [{ id: card.id, label: card.data.title, kind: "agent" }] : null;
+  },
+  run: ({ agent_id }, ctx) => {
+    if (!agentCard(ctx, agent_id)) {
+      return { name: "close_agent", status: "target_missing", message: `Agent introuvable : ${agent_id}.` };
+    }
+    ctx.store.getState().removeCard(agent_id);
+    return { name: "close_agent", status: "done", message: "Agent fermé." };
+  },
+});
+
+interface CardIdArgs {
+  card_id: string;
+}
+
+// Le panneau d'agents fait partie du workspace : le chat ne le retire pas.
+function deletableCard(ctx: ChatContext, id: string) {
+  return ctx.store.getState().nodes.find((n) => n.id === id && n.type !== "agents-panel");
+}
+
+register<CardIdArgs, ChatContext>({
+  name: "delete_card",
+  description:
+    "Supprime une carte : note, kanban, image, groupe ou agent. Un agent actif voit sa session arrêtée. card_id : identifiant de la carte. Demande confirmation.",
+  args: [{ name: "card_id", type: "string", required: true, description: "Identifiant de la carte" }],
+  requiresConfirmation: ({ card_id }, ctx) => {
+    const card = deletableCard(ctx, card_id);
+    return card ? [{ id: card.id, label: card.data.title, kind: card.type as Target["kind"] }] : null;
+  },
+  run: ({ card_id }, ctx) => {
+    if (!deletableCard(ctx, card_id)) {
+      return { name: "delete_card", status: "target_missing", message: `Carte introuvable : ${card_id}.` };
+    }
+    ctx.store.getState().removeCard(card_id);
+    return { name: "delete_card", status: "done", message: "Carte supprimée." };
+  },
+});
+
 register<AddAgentsArgs, ChatContext>({
   name: "add_agents_to_group",
   description:
@@ -177,5 +286,30 @@ register<AddAgentsArgs, ChatContext>({
       message: `${ids.length} agent${ids.length > 1 ? "s" : ""} ajouté${ids.length > 1 ? "s" : ""} au groupe « ${target.data.title} ».`,
       cardId: ids[0],
     };
+  },
+});
+
+interface AddAgentToGroupArgs {
+  agent_id: string;
+  group_id: string;
+}
+
+register<AddAgentToGroupArgs, ChatContext>({
+  name: "add_agent_to_group",
+  description:
+    "Rattache un agent existant à un groupe existant. agent_id : identifiant de la carte agent. group_id : identifiant de la carte groupe. Ne crée pas d'agent.",
+  args: [
+    { name: "agent_id", type: "string", required: true, description: "Identifiant de la carte agent" },
+    { name: "group_id", type: "string", required: true, description: "Identifiant de la carte groupe" },
+  ],
+  run: ({ agent_id, group_id }, ctx) => {
+    if (!agentCard(ctx, agent_id)) {
+      return { name: "add_agent_to_group", status: "target_missing", message: `Agent introuvable : ${agent_id}.` };
+    }
+    if (!ctx.store.getState().nodes.some((n) => n.id === group_id && n.type === "group")) {
+      return { name: "add_agent_to_group", status: "target_missing", message: `Groupe introuvable : ${group_id}.` };
+    }
+    ctx.store.getState().addAgentToGroup(agent_id, group_id);
+    return { name: "add_agent_to_group", status: "done", message: "Agent rattaché au groupe.", cardId: agent_id };
   },
 });

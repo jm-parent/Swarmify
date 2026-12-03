@@ -8,7 +8,6 @@ import { withFlip } from "../animations/flip";
 import { animateOut, nodeElements, playGroupIntro, takeFreshGroup } from "../animations/groupMotion";
 import { useBoardApi, useBoardStore } from "../boardStore";
 import { countMembers, GROUP_ROLES, GroupError, minimumGroupSize, type GroupCount } from "../groups/groupOps";
-import { ConfirmDialog } from "../ConfirmDialog";
 import { RadialMenu, type RadialItem } from "../RadialMenu";
 import type { BoardNode, GroupRole } from "../types";
 
@@ -53,14 +52,8 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
   const addNewAgentToGroup = useBoardStore((s) => s.addNewAgentToGroup);
   const dropRect = useBoardStore((s) => (s.dropPreview?.groupId === id ? s.dropPreview.rect : null));
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
-  const [askDelete, setAskDelete] = useState(false);
-  const deleteGroupWithAgents = useBoardStore((s) => s.deleteGroupWithAgents);
   const store = useBoardApi();
-  // Un groupe vide se supprime sans question : il n'y a pas d'agent à garder ou à retirer.
-  const requestDelete = () => {
-    if (count.total === 0) animateOut(nodeElements([id]), () => removeCard(id));
-    else setAskDelete(true);
-  };
+  const requestDelete = () => animateOut(nodeElements([id]), () => removeCard(id));
   const menuItems: RadialItem[] = [
     { id: "agent", label: "Ajouter un agent", icon: Bot, onSelect: () => withFlip(() => addNewAgentToGroup(id)) },
     { id: "arrange", label: "Réarranger", icon: LayoutGrid, onSelect: () => withFlip(() => arrangeGroup(id)) },
@@ -188,27 +181,6 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
             if (resizing.current) resizeGroup(id, params.width, params.height);
             resizing.current = false;
           }}
-        />
-      )}
-      {askDelete && (
-        <ConfirmDialog
-          title="Supprimer le groupe ?"
-          message={`Le groupe « ${data.title} » contient ${count.total} agent${count.total > 1 ? "s" : ""}. Le supprimer seul garde les agents sur le board. Les supprimer avec lui arrête leurs sessions.`}
-          confirmLabel="Supprimer agents"
-          secondaryLabel="Garder agents"
-          onSecondary={() => {
-            setAskDelete(false);
-            animateOut(nodeElements([id]), () => removeCard(id));
-          }}
-          onConfirm={() => {
-            setAskDelete(false);
-            const memberIds = store
-              .getState()
-              .nodes.filter((n) => n.parentId === id)
-              .map((n) => n.id);
-            animateOut(nodeElements([id, ...memberIds]), () => deleteGroupWithAgents(id));
-          }}
-          onCancel={() => setAskDelete(false)}
         />
       )}
       {menuAt &&

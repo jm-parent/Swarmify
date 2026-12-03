@@ -213,6 +213,6 @@ T011 sanitizeSvg dans src/canvas/images.ts
 
 ## Phase 8: Convergence
 
-- [ ] T036 Donner la priorité à l'image du presse-papiers système sur le collage interne dans le handler `mod+v` de `src/canvas/Board.tsx` (`pasteFromClipboard` teste aujourd'hui `store.paste()` en premier) per US1 scénario 2 et T020 (partial)
-- [ ] T037 Afficher le nom d'origine de l'image en info-bulle (attribut `title`) sur la carte Image dans `src/canvas/cards/ImageCard.tsx` per Key Entities « Carte Image » de spec.md (missing)
-- [ ] T038 Limiter la purge des images non référencées (`purgeUnusedImages`, appelée par `loadWorkspaceNodes` dans `src/canvas/persistence.ts` à chaque premier chargement d'un workspace) au démarrage de l'application, sans purge pendant la session, dans `src/canvas/persistence.ts` et `src/workspaces/workspaceStore.ts` per Cas limites « Suppression d'une carte » de spec.md (contradicts)
+- [x] T036 Donner la priorité à l'image du presse-papiers système sur le collage interne dans le handler `mod+v` de `src/canvas/Board.tsx` (`pasteFromClipboard` teste aujourd'hui `store.paste()` en premier) per US1 scénario 2 et T020 (partial)
+- [x] T037 Afficher le nom d'origine de l'image en info-bulle (attribut `title`) sur la carte Image dans `src/canvas/cards/ImageCard.tsx` per Key Entities « Carte Image » de spec.md (missing)
+- [x] T038 Limiter la purge des images non référencées (`purgeUnusedImages`, appelée par `loadWorkspaceNodes` dans `src/canvas/persistence.ts` à chaque premier chargement d'un workspace) au démarrage de l'application, sans purge pendant la session, dans `src/canvas/persistence.ts` et `src/workspaces/workspaceStore.ts` per Cas limites « Suppression d'une carte » de spec.md (contradicts)

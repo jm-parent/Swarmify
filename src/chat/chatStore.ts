@@ -3,9 +3,9 @@ import type { BoardNode } from "../canvas/types";
 import { chatCancel, chatSend, loadChat, type ChatResultPayload } from "./chatBridge";
 import type { ChatContext } from "./commands";
 import { buildPrompt, type BoardSnapshot } from "./copilotPrompt";
-import { planLot, runLot } from "./executor";
+import { planLot, runLot, type PlannedAction } from "./executor";
 import { parseReply } from "./parseReply";
-import { listCommands } from "./registry";
+import { listCommands, type ActionResult, type Target } from "./registry";
 
 export interface ChatMessage {
   id: string;
@@ -13,13 +13,22 @@ export interface ChatMessage {
   text: string;
 }
 
+// Lot en attente de l'accord de l'utilisateur : rien n'a encore été exécuté.
+export interface PendingConfirmation {
+  targets: Target[];
+  plan: PlannedAction<ChatContext>[];
+}
+
 export interface ChatState {
   messages: ChatMessage[];
   pending: string | null;
+  confirmation: PendingConfirmation | null;
   send: (text: string) => boolean;
   cancel: () => void;
   clear: () => void;
   receive: (payload: ChatResultPayload) => void;
+  confirmPending: () => void;
+  dismissConfirmation: () => void;
   hydrate: () => void;
 }
 
@@ -37,7 +46,7 @@ function message(role: ChatMessage["role"], text: string): ChatMessage {
   return { id: crypto.randomUUID(), role, text };
 }
 
-const MAX_MESSAGES = 50;
+const MAX_MESSAGES = 200;
 
 // Garde les messages les plus récents : le fil ne grandit pas sans limite, en mémoire comme dans la sauvegarde.
 export function keepRecent(messages: ChatMessage[]): ChatMessage[] {
@@ -56,22 +65,38 @@ export function snapshotOf(nodes: BoardNode[]): BoardSnapshot {
   };
 }
 
+function resultMessages(results: ActionResult[]): ChatMessage[] {
+  return results.map((r) => message("system", `${r.name} : ${r.message}`));
+}
+
 // Transforme la réponse du moteur en messages : texte, puis résultat de chaque action exécutée.
-export function messagesFor(payload: ChatResultPayload, ctx: ChatContext): ChatMessage[] {
-  if (!payload.ok) return [message("system", ERROR_TEXT[payload.error ?? "copilot_error"])];
+// Un lot qui demande confirmation n'est pas exécuté : il est renvoyé pour que le store le garde.
+export function interpret(
+  payload: ChatResultPayload,
+  ctx: ChatContext,
+): { messages: ChatMessage[]; confirmation: PendingConfirmation | null } {
+  if (!payload.ok) {
+    return { messages: [message("system", ERROR_TEXT[payload.error ?? "copilot_error"])], confirmation: null };
+  }
   const parsed = parseReply(payload.text ?? "");
-  if (!parsed.ok) return [message("system", ERROR_TEXT.parse_error)];
+  if (!parsed.ok) return { messages: [message("system", ERROR_TEXT.parse_error)], confirmation: null };
 
   const out = [message("assistant", parsed.reply)];
-  if (parsed.actions.length === 0) return out;
+  if (parsed.actions.length === 0) return { messages: out, confirmation: null };
 
   const planned = planLot(parsed.actions, ctx);
-  if (planned.kind === "rejected") return [...out, message("system", planned.message)];
-  if (planned.kind === "confirmation") {
-    return [...out, message("system", "Cette action demande confirmation : elle n'est pas encore disponible dans la barre.")];
+  if (planned.kind === "rejected") {
+    return { messages: [...out, message("system", planned.message)], confirmation: null };
   }
-  const results = runLot(planned.plan, ctx);
-  return [...out, ...results.map((r) => message("system", `${r.name} : ${r.message}`))];
+  if (planned.kind === "confirmation") {
+    return { messages: out, confirmation: { targets: planned.targets, plan: planned.plan } };
+  }
+  return { messages: [...out, ...resultMessages(runLot(planned.plan, ctx))], confirmation: null };
+}
+
+export function confirmationText(targets: Target[]): string {
+  if (targets.length === 0) return "Aucune cible identifiée.";
+  return `${targets.length} cible${targets.length > 1 ? "s" : ""} : ${targets.map((t) => `« ${t.label} »`).join(", ")}.`;
 }
 
 // Un store par workspace : le fil et la requête en cours ne sortent pas du workspace.
@@ -79,6 +104,7 @@ export function createChatStore(workspaceId: string, getContext: () => ChatConte
   return createStore<ChatState>()((set, get) => ({
     messages: [],
     pending: null,
+    confirmation: null,
 
     send: (text) => {
       const trimmed = text.trim();
@@ -104,14 +130,24 @@ export function createChatStore(workspaceId: string, getContext: () => ChatConte
     // Pas pendant une réponse : la réponse en cours s'ajouterait à un fil vidé.
     clear: () => {
       if (get().pending) return;
-      set({ messages: [] });
+      set({ messages: [], confirmation: null });
     },
 
     receive: (payload) => {
       if (payload.requestId !== get().pending) return;
-      const added = messagesFor(payload, getContext());
-      set((s) => ({ pending: null, messages: keepRecent([...s.messages, ...added]) }));
+      const { messages, confirmation } = interpret(payload, getContext());
+      set((s) => ({ pending: null, confirmation, messages: keepRecent([...s.messages, ...messages]) }));
     },
+
+    // Le lot est revalidé à l'exécution : une cible disparue pendant la confirmation renvoie target_missing.
+    confirmPending: () => {
+      const pending = get().confirmation;
+      if (!pending) return;
+      const results = runLot(pending.plan, getContext());
+      set((s) => ({ confirmation: null, messages: keepRecent([...s.messages, ...resultMessages(results)]) }));
+    },
+
+    dismissConfirmation: () => set({ confirmation: null }),
 
     hydrate: () => {
       loadChat(workspaceId)

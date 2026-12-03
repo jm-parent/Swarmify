@@ -8,6 +8,9 @@ import type { BoardNode, ImageAsset } from "./types";
 
 const SAVE_DEBOUNCE_MS = 500;
 
+// Workspaces déjà purgés pendant ce lancement de l'application.
+const purgedWorkspaces = new Set<string>();
+
 // Images référencées par un nœud, quel que soit son type : un nœud d'un autre type peut porter une image.
 function referencedImages(nodes: BoardNode[]): ImageAsset[] {
   return nodes.flatMap((node) => {
@@ -87,8 +90,12 @@ export async function loadWorkspaceNodes(workspaceId: string, folder: string): P
       .getState()
       .show(loaded.dropped.map((node) => `Module en double écarté (${node.type}) : un seul module par type est gardé.`));
   }
-  // Sans attente : un appel IPC bloqué ne retarde pas le chargement.
-  purgeUnusedImages(workspaceId, nodes);
+  // Une seule purge par workspace et par lancement : un rechargement pendant la session ne doit pas effacer une image encore annulable.
+  if (!purgedWorkspaces.has(workspaceId)) {
+    purgedWorkspaces.add(workspaceId);
+    // Sans attente : un appel IPC bloqué ne retarde pas le chargement.
+    purgeUnusedImages(workspaceId, nodes);
+  }
   return nodes;
 }
 

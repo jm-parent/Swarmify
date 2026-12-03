@@ -1,5 +1,5 @@
 import { Panel, useReactFlow, type XYPosition } from "@xyflow/react";
-import { Bot, CircleDot, Download, GitPullRequest, Kanban, LayoutGrid, LayoutList, StickyNote, Upload, Users } from "lucide-react";
+import { Bot, CircleDot, Download, GitPullRequest, Image as ImageIcon, Kanban, LayoutGrid, LayoutList, StickyNote, Upload, Users } from "lucide-react";
 import { useBoardApi, useBoardStore } from "./boardStore";
 import { DEFAULT_GROUP_SIZE } from "./groups/groupOps";
 import { detectGithubRepo } from "./github/githubApi";
@@ -16,7 +16,7 @@ function reportError(err: unknown) {
   window.alert(err instanceof Error ? err.message : String(err));
 }
 
-export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void }) {
+export function AddBar({ onGroup, onImage }: { onGroup: (position: XYPosition) => void; onImage: () => void }) {
   const store = useBoardApi();
   const { screenToFlowPosition } = useReactFlow();
   const addCard = useBoardStore((s) => s.addCard);
@@ -73,6 +73,9 @@ export function AddBar({ onGroup }: { onGroup: (position: XYPosition) => void })
       </button>
       <button type="button" aria-label="Ajouter un groupe" title="Ajouter un groupe" onClick={addGroup}>
         <Users size={18} />
+      </button>
+      <button type="button" aria-label="Ajouter une image" title="Ajouter une image" onClick={onImage}>
+        <ImageIcon size={18} />
       </button>
       <button type="button" aria-label="Réorganiser le workspace" title="Réorganiser le workspace" onClick={() => reorganize()}>
         <LayoutGrid size={18} />

@@ -107,7 +107,7 @@ L'utilisateur lance la réorganisation en tapant une commande dans le chat du wo
 ### Measurable Outcomes
 
 - **SC-001**: Après un clic sur un agent, l'utilisateur revient à la vue précédente en un seul clic sur « Retour » dans 100 % des cas testés.
-- **SC-002**: Sur un board de 4 groupes et 10 cartes hors groupe, la réorganisation se termine en moins de 1 seconde et ne produit aucun chevauchement de blocs.
+- **SC-002**: Sur un board de 4 groupes et 10 cartes hors groupe, la réorganisation se termine en moins de 2 secondes (cadrage de la zone, cartes déplacées en séquence de 110 ms de décalage, puis cadrage final de 200 ms) et ne produit aucun chevauchement de blocs.
 - **SC-003**: Après un rechargement du workspace, 100 % des positions réorganisées sont identiques à celles affichées avant le rechargement.
 - **SC-004**: La commande du chat déclenche la réorganisation en une seule action, et le résultat correspond à celui du bouton dans 100 % des cas testés.
 
