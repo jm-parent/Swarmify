@@ -375,7 +375,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       }}
     >
       <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#46463c" />
-      <AddBar onGroup={setComposerAt} />
+      <AddBar onGroup={setComposerAt} onImage={openImagePicker} />
       <ZoomBar />
       <ChatBar openImagePicker={openImagePicker} />
       <ProviderRail />

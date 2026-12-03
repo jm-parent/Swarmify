@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const reorganize = vi.fn();
 const onGroup = vi.fn();
+const onImage = vi.fn();
 
 vi.mock("@xyflow/react", () => ({
   Panel: ({ children, className }: { children: React.ReactNode; className?: string }) => (
@@ -31,6 +32,7 @@ describe("AddBar", () => {
   beforeEach(() => {
     reorganize.mockClear();
     onGroup.mockClear();
+    onImage.mockClear();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -41,8 +43,18 @@ describe("AddBar", () => {
     container.remove();
   });
 
+  it("ouvre le sélecteur d'images au clic sur « Ajouter une image »", () => {
+    act(() => root.render(<AddBar onGroup={onGroup} onImage={onImage} />));
+
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label="Ajouter une image"]');
+    expect(button).not.toBeNull();
+
+    act(() => button!.click());
+    expect(onImage).toHaveBeenCalledTimes(1);
+  });
+
   it("déclenche la réorganisation du workspace au clic", () => {
-    act(() => root.render(<AddBar onGroup={onGroup} />));
+    act(() => root.render(<AddBar onGroup={onGroup} onImage={onImage} />));
 
     const button = container.querySelector<HTMLButtonElement>('button[aria-label="Réorganiser le workspace"]');
     expect(button).not.toBeNull();
@@ -52,7 +64,7 @@ describe("AddBar", () => {
   });
 
   it("ouvre le composeur de groupe centré sur la vue", () => {
-    act(() => root.render(<AddBar onGroup={onGroup} />));
+    act(() => root.render(<AddBar onGroup={onGroup} onImage={onImage} />));
 
     const button = container.querySelector<HTMLButtonElement>('button[aria-label="Ajouter un groupe"]');
     act(() => button!.click());
