@@ -199,7 +199,11 @@ fn update_review_in(
 ) -> Result<(), String> {
     with_review_lock(locks, review_id, || {
         let mut record = read_review_record(dir)?;
+        let before = record.clone();
         mutate(&mut record);
+        if record == before {
+            return Ok(());
+        }
         persist_review(&dir.join("review.json"), &record)
     })
 }
@@ -269,6 +273,56 @@ fn dismiss_review_in(locks: &ReviewLocks, review_id: &str, dir: &Path) -> Result
     update_review_in(locks, review_id, dir, |record| record.dismissed = true)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewOutcome {
+    pub state: ReviewState,
+    pub error_reason: Option<String>,
+    pub failed_reviewers: Option<Vec<FailedReviewer>>,
+    pub modified_files: Option<Vec<String>>,
+}
+
+#[tauri::command]
+pub fn record_review_outcome(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    outcome: ReviewOutcome,
+) -> Result<(), String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    let locks = app.state::<ReviewLocks>();
+    record_review_outcome_in(&locks, &review_id, &dir, outcome)
+}
+
+fn record_review_outcome_in(
+    locks: &ReviewLocks,
+    review_id: &str,
+    dir: &Path,
+    outcome: ReviewOutcome,
+) -> Result<(), String> {
+    update_review_in(locks, review_id, dir, |record| {
+        apply_outcome(record, outcome, now_ms())
+    })
+}
+
+/// A review that already ended (done or error) is left untouched.
+fn apply_outcome(record: &mut ReviewRecord, outcome: ReviewOutcome, now: u64) {
+    if record.state != ReviewState::Running {
+        return;
+    }
+    record.state = outcome.state;
+    record.error_reason = outcome.error_reason;
+    if let Some(failed_reviewers) = outcome.failed_reviewers {
+        record.failed_reviewers = failed_reviewers;
+    }
+    if let Some(modified_files) = outcome.modified_files {
+        record.modified_files = modified_files;
+    }
+    if outcome.state != ReviewState::Running {
+        record.ended_at = Some(now);
+    }
+}
+
 fn read_review_record(dir: &Path) -> Result<ReviewRecord, String> {
     let body = fs::read_to_string(dir.join("review.json"))
         .map_err(|err| format!("review.json illisible : {err}"))?;
@@ -306,8 +360,8 @@ mod tests {
     use super::{
         claim_startup_sweep, dismiss_review_in, is_valid_review_id, is_valid_reviewer_name,
         is_valid_workspace_id, read_review_record, read_review_report_in, read_review_reports,
-        reconcile_interrupted, review_dir_in, update_review_in, ReportContent, ReviewLocks,
-        ReviewRecord, ReviewState,
+        reconcile_interrupted, record_review_outcome_in, review_dir_in, update_review_in,
+        FailedReviewer, ReportContent, ReviewLocks, ReviewOutcome, ReviewRecord, ReviewState,
     };
 
     struct TempReviews(PathBuf);
@@ -616,6 +670,71 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         assert!(dismiss_review_in(&ReviewLocks::default(), "empty", &dir).is_err());
         assert!(!dir.join("review.json").exists());
+    }
+
+    fn outcome(state: ReviewState) -> ReviewOutcome {
+        ReviewOutcome {
+            state,
+            error_reason: None,
+            failed_reviewers: None,
+            modified_files: None,
+        }
+    }
+
+    #[test]
+    fn outcome_keeps_dismissed_flag() {
+        let tmp = TempReviews::new("outcome-dismissed");
+        tmp.write_review("rev-1", &review_json("rev-1", "running", 1, true));
+        let dir = tmp.0.join("rev-1");
+        record_review_outcome_in(
+            &ReviewLocks::default(),
+            "rev-1",
+            &dir,
+            outcome(ReviewState::Done),
+        )
+        .unwrap();
+        let record = read_review_record(&dir).unwrap();
+        assert_eq!(record.state, ReviewState::Done);
+        assert!(record.dismissed);
+    }
+
+    #[test]
+    fn outcome_fills_end_fields_of_running_review() {
+        let tmp = TempReviews::new("outcome-fill");
+        tmp.write_review("rev-1", &review_json("rev-1", "running", 1, false));
+        let dir = tmp.0.join("rev-1");
+        let outcome = ReviewOutcome {
+            state: ReviewState::Error,
+            error_reason: Some("reviewer en échec".to_string()),
+            failed_reviewers: Some(vec![FailedReviewer {
+                name: "security".to_string(),
+                reason: "timeout".to_string(),
+            }]),
+            modified_files: Some(vec!["src/a.rs".to_string()]),
+        };
+        record_review_outcome_in(&ReviewLocks::default(), "rev-1", &dir, outcome).unwrap();
+        let record = read_review_record(&dir).unwrap();
+        assert_eq!(record.state, ReviewState::Error);
+        assert_eq!(record.error_reason.as_deref(), Some("reviewer en échec"));
+        assert!(record.ended_at.is_some());
+        assert_eq!(record.failed_reviewers.len(), 1);
+        assert_eq!(record.modified_files, vec!["src/a.rs".to_string()]);
+    }
+
+    #[test]
+    fn outcome_never_rewrites_done_or_error_review() {
+        let tmp = TempReviews::new("outcome-terminal");
+        tmp.write_review("rev-1", &review_json("rev-1", "done", 1, false));
+        let dir = tmp.0.join("rev-1");
+        let before = fs::read_to_string(dir.join("review.json")).unwrap();
+        let late = ReviewOutcome {
+            state: ReviewState::Error,
+            error_reason: Some("trop tard".to_string()),
+            failed_reviewers: None,
+            modified_files: Some(vec!["src/a.rs".to_string()]),
+        };
+        record_review_outcome_in(&ReviewLocks::default(), "rev-1", &dir, late).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("review.json")).unwrap(), before);
     }
 
     #[test]

@@ -40,6 +40,7 @@
     "allow-github-list-items",
     "allow-list-review-reports",
     "allow-read-review-report",
-    "allow-dismiss-review-report"
+    "allow-dismiss-review-report",
+    "allow-record-review-outcome"
   ]
 }
