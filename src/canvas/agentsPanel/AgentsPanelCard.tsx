@@ -66,7 +66,6 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
                       <button
                         type="button"
                         className="agents-panel-row__button"
-                        title="Centrer le canevas sur cet agent"
                         aria-label={`Aller à l'agent ${row.name}, ${row.stateView.label}, ${row.presetLabel}`}
                         // stopPropagation : le clic ne doit pas sélectionner ni déplacer le nœud du panneau.
                         onClick={(event) => {
