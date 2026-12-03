@@ -3,7 +3,7 @@ import { createBoardStore } from "../canvas/boardStore";
 import type { BoardNode } from "../canvas/types";
 import type { ChatContext } from "./commands";
 import "./commands";
-import { getCommand } from "./registry";
+import { getCommand, listCommands } from "./registry";
 
 function agentNode(id: string, title: string): BoardNode {
   return {
@@ -239,5 +239,89 @@ describe("commande add_reviewer, chemin du brief", () => {
     const briefPath = `C:/projet/reviews/r1/briefs/${reviewer}.md`;
     const args = { reviewer, title: "Alice", cli: "copilot", brief: "b", reviewId: "r1", groupId: "g1", briefPath };
     expect(() => add.resolve!(args, ctx)).toThrow("Chemin de brief invalide");
+  });
+});
+
+function reviewerArgs(overrides: Record<string, string> = {}): Record<string, string> {
+  return {
+    reviewer: "Sec",
+    title: "Sécurité",
+    cli: "copilot",
+    brief: "b",
+    reviewId: "r1",
+    groupId: "g1",
+    briefPath: "C:/projet/reviews/r1/briefs/Sec.md",
+    ...overrides,
+  };
+}
+
+describe("commande add_reviewer, enregistrement", () => {
+  it("se recharge sans erreur quand add_reviewer est déjà enregistré, et garde la définition existante", async () => {
+    vi.resetModules();
+    const registry = await import("./registry");
+    const existing = { name: "add_reviewer", description: "déjà là", args: [], run: () => ({ name: "add_reviewer", status: "done" as const, message: "" }) };
+    registry.registerCommand(existing);
+    await expect(import("./commands")).resolves.toBeDefined();
+    expect(registry.getCommand("add_reviewer")).toBe(existing);
+  });
+
+  it("reste absente du catalogue envoyé au modèle, tout en restant appelable en interne", () => {
+    expect(listCommands().map((c) => c.name)).not.toContain("add_reviewer");
+    expect(getCommand("add_reviewer")).toBeDefined();
+  });
+});
+
+describe("commande add_reviewer, cli et groupe", () => {
+  it("refuse cli shell pour un reviewer, sans créer de carte", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Revue")]);
+    const before = store.getState().nodes;
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    expect(() => add.resolve!(reviewerArgs({ cli: "shell" }), ctx)).toThrow("cli shell non supporté");
+    expect(store.getState().nodes).toBe(before);
+  });
+
+  it("rattache la carte au groupe injecté, pas au premier groupe du board", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Alpha"), groupNode("g2", "Revue")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    expect(add.resolve!(reviewerArgs({ groupId: "g2" }), ctx)).toEqual({ ok: true });
+    const result = add.run(reviewerArgs({ groupId: "g2" }), ctx);
+    expect(store.getState().nodes.find((n) => n.id === result.cardId)?.parentId).toBe("g2");
+  });
+
+  it("rejette un groupId qui désigne une carte non-groupe", () => {
+    const { ctx } = contextFor([groupNode("g1", "Revue"), noteNode("n1", "Notes")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    expect(() => add.resolve!(reviewerArgs({ groupId: "n1" }), ctx)).toThrow("Groupe de review introuvable");
+  });
+});
+
+describe("commande add_reviewer, doublons sur une review", () => {
+  function reviewerCard(id: string, reviewId: string, reviewer: string, briefPath: string): BoardNode {
+    return {
+      ...agentNode(id, reviewer),
+      data: {
+        ...agentNode(id, reviewer).data,
+        reviewId,
+        reviewer,
+        startCommand: `Lis le brief de review puis applique-le : "${briefPath}"`,
+      },
+    } as unknown as BoardNode;
+  }
+
+  it("refuse un second reviewer de même nom, casse différente incluse, sans toucher au brief existant", () => {
+    const oldPath = "C:/projet/reviews/r1/briefs/Sec.md";
+    const { store, ctx } = contextFor([groupNode("g1", "Revue"), reviewerCard("a1", "r1", "Sec", oldPath)]);
+    const before = store.getState().nodes;
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    const retry = reviewerArgs({ reviewer: "sec", briefPath: "C:/projet/reviews/r1/briefs/sec.md" });
+    expect(() => add.resolve!(retry, ctx)).toThrow("Reviewer déjà présent");
+    expect(store.getState().nodes).toBe(before);
+    expect(store.getState().nodes.find((n) => n.id === "a1")?.data.startCommand).toContain(oldPath);
+  });
+
+  it("accepte un reviewer de même nom sur une autre review", () => {
+    const { ctx } = contextFor([groupNode("g1", "Revue"), reviewerCard("a1", "r0", "Sec", "C:/projet/reviews/r0/briefs/Sec.md")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    expect(add.resolve!(reviewerArgs(), ctx)).toEqual({ ok: true });
   });
 });
