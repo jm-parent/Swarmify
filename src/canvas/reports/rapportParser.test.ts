@@ -68,6 +68,18 @@ describe("parseRapport", () => {
     expect(parseRapport(text)).toEqual({ kind: "malformed", raw: text });
   });
 
+  it("rend un rapport mal formé si une puce précède le premier niveau", () => {
+    const text = "- a\n## critique\n- b";
+
+    expect(parseRapport(text)).toEqual({ kind: "malformed", raw: text });
+  });
+
+  it("rend un rapport mal formé si une ligne sans puce suit un niveau sans constat", () => {
+    const text = "## critique\nParagraphe hors constat.\n- a";
+
+    expect(parseRapport(text)).toEqual({ kind: "malformed", raw: text });
+  });
+
   it("rend un fichier vide mal formé avec un raw vide", () => {
     expect(parseRapport("")).toEqual({ kind: "malformed", raw: "" });
   });

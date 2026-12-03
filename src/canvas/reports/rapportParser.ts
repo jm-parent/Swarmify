@@ -33,15 +33,13 @@ export function parseRapport(text: string): ReportContent {
     }
 
     if (line.startsWith("# ")) {
-      title ??= line.slice(2).trim();
+      if (title !== undefined) return { kind: "malformed", raw: text };
+      title = line.slice(2).trim();
       continue;
     }
 
     if (line.startsWith("- ")) {
-      if (!section) {
-        previous = undefined;
-        continue;
-      }
+      if (!section) return { kind: "malformed", raw: text };
       const rest = line.slice(2).trim();
       const located = LOCATED_BULLET.exec(rest);
       previous = located
@@ -51,7 +49,8 @@ export function parseRapport(text: string): ReportContent {
       continue;
     }
 
-    if (previous) previous.text += ` ${line}`;
+    if (!previous) return { kind: "malformed", raw: text };
+    previous.text += ` ${line}`;
   }
 
   const levels: Level[] = SEVERITIES.flatMap((severity) => {
