@@ -17,7 +17,7 @@ Crée le worktree isolé de la review (research.md §4).
 
 - Entrée : `reviewId: String`
 - Sortie : `Result<Option<String>, String>` : contenu brut de `plan.json`, ou `None` si absent
-- La validation est faite côté TypeScript (`src/reviews/planValidation.ts`). Le Rust ne parse pas le plan.
+- La validation est faite côté TypeScript (`src/canvas/reviews/planValidation.ts`). Le Rust ne parse pas le plan.
 
 ## `review_files_exist`
 

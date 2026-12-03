@@ -27,7 +27,7 @@ Lancer l'application :
 npm run tauri dev
 ```
 
-1. Déposer la PR de test sur l'orchestrateur. Une review apparaît en `running`, avec un worktree créé dans `reviews/<reviewId>/worktree/`.
+1. Déclencher le dispatch via le déclencheur de dev temporaire `__swarmifyStartReview(reviewId, orchestratorCardId)` (le drag-and-drop est en 010). Une review apparaît en `running`, avec un worktree créé dans `reviews/<reviewId>/worktree/`.
    - Vérifier : `git -C <worktree> rev-parse HEAD` correspond au `headRefOid` de la PR.
 2. Laisser l'orchestrateur écrire `briefs/*.md` puis `plan.json`.
    - Vérifier : une carte par reviewer, dans le groupe de la review, titres et CLI conformes au plan.

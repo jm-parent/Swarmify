@@ -24,7 +24,7 @@ Le lancement est automatique au montage (`AgentCard.tsx:189-197`), donc une cart
 
 ## 3. Lecture du plan
 
-**Décision** : polling côté frontend toutes les 2 s, pendant que la review est `running` et qu'aucun plan n'a été consommé. Une commande Rust `read_review_plan` renvoie le texte brut de `plan.json`, ou `null` s'il est absent. La validation est faite en TypeScript (`src/reviews/planValidation.ts`) pour pouvoir être testée avec vitest.
+**Décision** : polling côté frontend toutes les 2 s, pendant que la review est `running` et qu'aucun plan n'a été consommé. Une commande Rust `read_review_plan` renvoie le texte brut de `plan.json`, ou `null` s'il est absent. La validation est faite en TypeScript (`src/canvas/reviews/planValidation.ts`) pour pouvoir être testée avec vitest.
 
 **Pourquoi** : pas de watcher de fichiers. Le polling est déjà le modèle de 008 pour le rapport (`reviews` store). La validation TS permet de réutiliser les types de `planLot`.
 

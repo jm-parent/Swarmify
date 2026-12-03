@@ -70,7 +70,7 @@ Le plafond de 4 reviewers par review est appliqué par Swarmify, pas seulement p
 
 1. **Given** un plan de 5 actions `add_reviewer`, **When** il est validé, **Then** le plan est refusé entièrement, aucune carte n'est créée et l'erreur est visible sur la carte orchestrateur.
 2. **Given** un plan contenant une action inconnue, **When** il est validé, **Then** le plan est refusé entièrement et aucune carte n'est créée.
-3. **Given** une review avec trois reviewers dont un échoue, **When** les autres se terminent, **Then** la review passe à l'état `error` avec la liste des reviewers en échec, et le rapport partiel est synthétisé.
+3. **Given** une review avec trois reviewers dont un échoue, **When** les autres se terminent, **Then** la review passe à l'état `error` avec la liste des reviewers en échec, et l'orchestrateur ne reçoit aucune demande de `rapport.md`.
 4. **Given** un plan présent mais illisible (JSON invalide), **When** Swarmify le lit, **Then** aucun reviewer n'est créé et la review passe à `error` avec une raison lisible.
 
 ---
