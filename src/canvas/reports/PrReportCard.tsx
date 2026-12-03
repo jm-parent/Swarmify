@@ -1,10 +1,16 @@
+import { useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import type { NodeProps } from "@xyflow/react";
 import ReactMarkdown from "react-markdown";
+import { useBoardApi } from "../boardStore";
 import { CardFrame } from "../cards/CardFrame";
+import { REVIEW_POLL_MS, toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
 import type { BoardNode, Level, PrRef, ReportContent, ReviewState, Severity } from "../types";
+import { cardStatus } from "./reportOps";
 
 const STATE_LABEL: Record<ReviewState, string> = {
-  running: "en cours",
+  running: "review en cours",
+
   done: "terminée",
   error: "terminée avec erreur",
 };
@@ -59,6 +65,41 @@ function ReportBody({ report }: { report: ReportContent }) {
 
 export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
   const review = data.review;
+  const store = useBoardApi();
+  const state = review?.state;
+  const reviewId = review?.reviewId;
+
+  // Interroge la review tant qu'elle tourne. Une lecture échouée garde l'état précédent : nouvelle tentative au tick suivant.
+  useEffect(() => {
+    if (state !== "running" || reviewId === undefined) return;
+    let inFlight = false;
+    let stopped = false;
+    const timer = setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const { workspaceId, updateCard, nodes } = store.getState();
+        const { review: record, report } = await invoke<{ review: ReviewRecord; report: RawReport }>(
+          "read_review_report",
+          { workspaceId, reviewId },
+        );
+        if (stopped) return;
+        const next = { ...toReview(record), report: toReportContent(report) };
+        // Une lecture identique ne réécrit pas le board, sinon la sauvegarde se déclencherait toutes les 2 s.
+        const current = nodes.find((n) => n.id === id)?.data.review;
+        if (JSON.stringify(current) === JSON.stringify(next)) return;
+        updateCard(id, { review: next, status: cardStatus(next.state) });
+      } catch (err) {
+        if (!stopped) console.error("Lecture du rapport de revue impossible :", err);
+      } finally {
+        inFlight = false;
+      }
+    }, REVIEW_POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [state, reviewId, id, store]);
 
   return (
     <CardFrame id={id} data={data} selected={selected}>

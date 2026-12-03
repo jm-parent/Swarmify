@@ -8,7 +8,7 @@ import { createReportCard, stackReportCards } from "./reports/reportOps";
 import type { BoardNode, ImageAsset, ReportContent, ReviewData } from "./types";
 
 const SAVE_DEBOUNCE_MS = 500;
-const REVIEW_POLL_MS = 2000;
+export const REVIEW_POLL_MS = 2000;
 
 // Workspaces déjà purgés pendant ce lancement de l'application.
 const purgedWorkspaces = new Set<string>();
@@ -76,17 +76,17 @@ export function attachAutosave(store: BoardStore): () => void {
 }
 
 // Forme de list_review_reports : camelCase, sans corps de rapport ; errorReason vaut null quand il est absent côté Rust.
-type ReviewRecord = Omit<ReviewData, "report" | "errorReason"> & { startedAt: number; errorReason: string | null };
+export type ReviewRecord = Omit<ReviewData, "report" | "errorReason"> & { startedAt: number; errorReason: string | null };
 
 // Forme de report renvoyée par read_review_report (tag `kind`).
-type RawReport =
+export type RawReport =
   | { kind: "text"; raw: string }
   | { kind: "missing"; expectedPath: string }
   | { kind: "unreadable"; reason: string };
 
 type DiscoveredReview = { review: Omit<ReviewData, "report">; report: ReportContent };
 
-function toReview(record: ReviewRecord): Omit<ReviewData, "report"> {
+export function toReview(record: ReviewRecord): Omit<ReviewData, "report"> {
   return {
     reviewId: record.reviewId,
     groupId: record.groupId,
@@ -98,7 +98,7 @@ function toReview(record: ReviewRecord): Omit<ReviewData, "report"> {
   };
 }
 
-function toReportContent(report: RawReport): ReportContent {
+export function toReportContent(report: RawReport): ReportContent {
   switch (report.kind) {
     case "text":
       // Placeholder : le texte brut est gardé tel quel jusqu'à parseRapport (T029).

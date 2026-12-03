@@ -23,7 +23,7 @@ function isReportOf(node: BoardNode, groupId: string): boolean {
   return node.type === "pr-report" && node.data.review?.groupId === groupId;
 }
 
-function cardStatus(state: ReviewState): CardStatus {
+export function cardStatus(state: ReviewState): CardStatus {
   return state === "done" ? "idle" : state;
 }
 
