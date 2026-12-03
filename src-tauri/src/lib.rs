@@ -4,6 +4,7 @@ mod github;
 mod images;
 mod persistence;
 mod pty;
+mod reviews;
 mod workspaces;
 
 use tauri::Manager;
@@ -58,6 +59,9 @@ pub fn run() {
             hooks::hooks_status,
             github::github_detect_repo,
             github::github_list_items,
+            reviews::list_review_reports,
+            reviews::read_review_report,
+            reviews::dismiss_review_report,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,5 +1,6 @@
 import type { XYPosition } from "@xyflow/react";
 import type { BoardNode, GroupRole } from "../types";
+import { removeReportCards } from "../reports/reportOps";
 
 export const GROUP_ROLES = [
   "frontend",
@@ -150,9 +151,10 @@ export function removeAgentFromGroup(nodes: BoardNode[], agentId: string): Board
 // Les membres ne sont jamais supprimés : ils deviennent libres à leur position absolue (FR-012).
 export function deleteGroup(nodes: BoardNode[], groupId: string): BoardNode[] {
   findGroup(nodes, groupId);
-  return nodes
+  const released = nodes
     .filter((n) => n.id !== groupId)
     .map((n) => (n.type === "agent" && n.parentId === groupId ? release(n, absolutePosition(nodes, n)) : n));
+  return removeReportCards(released, groupId);
 }
 
 interface Box {

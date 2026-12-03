@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { serializeBoard } from "./boardFile";
 import { createBoardStore, createCard } from "./boardStore";
-import { attachAutosave, loadWorkspaceNodes, withFolder } from "./persistence";
+import { createGroup } from "./groups/groupOps";
+import { attachAutosave, attachReviewDiscovery, dismissReviewReports, loadWorkspaceNodes, toReportContent, withFolder } from "./persistence";
+import { createReportCard } from "./reports/reportOps";
 import type { BoardNode } from "./types";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -144,5 +146,134 @@ describe("persistence", () => {
 
     vi.mocked(invoke).mockResolvedValueOnce("pas du json");
     await expect(loadWorkspaceNodes("ws-1", "C:\\projet")).rejects.toThrow("Chargement du board impossible");
+  });
+
+  describe("conversion du rapport", () => {
+    it("analyse un rapport bien formé et rend malformé un rapport hors format", () => {
+      expect(toReportContent({ kind: "text", raw: "# Titre\n\n## critique\n- `a.ts:1` — Texte." })).toEqual({
+        kind: "ok",
+        title: "Titre",
+        levels: [{ severity: "critique", findings: [{ severity: "critique", location: "a.ts:1", text: "Texte." }] }],
+      });
+      expect(toReportContent({ kind: "text", raw: "## inconnu\n- a" })).toEqual({
+        kind: "malformed",
+        raw: "## inconnu\n- a",
+      });
+    });
+  });
+
+  describe("découverte des rapports de revue", () => {
+    const REVIEW = {
+      reviewId: "rev-1",
+      groupId: "g1",
+      prRef: { owner: "o", repo: "r", number: 7 },
+      state: "done",
+      errorReason: null,
+      failedReviewers: [],
+      dismissed: false,
+      startedAt: 1,
+      endedAt: 2,
+    };
+
+    function groupNode(id: string): BoardNode {
+      return createGroup([], { id }).nodes[0];
+    }
+
+    it("crée au chargement la carte d'une review listée dont le groupe existe", async () => {
+      vi.mocked(invoke).mockImplementation(async (command: string) => {
+        if (command === "load_board") return serializeBoard([groupNode("g1")]);
+        if (command === "list_review_reports") return [REVIEW];
+        if (command === "read_review_report") return { review: REVIEW, report: { kind: "text", raw: "# Rapport" } };
+        return null;
+      });
+
+      const nodes = await loadWorkspaceNodes("ws-review", "C:\\projet");
+
+      const card = nodes?.find((n) => n.type === "pr-report");
+      expect(card?.data.review).toMatchObject({
+        reviewId: "rev-1",
+        groupId: "g1",
+        report: { kind: "ok", title: "Rapport", levels: [] },
+      });
+      expect(invoke).toHaveBeenCalledWith("read_review_report", { workspaceId: "ws-review", reviewId: "rev-1" });
+    });
+
+    it("ne crée pas de carte pour une review dont le groupe est absent, et ne la lit pas", async () => {
+      vi.mocked(invoke).mockImplementation(async (command: string) => {
+        if (command === "load_board") return serializeBoard([groupNode("autre")]);
+        if (command === "list_review_reports") return [REVIEW];
+        return null;
+      });
+
+      const nodes = await loadWorkspaceNodes("ws-review-absent", "C:\\projet");
+
+      expect(nodes?.some((n) => n.type === "pr-report")).toBe(false);
+      expect(invoke).not.toHaveBeenCalledWith("read_review_report", expect.anything());
+    });
+
+    it("ne duplique pas la carte d'une review à la passe de découverte suivante", async () => {
+      vi.useFakeTimers();
+      vi.mocked(invoke).mockImplementation(async (command: string) => {
+        if (command === "list_review_reports") return [REVIEW];
+        if (command === "read_review_report") return { review: REVIEW, report: { kind: "missing", expectedPath: "rapport.md" } };
+        return null;
+      });
+      const store = createBoardStore("ws-review-live", "C:\\projet", [groupNode("g1")]);
+      const detach = attachReviewDiscovery(store);
+
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(store.getState().nodes.filter((n) => n.type === "pr-report")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      detach();
+
+      expect(store.getState().nodes.filter((n) => n.type === "pr-report")).toHaveLength(1);
+      expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "read_review_report")).toHaveLength(1);
+    });
+  });
+
+  describe("fermeture d'une carte de rapport", () => {
+    const CLOSED_REVIEW = {
+      reviewId: "rev-closed",
+      groupId: "g-closed",
+      prRef: { owner: "o", repo: "r", number: 9 },
+      state: "done" as const,
+      failedReviewers: [],
+      dismissed: false,
+    };
+
+    function groupNode(id: string): BoardNode {
+      return createGroup([], { id }).nodes[0];
+    }
+
+    it("marque dismissed uniquement les cartes de rapport transmises", () => {
+      const card = createReportCard(groupNode("g-closed"), CLOSED_REVIEW, { kind: "missing", expectedPath: "rapport.md" });
+
+      dismissReviewReports("ws-close", [card, createCard("note", { x: 0, y: 0 }), agentNode("a", "C:\\projet")]);
+
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(invoke).toHaveBeenCalledWith("dismiss_review_report", { workspaceId: "ws-close", reviewId: "rev-closed" });
+    });
+
+    it("ne recrée pas la carte d'une review fermée au polling suivant", async () => {
+      vi.useFakeTimers();
+      vi.mocked(invoke).mockImplementation(async (command: string) => {
+        if (command === "list_review_reports") return [CLOSED_REVIEW];
+        if (command === "read_review_report")
+          return { review: CLOSED_REVIEW, report: { kind: "missing", expectedPath: "rapport.md" } };
+        return null;
+      });
+      const store = createBoardStore("ws-close-poll", "C:\\projet", [groupNode("g-closed")]);
+      const detach = attachReviewDiscovery(store);
+
+      dismissReviewReports("ws-close-poll", [
+        createReportCard(groupNode("g-closed"), CLOSED_REVIEW, { kind: "missing", expectedPath: "rapport.md" }),
+      ]);
+      await vi.advanceTimersByTimeAsync(2000);
+      detach();
+
+      expect(invoke).toHaveBeenCalledWith("list_review_reports", { workspaceId: "ws-close-poll" });
+      expect(store.getState().nodes.some((n) => n.type === "pr-report")).toBe(false);
+      expect(invoke).not.toHaveBeenCalledWith("read_review_report", expect.anything());
+    });
   });
 });

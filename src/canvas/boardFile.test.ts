@@ -73,6 +73,12 @@ describe("boardFile", () => {
     expect(serializeBoard([node])).not.toContain("parentId");
   });
 
+  it("un nœud pr-report n'est jamais sérialisé", () => {
+    const report: BoardNode = { ...node, id: "r1", type: "pr-report" };
+    const stored = JSON.parse(serializeBoard([node, report])) as { nodes: { id: string }[] };
+    expect(stored.nodes.map((n) => n.id)).toEqual(["k1"]);
+  });
+
   it("remet un groupe en tête quand le fichier le place après ses membres", () => {
     const group = { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 440, data: { title: "G", status: "idle", group: { role: "general", minSize: { width: 600, height: 440 } } } };
     const member = { id: "a1", type: "agent", parentId: "g1", position: { x: 24, y: 24 }, width: 560, height: 380, data: { title: "A", status: "idle", terminal: { sessionId: "s1" } } };

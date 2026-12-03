@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { serializeBoard } from "../canvas/boardFile";
-import { attachAutosave, loadWorkspaceNodes } from "../canvas/persistence";
+import { attachAutosave, attachReviewDiscovery, loadWorkspaceNodes } from "../canvas/persistence";
 import {
   createWorkspace,
   deleteWorkspace,
@@ -34,6 +34,7 @@ beforeEach(() => {
   setState({ loaded: false, workspaces: [], activeId: null, open: {}, error: null });
   vi.mocked(loadWorkspaceNodes).mockResolvedValue(undefined);
   vi.mocked(attachAutosave).mockImplementation(() => vi.fn());
+  vi.mocked(attachReviewDiscovery).mockImplementation(() => vi.fn());
   vi.mocked(markOpened).mockResolvedValue();
 });
 

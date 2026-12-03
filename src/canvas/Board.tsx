@@ -35,6 +35,7 @@ import {
   type ImportedImage,
 } from "./images";
 import { importClipboardImage } from "./clipboardImage";
+import { dismissReviewReports } from "./persistence";
 import { useImportNotice } from "./ImportNotice";
 import { FIT_PADDING_PX, MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { ZoomBar } from "./ZoomBar";
@@ -57,6 +58,8 @@ import { GroupCard } from "./cards/GroupCard";
 import { GithubListCard } from "./github/GithubListCard";
 import { detectGithubRepo } from "./github/githubApi";
 import { AgentsPanelCard } from "./agentsPanel/AgentsPanelCard";
+import { PrReportCard } from "./reports/PrReportCard";
+import { reportEdgesOf } from "./reports/reportOps";
 import { SupervisionBanner } from "./supervision/SupervisionBanner";
 import { useCardSignals } from "./supervision/useCardSignals";
 
@@ -77,12 +80,30 @@ const nodeTypes = {
   "agents-panel": AgentsPanelCard,
   issues: IssuesCard,
   pulls: PullsCard,
+  "pr-report": PrReportCard,
 } satisfies NodeTypes;
 
 // Nœuds qui disparaissent avec la sélection, sauf les agents d'un cadre supprimé : ils sont libérés (FR-012).
 function vanishingIds(nodes: BoardNode[]): string[] {
   const groups = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
   return nodes.filter((n) => n.selected && !(n.parentId !== undefined && groups.has(n.parentId))).map((n) => n.id);
+}
+
+// Les cartes de rapport suivent leur groupe : `origins` garde la dernière position vue de chaque groupe glissé.
+function followGroupReports(
+  store: BoardStore,
+  origins: Map<string, XYPosition>,
+  groups: BoardNode[],
+  skip: ReadonlySet<string>,
+) {
+  for (const node of groups) {
+    const origin = origins.get(node.id);
+    if (!origin) continue;
+    const delta = { x: node.position.x - origin.x, y: node.position.y - origin.y };
+    if (delta.x === 0 && delta.y === 0) continue;
+    origins.set(node.id, { ...node.position });
+    store.getState().moveReportCards(node.id, delta, skip);
+  }
 }
 
 function isEditable(target: EventTarget | null) {
@@ -190,8 +211,11 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const store = useBoardApi();
   useCardSignals();
   const nodes = useBoardStore((s) => s.nodes);
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const edges = useMemo(() => reportEdgesOf(nodes, reducedMotion), [nodes, reducedMotion]);
   const onNodesChange = useBoardStore((s) => s.onNodesChange);
   const checkpoint = useBoardStore((s) => s.checkpoint);
+  const groupOrigins = useRef(new Map<string, XYPosition>());
   const workspaceId = useBoardStore((s) => s.workspaceId);
   const [spacePressed, setSpacePressed] = useState(false);
   // Les boards restent montés : la vue mémorisée ne doit pas passer d'un workspace à l'autre.
@@ -331,7 +355,8 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       } else if (mod && key === "z") {
         store.getState().undo();
       } else if (e.key === "Delete") {
-        const { nodes } = store.getState();
+        const { nodes, workspaceId } = store.getState();
+        dismissReviewReports(workspaceId, nodes.filter((n) => n.selected && n.type === "pr-report"));
         animateOut(nodeElements(vanishingIds(nodes)), () => store.getState().deleteSelected());
       } else if (e.key === "Escape") {
         store.getState().clearSelection();
@@ -355,19 +380,30 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
     <ReactFlow
       className={highlightType ? `radial-highlight-${highlightType}` : undefined}
       nodes={nodes}
-      edges={[]}
+      edges={edges}
       nodesFocusable={false}
       nodeTypes={nodeTypes}
       onNodesChange={onNodesChange}
-      onNodeDragStart={checkpoint}
-      onNodeDrag={(_event, node) => {
-        if (node.type === "agent") store.getState().updateDropPreview(node.id);
+      onNodeDragStart={(_event, _node, dragged) => {
+        checkpoint();
+        groupOrigins.current = new Map(
+          dragged.filter((n) => n.type === "group").map((n): [string, XYPosition] => [n.id, { ...n.position }]),
+        );
       }}
-      onNodeDragStop={(_event, _node, draggedNodes) =>
+      onNodeDrag={(_event, node, dragged) => {
+        if (node.type === "agent") store.getState().updateDropPreview(node.id);
+        // React Flow déplace déjà les nœuds sélectionnés (cartes de rapport incluses) : pas de double déplacement.
+        followGroupReports(store, groupOrigins.current, dragged, new Set(dragged.map((n) => n.id)));
+      }}
+      onNodeDragStop={(_event, _node, draggedNodes) => {
         withFlip(() =>
           store.getState().settleMembership(draggedNodes.filter((n) => n.type === "agent").map((n) => n.id)),
-        )
-      }
+        );
+        // Le rangement peut déplacer le groupe au dépôt, sans passer par onNodeDrag.
+        const groups = store.getState().nodes.filter((n) => groupOrigins.current.has(n.id));
+        followGroupReports(store, groupOrigins.current, groups, new Set());
+        groupOrigins.current.clear();
+      }}
       deleteKeyCode={null}
       minZoom={MIN_ZOOM}
       maxZoom={MAX_ZOOM}

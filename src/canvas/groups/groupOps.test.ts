@@ -59,6 +59,30 @@ function note(id: string): BoardNode {
   } as BoardNode;
 }
 
+function reportCard(id: string, groupId: string): BoardNode {
+  return {
+    id,
+    type: "pr-report",
+    position: { x: 0, y: 0 },
+    width: 360,
+    height: 320,
+    data: {
+      title: "Rapport de revue",
+      status: "idle",
+      collapsed: false,
+      review: {
+        reviewId: id,
+        groupId,
+        prRef: { owner: "o", repo: "r", number: 1 },
+        state: "done",
+        failedReviewers: [],
+        dismissed: false,
+        report: { kind: "missing", expectedPath: "x" },
+      },
+    },
+  } as BoardNode;
+}
+
 function codeOf(fn: () => unknown): string | undefined {
   try {
     fn();
@@ -277,5 +301,19 @@ describe("groupOps", () => {
     });
     const member = [group("gA", { x: 500, y: 300 }), agent("a1", { x: 100, y: 100 }, "idle", "gA")];
     expect(dropPreview(member, "a1")).toBeNull();
+  });
+
+  it("supprimer le groupe retire ses cartes de rapport et garde les autres", () => {
+    const nodes = [
+      group("gA", { x: 0, y: 0 }),
+      group("gB", { x: 1000, y: 0 }),
+      reportCard("r1", "gA"),
+      reportCard("r2", "gA"),
+      reportCard("r3", "gB"),
+    ];
+    const after = deleteGroup(nodes, "gA");
+    expect(after.map((n) => n.id)).toEqual(["gB", "r3"]);
+    expect(after.find((n) => n.id === "r3")?.data.review?.dismissed).toBe(false);
+    expect(nodes.find((n) => n.id === "r1")?.data.review?.dismissed).toBe(false);
   });
 });
