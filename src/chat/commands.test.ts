@@ -230,3 +230,14 @@ describe("commande delete_card", () => {
     expect(store.getState().nodes.map((n) => n.id)).toContain("p1");
   });
 });
+
+describe("commande add_reviewer, chemin du brief", () => {
+  it("rejette un guillemet typographique dans briefPath, qui PowerShell lit comme un guillemet", () => {
+    const { ctx } = contextFor([groupNode("g1", "Revue")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    const reviewer = "Alice”; Write-Output INJECTED; ”";
+    const briefPath = `C:/projet/reviews/r1/briefs/${reviewer}.md`;
+    const args = { reviewer, title: "Alice", cli: "copilot", brief: "b", reviewId: "r1", groupId: "g1", briefPath };
+    expect(() => add.resolve!(args, ctx)).toThrow("Chemin de brief invalide");
+  });
+});

@@ -328,12 +328,12 @@ interface AddReviewerArgs {
 const SHELL_REVIEWER_REFUSED =
   "cli shell non supporté pour un reviewer : le brief doit être appliqué par un agent (copilot, claude ou codex)";
 
-// La commande est tapée dans PowerShell : le chemin est entre guillemets doubles, donc `"`, `$` et le backtick sont refusés, avec les caractères de contrôle.
+// PowerShell lit les guillemets typographiques comme des guillemets : ils sont refusés, avec `"`, `'`, `$` et le backtick.
 function checkBriefPath(briefPath: string, reviewId: string, reviewer: string) {
   const normalized = briefPath.replace(/\\/g, "/");
   const absolute = /^([A-Za-z]:)?\//.test(normalized);
   const tail = `/reviews/${reviewId}/briefs/${reviewer}.md`;
-  if (!absolute || !normalized.endsWith(tail) || /\p{Cc}|["$`]/u.test(briefPath)) {
+  if (!absolute || !normalized.endsWith(tail) || /\p{Cc}|["'$`\u00AB\u00BB\u2018-\u201F\u2033\u2036]/u.test(briefPath)) {
     throw new Error(`Chemin de brief invalide : « ${briefPath} ».`);
   }
 }
