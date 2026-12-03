@@ -450,7 +450,7 @@ body,
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #ffd2a6 0, #fa6232 45%, #6e2510 100%);
+  background: radial-gradient(circle at 35% 30%, var(--accent) 0, var(--accent-border) 100%);
   animation: orb-pulse 1.6s ease-in-out infinite;
 }
 
@@ -788,6 +788,7 @@ body,
   align-items: center;
   gap: 8px;
   height: 20px;
+  max-width: calc(100% - 80px);
   padding: 0 6px;
   background: var(--bg-pane);
   font: 700 13px/1 var(--font-ui);
@@ -799,6 +800,7 @@ body,
 
 .group-dot {
   display: inline-block;
+  flex-shrink: 0;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -809,8 +811,9 @@ body,
 .group-name {
   width: auto;
   field-sizing: content;
-  min-width: 8ch;
+  min-width: 0;
   max-width: 24ch;
+  text-overflow: ellipsis;
   padding: 0;
   border: 0;
   background: transparent;
@@ -822,6 +825,7 @@ body,
 }
 
 .group-role {
+  flex-shrink: 0;
   padding: 0 6px;
   height: 20px;
   border: 1px solid var(--border-subtle);
@@ -865,6 +869,7 @@ body,
 
 /* Compteur du groupe : mono gris, chiffres tabulaires (DESIGN.md, « Méta de statut »). */
 .group-count {
+  flex-shrink: 0;
   font: 13px/1 var(--font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
