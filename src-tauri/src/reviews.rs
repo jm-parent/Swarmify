@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -5,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
+use crate::hooks::{now_ms, write_atomic};
 use crate::workspaces::workspace_dir;
 
 const REVIEW_VERSION: u32 = 1;
@@ -101,10 +103,16 @@ pub fn list_review_reports(
         return Err("Identifiant de workspace invalide".to_string());
     }
     let reviews_dir = workspace_dir(&app, &workspace_id)?.join("reviews");
-    Ok(read_review_reports(&reviews_dir))
+    let active_ids = active_review_ids();
+    Ok(read_review_reports(&reviews_dir, &active_ids))
 }
 
-fn read_review_reports(reviews_dir: &Path) -> Vec<ReviewRecord> {
+/// Ids of reviews still running in this process. Always empty in 008; feature 009 feeds it.
+pub fn active_review_ids() -> HashSet<String> {
+    HashSet::new()
+}
+
+fn read_review_reports(reviews_dir: &Path, active_ids: &HashSet<String>) -> Vec<ReviewRecord> {
     let Ok(entries) = fs::read_dir(reviews_dir) else {
         return Vec::new();
     };
@@ -112,10 +120,34 @@ fn read_review_reports(reviews_dir: &Path) -> Vec<ReviewRecord> {
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .filter(|entry| is_valid_review_id(&entry.file_name().to_string_lossy()))
-        .filter_map(|entry| fs::read_to_string(entry.path().join("review.json")).ok())
-        .filter_map(|body| serde_json::from_str::<ReviewRecord>(&body).ok())
+        .filter_map(|entry| {
+            let path = entry.path().join("review.json");
+            let body = fs::read_to_string(&path).ok()?;
+            let mut record = serde_json::from_str::<ReviewRecord>(&body).ok()?;
+            // Rewrite only records this version understands, so no unknown field is lost.
+            if record.version == REVIEW_VERSION && reconcile_interrupted(&mut record, active_ids) {
+                let _ = persist_review(&path, &record);
+            }
+            Some(record)
+        })
         .filter(|record| is_valid_review_id(&record.review_id) && is_listed(record))
         .collect()
+}
+
+fn reconcile_interrupted(record: &mut ReviewRecord, active_ids: &HashSet<String>) -> bool {
+    if record.state != ReviewState::Running || active_ids.contains(&record.review_id) {
+        return false;
+    }
+    record.state = ReviewState::Error;
+    record.error_reason = Some("review interrompue".to_string());
+    record.ended_at = Some(now_ms());
+    true
+}
+
+fn persist_review(path: &Path, record: &ReviewRecord) -> Result<(), String> {
+    let mut body = serde_json::to_string_pretty(record).map_err(|err| err.to_string())?;
+    body.push('\n');
+    write_atomic(path, &body)
 }
 
 fn is_listed(record: &ReviewRecord) -> bool {
@@ -191,6 +223,7 @@ fn read_report_content(dir: &Path) -> ReportContent {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -282,7 +315,7 @@ mod tests {
     fn list_keeps_valid_running_review() {
         let tmp = TempReviews::new("keep");
         tmp.write_review("rev-1", &review_json("rev-1", "running", 1, false));
-        let records = read_review_reports(&tmp.0);
+        let records = read_review_reports(&tmp.0, &HashSet::new());
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].review_id, "rev-1");
         assert_eq!(records[0].version, 1);
@@ -292,21 +325,21 @@ mod tests {
     fn list_skips_dismissed_review() {
         let tmp = TempReviews::new("dismissed");
         tmp.write_review("rev-1", &review_json("rev-1", "done", 1, true));
-        assert!(read_review_reports(&tmp.0).is_empty());
+        assert!(read_review_reports(&tmp.0, &HashSet::new()).is_empty());
     }
 
     #[test]
     fn list_skips_unknown_version() {
         let tmp = TempReviews::new("version");
         tmp.write_review("rev-1", &review_json("rev-1", "done", 2, false));
-        assert!(read_review_reports(&tmp.0).is_empty());
+        assert!(read_review_reports(&tmp.0, &HashSet::new()).is_empty());
     }
 
     #[test]
     fn list_skips_unknown_state() {
         let tmp = TempReviews::new("state");
         tmp.write_review("rev-1", &review_json("rev-1", "weird", 1, false));
-        assert!(read_review_reports(&tmp.0).is_empty());
+        assert!(read_review_reports(&tmp.0, &HashSet::new()).is_empty());
     }
 
     #[test]
@@ -315,7 +348,7 @@ mod tests {
         tmp.write_review("CON", &review_json("CON", "running", 1, false));
         tmp.write_review("rev-bad", "{ not json");
         tmp.write_review("rev-ok", &review_json("rev-ok", "error", 1, false));
-        let records = read_review_reports(&tmp.0);
+        let records = read_review_reports(&tmp.0, &HashSet::new());
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].review_id, "rev-ok");
     }
@@ -323,7 +356,7 @@ mod tests {
     #[test]
     fn list_returns_empty_when_reviews_folder_is_missing() {
         let tmp = TempReviews::new("missing");
-        assert!(read_review_reports(&tmp.0.join("absent")).is_empty());
+        assert!(read_review_reports(&tmp.0.join("absent"), &HashSet::new()).is_empty());
     }
 
     #[test]
