@@ -41,6 +41,7 @@
     "allow-list-review-reports",
     "allow-read-review-report",
     "allow-dismiss-review-report",
-    "allow-record-review-outcome"
+    "allow-record-review-outcome",
+    "allow-read-review-plan"
   ]
 }

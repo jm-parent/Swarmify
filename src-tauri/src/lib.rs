@@ -4,6 +4,7 @@ mod github;
 mod images;
 mod persistence;
 mod pty;
+mod review_dispatch;
 mod reviews;
 mod workspaces;
 
@@ -64,6 +65,7 @@ pub fn run() {
             reviews::read_review_report,
             reviews::dismiss_review_report,
             reviews::record_review_outcome,
+            review_dispatch::read_review_plan,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

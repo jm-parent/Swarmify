@@ -35,6 +35,7 @@ fn main() {
             "read_review_report",
             "dismiss_review_report",
             "record_review_outcome",
+            "read_review_plan",
         ])),
     )
     .expect("échec de la génération des permissions Tauri");
