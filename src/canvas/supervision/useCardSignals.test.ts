@@ -75,8 +75,8 @@ describe("useCardSignals", () => {
     await advance(0);
 
     expect(store.getState().signals).toEqual({
-      ok: { state: "running", at: 10 },
-      idle: { state: "idle", at: 5 },
+      ok: { state: "running", at: 10, tool: null },
+      idle: { state: "idle", at: 5, tool: null },
     });
   });
 
@@ -85,13 +85,13 @@ describe("useCardSignals", () => {
     vi.mocked(invoke).mockResolvedValueOnce({ ok: { state: "waiting", at: 3 } });
     mount(store);
     await advance(0);
-    expect(store.getState().signals).toEqual({ ok: { state: "waiting", at: 3 } });
+    expect(store.getState().signals).toEqual({ ok: { state: "waiting", at: 3, tool: null } });
 
     vi.mocked(invoke).mockRejectedValue(new Error("commande indisponible"));
     await advance(1000);
 
     expect(invoke).toHaveBeenCalledTimes(2);
-    expect(store.getState().signals).toEqual({ ok: { state: "waiting", at: 3 } });
+    expect(store.getState().signals).toEqual({ ok: { state: "waiting", at: 3, tool: null } });
   });
 
   it("arrête le polling au démontage", async () => {
