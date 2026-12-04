@@ -135,6 +135,51 @@ fn prepare_worktree(
     Ok(worktree.to_string())
 }
 
+// Lecture seule : n'écrit aucun fichier ; `record_review_outcome` seul écrit `review.json`.
+#[tauri::command]
+pub fn check_review_worktree(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<Vec<String>, String> {
+    let worktree = review_dir(&app, &workspace_id, &review_id)?.join("worktree");
+    check_worktree_in(&worktree)
+}
+
+// `--no-optional-locks` empêche `status` de rafraîchir l'index du worktree.
+fn check_worktree_in(worktree: &Path) -> Result<Vec<String>, String> {
+    if !worktree.exists() {
+        return Err("Worktree de la review introuvable.".into());
+    }
+    let output = run_git_stdout(
+        path_str(worktree)?,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+        ],
+    )?;
+    Ok(parse_porcelain_paths(&output))
+}
+
+// Format `XY chemin` ; pour un renommage (`R  ancien -> nouveau`), le chemin utile est la destination.
+fn parse_porcelain_paths(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter(|line| !line.starts_with("??"))
+        .filter_map(|line| {
+            let status = line.get(..2)?;
+            let path = line.get(3..)?.trim_end_matches('\r');
+            let destination = match path.split_once(" -> ") {
+                Some((_, new)) if status.contains(['R', 'C']) => new,
+                _ => path,
+            };
+            Some(destination.to_string())
+        })
+        .collect()
+}
+
 fn validate_pr_ref(owner: &str, repo: &str, number: u64) -> Result<(), String> {
     let valid_part = |part: &str| is_valid_name(part) && part != "." && part != "..";
     if !valid_part(owner) || !valid_part(repo) || number == 0 {
@@ -212,6 +257,10 @@ fn gh_failure(err: GithubError) -> String {
 }
 
 fn run_git(folder: &str, args: &[&str]) -> Result<(), String> {
+    run_git_stdout(folder, args).map(|_| ())
+}
+
+fn run_git_stdout(folder: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .args(["-C", folder])
         .args(args)
@@ -221,7 +270,7 @@ fn run_git(folder: &str, args: &[&str]) -> Result<(), String> {
         .output()
         .map_err(|err| format!("git introuvable : {err}"))?;
     if output.status.success() {
-        return Ok(());
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let first_line = stderr
@@ -292,10 +341,12 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        PrHead, bare_cache_path, parse_pr_head, partial_cache_path, read_review_plan_in,
-        remote_points_to, review_files_exist_in, validate_pr_ref,
+        PrHead, bare_cache_path, check_worktree_in, parse_porcelain_paths, parse_pr_head,
+        partial_cache_path, read_review_plan_in, remote_points_to, review_files_exist_in,
+        validate_pr_ref,
     };
     use serde_json::{Value, json};
+    use std::process::Command;
 
     struct TempDir(PathBuf);
 
@@ -510,5 +561,41 @@ mod tests {
             "octo-cat",
             "hello"
         ));
+    }
+
+    #[test]
+    fn parse_porcelain_paths_keeps_tracked_changes_and_skips_untracked() {
+        let output = " M a.txt\nM  b.txt\n?? c.txt\nR  old.txt -> new.txt\n";
+        assert_eq!(
+            parse_porcelain_paths(output),
+            vec!["a.txt", "b.txt", "new.txt"]
+        );
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} a échoué");
+    }
+
+    #[test]
+    fn check_worktree_lists_modified_tracked_file_and_ignores_untracked() {
+        let dir = TempDir::new("check-worktree");
+        git(&dir.0, &["init"]);
+        fs::write(dir.0.join("tracked.txt"), "v1").unwrap();
+        git(&dir.0, &["add", "tracked.txt"]);
+        git(&dir.0, &["commit", "-m", "init"]);
+        fs::write(dir.0.join("tracked.txt"), "v2").unwrap();
+        fs::write(dir.0.join("untracked.txt"), "new").unwrap();
+        assert_eq!(
+            check_worktree_in(&dir.0),
+            Ok(vec!["tracked.txt".to_string()])
+        );
     }
 }
