@@ -31,7 +31,8 @@ ReviewCommentsView = {
   status: "absent" | "ok" | "illisible",
   statusReason?: string,
   proposals: Proposal[],
-  rejected: RejectedEntry[]
+  rejected: RejectedEntry[],
+  warnings: string[]
 }
 
 ReviewTarget = {
@@ -64,7 +65,7 @@ Lecture seule. Appelée à l'affichage de la carte et avant publication.
 
 Seule commande d'écriture GitHub de la feature (FR-014). Une proposition à la fois (FR-007).
 
-- Entrée : `workspaceId`, `reviewId`, `knownReviewers: Vec<String>`, `owner: String`, `repo: String`, `number: u64`, `proposalId: String`
+- Entrée : `workspaceId`, `reviewId`, `knownReviewers: Vec<String>`, `id: String` (identifiant de la proposition). `owner`, `repo` et `number` ne sont pas passés : ils viennent de `review.json` (`prRef`), comme `reviewedCommit`.
 - Sortie : `Result<Proposal, String>` : la proposition après l'action, avec son nouvel état.
 - Refus avant tout appel GitHub : renvoie `Err` et ne change pas l'état.
   - review non `done` ;

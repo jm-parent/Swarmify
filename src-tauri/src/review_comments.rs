@@ -1,17 +1,19 @@
 //! Publication validée des commentaires de review sur GitHub (spec 011).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use tauri::AppHandle;
+use serde_json::{Value, json};
+use tauri::{AppHandle, State};
 
-use crate::hooks::write_atomic;
+use crate::github::{is_valid_name, run_gh_stdin};
+use crate::hooks::{now_ms, write_atomic};
 use crate::review_dispatch::is_confined_relative;
-use crate::reviews::{ReviewLocks, read_review_record, review_dir, with_review_lock};
+use crate::reviews::{ReviewLocks, ReviewState, read_review_record, review_dir, with_review_lock};
 
 const COMMENTS_FILE: &str = "commentaires.json";
 const COMMENTS_VERSION: u64 = 1;
@@ -434,8 +436,190 @@ pub fn read_review_comments(
     read_review_comments_in(&dir, &known_reviewers)
 }
 
+type InFlightKey = (String, String);
+
+// En mémoire : un double clic dans ce processus ne renvoie pas un second POST. Au redémarrage,
+// seul l'état « en cours » persisté reste, et il bloque aussi la nouvelle publication.
+static IN_FLIGHT: Mutex<BTreeSet<InFlightKey>> = Mutex::new(BTreeSet::new());
+
+fn in_flight() -> MutexGuard<'static, BTreeSet<InFlightKey>> {
+    IN_FLIGHT.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+enum Claim {
+    // Déjà en cours ou publiée : la proposition courante est renvoyée, aucun appel GitHub.
+    Current(Proposal),
+    Started {
+        endpoint: String,
+        proposal: Proposal,
+    },
+}
+
+fn html_url(stdout: &str) -> Option<String> {
+    serde_json::from_str::<Value>(stdout)
+        .ok()?
+        .get("html_url")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// Publie une proposition inline. `gh` reçoit l'endpoint et le corps JSON ; il n'est jamais
+/// appelé sous le verrou de la review.
+fn publish_in(
+    locks: &ReviewLocks,
+    review_id: &str,
+    dir: &Path,
+    known: &[String],
+    id: &str,
+    gh: impl FnOnce(&str, &str) -> Result<String, String>,
+) -> Result<Proposal, String> {
+    let key: InFlightKey = (review_id.to_string(), id.to_string());
+    let mut claimed = false;
+    let claim = update_publications(locks, review_id, dir, |file| {
+        let record = read_review_record(dir)?;
+        if record.state != ReviewState::Done {
+            return Err("La review n'est pas terminée : publication impossible.".into());
+        }
+        if !is_valid_name(&record.pr_ref.owner) || !is_valid_name(&record.pr_ref.repo) {
+            return Err("Dépôt de la review invalide : publication impossible.".into());
+        }
+        let view = read_review_comments_in(dir, known)?;
+        if view.status != CommentsStatus::Ok {
+            return Err(view
+                .status_reason
+                .unwrap_or_else(|| "commentaires.json absent.".into()));
+        }
+        let proposal = view
+            .proposals
+            .into_iter()
+            .find(|proposal| proposal.id == id)
+            .ok_or("Proposition introuvable.")?;
+
+        if in_flight().contains(&key)
+            || matches!(
+                proposal.state,
+                ProposalState::InFlight | ProposalState::Published
+            )
+        {
+            return Ok(Claim::Current(proposal));
+        }
+        if proposal.state == ProposalState::Rejected {
+            return Err("Proposition rejetée : elle ne peut pas être publiée.".into());
+        }
+        if proposal.placement == Placement::General {
+            return Err("Publication des commentaires généraux non disponible.".into());
+        }
+        if proposal.reviewed_commit.is_empty() {
+            return Err(
+                "Review antérieure à la publication par commentaires : commit relu inconnu, publication refusée."
+                    .into(),
+            );
+        }
+
+        file.publications.insert(
+            id.to_string(),
+            PublicationEntry {
+                state: ProposalState::InFlight,
+                reviewed_commit: proposal.reviewed_commit.clone(),
+                link: None,
+                reason: None,
+                updated_at: now_ms(),
+            },
+        );
+        in_flight().insert(key.clone());
+        claimed = true;
+        Ok(Claim::Started {
+            endpoint: format!(
+                "repos/{}/{}/pulls/{}/comments",
+                record.pr_ref.owner, record.pr_ref.repo, record.pr_ref.number
+            ),
+            proposal,
+        })
+    });
+    let claim = match claim {
+        Ok(claim) => claim,
+        Err(err) => {
+            if claimed {
+                in_flight().remove(&key);
+            }
+            return Err(err);
+        }
+    };
+    let (endpoint, proposal) = match claim {
+        Claim::Current(proposal) => return Ok(proposal),
+        Claim::Started { endpoint, proposal } => (endpoint, proposal),
+    };
+
+    let body = json!({
+        "body": proposal.body,
+        "commit_id": proposal.reviewed_commit,
+        "path": proposal.path,
+        "line": proposal.line,
+        "side": "RIGHT",
+    })
+    .to_string();
+    let outcome = gh(&endpoint, &body);
+    let entry = match &outcome {
+        Ok(stdout) => PublicationEntry {
+            state: ProposalState::Published,
+            reviewed_commit: proposal.reviewed_commit.clone(),
+            link: html_url(stdout),
+            reason: None,
+            updated_at: now_ms(),
+        },
+        Err(reason) => PublicationEntry {
+            state: ProposalState::Failed,
+            reviewed_commit: proposal.reviewed_commit.clone(),
+            link: None,
+            reason: Some(reason.clone()),
+            updated_at: now_ms(),
+        },
+    };
+    let written = update_publications(locks, review_id, dir, |file| {
+        file.publications.insert(id.to_string(), entry.clone());
+        Ok(())
+    });
+    in_flight().remove(&key);
+    if let Err(err) = written {
+        return Err(match outcome {
+            Ok(_) => format!("publication envoyée sur GitHub mais état non enregistré : {err}"),
+            Err(_) => err,
+        });
+    }
+
+    let mut proposal = proposal;
+    proposal.state = entry.state;
+    proposal.link = entry.link;
+    proposal.reason = entry.reason;
+    Ok(proposal)
+}
+
+#[tauri::command]
+pub fn publish_review_comment(
+    app: AppHandle,
+    locks: State<'_, ReviewLocks>,
+    workspace_id: String,
+    review_id: String,
+    known_reviewers: Vec<String>,
+    id: String,
+) -> Result<Proposal, String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    publish_in(
+        &locks,
+        &review_id,
+        &dir,
+        &known_reviewers,
+        &id,
+        |endpoint, body| {
+            run_gh_stdin(&["api", "--method", "POST", endpoint, "--input", "-"], body)
+                .map_err(|err| err.message)
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::collections::HashSet;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -444,9 +628,9 @@ mod tests {
 
     use super::{
         COMMENTS_FILE, CommentsStatus, MAX_BODY_CHARS, PR_DIFF_FILE, PUBLICATIONS_FILE, Placement,
-        ProposalState, PublicationEntry, PublicationsFile, check_comment, fnv1a_64, new_side_lines,
-        proposal_id, read_publications, read_review_comments_in, update_publications,
-        write_publications,
+        ProposalState, PublicationEntry, PublicationsFile, check_comment, fnv1a_64, in_flight,
+        new_side_lines, proposal_id, publish_in, read_publications, read_review_comments_in,
+        update_publications, write_publications,
     };
     use crate::reviews::ReviewLocks;
 
@@ -693,5 +877,131 @@ diff --git "a/x y.rs" "b/x y.rs"
         let general = &view.proposals[1];
         assert_eq!(general.placement, Placement::General);
         assert_eq!(general.state, ProposalState::Pending);
+    }
+
+    const GH_OK: &str = r#"{"html_url": "https://github.test/pull/123#discussion_r1"}"#;
+
+    fn publish_fixture(name: &str, reviewed_commit: Option<&str>) -> TempDir {
+        let dir = TempDir::new(name);
+        fs::write(
+            dir.0.join(PR_DIFF_FILE),
+            "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,1 +1,2 @@\n keep\n+added\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.0.join(COMMENTS_FILE),
+            r#"{"version": 1, "comments": [{"reviewer": "security", "path": "src/a.ts", "line": 2, "body": "Inline"}]}"#,
+        )
+        .unwrap();
+        let commit = reviewed_commit.map_or(String::new(), |commit| {
+            format!(r#", "reviewedCommit": "{commit}""#)
+        });
+        fs::write(
+            dir.0.join("review.json"),
+            format!(
+                r#"{{
+  "version": 1, "reviewId": "rev-1", "groupId": "node-42",
+  "prRef": {{ "owner": "jm-parent", "repo": "Swarmify", "number": 123 }},
+  "state": "done", "startedAt": 1, "endedAt": null, "errorReason": null,
+  "failedReviewers": [], "dismissed": false{commit}
+}}"#
+            ),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn double_publication_is_refused_without_a_second_gh_call() {
+        let dir = publish_fixture("publish-double", Some("c0ffee"));
+        let locks = ReviewLocks::default();
+        let id = proposal_id("security", "src/a.ts", 2, "Inline");
+        let calls = Cell::new(0);
+        let first = publish_in(
+            &locks,
+            "rev-double",
+            &dir.0,
+            &known(),
+            &id,
+            |endpoint, body| {
+                calls.set(calls.get() + 1);
+                assert_eq!(endpoint, "repos/jm-parent/Swarmify/pulls/123/comments");
+                assert!(body.contains(r#""commit_id":"c0ffee""#));
+                assert!(body.contains(r#""side":"RIGHT""#));
+                Ok(GH_OK.into())
+            },
+        )
+        .unwrap();
+        assert_eq!(first.state, ProposalState::Published);
+        assert_eq!(
+            first.link.as_deref(),
+            Some("https://github.test/pull/123#discussion_r1")
+        );
+
+        let second = publish_in(&locks, "rev-double", &dir.0, &known(), &id, |_, _| {
+            calls.set(calls.get() + 1);
+            Ok(GH_OK.into())
+        })
+        .unwrap();
+        assert_eq!(calls.get(), 1);
+        assert_eq!(second.state, ProposalState::Published);
+    }
+
+    #[test]
+    fn double_click_during_flight_is_refused_without_a_gh_call() {
+        let dir = publish_fixture("publish-flight", Some("c0ffee"));
+        let locks = ReviewLocks::default();
+        let id = proposal_id("security", "src/a.ts", 2, "Inline");
+        let mut nested = None;
+        let first = publish_in(&locks, "rev-flight", &dir.0, &known(), &id, |_, _| {
+            nested = Some(publish_in(
+                &locks,
+                "rev-flight",
+                &dir.0,
+                &known(),
+                &id,
+                |_, _| panic!("second gh call during flight"),
+            ));
+            Ok(GH_OK.into())
+        })
+        .unwrap();
+        assert_eq!(first.state, ProposalState::Published);
+        let nested = nested.unwrap().unwrap();
+        assert_eq!(nested.state, ProposalState::InFlight);
+    }
+
+    #[test]
+    fn refused_gh_call_marks_failed_releases_the_key_and_allows_retry() {
+        let dir = publish_fixture("publish-refused", Some("c0ffee"));
+        let locks = ReviewLocks::default();
+        let id = proposal_id("security", "src/a.ts", 2, "Inline");
+        let failed = publish_in(&locks, "rev-refused", &dir.0, &known(), &id, |_, _| {
+            Err("Validation Failed".into())
+        })
+        .unwrap();
+        assert_eq!(failed.state, ProposalState::Failed);
+        assert_eq!(failed.reason.as_deref(), Some("Validation Failed"));
+        assert!(!in_flight().contains(&("rev-refused".to_string(), id.clone())));
+        let stored = read_publications(&dir.0).unwrap();
+        assert_eq!(stored.publications[&id].state, ProposalState::Failed);
+
+        let retried = publish_in(&locks, "rev-refused", &dir.0, &known(), &id, |_, _| {
+            Ok(GH_OK.into())
+        })
+        .unwrap();
+        assert_eq!(retried.state, ProposalState::Published);
+    }
+
+    #[test]
+    fn proposal_without_reviewed_commit_is_refused_before_any_gh_call() {
+        let dir = publish_fixture("publish-no-commit", None);
+        let locks = ReviewLocks::default();
+        let id = proposal_id("security", "src/a.ts", 2, "Inline");
+        let err = publish_in(&locks, "rev-no-commit", &dir.0, &known(), &id, |_, _| {
+            panic!("gh must not be called without reviewedCommit")
+        })
+        .unwrap_err();
+        assert!(err.contains("commit relu"), "{err}");
+        assert!(!dir.0.join(PUBLICATIONS_FILE).exists());
     }
 }

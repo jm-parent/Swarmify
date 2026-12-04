@@ -39,3 +39,12 @@ export function readReviewComments(
 ): Promise<ReviewCommentsView> {
   return invoke<ReviewCommentsView>("read_review_comments", { workspaceId, reviewId, knownReviewers });
 }
+
+export function publishReviewComment(
+  workspaceId: string,
+  reviewId: string,
+  knownReviewers: string[],
+  id: string,
+): Promise<Proposal> {
+  return invoke<Proposal>("publish_review_comment", { workspaceId, reviewId, knownReviewers, id });
+}

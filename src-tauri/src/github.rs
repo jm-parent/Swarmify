@@ -106,6 +106,31 @@ pub fn github_detect_repo(folder: String) -> Option<RepoRef> {
     parse_github_remote(&origin_url(&folder)?)
 }
 
+fn spawn_failure(err: std::io::Error) -> GithubError {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        GithubError {
+            kind: GithubErrorKind::GhMissing,
+            message: "GitHub CLI (gh) est introuvable. Installe-le pour utiliser ce module.".into(),
+        }
+    } else {
+        unknown(err.to_string())
+    }
+}
+
+fn gh_outcome(success: bool, stdout: &[u8], stderr: &[u8]) -> Result<String, GithubError> {
+    if success {
+        return Ok(String::from_utf8_lossy(stdout).into_owned());
+    }
+    let text = String::from_utf8_lossy(stderr);
+    let first_line = text.lines().next().unwrap_or("").trim();
+    let message = if first_line.is_empty() {
+        "GitHub CLI (gh) a échoué sans message.".to_string()
+    } else {
+        first_line.to_string()
+    };
+    Err(unknown(message))
+}
+
 pub fn run_gh(args: &[&str]) -> Result<String, GithubError> {
     let mut child = Command::new("gh")
         .args(args)
@@ -114,18 +139,7 @@ pub fn run_gh(args: &[&str]) -> Result<String, GithubError> {
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                GithubError {
-                    kind: GithubErrorKind::GhMissing,
-                    message:
-                        "GitHub CLI (gh) est introuvable. Installe-le pour utiliser ce module."
-                            .into(),
-                }
-            } else {
-                unknown(e.to_string())
-            }
-        })?;
+        .map_err(spawn_failure)?;
 
     // Lues en parallèle : un pipe plein bloquerait `gh` et donc la boucle d'attente.
     let stdout = read_in_background(child.stdout.take());
@@ -150,18 +164,7 @@ pub fn run_gh(args: &[&str]) -> Result<String, GithubError> {
 
     let stdout = stdout.join().unwrap_or_default();
     let stderr = stderr.join().unwrap_or_default();
-    if status.success() {
-        Ok(String::from_utf8_lossy(&stdout).into_owned())
-    } else {
-        let text = String::from_utf8_lossy(&stderr);
-        let first_line = text.lines().next().unwrap_or("").trim();
-        let message = if first_line.is_empty() {
-            "GitHub CLI (gh) a échoué sans message.".to_string()
-        } else {
-            first_line.to_string()
-        };
-        Err(unknown(message))
-    }
+    gh_outcome(status.success(), &stdout, &stderr)
 }
 
 // Corps passé sur stdin (`gh api --input -`) : un Markdown multiligne ne traverse pas les arguments (R3).
@@ -173,18 +176,7 @@ pub fn run_gh_stdin(args: &[&str], body: &str) -> Result<String, GithubError> {
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                GithubError {
-                    kind: GithubErrorKind::GhMissing,
-                    message:
-                        "GitHub CLI (gh) est introuvable. Installe-le pour utiliser ce module."
-                            .into(),
-                }
-            } else {
-                unknown(e.to_string())
-            }
-        })?;
+        .map_err(spawn_failure)?;
 
     // Écrit en arrière-plan ; fermer stdin à la fin de l'écriture signale la fin du corps à gh.
     let stdin = child.stdin.take();
@@ -217,18 +209,7 @@ pub fn run_gh_stdin(args: &[&str], body: &str) -> Result<String, GithubError> {
     let _ = writer.join();
     let stdout = stdout.join().unwrap_or_default();
     let stderr = stderr.join().unwrap_or_default();
-    if status.success() {
-        Ok(String::from_utf8_lossy(&stdout).into_owned())
-    } else {
-        let text = String::from_utf8_lossy(&stderr);
-        let first_line = text.lines().next().unwrap_or("").trim();
-        let message = if first_line.is_empty() {
-            "GitHub CLI (gh) a échoué sans message.".to_string()
-        } else {
-            first_line.to_string()
-        };
-        Err(unknown(message))
-    }
+    gh_outcome(status.success(), &stdout, &stderr)
 }
 
 fn read_in_background<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<Vec<u8>> {
