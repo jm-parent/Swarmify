@@ -116,6 +116,34 @@ function agentCards(store: ReturnType<typeof setup>["store"], reviewId: string) 
     .nodes.filter((n) => n.type === "agent" && n.data.reviewId === reviewId);
 }
 
+function cardOf(store: ReturnType<typeof setup>["store"], reviewId: string, name: string): string {
+  const card = agentCards(store, reviewId).find((c) => c.data.reviewer === name);
+  if (!card) throw new Error(`carte ${name} introuvable`);
+  return card.id;
+}
+
+// Marque les cartes de la review comme lancées maintenant : seuls les signaux postérieurs comptent.
+function launchReviewers(store: ReturnType<typeof setup>["store"], reviewId: string) {
+  const now = Date.now();
+  for (const card of agentCards(store, reviewId)) store.getState().updateCard(card.id, { spawnedAt: now });
+}
+
+function setHook(store: ReturnType<typeof setup>["store"], cardId: string, state: "running" | "idle") {
+  store.setState({ signals: { ...store.getState().signals, [cardId]: { state, at: Date.now() } } });
+}
+
+// Présence des findings/<reviewer>.md ; les autres chemins (briefs du plan) gardent le comportement par défaut.
+function findingsPresent(present: string[]) {
+  const base = vi.mocked(invoke).getMockImplementation();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const paths = (args as { paths?: string[] } | undefined)?.paths ?? [];
+    if (command === "review_files_exist" && paths[0]?.startsWith("findings/")) {
+      return paths.filter((p) => !present.includes(p));
+    }
+    return base?.(command, args);
+  });
+}
+
 async function poll(ms = POLL_MS) {
   await vi.advanceTimersByTimeAsync(ms);
 }
@@ -327,5 +355,63 @@ describe("startReviewDispatch : worktree", () => {
     ]);
     expect(sent()).toEqual([]);
     expect(readCount()).toBe(0);
+  });
+});
+
+describe("startReviewDispatch : suivi des reviewers", () => {
+  it("un reviewer idle sans findings passe la review en erreur, sans message sur le PTY", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent([]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    setHook(store, cardOf(store, reviewId, "securite"), "idle");
+    await poll();
+
+    expect(outcomes()).toEqual([
+      expect.objectContaining({ state: "error", failedReviewers: [expect.objectContaining({ name: "securite" })] }),
+    ]);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it("un reviewer encore en cours maintient le suivi : pas d'issue tant qu'il tourne", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent([]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    const cardId = cardOf(store, reviewId, "securite");
+    setHook(store, cardId, "running");
+    await poll(POLL_MS * 3);
+    expect(outcomes()).toEqual([]);
+
+    setHook(store, cardId, "idle");
+    await poll();
+    expect(outcomes()).toEqual([expect.objectContaining({ state: "error" })]);
+  });
+
+  it("deux reviewers : l'issue n'est enregistrée qu'une fois les deux réglés, avec le seul échec", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
+    findingsPresent(["findings/securite.md"]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    const securite = cardOf(store, reviewId, "securite");
+    setHook(store, securite, "running");
+    setHook(store, cardOf(store, reviewId, "perf"), "idle");
+    await poll();
+
+    expect(outcomes()).toEqual([]);
+    expect(agentCards(store, reviewId).find((c) => c.data.reviewer === "perf")?.data.status).toBe("error");
+
+    setHook(store, securite, "idle");
+    await poll();
+
+    expect(outcomes()).toEqual([
+      expect.objectContaining({ state: "error", failedReviewers: [expect.objectContaining({ name: "perf" })] }),
+    ]);
   });
 });

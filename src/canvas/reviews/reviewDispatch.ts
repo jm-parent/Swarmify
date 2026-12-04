@@ -5,8 +5,9 @@ import { useWorkspaceStore } from "../../workspaces/workspaceStore";
 import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
 import { ptyWrite, sessionForCard } from "../terminal/ptyBridge";
-import type { ReviewData } from "../types";
+import type { FailedReviewer, ReviewData } from "../types";
 import { validatePlan } from "./planValidation";
+import { reviewerStatus, type ReviewerStatus } from "./reviewerTracking";
 
 type Phase = "awaiting_plan" | "dispatched" | "error";
 
@@ -14,6 +15,12 @@ const POLL_MS = 2000;
 const MAX_INVALID_READS = 5;
 // Phase en mémoire : elle n'est pas persistée, elle repart de « awaiting_plan » au rechargement.
 const phases = new Map<string, Phase>();
+
+// Une carte reviewer créée par le plan ; son nom reste connu même si la carte est supprimée ensuite.
+interface Reviewer {
+  cardId: string;
+  name: string;
+}
 
 interface Dispatch {
   workspaceId: string;
@@ -25,6 +32,7 @@ interface Dispatch {
   folder: string;
   sep: string;
   invalidReads: number;
+  reviewers: Reviewer[];
 }
 
 // Pas de helper frontend pour reviews/ : le dossier est dérivé de images_dir, qui vit dans le même workspace_dir.
@@ -60,12 +68,12 @@ function ptyLine(text: string): string {
     .join("");
 }
 
-function markError(d: Dispatch, reason: string) {
+function markError(d: Dispatch, reason: string, failedReviewers?: FailedReviewer[]) {
   phases.set(d.reviewId, "error");
   void invoke("record_review_outcome", {
     workspaceId: d.workspaceId,
     reviewId: d.reviewId,
-    outcome: { state: "error", errorReason: reason },
+    outcome: { state: "error", errorReason: reason, failedReviewers },
   }).catch(() => {});
 }
 
@@ -77,6 +85,67 @@ function fail(d: Dispatch, reason: string) {
 
 function schedule(d: Dispatch) {
   setTimeout(() => void tick(d), POLL_MS);
+}
+
+// Le suivi ne démarre que pour une review « dispatched ».
+function watch(d: Dispatch) {
+  if (phases.get(d.reviewId) !== "dispatched") return;
+  setTimeout(() => void monitor(d), POLL_MS);
+}
+
+function reviewerCards(d: Dispatch): Reviewer[] {
+  return d.store
+    .getState()
+    .nodes.flatMap((n) => (n.type === "agent" && n.data.reviewId === d.reviewId && n.data.reviewer ? [{ cardId: n.id, name: n.data.reviewer }] : []));
+}
+
+interface Verdict {
+  name: string;
+  status: ReviewerStatus;
+  reason: string;
+}
+
+// Un fichier findings/<reviewer>.md n'est vérifié que si le hook est idle ; une erreur d'appel compte comme absent.
+async function hasFindings(d: Dispatch, name: string): Promise<boolean> {
+  try {
+    const missing = await invoke<string[]>("review_files_exist", {
+      workspaceId: d.workspaceId,
+      reviewId: d.reviewId,
+      paths: [`findings/${name}.md`],
+    });
+    return missing.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+async function verdictOf(d: Dispatch, reviewer: Reviewer): Promise<Verdict> {
+  const { nodes, signals } = d.store.getState();
+  const card = nodes.find((n) => n.id === reviewer.cardId);
+  if (!card) return { name: reviewer.name, status: "error", reason: "carte supprimée pendant la review" };
+  const findingsExist = signals[card.id]?.state === "idle" && (await hasFindings(d, reviewer.name));
+  const status = reviewerStatus(card, signals, findingsExist);
+  if (status === "error" && card.data.status !== "error") d.store.getState().updateCard(card.id, { status: "error" });
+  return { name: reviewer.name, status, reason: `findings/${reviewer.name}.md absent à la fin du tour` };
+}
+
+async function monitor(d: Dispatch) {
+  if (phases.get(d.reviewId) !== "dispatched") return;
+  const verdicts = await Promise.all(d.reviewers.map((r) => verdictOf(d, r)));
+  if (verdicts.some((v) => v.status === "running")) {
+    watch(d);
+    return;
+  }
+  const failed = verdicts.filter((v) => v.status === "error");
+  if (failed.length === 0) {
+    // T022 : ici viendront la demande de rapport et la vérification finale, une fois tous les reviewers finished.
+    return;
+  }
+  markError(
+    d,
+    `Reviewers en erreur : ${failed.map((v) => v.name).join(", ")}.`,
+    failed.map((v) => ({ name: v.name, reason: v.reason })),
+  );
 }
 
 function invalidRead(d: Dispatch) {
@@ -164,6 +233,8 @@ async function handlePlan(d: Dispatch, raw: string) {
       return;
     }
     phases.set(d.reviewId, "dispatched");
+    d.reviewers = reviewerCards(d);
+    watch(d);
   } catch (err) {
     fail(d, `Plan refusé : ${errorMessage(err)}`);
   }
@@ -194,6 +265,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     folder,
     sep,
     invalidReads: 0,
+    reviewers: [],
   };
   // Le worktree doit exister avant le message 1, qui en transmet le chemin à l'orchestrateur.
   try {
