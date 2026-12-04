@@ -356,6 +356,7 @@ fn create_review_in(
             return Err("Review déjà existante".to_string());
         }
         fs::create_dir_all(dir.join("briefs")).map_err(|err| err.to_string())?;
+        fs::create_dir_all(dir.join("findings")).map_err(|err| err.to_string())?;
         let record = ReviewRecord {
             version: REVIEW_VERSION,
             review_id: review_id.to_string(),
@@ -828,6 +829,7 @@ mod tests {
         assert_eq!(record.state, ReviewState::Running);
         assert_eq!(record.group_id, "node-42");
         assert!(dir.join("briefs").is_dir());
+        assert!(dir.join("findings").is_dir());
         assert_eq!(record.pr_ref, pr_ref(18));
         assert_eq!(record.started_at, 1785715200000);
         let records = read_review_reports(&ReviewLocks::default(), &tmp.0, &active_review_ids(), true);

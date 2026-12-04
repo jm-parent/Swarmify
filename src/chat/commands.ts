@@ -371,13 +371,15 @@ register<AddReviewerArgs, ChatContext>({
   },
   run: ({ reviewer, title, cli, reviewId, groupId, briefPath, reviewFolder }, ctx) => {
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
+    // Le brief est validé (checkBriefPath) : il finit par briefs/<reviewer>.md, le constat va dans findings/ du même dossier.
+    const findingsPath = briefPath.replace(/briefs([\\/])[^\\/]+$/, `findings$1${reviewer}.md`);
     ctx.store.getState().updateCard(id, {
       title,
       reviewId,
       reviewer,
       reviewFolder,
       terminal: { shell: "powershell", preset: cli, cwd: "", sessionId: crypto.randomUUID() },
-      startCommand: `Lis le brief de review puis applique-le : "${briefPath}"`,
+      startCommand: `Lis le brief de review puis applique-le : "${briefPath}". Ton constat final va dans "${findingsPath}" (# titre, ## critique/majeur/mineur/suggestion, - entrée, chemin:ligne facultatif), puis termine ton tour.`,
     });
     ctx.store.getState().addAgentToGroup(id, groupId);
     return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} créé.`, cardId: id };

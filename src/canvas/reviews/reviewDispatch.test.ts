@@ -198,6 +198,7 @@ describe("startReviewDispatch : plan valide", () => {
       const name = card.data.reviewer as string;
       expect(card.parentId).toBe("group");
       expect(card.data.startCommand).toContain(`${reviewFolder(reviewId)}\\briefs\\${name}.md`);
+      expect(card.data.startCommand).toContain(`${reviewFolder(reviewId)}\\findings\\${name}.md`);
     }
     expect(cards.find((c) => c.data.reviewer === "perf")?.data.terminal?.preset).toBe("copilot");
     expect(cards.find((c) => c.data.reviewer === "securite")?.data.reviewFolder).toBe(reviewFolder(reviewId));
