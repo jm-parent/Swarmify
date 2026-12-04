@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { ptyWrite } = vi.hoisted(() => ({ ptyWrite: vi.fn(async (_session: string, _text: string) => {}) }));
 vi.mock("./ptyBridge", () => ({ ptyWrite }));
 
-import { awaitPtyQuiet, markPtyOutput, ptySubmit } from "./submit";
+import { awaitPtyQuiet, markPtyOutput, ptySubmit, ptySubmitConfirmed } from "./submit";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -23,6 +23,37 @@ describe("ptySubmit", () => {
       ["submit-order", "hello"],
       ["submit-order", "\r"],
     ]);
+  });
+});
+
+describe("ptySubmitConfirmed", () => {
+  const enters = () => ptyWrite.mock.calls.filter(([, text]) => text === "\r").length;
+
+  it("stops after one Enter when the session confirms it", async () => {
+    const done = ptySubmitConfirmed("confirm-once", "hello", () => true);
+    await vi.advanceTimersByTimeAsync(300);
+    await done;
+    expect(ptyWrite.mock.calls).toEqual([
+      ["confirm-once", "hello"],
+      ["confirm-once", "\r"],
+    ]);
+  });
+
+  it("resends Enter until the session confirms it", async () => {
+    const done = ptySubmitConfirmed("confirm-retry", "hello", () => enters() >= 3);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await done;
+    expect(enters()).toBe(3);
+  });
+
+  it("throws after the last Enter when nothing confirms it", async () => {
+    const outcome = ptySubmitConfirmed("confirm-never", "hello", () => false).then(
+      () => "resolved",
+      (err: Error) => err.message,
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await outcome).toBe("message non pris en compte par la session.");
+    expect(enters()).toBe(4);
   });
 });
 

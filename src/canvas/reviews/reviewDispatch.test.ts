@@ -14,7 +14,7 @@ vi.mock("../terminal/ptyBridge", () => ({ ptyWrite: vi.fn(), sessionForCard: vi.
 vi.mock("../terminal/submit", async () => {
   const bridge = await import("../terminal/ptyBridge");
   return {
-    ptySubmit: (session: string, text: string) => bridge.ptyWrite(session, `${text}\r`),
+    ptySubmitConfirmed: (session: string, text: string) => bridge.ptyWrite(session, `${text}\r`),
     awaitPtyQuiet: async () => {},
     markPtyOutput: () => {},
   };

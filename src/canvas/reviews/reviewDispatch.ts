@@ -6,7 +6,7 @@ import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
 import { toReportContent, type RawReport, type ReviewRecord } from "../persistence";
 import { sessionForCard } from "../terminal/ptyBridge";
-import { awaitPtyQuiet, ptySubmit } from "../terminal/submit";
+import { awaitPtyQuiet, ptySubmitConfirmed } from "../terminal/submit";
 import type { FailedReviewer, ReviewData } from "../types";
 import { validatePlan } from "./planValidation";
 import { reviewerStatus, type ReviewerStatus } from "./reviewerTracking";
@@ -66,10 +66,15 @@ function reportRequest(d: Dispatch): string {
   return `Tu es autonome : ne pose aucune question. Écris seul ${d.folder}${d.sep}rapport.md (# titre, ## critique/majeur/mineur/suggestion, - entrée, \`chemin:ligne\` opt.). Lis findings/*.md et memory.md si présent.`;
 }
 
-async function sendLine(cardId: string, line: string): Promise<void> {
+// Copilot passe en « running » à la prise en compte du message (hook userPromptSubmitted) : un signal postérieur à l'envoi la prouve.
+async function sendLine(d: Dispatch, cardId: string, line: string): Promise<void> {
   const session = sessionForCard(cardId);
   if (!session) throw new Error("Terminal de l'orchestrateur introuvable.");
-  await ptySubmit(session, line);
+  const taken = (since: number) => {
+    const signal = d.store.getState().signals[cardId];
+    return signal?.state === "running" && signal.at >= since;
+  };
+  await ptySubmitConfirmed(session, line, taken);
 }
 
 // Prêt = session lancée après l'affectation, puis sortie PTY calme. Sans marqueur d'affectation, seule la session compte.
@@ -113,7 +118,7 @@ function markError(d: Dispatch, reason: string, failedReviewers?: FailedReviewer
 // Refus de plan : passage en erreur puis message 3, une seule fois.
 function fail(d: Dispatch, reason: string) {
   markError(d, reason);
-  sendLine(d.orchestratorCardId, ptyLine(`Review ${d.reviewId} : ${reason}`)).catch(() => {});
+  sendLine(d, d.orchestratorCardId, ptyLine(`Review ${d.reviewId} : ${reason}`)).catch(() => {});
 }
 
 function schedule(d: Dispatch) {
@@ -236,7 +241,7 @@ async function requestReport(d: Dispatch) {
   }
   if (!reviewRunning(d)) return;
   try {
-    await sendLine(d.orchestratorCardId, cleanLine(reportRequest(d)));
+    await sendLine(d, d.orchestratorCardId, cleanLine(reportRequest(d)));
   } catch (err) {
     markError(d, `Demande de rapport non envoyée : ${errorMessage(err)}`);
     return;
@@ -433,7 +438,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
   }
   try {
     await awaitOrchestratorReady(store, orchestratorCardId);
-    await sendLine(orchestratorCardId, planRequest(d));
+    await sendLine(d, orchestratorCardId, planRequest(d));
   } catch (err) {
     fail(d, `Demande de plan non envoyée : ${errorMessage(err)}`);
     return;
