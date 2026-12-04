@@ -1,17 +1,19 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::os::windows::process::CommandExt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 
 use serde::Deserialize;
 use tauri::AppHandle;
 
 use crate::github::{
-    CREATE_NO_WINDOW, GithubError, GithubErrorKind, classify_gh_error, github_detect_repo,
-    is_valid_name, run_gh,
+    CREATE_NO_WINDOW, GithubError, GithubErrorKind, classify_gh_error, is_valid_name, origin_url,
+    parse_github_remote, run_gh,
 };
 use crate::reviews::review_dir;
+use crate::workspaces::workspace_dir;
 
 #[tauri::command]
 pub fn read_review_plan(
@@ -65,6 +67,9 @@ fn is_confined_relative(raw: &str) -> bool {
             .all(|component| matches!(component, Component::Normal(_)))
 }
 
+// Sérialise les opérations git sur les caches bare (verrous git par dépôt).
+static CACHE_LOCK: Mutex<()> = Mutex::new(());
+
 #[tauri::command]
 pub fn prepare_review_worktree(
     app: AppHandle,
@@ -76,19 +81,19 @@ pub fn prepare_review_worktree(
     number: u64,
 ) -> Result<String, String> {
     let worktree = review_dir(&app, &workspace_id, &review_id)?.join("worktree");
-    prepare_worktree(&folder, &worktree, &owner, &repo, number)
+    let workspace_root = workspace_dir(&app, &workspace_id)?;
+    prepare_worktree(&folder, &workspace_root, &worktree, &owner, &repo, number)
 }
 
 fn prepare_worktree(
     folder: &str,
+    workspace_root: &Path,
     worktree: &Path,
     owner: &str,
     repo: &str,
     number: u64,
 ) -> Result<String, String> {
-    if !is_valid_name(owner) || !is_valid_name(repo) || number == 0 {
-        return Err("Référence de PR invalide.".into());
-    }
+    validate_pr_ref(owner, repo, number)?;
     if worktree.exists() {
         return Err(format!(
             "Le worktree de la review existe déjà : {}",
@@ -110,21 +115,57 @@ fn prepare_worktree(
     .map_err(gh_failure)?;
     let head = parse_pr_head(&json, owner)?;
 
-    let local_matches = github_detect_repo(folder.to_string()).is_some_and(|local| {
-        local.owner.eq_ignore_ascii_case(owner) && local.repo.eq_ignore_ascii_case(repo)
-    });
-    if !local_matches {
-        return Err(format!(
-            "L'origine du dépôt local ne pointe pas sur {repo_full}."
-        ));
-    }
+    // Lecture seule : le clone de l'utilisateur n'est jamais écrit (FR-012).
+    let origin = origin_url(folder)
+        .filter(|url| remote_points_to(url, owner, repo))
+        .ok_or_else(|| format!("L'origine du dépôt local ne pointe pas sur {repo_full}."))?;
 
-    run_git(folder, &["fetch", "origin", &head.ref_name])?;
+    let cache = bare_cache_path(workspace_root, owner, repo);
+    let cache_str = path_str(&cache)?;
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    sync_bare_cache(&origin, &cache, &head.ref_name)?;
     run_git(
-        folder,
+        cache_str,
         &["worktree", "add", "--detach", worktree, &head.oid],
     )?;
     Ok(worktree.to_string())
+}
+
+fn validate_pr_ref(owner: &str, repo: &str, number: u64) -> Result<(), String> {
+    let valid_part = |part: &str| is_valid_name(part) && part != "." && part != "..";
+    if !valid_part(owner) || !valid_part(repo) || number == 0 {
+        return Err("Référence de PR invalide.".into());
+    }
+    Ok(())
+}
+
+fn remote_points_to(url: &str, owner: &str, repo: &str) -> bool {
+    parse_github_remote(url).is_some_and(|remote| {
+        remote.owner.eq_ignore_ascii_case(owner) && remote.repo.eq_ignore_ascii_case(repo)
+    })
+}
+
+fn bare_cache_path(workspace_root: &Path, owner: &str, repo: &str) -> PathBuf {
+    workspace_root
+        .join("repos")
+        .join(owner)
+        .join(format!("{repo}.git"))
+}
+
+fn sync_bare_cache(origin: &str, cache: &Path, ref_name: &str) -> Result<(), String> {
+    let cache_str = path_str(cache)?;
+    if cache.exists() {
+        return run_git(cache_str, &["fetch", "origin", ref_name]);
+    }
+    let parent = cache.parent().ok_or("Chemin du cache invalide.")?;
+    fs::create_dir_all(parent)
+        .map_err(|err| format!("Dossier du cache git inaccessible : {err}"))?;
+    run_git(path_str(parent)?, &["clone", "--bare", origin, cache_str])
+}
+
+fn path_str(path: &Path) -> Result<&str, String> {
+    path.to_str()
+        .ok_or_else(|| format!("Chemin non UTF-8 : {}", path.display()))
 }
 
 fn gh_failure(err: GithubError) -> String {
@@ -215,7 +256,10 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    use super::{PrHead, parse_pr_head, read_review_plan_in, review_files_exist_in};
+    use super::{
+        PrHead, bare_cache_path, parse_pr_head, read_review_plan_in, remote_points_to,
+        review_files_exist_in, validate_pr_ref,
+    };
     use serde_json::{Value, json};
 
     struct TempDir(PathBuf);
@@ -359,5 +403,61 @@ mod tests {
                 "attendu refusé : {ref_name:?} {oid:?}"
             );
         }
+    }
+
+    #[test]
+    fn validate_pr_ref_accepts_plain_names_and_positive_number() {
+        assert_eq!(validate_pr_ref("octo-cat", "hello.world", 1), Ok(()));
+    }
+
+    #[test]
+    fn validate_pr_ref_refuses_bad_owner_repo_or_number() {
+        let cases = [
+            ("", "hello", 1),
+            ("..", "hello", 1),
+            ("octo-cat", ".", 1),
+            ("octo cat", "hello", 1),
+            ("octo/cat", "hello", 1),
+            ("octo-cat", "hello", 0),
+        ];
+        for (owner, repo, number) in cases {
+            assert!(
+                validate_pr_ref(owner, repo, number).is_err(),
+                "attendu refusé : {owner:?} {repo:?} {number}"
+            );
+        }
+    }
+
+    #[test]
+    fn bare_cache_lives_under_workspace_repos_folder() {
+        let root = Path::new("workspace-root");
+        assert_eq!(
+            bare_cache_path(root, "octo-cat", "hello"),
+            root.join("repos").join("octo-cat").join("hello.git")
+        );
+    }
+
+    #[test]
+    fn remote_points_to_matches_owner_and_repo_ignoring_case() {
+        assert!(remote_points_to(
+            "https://github.com/Octo-Cat/Hello.git",
+            "octo-cat",
+            "hello"
+        ));
+        assert!(remote_points_to(
+            "git@github.com:octo-cat/hello.git",
+            "octo-cat",
+            "hello"
+        ));
+        assert!(!remote_points_to(
+            "git@github.com:octo-cat/other.git",
+            "octo-cat",
+            "hello"
+        ));
+        assert!(!remote_points_to(
+            "https://gitlab.com/octo-cat/hello.git",
+            "octo-cat",
+            "hello"
+        ));
     }
 }

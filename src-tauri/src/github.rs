@@ -87,10 +87,9 @@ pub fn parse_github_remote(url: &str) -> Option<RepoRef> {
     })
 }
 
-#[tauri::command]
-pub fn github_detect_repo(folder: String) -> Option<RepoRef> {
+pub(crate) fn origin_url(folder: &str) -> Option<String> {
     let output = Command::new("git")
-        .args(["-C", &folder, "remote", "get-url", "origin"])
+        .args(["-C", folder, "remote", "get-url", "origin"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
@@ -99,7 +98,12 @@ pub fn github_detect_repo(folder: String) -> Option<RepoRef> {
     if !output.status.success() {
         return None;
     }
-    parse_github_remote(&String::from_utf8_lossy(&output.stdout))
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+#[tauri::command]
+pub fn github_detect_repo(folder: String) -> Option<RepoRef> {
+    parse_github_remote(&origin_url(&folder)?)
 }
 
 pub fn run_gh(args: &[&str]) -> Result<String, GithubError> {

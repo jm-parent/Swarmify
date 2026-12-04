@@ -14,7 +14,13 @@ Crée le worktree isolé de la review (research.md §4).
   - `folder` : dossier du dépôt local du workspace (celui que `github_detect_repo(folder)` reçoit). Ajouté par la décision R-H : sans clone local, aucun `git worktree add` n'est possible, et la vérification de `origin` en a besoin. Ordre des arguments : `workspaceId, reviewId, folder, owner, repo, number`.
 - Sortie : `Result<String, String>` : chemin absolu du worktree, `<review_dir>/worktree` (`review_dir` dans `src-tauri/src/reviews.rs`, dans l'app data)
 - Étapes : `gh pr view <number> --repo owner/repo --json headRefName,headRefOid,headRepositoryOwner,isCrossRepository` ; refus si `isCrossRepository` ou si `headRepositoryOwner.login` n'est pas `owner` (fork, hors périmètre) ; vérification que `origin` pointe sur `owner/repo` ; `git fetch origin <headRefName>` ; `git worktree add --detach <worktree> <headRefOid>`
-- Validation : `owner`, `repo`, `number` (≥ 1) validés avant `--repo` ; `headRefName` refusé s'il est vide, commence par `-`, contient `..` ou hors `[A-Za-z0-9._/-]` ; `headRefOid` refusé s'il ne fait pas 40 caractères hexadécimaux
+- Lecture seule de `folder` (ruling R-I, FR-012 et SC-004) : le dépôt de l'utilisateur n'est jamais écrit. Seule `git -C <folder> remote get-url origin` le lit, pour vérifier `owner/repo` et récupérer l'URL d'origine.
+- Cache bare propre à l'app : `<workspace_root>/repos/<owner>/<repo>.git`, où `workspace_root` = `workspace_dir(app, workspaceId)` (`workspaces/<workspaceId>` dans l'app data, `src-tauri/src/workspaces.rs`).
+  - Cache absent : `git clone --bare <url-origin> <cache>`.
+  - Cache présent : `git -C <cache> fetch origin <headRefName>`. Un cache corrompu fait échouer la review avec le message de git ; rien n'est supprimé automatiquement.
+  - `git -C <cache> worktree add --detach <worktree> <headRefOid>` : le registre `worktrees/` est celui du cache.
+- Sérialisation : un verrou process-wide (`static Mutex<()>`) couvre le cache (clone ou fetch) et le `worktree add`, pour que deux reviews ne se chevauchent pas sur les verrous git.
+- Validation : `owner`, `repo` (caractères du nom GitHub, ni `.` ni `..`), `number` (≥ 1) validés avant `--repo` ; `headRefName` refusé s'il est vide, commence par `-`, contient `..` ou hors `[A-Za-z0-9._/-]` ; `headRefOid` refusé s'il ne fait pas 40 caractères hexadécimaux
 - Si le dossier du worktree existe déjà : erreur, rien n'est écrasé
 - Erreur : message lisible, la review passe en `error` (FR-014)
 
