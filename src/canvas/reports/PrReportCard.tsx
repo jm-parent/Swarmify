@@ -104,7 +104,10 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
   }
 
   useEffect(() => {
-    if (state !== "running") setCloseError(undefined);
+    if (state !== "running") {
+      setCloseError(undefined);
+      setConfirmClose(false);
+    }
   }, [state]);
 
   // Interroge la review tant qu'elle tourne. Une lecture échouée garde l'état précédent : nouvelle tentative au tick suivant.

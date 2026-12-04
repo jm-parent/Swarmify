@@ -83,19 +83,31 @@ describe("PrReportCard : clore une review", () => {
     expect(document.querySelector(".confirm-card")).toBeNull();
   });
 
+  it("ferme le dialogue si la review n'est plus running avant confirmation", () => {
+    act(() => container.querySelector<HTMLButtonElement>(".report-close")!.click());
+    expect(document.querySelector(".confirm-card")).not.toBeNull();
+
+    act(() => root.render(createElement(PrReportCard, cardProps("done"))));
+
+    expect(document.querySelector(".confirm-card")).toBeNull();
+    expect(closeReview).not.toHaveBeenCalled();
+  });
+
   it("pendant la clôture, le bouton affiche « Annulation… » et est désactivé", async () => {
     let resolveClose!: (value: Awaited<ReturnType<typeof closeReview>>) => void;
     vi.mocked(closeReview).mockReturnValue(new Promise((resolve) => (resolveClose = resolve)));
 
-    act(() => container.querySelector<HTMLButtonElement>(".report-close")!.click());
-    await act(async () => document.querySelector<HTMLButtonElement>(".confirm-danger")!.click());
+    try {
+      act(() => container.querySelector<HTMLButtonElement>(".report-close")!.click());
+      await act(async () => document.querySelector<HTMLButtonElement>(".confirm-danger")!.click());
 
-    const button = container.querySelector<HTMLButtonElement>(".report-close")!;
-    expect(button.textContent).toBe("Annulation…");
-    expect(button.disabled).toBe(true);
-    expect(button.getAttribute("aria-busy")).toBe("true");
-
-    await act(async () => resolveClose({ state: "error" } as Awaited<ReturnType<typeof closeReview>>));
+      const button = container.querySelector<HTMLButtonElement>(".report-close")!;
+      expect(button.textContent).toBe("Annulation…");
+      expect(button.disabled).toBe(true);
+      expect(button.getAttribute("aria-busy")).toBe("true");
+    } finally {
+      await act(async () => resolveClose({ state: "error" } as Awaited<ReturnType<typeof closeReview>>));
+    }
   });
 
   it("n'affiche pas le bouton Clore une fois la review terminée", () => {
