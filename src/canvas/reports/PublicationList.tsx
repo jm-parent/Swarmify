@@ -1,0 +1,141 @@
+import { useEffect, useRef, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { useBoardApi } from "../boardStore";
+import { errorMessage } from "../images";
+import {
+  publishReviewComment,
+  readReviewComments,
+  type Proposal,
+  type ReviewCommentsView,
+} from "../reviews/commentsApi";
+
+type PublicationListProps = {
+  reviewId: string;
+  knownReviewers: string[];
+  canPublish: boolean;
+};
+
+export function PublicationList({ reviewId, knownReviewers, canPublish }: PublicationListProps) {
+  const store = useBoardApi();
+  const [view, setView] = useState<ReviewCommentsView>();
+  const [loadError, setLoadError] = useState<string>();
+  const [publishError, setPublishError] = useState<string>();
+  const [publishing, setPublishing] = useState<ReadonlySet<string>>(() => new Set());
+  // Garde synchrone : deux clics dans le même tick ne doivent pas partir deux fois.
+  const inFlight = useRef(new Set<string>());
+
+  useEffect(() => {
+    let stopped = false;
+    const { workspaceId } = store.getState();
+    readReviewComments(workspaceId, reviewId, knownReviewers).then(
+      (next) => {
+        if (!stopped) setView(next);
+      },
+      (err: unknown) => {
+        if (!stopped) setLoadError(errorMessage(err));
+      },
+    );
+    return () => {
+      stopped = true;
+    };
+  }, [reviewId, knownReviewers, store]);
+
+  async function publish(proposal: Proposal) {
+    if (inFlight.current.has(proposal.id)) return;
+    inFlight.current.add(proposal.id);
+    setPublishing(new Set(inFlight.current));
+    setPublishError(undefined);
+    try {
+      const { workspaceId } = store.getState();
+      const next = await publishReviewComment(workspaceId, reviewId, knownReviewers, proposal.id);
+      setView((current) =>
+        current && { ...current, proposals: current.proposals.map((p) => (p.id === next.id ? next : p)) },
+      );
+    } catch (err) {
+      setPublishError(`Publication impossible : ${errorMessage(err)}`);
+    } finally {
+      inFlight.current.delete(proposal.id);
+      setPublishing(new Set(inFlight.current));
+    }
+  }
+
+  if (loadError !== undefined) {
+    return (
+      <p role="alert" className="report-error-reason">
+        Propositions illisibles : {loadError}
+      </p>
+    );
+  }
+  if (view === undefined) return null;
+  if (view.status === "illisible") {
+    return (
+      <div role="alert" className="report-message report-error">
+        <p>Propositions de commentaires illisibles.</p>
+        {view.statusReason && <p>{view.statusReason}</p>}
+      </div>
+    );
+  }
+  if (view.proposals.length === 0 && view.rejected.length === 0) return null;
+
+  return (
+    <section className="publication-list" aria-label="Commentaires proposés">
+      <p className="publication-title">Commentaires proposés</p>
+      {publishError && <p role="alert" className="report-error-reason">{publishError}</p>}
+      <ul>
+        {view.proposals.map((proposal) => {
+          const shownState = publishing.has(proposal.id) ? "en cours" : proposal.state;
+          const link = proposal.link;
+          return (
+            <li key={proposal.id} className="publication-item" data-state={shownState}>
+              <div className="publication-head">
+                <strong>{proposal.reviewer}</strong>
+                <span>
+                  {proposal.path}:{proposal.line}
+                </span>
+                {proposal.placement === "general" && <span>commentaire général</span>}
+                <span className="publication-state">{shownState}</span>
+              </div>
+              <p className="publication-body">{proposal.body}</p>
+              {proposal.reason && <p className="report-error-reason">{proposal.reason}</p>}
+              <div className="publication-actions">
+                {canPublish && shownState === "en attente" && (
+                  <button type="button" className="nodrag publication-button" onClick={() => void publish(proposal)}>
+                    Publier
+                  </button>
+                )}
+                {proposal.state === "publiée" && link !== undefined && (
+                  <button
+                    type="button"
+                    className="nodrag publication-button"
+                    onClick={() => void openUrl(link).catch(() => {})}
+                  >
+                    Voir le commentaire
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {view.rejected.length > 0 && (
+        <>
+          <p className="publication-title">Propositions invalides</p>
+          <ul className="report-failed-reviewers">
+            {view.rejected.map((entry) => (
+              <li key={entry.index}>
+                Entrée {entry.index + 1} : {entry.reason}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {view.warnings.length > 0 && (
+        <ul className="report-failed-reviewers">
+          {view.warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

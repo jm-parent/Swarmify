@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import type { Proposal, ReviewCommentsView } from "../reviews/commentsApi";
+import { PublicationList } from "./PublicationList";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(() => Promise.resolve()) }));
+vi.mock("../boardStore", () => {
+  const store = { getState: () => ({ workspaceId: "ws-1" }) };
+  return { useBoardApi: () => store };
+});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function proposal(overrides: Partial<Proposal> = {}): Proposal {
+  return {
+    id: "p1",
+    reviewer: "security",
+    path: "src/a.ts",
+    line: 3,
+    body: "Corrige ceci",
+    placement: "inline",
+    state: "en attente",
+    reviewedCommit: "abc123",
+    ...overrides,
+  };
+}
+
+function view(proposals: Proposal[]): ReviewCommentsView {
+  return { status: "ok", proposals, rejected: [], warnings: [] };
+}
+
+function publishCalls() {
+  return vi.mocked(invoke).mock.calls.filter(([command]) => command === "publish_review_comment");
+}
+
+describe("PublicationList", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  async function render(proposals: Proposal[]) {
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "read_review_comments") return view(proposals);
+      throw new Error(`commande inattendue : ${command}`);
+    });
+    await act(async () => root.render(createElement(PublicationList, { reviewId: "rev-1", knownReviewers: ["security"], canPublish: true })));
+  }
+
+  beforeEach(() => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(openUrl).mockClear();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("n'appelle publish_review_comment qu'après un clic sur Publier", async () => {
+    await render([proposal({ id: "p1" }), proposal({ id: "p2", body: "Autre point", line: 9 })]);
+
+    expect(container.textContent).toContain("Corrige ceci");
+    expect(container.querySelectorAll("li")).toHaveLength(2);
+    expect(publishCalls()).toHaveLength(0);
+  });
+
+  it("publie la proposition cliquée et affiche le lien du commentaire publié", async () => {
+    await render([proposal()]);
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "publish_review_comment") {
+        return proposal({ state: "publiée", link: "https://github.com/o/r/pull/1#discussion_r1" });
+      }
+      throw new Error(`commande inattendue : ${command}`);
+    });
+
+    await act(async () => container.querySelector<HTMLButtonElement>(".publication-button")!.click());
+
+    expect(invoke).toHaveBeenCalledWith("publish_review_comment", {
+      workspaceId: "ws-1",
+      reviewId: "rev-1",
+      knownReviewers: ["security"],
+      id: "p1",
+    });
+    expect(container.querySelector("li")?.dataset.state).toBe("publiée");
+    expect(container.querySelector(".publication-button")?.textContent).toBe("Voir le commentaire");
+
+    await act(async () => container.querySelector<HTMLButtonElement>(".publication-button")!.click());
+    expect(openUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/1#discussion_r1");
+  });
+
+  it("ne lance qu'une publication quand on clique deux fois avant la réponse", async () => {
+    await render([proposal()]);
+    let resolvePublish!: (value: Proposal) => void;
+    vi.mocked(invoke).mockImplementation((command: string) => {
+      if (command === "publish_review_comment") {
+        return new Promise<Proposal>((resolve) => (resolvePublish = resolve));
+      }
+      throw new Error(`commande inattendue : ${command}`);
+    });
+
+    const button = container.querySelector<HTMLButtonElement>(".publication-button")!;
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(publishCalls()).toHaveLength(1);
+    expect(container.querySelector("li")?.dataset.state).toBe("en cours");
+    expect(container.querySelector(".publication-button")).toBeNull();
+
+    await act(async () => resolvePublish(proposal({ state: "échec", reason: "refusé par GitHub" })));
+    expect(container.querySelector("li")?.dataset.state).toBe("échec");
+    expect(container.textContent).toContain("refusé par GitHub");
+  });
+
+  it("garde la proposition en attente et affiche l'erreur quand la publication est refusée avant appel", async () => {
+    await render([proposal()]);
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "publish_review_comment") throw "La PR est fermée.";
+      throw new Error(`commande inattendue : ${command}`);
+    });
+
+    await act(async () => container.querySelector<HTMLButtonElement>(".publication-button")!.click());
+
+    expect(container.querySelector("li")?.dataset.state).toBe("en attente");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("La PR est fermée.");
+  });
+});

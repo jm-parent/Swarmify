@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { NodeProps } from "@xyflow/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import type { BoardNode } from "../types";
 import { PrReportCard } from "./PrReportCard";
 import { closeReview } from "./reportOps";
@@ -118,5 +119,62 @@ describe("PrReportCard : clore une review", () => {
     act(() => root.render(createElement(PrReportCard, cardProps("done"))));
 
     expect(container.querySelector(".report-close")).toBeNull();
+  });
+});
+
+describe("PrReportCard : propositions de commentaires", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.mocked(invoke).mockReset();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("charge le plan validé puis affiche les propositions quand la review est terminée", async () => {
+    const plan = JSON.stringify({
+      version: 1,
+      actions: [{ name: "add_reviewer", args: { reviewer: "security", title: "Sécurité", cli: "copilot", brief: "briefs/security.md" } }],
+    });
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "read_review_plan") return plan;
+      if (command === "read_review_comments") {
+        return {
+          status: "ok",
+          proposals: [
+            { id: "p1", reviewer: "security", path: "src/a.ts", line: 3, body: "Corrige ceci", placement: "inline", state: "en attente", reviewedCommit: "abc" },
+          ],
+          rejected: [],
+          warnings: [],
+        };
+      }
+      throw new Error(`commande inattendue : ${command}`);
+    });
+
+    await act(async () => root.render(createElement(PrReportCard, cardProps("done"))));
+
+    expect(invoke).toHaveBeenCalledWith("read_review_comments", {
+      workspaceId: "ws-1",
+      reviewId: "rev-1",
+      knownReviewers: ["security"],
+    });
+    expect(container.querySelector(".publication-list")?.textContent).toContain("Corrige ceci");
+    expect(invoke).not.toHaveBeenCalledWith("publish_review_comment", expect.anything());
+  });
+
+  it("n'affiche pas les propositions pendant que la review tourne", async () => {
+    vi.mocked(invoke).mockResolvedValue(null);
+
+    await act(async () => root.render(createElement(PrReportCard, cardProps("running"))));
+
+    expect(invoke).not.toHaveBeenCalledWith("read_review_comments", expect.anything());
+    expect(container.querySelector(".publication-list")).toBeNull();
   });
 });

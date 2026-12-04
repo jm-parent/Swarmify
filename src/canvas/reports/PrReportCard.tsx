@@ -8,8 +8,10 @@ import { CardFrame } from "../cards/CardFrame";
 import { errorMessage } from "../images";
 import { REVIEW_POLL_MS, toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
 import { reviewActivities, type AgentActivity } from "../reviews/agentActivity";
+import { validatePlan } from "../reviews/planValidation";
 import type { BoardNode, PrRef, ReportContent, ReviewState } from "../types";
 import { closeReview, ReviewReloadError } from "./reportOps";
+import { PublicationList } from "./PublicationList";
 
 const STATE_LABEL: Record<ReviewState, string> = {
   running: "review en cours",
@@ -107,6 +109,8 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
   const [liveText, setLiveText] = useState<string>();
   const liveEnabled = state === "running" && liveText !== undefined && !prefersReducedMotion();
   const typedLength = useTypedLength(liveText?.length ?? 0, liveEnabled);
+  // Reviewers du plan validé : la publication ne concerne que ces propositions.
+  const [knownReviewers, setKnownReviewers] = useState<string[]>();
 
   async function close(target: string) {
     setClosing(true);
@@ -127,6 +131,29 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
       setConfirmClose(false);
     }
   }, [state]);
+
+  // Le plan a été validé au lancement de la review : le plateau n'est pas recontrôlé ici.
+  useEffect(() => {
+    setKnownReviewers(undefined);
+    if (state === undefined || state === "running" || reviewId === undefined) return;
+    let stopped = false;
+    async function loadReviewers() {
+      try {
+        const raw = await invoke<string | null>("read_review_plan", {
+          workspaceId: store.getState().workspaceId,
+          reviewId,
+        });
+        const plan = raw === null ? undefined : validatePlan(raw, []);
+        if (!stopped) setKnownReviewers(plan?.ok ? plan.reviewers.map((r) => r.reviewer) : undefined);
+      } catch {
+        if (!stopped) setKnownReviewers(undefined);
+      }
+    }
+    void loadReviewers();
+    return () => {
+      stopped = true;
+    };
+  }, [state, reviewId, store]);
 
   // Interroge la review tant qu'elle tourne. Une lecture échouée garde l'état précédent : nouvelle tentative au tick suivant.
   useEffect(() => {
@@ -225,6 +252,13 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
               running={review.state === "running"}
             />
             {liveEnabled && <span className="report-caret" aria-hidden="true" />}
+            {knownReviewers !== undefined && review.state !== "running" && (
+              <PublicationList
+                reviewId={review.reviewId}
+                knownReviewers={knownReviewers}
+                canPublish={review.state === "done"}
+              />
+            )}
           </div>
         </>
       )}
