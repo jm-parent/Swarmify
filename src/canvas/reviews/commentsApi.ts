@@ -19,6 +19,7 @@ export interface Proposal {
 
 export interface RejectedEntry {
   index: number;
+  reviewer?: string;
   reason: string;
 }
 

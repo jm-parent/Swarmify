@@ -154,4 +154,50 @@ describe("PublicationList", () => {
     expect(container.querySelector("li")?.dataset.state).toBe("en attente");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("La PR est fermée.");
   });
+
+  it("affiche les propositions rejetées avec reviewer, index et raison, sans bouton", async () => {
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "read_review_comments") {
+        return {
+          status: "ok",
+          proposals: [],
+          rejected: [
+            { index: 0, reviewer: "intrus", reason: "reviewer inconnu : intrus" },
+            { index: 2, reason: "line doit être un entier supérieur ou égal à 1" },
+          ],
+          warnings: [],
+        } satisfies ReviewCommentsView;
+      }
+      throw new Error(`commande inattendue : ${command}`);
+    });
+    await act(async () => root.render(createElement(PublicationList, { reviewId: "rev-1", knownReviewers: ["security"], canPublish: true })));
+
+    expect(container.querySelector(".publication-title")?.textContent).toBe("Propositions rejetées");
+    const items = container.querySelectorAll("ul.report-failed-reviewers li");
+    expect(items).toHaveLength(2);
+    expect(items[0].textContent).toBe("intrus entrée 1 : reviewer inconnu : intrus");
+    expect(items[1].textContent).toContain("entrée 3 : line doit être");
+    expect(container.querySelector("button")).toBeNull();
+  });
+
+  it("affiche la raison quand commentaires.json est illisible ou de version inconnue", async () => {
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "read_review_comments") {
+        return {
+          status: "illisible",
+          statusReason: "version de commentaires.json non prise en charge : 2",
+          proposals: [],
+          rejected: [],
+          warnings: [],
+        } satisfies ReviewCommentsView;
+      }
+      throw new Error(`commande inattendue : ${command}`);
+    });
+    await act(async () => root.render(createElement(PublicationList, { reviewId: "rev-1", knownReviewers: ["security"], canPublish: true })));
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "version de commentaires.json non prise en charge : 2",
+    );
+    expect(container.querySelector("button")).toBeNull();
+  });
 });

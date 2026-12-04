@@ -13,7 +13,9 @@ use tauri::{AppHandle, State};
 use crate::github::{is_valid_name, run_gh_stdin};
 use crate::hooks::{now_ms, write_atomic};
 use crate::review_dispatch::is_confined_relative;
-use crate::reviews::{ReviewLocks, ReviewState, read_review_record, review_dir, with_review_lock};
+use crate::reviews::{
+    PrRef, ReviewLocks, ReviewRecord, ReviewState, read_review_record, review_dir, with_review_lock,
+};
 
 const COMMENTS_FILE: &str = "commentaires.json";
 const COMMENTS_VERSION: u64 = 1;
@@ -65,6 +67,8 @@ pub struct Proposal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RejectedEntry {
     pub index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<String>,
     pub reason: String,
 }
 
@@ -413,7 +417,14 @@ fn read_review_comments_in(dir: &Path, known: &[String]) -> Result<ReviewComment
                 &publications,
                 &reviewed_commit,
             )),
-            Err(reason) => rejected.push(RejectedEntry { index, reason }),
+            Err(reason) => rejected.push(RejectedEntry {
+                index,
+                reviewer: entry
+                    .get("reviewer")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                reason,
+            }),
         }
     }
     Ok(ReviewCommentsView {
@@ -451,6 +462,7 @@ enum Claim {
     Current(Proposal),
     Started {
         endpoint: String,
+        body: String,
         proposal: Proposal,
     },
 }
@@ -463,8 +475,38 @@ fn html_url(stdout: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Publie une proposition inline. `gh` reçoit l'endpoint et le corps JSON ; il n'est jamais
-/// appelé sous le verrou de la review.
+/// Endpoint et corps JSON d'une publication. Hors diff, la proposition devient un commentaire
+/// général de la PR, avec le fichier et la ligne en tête du texte (FR-003, R2).
+fn publication_request(record: &ReviewRecord, proposal: &Proposal) -> (String, String) {
+    let PrRef {
+        owner,
+        repo,
+        number,
+    } = &record.pr_ref;
+    match proposal.placement {
+        Placement::Inline => (
+            format!("repos/{owner}/{repo}/pulls/{number}/comments"),
+            json!({
+                "body": proposal.body,
+                "commit_id": proposal.reviewed_commit,
+                "path": proposal.path,
+                "line": proposal.line,
+                "side": "RIGHT",
+            })
+            .to_string(),
+        ),
+        Placement::General => (
+            format!("repos/{owner}/{repo}/issues/{number}/comments"),
+            json!({
+                "body": format!("{}:{} — {}", proposal.path, proposal.line, proposal.body),
+            })
+            .to_string(),
+        ),
+    }
+}
+
+/// Publie une proposition, inline ou en commentaire général. `gh` reçoit l'endpoint et le corps
+/// JSON ; il n'est jamais appelé sous le verrou de la review.
 fn publish_in(
     locks: &ReviewLocks,
     review_id: &str,
@@ -506,9 +548,6 @@ fn publish_in(
         if proposal.state == ProposalState::Rejected {
             return Err("Proposition rejetée : elle ne peut pas être publiée.".into());
         }
-        if proposal.placement == Placement::General {
-            return Err("Publication des commentaires généraux non disponible.".into());
-        }
         if proposal.reviewed_commit.is_empty() {
             return Err(
                 "Review antérieure à la publication par commentaires : commit relu inconnu, publication refusée."
@@ -526,13 +565,12 @@ fn publish_in(
                 updated_at: now_ms(),
             },
         );
+        let (endpoint, body) = publication_request(&record, &proposal);
         in_flight().insert(key.clone());
         claimed = true;
         Ok(Claim::Started {
-            endpoint: format!(
-                "repos/{}/{}/pulls/{}/comments",
-                record.pr_ref.owner, record.pr_ref.repo, record.pr_ref.number
-            ),
+            endpoint,
+            body,
             proposal,
         })
     });
@@ -545,19 +583,15 @@ fn publish_in(
             return Err(err);
         }
     };
-    let (endpoint, proposal) = match claim {
+    let (endpoint, body, proposal) = match claim {
         Claim::Current(proposal) => return Ok(proposal),
-        Claim::Started { endpoint, proposal } => (endpoint, proposal),
+        Claim::Started {
+            endpoint,
+            body,
+            proposal,
+        } => (endpoint, body, proposal),
     };
 
-    let body = json!({
-        "body": proposal.body,
-        "commit_id": proposal.reviewed_commit,
-        "path": proposal.path,
-        "line": proposal.line,
-        "side": "RIGHT",
-    })
-    .to_string();
     let outcome = gh(&endpoint, &body);
     let entry = match &outcome {
         Ok(stdout) => PublicationEntry {
@@ -970,6 +1004,37 @@ diff --git "a/x y.rs" "b/x y.rs"
         )
         .unwrap();
         dir
+    }
+
+    #[test]
+    fn general_proposal_is_published_as_a_pr_comment_with_file_and_line_in_body() {
+        let dir = publish_fixture("publish-general", Some("c0ffee"));
+        fs::write(
+            dir.0.join(COMMENTS_FILE),
+            r#"{"version": 1, "comments": [{"reviewer": "security", "path": "src/a.ts", "line": 99, "body": "Général"}]}"#,
+        )
+        .unwrap();
+        let locks = ReviewLocks::default();
+        let id = proposal_id("security", "src/a.ts", 99, "Général");
+        let published = publish_in(
+            &locks,
+            "rev-general",
+            &dir.0,
+            &known(),
+            &id,
+            |endpoint, body| {
+                assert_eq!(endpoint, "repos/jm-parent/Swarmify/issues/123/comments");
+                let sent: Value = serde_json::from_str(body).unwrap();
+                assert_eq!(sent["body"], "src/a.ts:99 — Général");
+                for field in ["commit_id", "path", "line", "side"] {
+                    assert!(sent.get(field).is_none(), "{field} ne doit pas être envoyé");
+                }
+                Ok(GH_OK.into())
+            },
+        )
+        .unwrap();
+        assert_eq!(published.placement, Placement::General);
+        assert_eq!(published.state, ProposalState::Published);
     }
 
     #[test]

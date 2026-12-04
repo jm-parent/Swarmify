@@ -91,56 +91,61 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
 
   return (
     <section className="publication-list" aria-label="Commentaires proposés">
-      <p className="publication-title">Commentaires proposés</p>
-      {actionError && <p role="alert" className="report-error-reason">{actionError}</p>}
-      <ul>
-        {view.proposals.map((proposal) => {
-          const shownState = publishing.has(proposal.id) ? "en cours" : proposal.state;
-          const link = proposal.link;
-          return (
-            <li key={proposal.id} className="publication-item" data-state={shownState}>
-              <div className="publication-head">
-                <strong>{proposal.reviewer}</strong>
-                <span>
-                  {proposal.path}:{proposal.line}
-                </span>
-                {proposal.placement === "general" && <span>commentaire général</span>}
-                <span className="publication-state">{shownState}</span>
-              </div>
-              <p className="publication-body">{proposal.body}</p>
-              {proposal.reason && <p className="report-error-reason">{proposal.reason}</p>}
-              <div className="publication-actions">
-                {canPublish && shownState === "en attente" && (
-                  <button type="button" className="nodrag publication-button" onClick={() => void publish(proposal)}>
-                    Publier
-                  </button>
-                )}
-                {(shownState === "en attente" || shownState === "échec") && (
-                  <button type="button" className="nodrag publication-button" onClick={() => void reject(proposal)}>
-                    Rejeter
-                  </button>
-                )}
-                {proposal.state === "publiée" && link !== undefined && (
-                  <button
-                    type="button"
-                    className="nodrag publication-button"
-                    onClick={() => void openUrl(link).catch(() => {})}
-                  >
-                    Voir le commentaire
-                  </button>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      {view.proposals.length > 0 && (
+        <>
+          <p className="publication-title">Commentaires proposés</p>
+          {actionError && <p role="alert" className="report-error-reason">{actionError}</p>}
+          <ul>
+            {view.proposals.map((proposal) => {
+              const shownState = publishing.has(proposal.id) ? "en cours" : proposal.state;
+              const link = proposal.link;
+              return (
+                <li key={proposal.id} className="publication-item" data-state={shownState}>
+                  <div className="publication-head">
+                    <strong>{proposal.reviewer}</strong>
+                    <span>
+                      {proposal.path}:{proposal.line}
+                    </span>
+                    {proposal.placement === "general" && <span>commentaire général</span>}
+                    <span className="publication-state">{shownState}</span>
+                  </div>
+                  <p className="publication-body">{proposal.body}</p>
+                  {proposal.reason && <p className="report-error-reason">{proposal.reason}</p>}
+                  <div className="publication-actions">
+                    {canPublish && shownState === "en attente" && (
+                      <button type="button" className="nodrag publication-button" onClick={() => void publish(proposal)}>
+                        Publier
+                      </button>
+                    )}
+                    {(shownState === "en attente" || shownState === "échec") && (
+                      <button type="button" className="nodrag publication-button" onClick={() => void reject(proposal)}>
+                        Rejeter
+                      </button>
+                    )}
+                    {proposal.state === "publiée" && link !== undefined && (
+                      <button
+                        type="button"
+                        className="nodrag publication-button"
+                        onClick={() => void openUrl(link).catch(() => {})}
+                      >
+                        Voir le commentaire
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
       {view.rejected.length > 0 && (
         <>
-          <p className="publication-title">Propositions invalides</p>
+          <p className="publication-title">Propositions rejetées</p>
           <ul className="report-failed-reviewers">
             {view.rejected.map((entry) => (
               <li key={entry.index}>
-                Entrée {entry.index + 1} : {entry.reason}
+                {entry.reviewer !== undefined && <strong>{entry.reviewer}</strong>} entrée {entry.index + 1} :{" "}
+                {entry.reason}
               </li>
             ))}
           </ul>
