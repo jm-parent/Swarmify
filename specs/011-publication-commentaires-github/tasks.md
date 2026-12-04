@@ -68,7 +68,7 @@
 - [ ] T015 [US1] Implémenter le placement inline dans `publish_review_comment` (entrée : `workspaceId`, `reviewId`, `id`) dans `src-tauri/src/review_comments.rs` : l'appel `gh` est passé en paramètre (point d'injection créé ici, pour que les tests comptent les appels, voir T025). Corps JSON `{body, commit_id: reviewedCommit, path, line, side: "RIGHT"}` envoyé à `POST repos/{owner}/{repo}/pulls/{n}/comments` via `run_gh_stdin` (R1, R3). Retourner `html_url`. Dépend de T002a, T006 et T012.
 - [ ] T016 [US1] Dans `publish_review_comment`, gérer les transitions `en attente` → `en cours` (écrit avant l'appel gh) → `publiée` (écrit `link`, `reviewedCommit`, `updatedAt`), sous `ReviewLocks`. Le verrou n'est pas tenu pendant l'appel gh (R7). Au passage à `en cours`, sous le même verrou, l'identifiant de la proposition est inscrit dans l'ensemble des publications en vol de ce processus (clé `reviewId` + `id`, en mémoire, vidé au redémarrage). Il en est retiré après l'écriture de l'état final, succès ou échec (H1). Dépend de T015.
 - [ ] T017 [P] [US1] Créer `src/canvas/reports/PublicationList.tsx` : une ligne par proposition avec reviewer, fichier, ligne, texte et état, un bouton « Publier » sur les propositions `en attente`, et le lien vers le commentaire quand l'état est `publiée` (FR-005, FR-017). Dépend de T013.
-- [ ] T018 [US1] Brancher `PublicationList` sous le rapport dans `src/canvas/reports/PrReportCard.tsx`. Charger les propositions par `read_review_comments` au montage, avec `knownReviewers` issu du `plan.json` validé (`src/canvas/reviews/planValidation.ts`). Dépend de T017.
+- [x] T018 [US1] Brancher `PublicationList` sous le rapport dans `src/canvas/reports/PrReportCard.tsx`. Charger les propositions par `read_review_comments` au montage, avec `knownReviewers` issu du `plan.json` validé (`src/canvas/reviews/planValidation.ts`). Dépend de T017.
 
 **Checkpoint**: US1 fonctionne seule. Publier une proposition inline crée un seul commentaire sur la PR, et seule cette proposition change d'état.
 
@@ -82,9 +82,9 @@
 
 ### Implementation for User Story 2
 
-- [ ] T019 [US2] Implémenter `reject_review_comment` (entrée : `workspaceId`, `reviewId`, `id`) dans `src-tauri/src/review_comments.rs` : `en attente` ou `échec` → `rejetée` (final), sous `ReviewLocks`. Refuser si l'état est `en cours` ou `publiée`. Faire en sorte que `publish_review_comment` refuse une proposition `rejetée`. Dépend de T008.
-- [ ] T020 [US2] Dans `src/canvas/reports/PublicationList.tsx`, ajouter le bouton « Rejeter » sur les états `en attente` et `échec`, appelant `reject_review_comment`. Une proposition `rejetée` n'a plus de bouton d'action. Dépend de T017 et T019.
-- [ ] T021 [US2] Ajouter `src/canvas/reports/PublicationList.test.tsx` : rendu de propositions `en attente` sans clic ne déclenche aucun appel à `publish_review_comment` (FR-007, SC-001). Dépend de T017.
+- [x] T019 [US2] Implémenter `reject_review_comment` (entrée : `workspaceId`, `reviewId`, `id`) dans `src-tauri/src/review_comments.rs` : `en attente` ou `échec` → `rejetée` (final), sous `ReviewLocks`. Refuser si l'état est `en cours` ou `publiée`. Faire en sorte que `publish_review_comment` refuse une proposition `rejetée`. Dépend de T008.
+- [x] T020 [US2] Dans `src/canvas/reports/PublicationList.tsx`, ajouter le bouton « Rejeter » sur les états `en attente` et `échec`, appelant `reject_review_comment`. Une proposition `rejetée` n'a plus de bouton d'action. Dépend de T017 et T019.
+- [x] T021 [US2] Ajouter `src/canvas/reports/PublicationList.test.tsx` : rendu de propositions `en attente` sans clic ne déclenche aucun appel à `publish_review_comment` (FR-007, SC-001). Dépend de T017.
 
 **Checkpoint**: US1 et US2 fonctionnent ensemble. Aucune publication sans clic, et les rejets sont définitifs.
 
@@ -98,9 +98,9 @@
 
 ### Implementation for User Story 3
 
-- [ ] T022 [US3] Implémenter le placement général dans `publish_review_comment` (`src-tauri/src/review_comments.rs`) : `POST repos/{owner}/{repo}/issues/{n}/comments` avec un corps qui écrit le fichier et la ligne en tête du texte (format R2). Aucun appel inline dans ce cas (FR-003). Dépend de T010 et T015.
-- [ ] T023 [US3] Dans `src/canvas/reports/PublicationList.tsx`, ajouter la section « Propositions rejetées » (reviewer, index, raison, non cliquable) et afficher le statut de lecture quand le fichier est illisible ou sa version inconnue (FR-004, cas limites de la spec). Dépend de T017.
-- [ ] T024 [US3] Ajouter dans `src-tauri/src/review_comments.rs` un test unitaire sur un fichier mixte : une entrée valide et une entrée invalide donnent une proposition et un rejet, et une ligne hors diff donne `placement: "general"` (SC-005, FR-003). Dépend de T011 et T010.
+- [x] T022 [US3] Implémenter le placement général dans `publish_review_comment` (`src-tauri/src/review_comments.rs`) : `POST repos/{owner}/{repo}/issues/{n}/comments` avec un corps qui écrit le fichier et la ligne en tête du texte (format R2). Aucun appel inline dans ce cas (FR-003). Dépend de T010 et T015.
+- [x] T023 [US3] Dans `src/canvas/reports/PublicationList.tsx`, ajouter la section « Propositions rejetées » (reviewer, index, raison, non cliquable) et afficher le statut de lecture quand le fichier est illisible ou sa version inconnue (FR-004, cas limites de la spec). Dépend de T017.
+- [x] T024 [US3] Ajouter dans `src-tauri/src/review_comments.rs` un test unitaire sur un fichier mixte : une entrée valide et une entrée invalide donnent une proposition et un rejet, et une ligne hors diff donne `placement: "general"` (SC-005, FR-003). Dépend de T011 et T010.
 
 **Checkpoint**: US1 à US3 fonctionnent. Une entrée invalide ne bloque aucune autre.
 
@@ -114,12 +114,12 @@
 
 ### Implementation for User Story 4
 
-- [ ] T025 [US4] Dans `src-tauri/src/review_comments.rs`, écrire le double de l'appel gh (compteur d'appels, réponse configurable) utilisé par les tests de T026, T027 et T029, sans réseau. Le point d'injection existe déjà depuis T015 : cette tâche n'en ajoute pas. Pas de nouvelle dépendance. Dépend de T015.
-- [ ] T026 [US4] Dans `publish_review_comment`, garde de double clic : si l'état est `en cours` ou `publiée`, renvoyer l'état courant sans aucun appel gh (FR-010, FR-012). Dépend de T016 et T025.
-- [ ] T027 [US4] Dans `publish_review_comment`, sur refus de gh : écrire l'état `échec` avec le message GitHub dans `reason`, renvoyer `Ok`, et ne pas modifier le texte (FR-011). Dépend de T016 et T025.
-- [ ] T028 [US4] Dans `read_review_comments`, normaliser les `en cours` qui ne sont pas en vol : un `en cours` dont l'identifiant n'est pas dans l'ensemble des publications en vol (T016) devient `échec` avec `reason: "interrompue"`, persisté sous `ReviewLocks`. Une publication en vol n'est jamais normalisée, même si la carte est remontée pendant l'appel gh (H1). Ne jamais republier automatiquement (cas limite de la spec, décision A de R7). Dépend de T012 et T016.
-- [ ] T029 [US4] Ajouter dans `src-tauri/src/review_comments.rs` les tests : deux appels successifs ne font qu'un seul appel gh ; une proposition `publiée` n'est jamais republiée ; `en cours` hors vol au chargement devient `échec` « interrompue » ; un `en cours` en vol reste inchangé lorsqu'on relit pendant un appel gh (H1) ; `rapport.md` reste identique après une publication (FR-018). Dépend de T026, T027, T028.
-- [ ] T030 [US4] Dans `src/canvas/reports/PublicationList.tsx`, afficher l'état `échec` avec sa raison et un bouton « Réessayer » qui rappelle `publish_review_comment` sans modifier le texte (SC-004). Désactiver le bouton pendant `en cours` (FR-010). Dépend de T017.
+- [x] T025 [US4] Dans `src-tauri/src/review_comments.rs`, écrire le double de l'appel gh (compteur d'appels, réponse configurable) utilisé par les tests de T026, T027 et T029, sans réseau. Le point d'injection existe déjà depuis T015 : cette tâche n'en ajoute pas. Pas de nouvelle dépendance. Dépend de T015.
+- [x] T026 [US4] Dans `publish_review_comment`, garde de double clic : si l'état est `en cours` ou `publiée`, renvoyer l'état courant sans aucun appel gh (FR-010, FR-012). Dépend de T016 et T025.
+- [x] T027 [US4] Dans `publish_review_comment`, sur refus de gh : écrire l'état `échec` avec le message GitHub dans `reason`, renvoyer `Ok`, et ne pas modifier le texte (FR-011). Dépend de T016 et T025.
+- [x] T028 [US4] Dans `read_review_comments`, normaliser les `en cours` qui ne sont pas en vol : un `en cours` dont l'identifiant n'est pas dans l'ensemble des publications en vol (T016) devient `échec` avec `reason: "interrompue"`, persisté sous `ReviewLocks`. Une publication en vol n'est jamais normalisée, même si la carte est remontée pendant l'appel gh (H1). Ne jamais republier automatiquement (cas limite de la spec, décision A de R7). Dépend de T012 et T016.
+- [x] T029 [US4] Ajouter dans `src-tauri/src/review_comments.rs` les tests : deux appels successifs ne font qu'un seul appel gh ; une proposition `publiée` n'est jamais republiée ; `en cours` hors vol au chargement devient `échec` « interrompue » ; un `en cours` en vol reste inchangé lorsqu'on relit pendant un appel gh (H1) ; `rapport.md` reste identique après une publication (FR-018). Dépend de T026, T027, T028.
+- [x] T030 [US4] Dans `src/canvas/reports/PublicationList.tsx`, afficher l'état `échec` avec sa raison et un bouton « Réessayer » qui rappelle `publish_review_comment` sans modifier le texte (SC-004). Désactiver le bouton pendant `en cours` (FR-010). Dépend de T017.
 
 **Checkpoint**: US1 à US4 fonctionnent. Un double clic ou un redémarrage ne crée jamais de doublon.
 
@@ -133,9 +133,9 @@
 
 ### Implementation for User Story 5
 
-- [ ] T031 [US5] Implémenter `check_review_target` (entrée : `workspaceId`, `reviewId`) dans `src-tauri/src/review_comments.rs` : `gh pr view --json state,headRefOid,isCrossRepository` (R8), en lecture seule. Renvoyer l'état de la PR, un avertissement si `headRefOid` diffère de `reviewedCommit`, et un refus si la PR est fermée, fusionnée ou issue d'un fork (FR-013, FR-015, FR-016). Dépend de T006 et T008.
-- [ ] T032 [US5] Dans `publish_review_comment`, appeler la vérification avant tout POST. Refus (non ouverte, fork, `reviewedCommit` absent) : message explicite, état `en attente`, aucun appel de publication. Head déplacé : avertissement seulement, publication sur `reviewedCommit` (FR-015). Dépend de T031 et T015.
-- [ ] T033 [US5] Dans `src/canvas/reports/PrReportCard.tsx` et `PublicationList.tsx`, appeler `check_review_target` au montage et afficher l'avertissement de tête (FR-015) et les messages de refus. Dépend de T031 et T018.
+- [x] T031 [US5] Implémenter `check_review_target` (entrée : `workspaceId`, `reviewId`) dans `src-tauri/src/review_comments.rs` : `gh pr view --json state,headRefOid,isCrossRepository` (R8), en lecture seule. Renvoyer l'état de la PR, un avertissement si `headRefOid` diffère de `reviewedCommit`, et un refus si la PR est fermée, fusionnée ou issue d'un fork (FR-013, FR-015, FR-016). Dépend de T006 et T008.
+- [x] T032 [US5] Dans `publish_review_comment`, appeler la vérification avant tout POST. Refus (non ouverte, fork, `reviewedCommit` absent) : message explicite, état `en attente`, aucun appel de publication. Head déplacé : avertissement seulement, publication sur `reviewedCommit` (FR-015). Dépend de T031 et T015.
+- [x] T033 [US5] Dans `src/canvas/reports/PrReportCard.tsx` et `PublicationList.tsx`, appeler `check_review_target` au montage et afficher l'avertissement de tête (FR-015) et les messages de refus. Dépend de T031 et T018.
 
 **Checkpoint**: Toutes les stories fonctionnent indépendamment.
 

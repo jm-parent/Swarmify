@@ -50,13 +50,13 @@ Règles de transition, appliquées sous le verrou de la review (`ReviewLocks`) :
       "state": "publiée",
       "reviewedCommit": "0123456789abcdef0123456789abcdef01234567",
       "link": "https://github.com/jm-parent/Swarmify/pull/18#discussion_r123456",
-      "updatedAt": "2026-12-04T10:21:07Z"
+      "updatedAt": 1796379667000
     },
     "9b02d7e6a1c34f08": {
       "state": "échec",
       "reviewedCommit": "0123456789abcdef0123456789abcdef01234567",
       "reason": "Resource not accessible by integration (HTTP 403)",
-      "updatedAt": "2026-12-04T10:24:51Z"
+      "updatedAt": 1796379891000
     }
   }
 }

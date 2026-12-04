@@ -44,6 +44,11 @@ ReviewTarget = {
 }
 ```
 
+Notes de forme, vérifiées dans `src-tauri/src/review_comments.rs` :
+
+- `RejectedEntry.index` est la position de l'entrée dans le tableau de `commentaires.json` ; `reviewer` est omis quand l'entrée ne déclare pas de reviewer textuel.
+- `publications.json` : `updatedAt` est un entier `u64` en millisecondes (`now_ms()`), et non une chaîne ISO comme dans `data-model.md`.
+
 ## `read_review_comments`
 
 - Entrée : `workspaceId`, `reviewId`, `knownReviewers: Vec<String>`
@@ -53,13 +58,14 @@ ReviewTarget = {
 
 ## `check_review_target`
 
-Lecture seule. Appelée à l'affichage de la carte et avant publication.
+Lecture seule. Appelée par `PublicationList` au montage, quand il existe une proposition publiable (ruling lot C2 et G : le contrôle n'est pas dans `PrReportCard`, pour éviter deux appels `gh` au montage), et avant chaque publication (voir `publish_review_comment`).
 
-- Entrée : `workspaceId`, `reviewId`, `owner: String`, `repo: String`, `number: u64`
+- Entrée : `workspaceId`, `reviewId`. `owner`, `repo` et `number` ne sont pas passés : ils viennent de `review.json` (`prRef`), comme `reviewedCommit`.
 - Sortie : `Result<ReviewTarget, String>`
 - Commande : `gh pr view <number> --repo owner/repo --json state,headRefOid,isCrossRepository`
-- `headMoved = headRefOid != reviewedCommit` (FR-015). Un `reviewedCommit` absent renvoie une erreur (voir data-model).
-- Validation : `owner`, `repo`, `number` validés comme dans 009 `prepare_review_worktree`.
+- Validation : `validate_pr_ref` (même règle que 009 `prepare_review_worktree`).
+- `headMoved = headRefOid != reviewedCommit` (FR-015). Un avertissement, jamais un blocage.
+- `Err` (refus) : PR `CLOSED` ou `MERGED` (FR-013), `isCrossRepository` (FR-016), `reviewedCommit` absent, réponse `gh` illisible. La réponse `Ok` porte `state` lu ; `isCrossRepository` y vaut toujours `false`, puisque le fork est déjà refusé.
 
 ## `publish_review_comment`
 
@@ -67,20 +73,21 @@ Seule commande d'écriture GitHub de la feature (FR-014). Une proposition à la 
 
 - Entrée : `workspaceId`, `reviewId`, `knownReviewers: Vec<String>`, `id: String` (identifiant de la proposition). `owner`, `repo` et `number` ne sont pas passés : ils viennent de `review.json` (`prRef`), comme `reviewedCommit`.
 - Sortie : `Result<Proposal, String>` : la proposition après l'action, avec son nouvel état.
-- Refus avant tout appel GitHub : renvoie `Err` et ne change pas l'état.
+- Refus avant tout appel GitHub : renvoie `Err`. Quand le refus vient du pré-contrôle (étape 2 bis), l'état antérieur est restauré (`en attente` ou `échec`) ; une entrée absente avant la réservation redevient `en attente`.
   - review non `done` ;
   - `reviewedCommit` absent ;
   - proposition introuvable ou invalide dans `commentaires.json` ;
   - état `rejetée` ;
   - corps vide ou > 65 536 caractères.
 - Pas d'écriture si l'état est déjà `en cours` ou `publiée` : renvoie la proposition courante (FR-010, FR-012).
-- Lecture GitHub avant écriture (`check_review_target`) : PR `CLOSED` ou `MERGED` → `Err` explicite, état inchangé (FR-013) ; `isCrossRepository` → `Err` (FR-016).
 - Séquence :
-  1. sous verrou : contrôle des règles, écrit `en cours` ;
+  1. sous verrou : contrôle des règles, écrit `en cours` (la clé entre dans le suivi en vol) ;
   2. verrou relâché ;
+  2 bis. pré-contrôle `check_review_target` (lecture de la PR, toujours avant tout POST) : refus (PR fermée ou fusionnée, fork, `gh` en échec) → sous verrou, état antérieur restauré, `Err`, aucun POST (FR-013, FR-016). Tête déplacée : avertissement seulement, publication sur `reviewedCommit` (FR-015) ;
   3. placement `inline` : `gh api --method POST repos/{owner}/{repo}/pulls/{number}/comments --input -` avec `{"body","commit_id","path","line","side":"RIGHT"}` sur stdin ; placement `general` : `gh api --method POST repos/{owner}/{repo}/issues/{number}/comments --input -` avec `{"body": "<fichier>:<ligne> — <corps>"}` ;
   4. sous verrou : écrit `publiée` avec `link = html_url` ou `échec` avec `reason` = message `gh` (stderr) ;
   5. renvoie la proposition.
+- Risque de doublon (R7, option A) : si l'app s'arrête entre l'acceptation par GitHub et l'étape 4, la proposition reste `en cours` puis devient `échec` « interrompue » au chargement. Une publication interrompue n'est jamais republiée automatiquement ; seul « Réessayer » le fait, et peut alors créer un doublon.
 - Un échec de `gh` n'est pas une erreur Rust : il devient `échec` et la commande renvoie `Ok`. `Err` est réservé aux refus avant appel.
 
 ## `reject_review_comment`

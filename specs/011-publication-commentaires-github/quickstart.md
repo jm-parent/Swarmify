@@ -37,13 +37,14 @@ Fermer l'app pendant une publication en cours (ou simuler une interruption), pui
 
 Résultat attendu : l'état `en cours` devient `échec` avec « interrompue ». Aucune republication automatique (FR-012). « Réessayer » publie alors une seule fois.
 
-Risque connu (choix A) : si l'interruption a lieu après l'acceptation par GitHub mais avant l'écriture de `publiée`, « Réessayer » crée un doublon. Vérifier ce cas à la main sur la PR de test et le signaler dans le guide utilisateur.
+Risque connu de doublon (R7, choix A, accepté) : si Swarmify s'interrompt après l'acceptation par GitHub et avant l'écriture de `publiée`, la proposition reste `échec` « interrompue » alors que le commentaire existe sur GitHub. « Réessayer » publie alors un second commentaire. Les publications interrompues ne sont jamais republiées automatiquement. Vérifier ce cas à la main sur la PR de test et le signaler dans le guide utilisateur.
 
 ## Étape 5 : refus avant appel GitHub
 
 1. Sur une PR fermée ou fusionnée, cliquer sur « Publier ».
 2. Vérifier : message explicite, état inchangé, aucun commentaire sur GitHub (FR-013).
 3. Sur une PR venant d'un fork, même vérification (FR-016).
+4. Sur une proposition dont le corps dépasse 65 536 caractères (limite indicative, R10), le refus intervient avant tout appel GitHub : message explicite, état inchangé.
 
 ## Étape 6 : tête déplacée
 

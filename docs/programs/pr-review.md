@@ -48,7 +48,7 @@ Une équipe d'agents revoit une pull request :
 | 008 | Carte « rapport de PR » en sortie du groupe reviewers | — | implémentée sur `agents/pr-review-orchestrator-feature` (`specs/008-pr-report-card/`), validation manuelle à faire (quickstart, T035) |
 | 009 | Briefs et dispatch des reviewers (action, worktree, lecture seule, plafond) | 002, 007, 008 | spécifiée (`specs/009-review-dispatch/`), implémentation sur `agents/pr-review-orchestrator-009` |
 | 010 | Lien PR ↔ groupe : glisser une PR sur l'orchestrateur, mémoire d'équipe | 007, 009 | à spécifier |
-| 011 | Publication des commentaires GitHub validés | 008, 010 | à spécifier |
+| 011 | Publication des commentaires GitHub validés | 008, 010 | [specs/011-publication-commentaires-github/](../../specs/011-publication-commentaires-github/) |
 
 Ordre d'implémentation : 008, puis 009, 010, 011. Les features 008 et 009 peuvent être spécifiées en parallèle, mais la spec 009 doit lire le contrat de dossier de review défini ici.
 
