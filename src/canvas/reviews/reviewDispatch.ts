@@ -293,12 +293,19 @@ async function tick(d: Dispatch) {
 
 // Compare aux ids d'avant le lot : une commande peut échouer après avoir créé sa carte, sans la renvoyer.
 // Pas de filtre reviewId : la carte peut ne pas encore être étiquetée, et runLot est synchrone.
+// Une suppression en échec n'empêche pas de retirer les autres cartes du lot ; la première erreur est relancée à la fin.
 function removeLotCards(d: Dispatch, before: ReadonlySet<string>) {
+  let failure: { error: unknown } | null = null;
   for (const node of d.store.getState().nodes) {
     if (!before.has(node.id) && node.type === "agent") {
-      d.store.getState().removeCard(node.id);
+      try {
+        d.store.getState().removeCard(node.id);
+      } catch (error) {
+        failure ??= { error };
+      }
     }
   }
+  if (failure) throw failure.error;
 }
 
 async function handlePlan(d: Dispatch, raw: string) {

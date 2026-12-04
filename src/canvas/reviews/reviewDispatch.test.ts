@@ -289,14 +289,17 @@ describe("startReviewDispatch : plan refusé ou déjà dispatché", () => {
   it("un nettoyage qui échoue garde le motif du refus dans le message", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
     const addToGroup = store.getState().addAgentToGroup;
+    const removeCard = store.getState().removeCard;
     let attempts = 0;
+    let removals = 0;
     store.setState({
       addAgentToGroup: (agentId, groupId) => {
         if (++attempts === 2) throw new Error("groupe verrouillé");
         addToGroup(agentId, groupId);
       },
-      removeCard: () => {
-        throw new Error("verrou");
+      removeCard: (nodeId) => {
+        if (++removals === 1) throw new Error("verrou");
+        removeCard(nodeId);
       },
     });
 
@@ -309,6 +312,8 @@ describe("startReviewDispatch : plan refusé ou déjà dispatché", () => {
         errorReason: "Plan refusé : groupe verrouillé Nettoyage incomplet : verrou",
       }),
     ]);
+    // La suppression de la première carte échoue ; la seconde doit tout de même être retirée.
+    expect(agentCards(store, reviewId).map((c) => c.data.reviewer)).toEqual(["securite"]);
   });
 
   it("le message de refus part une fois, sur une ligne sans caractère de contrôle", async () => {
