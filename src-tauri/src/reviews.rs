@@ -273,6 +273,28 @@ fn dismiss_review_in(locks: &ReviewLocks, review_id: &str, dir: &Path) -> Result
     update_review_in(locks, review_id, dir, |record| record.dismissed = true)
 }
 
+#[tauri::command]
+pub fn close_review(app: AppHandle, workspace_id: String, review_id: String) -> Result<(), String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    let locks = app.state::<ReviewLocks>();
+    close_review_in(&locks, &review_id, &dir)
+}
+
+fn close_review_in(locks: &ReviewLocks, review_id: &str, dir: &Path) -> Result<(), String> {
+    update_review_in(locks, review_id, dir, |record| {
+        apply_outcome(
+            record,
+            ReviewOutcome {
+                state: ReviewState::Error,
+                error_reason: Some("annulée par l'utilisateur".to_string()),
+                failed_reviewers: None,
+                modified_files: None,
+            },
+            now_ms(),
+        )
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewOutcome {
@@ -358,10 +380,11 @@ mod tests {
     use std::sync::Mutex;
 
     use super::{
-        claim_startup_sweep, dismiss_review_in, is_valid_review_id, is_valid_reviewer_name,
-        is_valid_workspace_id, read_review_record, read_review_report_in, read_review_reports,
-        reconcile_interrupted, record_review_outcome_in, review_dir_in, update_review_in,
-        FailedReviewer, ReportContent, ReviewLocks, ReviewOutcome, ReviewRecord, ReviewState,
+        claim_startup_sweep, close_review_in, dismiss_review_in, is_valid_review_id,
+        is_valid_reviewer_name, is_valid_workspace_id, persist_review, read_review_record,
+        read_review_report_in, read_review_reports, reconcile_interrupted,
+        record_review_outcome_in, review_dir_in, update_review_in, FailedReviewer, ReportContent,
+        ReviewLocks, ReviewOutcome, ReviewRecord, ReviewState,
     };
 
     struct TempReviews(PathBuf);
@@ -735,6 +758,47 @@ mod tests {
         };
         record_review_outcome_in(&ReviewLocks::default(), "rev-1", &dir, late).unwrap();
         assert_eq!(fs::read_to_string(dir.join("review.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn close_marks_running_review_as_error() {
+        let tmp = TempReviews::new("close-running");
+        tmp.write_review("rev-1", &review_json("rev-1", "running", 1, false));
+        let dir = tmp.0.join("rev-1");
+        close_review_in(&ReviewLocks::default(), "rev-1", &dir).unwrap();
+        let record = read_review_record(&dir).unwrap();
+        assert_eq!(record.state, ReviewState::Error);
+        assert_eq!(
+            record.error_reason.as_deref(),
+            Some("annulée par l'utilisateur")
+        );
+        assert!(record.ended_at.is_some());
+    }
+
+    #[test]
+    fn close_leaves_done_review_untouched() {
+        let tmp = TempReviews::new("close-done");
+        tmp.write_review("rev-1", &review_json("rev-1", "done", 1, false));
+        let dir = tmp.0.join("rev-1");
+        let mut record = read_review_record(&dir).unwrap();
+        record.ended_at = Some(1785715300000);
+        persist_review(&dir.join("review.json"), &record).unwrap();
+        close_review_in(&ReviewLocks::default(), "rev-1", &dir).unwrap();
+        let record = read_review_record(&dir).unwrap();
+        assert_eq!(record.state, ReviewState::Done);
+        assert_eq!(record.error_reason, None);
+        assert_eq!(record.ended_at, Some(1785715300000));
+    }
+
+    #[test]
+    fn close_keeps_dismissed_flag() {
+        let tmp = TempReviews::new("close-dismissed");
+        tmp.write_review("rev-1", &review_json("rev-1", "running", 1, true));
+        let dir = tmp.0.join("rev-1");
+        close_review_in(&ReviewLocks::default(), "rev-1", &dir).unwrap();
+        let record = read_review_record(&dir).unwrap();
+        assert_eq!(record.state, ReviewState::Error);
+        assert!(record.dismissed);
     }
 
     #[test]

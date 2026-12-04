@@ -42,6 +42,7 @@
     "allow-read-review-report",
     "allow-dismiss-review-report",
     "allow-record-review-outcome",
+    "allow-close-review",
     "allow-read-review-plan",
     "allow-review-files-exist",
     "allow-prepare-review-worktree",
