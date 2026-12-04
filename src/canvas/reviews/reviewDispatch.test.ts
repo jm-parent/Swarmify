@@ -48,7 +48,11 @@ function reviewData(reviewId: string): ReviewData {
 }
 
 // Un board avec la review, son groupe et l'orchestrateur ; les reads de plan.json sont servis dans l'ordre.
-function setup(reads: Read[] = [], extraNodes: (reviewId: string) => BoardNode[] = () => []) {
+function setup(
+  reads: Read[] = [],
+  extraNodes: (reviewId: string) => BoardNode[] = () => [],
+  missingBriefs: string[] = [],
+) {
   const reviewId = `rev-${++nextId}`;
   const store = createBoardStore(WS, "C:\\projet", [
     { id: "pr", type: "pr-report", position: { x: 0, y: 0 }, data: { title: "PR", review: reviewData(reviewId) } },
@@ -79,7 +83,7 @@ function setup(reads: Read[] = [], extraNodes: (reviewId: string) => BoardNode[]
         return next;
       }
       case "review_files_exist":
-        return [];
+        return missingBriefs;
       default:
         return undefined;
     }
@@ -160,7 +164,7 @@ describe("startReviewDispatch : plan valide", () => {
 });
 
 describe("startReviewDispatch : plan refusé ou déjà dispatché", () => {
-  it("un second plan après dispatch n'est pas relu et ne crée aucune carte", async () => {
+  it("un second plan après dispatch est ignoré : ni relu ni transformé en carte", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite")), planOf(reviewer("perf"))]);
 
     await startReviewDispatch(reviewId, ORCH_CARD);
@@ -198,6 +202,22 @@ describe("startReviewDispatch : plan refusé ou déjà dispatché", () => {
     expect(outcomes()).toEqual([
       expect.objectContaining({ state: "error", errorReason: expect.stringMatching(/^Plan refusé :/) }),
     ]);
+  });
+
+  it("un brief absent fait refuser le plan sans créer de carte", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))], () => [], ["briefs/securite.md"]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+
+    expect(outcomes()).toEqual([
+      expect.objectContaining({
+        state: "error",
+        errorReason: expect.stringMatching(/^Plan refusé : brief absent .*briefs\/securite\.md/),
+      }),
+    ]);
+    expect(agentCards(store, reviewId)).toHaveLength(0);
+    expect(sent().filter((line) => line.includes("Plan refusé"))).toHaveLength(1);
   });
 
   it("le message de refus part une fois, sur une ligne sans caractère de contrôle", async () => {
