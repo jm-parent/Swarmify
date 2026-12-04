@@ -578,7 +578,7 @@ describe("startReviewDispatch : demande de rapport", () => {
 
     const report = sent()[1];
     expect(report).toContain(`${LONG_ROOT}\\reviews\\${reviewId}\\rapport.md`);
-    expect(report).toMatch(/memory\.md si présent\.\r$/);
+    expect(report).toMatch(/Ne réponds qu'une fois le fichier écrit\.\r?$/);
   });
 
   it("ne envoie pas le message 2 quand la review a été close pendant le tour des reviewers", async () => {
@@ -597,7 +597,7 @@ describe("startReviewDispatch : demande de rapport", () => {
 });
 
 const VALID_REPORT = "# Revue\n## majeur\n- Chemin non validé\n";
-const MALFORMED_REPORT = "# Revue\n## bizarre\n- Entrée hors niveau\n";
+const EMPTY_REPORT = "";
 
 type ReportRead = Error | { report: { kind: "text"; raw: string }; dismissed?: boolean };
 
@@ -624,10 +624,10 @@ async function finishReviewers(store: ReturnType<typeof setup>["store"], reviewI
 }
 
 describe("startReviewDispatch : rapport et fin de review (US4)", () => {
-  it("un rapport malformed laisse la review en running et continue de le sonder", async () => {
+  it("un rapport vide laisse la review en running et continue de le sonder", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
     findingsPresent(["findings/securite.md"]);
-    reportReplies(reviewId, [{ report: { kind: "text", raw: MALFORMED_REPORT } }]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: EMPTY_REPORT } }]);
 
     await startReviewDispatch(reviewId, ORCH_CARD);
     await finishReviewers(store, reviewId, ["securite"]);
@@ -683,7 +683,7 @@ describe("startReviewDispatch : rapport et fin de review (US4)", () => {
     const names = ["securite", "perf", "qualite", "tests"];
     const { reviewId, store } = setup([planOf(...names.map((n) => reviewer(n)))]);
     findingsPresent(names.map((n) => `findings/${n}.md`));
-    reportReplies(reviewId, [{ report: { kind: "text", raw: MALFORMED_REPORT } }]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: EMPTY_REPORT } }]);
 
     await startReviewDispatch(reviewId, ORCH_CARD);
     await finishReviewers(store, reviewId, names);

@@ -34,21 +34,8 @@ export interface FailedReviewer {
   name: string;
   reason: string;
 }
-export type Severity = "critique" | "majeur" | "mineur" | "suggestion";
-export interface Finding {
-  severity: Severity;
-  // Texte brut après le séparateur « — ».
-  text: string;
-  // « chemin:ligne » si présent.
-  location?: string;
-}
-export interface Level {
-  severity: Severity;
-  findings: Finding[];
-}
 export type ReportContent =
-  | { kind: "ok"; title?: string; intro?: string; levels: Level[] }
-  | { kind: "malformed"; raw: string }
+  | { kind: "text"; raw: string }
   | { kind: "missing"; expectedPath: string }
   | { kind: "unreadable"; reason: string };
 export interface ReviewData {

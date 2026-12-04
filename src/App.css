@@ -2401,16 +2401,6 @@ body,
   color: var(--text-secondary);
 }
 
-.report-title {
-  margin: 4px 0;
-  font-weight: 600;
-}
-
-.report-intro {
-  margin: 4px 0 8px;
-  color: var(--text-muted);
-}
-
 .report-caret {
   display: inline-block;
   width: 7px;
@@ -2427,52 +2417,56 @@ body,
   }
 }
 
-.report-level h3 {
-  margin: 10px 0 4px;
-  font-size: 14px;
+.report-markdown {
+  line-height: 1.5;
+}
+
+.report-markdown h1,
+.report-markdown h2,
+.report-markdown h3 {
+  margin: 12px 0 4px;
   font-weight: 600;
 }
 
-.report-level[data-severity="critique"] h3 {
-  color: var(--danger);
+.report-markdown h1 {
+  font-size: 16px;
 }
 
-.report-level[data-severity="majeur"] h3 {
-  color: var(--accent);
+.report-markdown h2 {
+  font-size: 14px;
 }
 
-.report-level[data-severity="mineur"] h3 {
-  color: var(--warn);
+.report-markdown h3 {
+  font-size: 13px;
 }
 
-.report-level[data-severity="suggestion"] h3 {
-  color: var(--text-secondary);
+.report-markdown p,
+.report-markdown ul,
+.report-markdown ol {
+  margin: 4px 0;
 }
 
-.report-level ul {
-  margin: 0;
+.report-markdown ul,
+.report-markdown ol {
   padding-left: 18px;
 }
 
-.report-location {
+.report-markdown code {
   font-family: var(--font-mono);
   font-size: 12px;
 }
 
-.report-warning {
-  margin: 4px 0;
-  padding: 6px 8px;
-  border-left: 2px solid var(--warn);
-  background: rgba(230, 180, 80, 0.08);
-  color: var(--warn);
-  font-weight: 600;
+.report-markdown pre {
+  margin: 6px 0;
+  padding: 8px;
+  overflow-x: auto;
+  white-space: pre;
+  background: var(--surface-muted, rgba(127, 127, 127, 0.12));
+  border-radius: 4px;
 }
 
-.report-raw {
-  margin: 4px 0;
-  font-family: var(--font-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.report-markdown pre code {
+  font-size: 12px;
 }
 
 .agent-error {

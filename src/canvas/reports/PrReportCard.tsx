@@ -1,27 +1,20 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeProps } from "@xyflow/react";
+import ReactMarkdown from "react-markdown";
 import { useBoardApi } from "../boardStore";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { CardFrame } from "../cards/CardFrame";
 import { errorMessage } from "../images";
 import { REVIEW_POLL_MS, toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
-import type { BoardNode, PrRef, ReportContent, ReviewState, Severity } from "../types";
+import type { BoardNode, PrRef, ReportContent, ReviewState } from "../types";
 import { closeReview, ReviewReloadError } from "./reportOps";
-import { parseRapportPartial } from "./rapportParser";
 
 const STATE_LABEL: Record<ReviewState, string> = {
   running: "review en cours",
 
   done: "terminée",
   error: "terminée avec erreur",
-};
-
-const SEVERITY_LABEL: Record<Severity, string> = {
-  critique: "Critique",
-  majeur: "Majeur",
-  mineur: "Mineur",
-  suggestion: "Suggestion",
 };
 
 function formatPrRef({ owner, repo, number }: PrRef): string {
@@ -49,39 +42,14 @@ function useTypedLength(target: number, enabled: boolean): number {
 
 function ReportBody({ report, running }: { report: ReportContent; running: boolean }) {
   switch (report.kind) {
-    case "ok":
+    case "text":
+      if (report.raw.trim() === "") {
+        return <p className="report-message">{running ? "Rédaction du rapport…" : "Rapport vide."}</p>;
+      }
       return (
-        <>
-          {report.title && <p className="report-title">{report.title}</p>}
-          {report.intro && <p className="report-intro">{report.intro}</p>}
-          {report.levels.length === 0 && !running && <p className="report-message">Aucun constat dans ce rapport.</p>}
-          {report.levels.map((level) => (
-            <section key={level.severity} className="report-level" data-severity={level.severity}>
-              <h3>{SEVERITY_LABEL[level.severity]}</h3>
-              <ul>
-                {level.findings.map((finding, index) => (
-                  <li key={index}>
-                    {finding.location && (
-                      <>
-                        <code className="report-location">{finding.location}</code>{" "}
-                      </>
-                    )}
-                    {finding.text}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </>
-      );
-    case "malformed":
-      return (
-        <>
-          <div role="alert" className="report-warning">
-            Rapport mal formé : le contenu brut est affiché tel quel.
-          </div>
-          {report.raw && <pre className="report-raw">{report.raw}</pre>}
-        </>
+        <div className="report-markdown">
+          <ReactMarkdown>{report.raw}</ReactMarkdown>
+        </div>
       );
     case "missing":
       // Placeholder posé à la création : le rapport n'existe pas encore tant que la revue tourne.
@@ -235,7 +203,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
               </>
             )}
             <ReportBody
-              report={liveEnabled && liveText !== undefined ? parseRapportPartial(liveText, typedLength) : review.report}
+              report={liveEnabled && liveText !== undefined ? { kind: "text", raw: liveText.slice(0, typedLength) } : review.report}
               running={review.state === "running"}
             />
             {liveEnabled && <span className="report-caret" aria-hidden="true" />}

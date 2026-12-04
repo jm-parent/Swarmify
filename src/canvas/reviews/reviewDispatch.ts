@@ -64,7 +64,7 @@ function planRequest(d: Dispatch): string {
 }
 
 function reportRequest(d: Dispatch): string {
-  return `Tu es autonome : ne pose aucune question. Écris seul ${d.folder}${d.sep}rapport.md (# titre, ## critique/majeur/mineur/suggestion, - entrée, \`chemin:ligne\` opt.). Lis findings/*.md et memory.md si présent.`;
+  return `Tu es autonome : ne pose aucune question. Lis OBLIGATOIREMENT chaque fichier ${d.folder}${d.sep}findings${d.sep}*.md (un par reviewer) et ${d.folder}${d.sep}memory.md s'il existe. Écris seul ${d.folder}${d.sep}rapport.md en Markdown : un titre #, une synthèse, puis les constats de tous les reviewers sans en omettre aucun. Ne réponds qu'une fois le fichier écrit.`;
 }
 
 // Copilot passe en « running » à la prise en compte du message (hook userPromptSubmitted) : un signal postérieur à l'envoi la prouve.
@@ -263,7 +263,8 @@ async function pollReport(d: Dispatch) {
       reviewId: d.reviewId,
     });
     if (review.state !== "running") return;
-    if (toReportContent(report).kind !== "ok") {
+    const content = toReportContent(report);
+    if (content.kind !== "text" || content.raw.trim() === "") {
       scheduleReport(d);
       return;
     }
