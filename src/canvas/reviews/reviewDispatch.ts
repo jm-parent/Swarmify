@@ -13,6 +13,7 @@ type Phase = "awaiting_plan" | "dispatched" | "error";
 
 const POLL_MS = 2000;
 const MAX_INVALID_READS = 5;
+const MAX_UNKNOWN_CHECKS = 3;
 // Phase en mémoire : elle n'est pas persistée, elle repart de « awaiting_plan » au rechargement.
 const phases = new Map<string, Phase>();
 
@@ -33,6 +34,8 @@ interface Dispatch {
   sep: string;
   invalidReads: number;
   reviewers: Reviewer[];
+  // Appels review_files_exist consécutifs en échec, par reviewer.
+  unknownChecks: Map<string, number>;
 }
 
 // Pas de helper frontend pour reviews/ : le dossier est dérivé de images_dir, qui vit dans le même workspace_dir.
@@ -105,28 +108,43 @@ interface Verdict {
   reason: string;
 }
 
-// Un fichier findings/<reviewer>.md n'est vérifié que si le hook est idle ; une erreur d'appel compte comme absent.
-async function hasFindings(d: Dispatch, name: string): Promise<boolean> {
+// Un échec d'appel est « unknown » : il ne prouve ni la présence ni l'absence des findings.
+type FindingsCheck = "present" | "absent" | "unknown";
+
+// Un fichier findings/<reviewer>.md n'est vérifié que si le hook est idle.
+async function checkFindings(d: Dispatch, name: string): Promise<FindingsCheck> {
   try {
     const missing = await invoke<string[]>("review_files_exist", {
       workspaceId: d.workspaceId,
       reviewId: d.reviewId,
       paths: [`findings/${name}.md`],
     });
-    return missing.length === 0;
+    return missing.length === 0 ? "present" : "absent";
   } catch {
-    return false;
+    return "unknown";
   }
 }
 
 async function verdictOf(d: Dispatch, reviewer: Reviewer): Promise<Verdict> {
+  const { name } = reviewer;
   const { nodes, signals } = d.store.getState();
   const card = nodes.find((n) => n.id === reviewer.cardId);
-  if (!card) return { name: reviewer.name, status: "error", reason: "carte supprimée pendant la review" };
-  const findingsExist = signals[card.id]?.state === "idle" && (await hasFindings(d, reviewer.name));
-  const status = reviewerStatus(card, signals, findingsExist);
+  if (!card) return { name, status: "error", reason: "carte supprimée pendant la review" };
+  const check = signals[card.id]?.state === "idle" ? await checkFindings(d, name) : undefined;
+  if (check === "unknown") {
+    const checks = (d.unknownChecks.get(name) ?? 0) + 1;
+    d.unknownChecks.set(name, checks);
+    if (checks < MAX_UNKNOWN_CHECKS) return { name, status: "running", reason: "" };
+    return { name, status: "error", reason: "vérification des findings impossible (appel IPC échoué)" };
+  }
+  if (check !== undefined) d.unknownChecks.delete(name);
+  const status = reviewerStatus(card, signals, check === "present");
+  // Une carte en erreur sans signal idle après son lancement (échec de spawn, sortie PTY non nulle) ne se réglera pas seule.
+  if (status === "running" && card.data.status === "error") {
+    return { name, status: "error", reason: "processus du reviewer terminé en erreur" };
+  }
   if (status === "error" && card.data.status !== "error") d.store.getState().updateCard(card.id, { status: "error" });
-  return { name: reviewer.name, status, reason: `findings/${reviewer.name}.md absent à la fin du tour` };
+  return { name, status, reason: `findings/${name}.md absent à la fin du tour` };
 }
 
 async function monitor(d: Dispatch) {
@@ -266,6 +284,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     sep,
     invalidReads: 0,
     reviewers: [],
+    unknownChecks: new Map(),
   };
   // Le worktree doit exister avant le message 1, qui en transmet le chemin à l'orchestrateur.
   try {

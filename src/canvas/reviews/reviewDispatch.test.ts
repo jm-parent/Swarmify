@@ -144,6 +144,21 @@ function findingsPresent(present: string[]) {
   });
 }
 
+// Réponses successives de review_files_exist pour findings/ ; la dernière réponse se répète.
+function findingsReplies(replies: Array<string[] | Error>) {
+  const base = vi.mocked(invoke).getMockImplementation();
+  const queue = [...replies];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const paths = (args as { paths?: string[] } | undefined)?.paths ?? [];
+    if (command === "review_files_exist" && paths[0]?.startsWith("findings/")) {
+      const next = queue.length > 1 ? queue.shift() : queue[0];
+      if (next instanceof Error) throw next;
+      return next;
+    }
+    return base?.(command, args);
+  });
+}
+
 async function poll(ms = POLL_MS) {
   await vi.advanceTimersByTimeAsync(ms);
 }
@@ -412,6 +427,72 @@ describe("startReviewDispatch : suivi des reviewers", () => {
 
     expect(outcomes()).toEqual([
       expect.objectContaining({ state: "error", failedReviewers: [expect.objectContaining({ name: "perf" })] }),
+    ]);
+  });
+
+  it("un reviewer en erreur sans signal idle passe la review en erreur et arrête le sondage", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    store.getState().updateCard(cardOf(store, reviewId, "securite"), { status: "error" });
+    await poll();
+
+    expect(outcomes()).toEqual([
+      expect.objectContaining({
+        state: "error",
+        failedReviewers: [expect.objectContaining({ name: "securite", reason: "processus du reviewer terminé en erreur" })],
+      }),
+    ]);
+    const sentBefore = sent().length;
+    const checksBefore = calls("review_files_exist").length;
+    await poll(POLL_MS * 3);
+    expect(outcomes()).toHaveLength(1);
+    expect(sent()).toHaveLength(sentBefore);
+    expect(calls("review_files_exist")).toHaveLength(checksBefore);
+  });
+
+  it("un échec IPC ponctuel de review_files_exist ne fait pas échouer le reviewer", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsReplies([new Error("ipc"), []]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    setHook(store, cardOf(store, reviewId, "securite"), "idle");
+    await poll();
+    expect(outcomes()).toEqual([]);
+
+    await poll();
+    expect(outcomes()).toEqual([]);
+    expect(calls("review_files_exist")).toHaveLength(3);
+    await poll(POLL_MS * 3);
+    expect(calls("review_files_exist")).toHaveLength(3);
+  });
+
+  it("trois échecs IPC de suite passent le reviewer, donc la review, en erreur", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsReplies([new Error("ipc"), new Error("ipc"), new Error("ipc")]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    setHook(store, cardOf(store, reviewId, "securite"), "idle");
+    await poll(POLL_MS * 2);
+    expect(outcomes()).toEqual([]);
+
+    await poll();
+    expect(outcomes()).toEqual([
+      expect.objectContaining({
+        state: "error",
+        failedReviewers: [
+          expect.objectContaining({
+            name: "securite",
+            reason: "vérification des findings impossible (appel IPC échoué)",
+          }),
+        ],
+      }),
     ]);
   });
 });
