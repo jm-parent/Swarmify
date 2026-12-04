@@ -44,6 +44,7 @@ fn main() {
             "read_review_comments",
             "check_review_target",
             "publish_review_comment",
+            "publish_review_comments_auto",
             "reject_review_comment",
         ])),
     )
