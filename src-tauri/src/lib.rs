@@ -4,6 +4,7 @@ mod github;
 mod images;
 mod persistence;
 mod pty;
+mod review_comments;
 mod review_dispatch;
 mod reviews;
 mod workspaces;

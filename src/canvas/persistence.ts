@@ -79,7 +79,11 @@ export function attachAutosave(store: BoardStore): () => void {
 }
 
 // Forme de list_review_reports : camelCase, sans corps de rapport ; errorReason vaut null quand il est absent côté Rust.
-export type ReviewRecord = Omit<ReviewData, "report" | "errorReason"> & { startedAt: number; errorReason: string | null };
+export type ReviewRecord = Omit<ReviewData, "report" | "errorReason"> & {
+  startedAt: number;
+  errorReason: string | null;
+  reviewedCommit?: string;
+};
 
 // Forme de report renvoyée par read_review_report (tag `kind`).
 export type RawReport =

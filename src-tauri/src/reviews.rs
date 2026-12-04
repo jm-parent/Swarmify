@@ -56,6 +56,8 @@ pub struct ReviewRecord {
     pub dismissed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modified_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_commit: Option<String>,
 }
 
 fn is_valid_id(id: &str) -> bool {
@@ -227,6 +229,17 @@ fn update_review_in(
     })
 }
 
+pub(crate) fn record_reviewed_commit(
+    locks: &ReviewLocks,
+    review_id: &str,
+    dir: &Path,
+    oid: &str,
+) -> Result<(), String> {
+    update_review_in(locks, review_id, dir, |record| {
+        record.reviewed_commit = Some(oid.to_string());
+    })
+}
+
 fn persist_review(path: &Path, record: &ReviewRecord) -> Result<(), String> {
     let mut body = serde_json::to_string_pretty(record).map_err(|err| err.to_string())?;
     body.push('\n');
@@ -369,6 +382,7 @@ fn create_review_in(
             failed_reviewers: Vec::new(),
             dismissed: false,
             modified_files: Vec::new(),
+            reviewed_commit: None,
         };
         persist_review(&path, &record)?;
         mark_review_active(review_id, true);
@@ -610,6 +624,15 @@ mod tests {
         assert!(!serde_json::to_string(&record)
             .unwrap()
             .contains("modifiedFiles"));
+    }
+
+    #[test]
+    fn reviewed_commit_is_absent_in_older_records_and_omitted_when_unset() {
+        let record = record("done");
+        assert_eq!(record.reviewed_commit, None);
+        assert!(!serde_json::to_string(&record)
+            .unwrap()
+            .contains("reviewedCommit"));
     }
 
     #[test]

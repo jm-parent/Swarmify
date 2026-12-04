@@ -6,13 +6,13 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 
 use serde::Deserialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::github::{
     CREATE_NO_WINDOW, GithubError, GithubErrorKind, classify_gh_error, is_valid_name, origin_url,
     parse_github_remote, run_gh,
 };
-use crate::reviews::review_dir;
+use crate::reviews::{ReviewLocks, record_reviewed_commit, review_dir};
 use crate::workspaces::workspace_dir;
 
 #[tauri::command]
@@ -83,12 +83,23 @@ pub async fn prepare_review_worktree(
     let worktree = review_dir(&app, &workspace_id, &review_id)?.join("worktree");
     let workspace_root = workspace_dir(&app, &workspace_id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        prepare_worktree(&folder, &workspace_root, &worktree, &owner, &repo, number)
+        let locks = app.state::<ReviewLocks>();
+        prepare_worktree(
+            &folder,
+            &workspace_root,
+            &worktree,
+            &owner,
+            &repo,
+            number,
+            &review_id,
+            &locks,
+        )
     })
     .await
     .map_err(|err| format!("Préparation du worktree interrompue : {err}"))?
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_worktree(
     folder: &str,
     workspace_root: &Path,
@@ -96,6 +107,8 @@ fn prepare_worktree(
     owner: &str,
     repo: &str,
     number: u64,
+    review_id: &str,
+    locks: &ReviewLocks,
 ) -> Result<String, String> {
     validate_pr_ref(owner, repo, number)?;
     if worktree.exists() {
@@ -121,6 +134,7 @@ fn prepare_worktree(
     ])
     .map_err(gh_failure)?;
     let head = parse_pr_head(&json, owner)?;
+    record_reviewed_commit(locks, review_id, review_dir, &head.oid)?;
 
     // Lecture seule : le clone de l'utilisateur n'est jamais écrit (FR-012).
     let origin = origin_url(folder)
