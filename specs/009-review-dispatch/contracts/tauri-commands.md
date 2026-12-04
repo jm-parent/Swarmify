@@ -10,9 +10,12 @@ Les chemins reçus du frontend sont relatifs au dossier de la review. Tout chemi
 
 Crée le worktree isolé de la review (research.md §4).
 
-- Entrée : `workspaceId: String`, `reviewId: String`, `owner: String`, `repo: String`, `number: u64`
-- Sortie : `Result<String, String>` : chemin absolu du worktree
-- Étapes : `gh pr view <number> --repo owner/repo --json headRefName,headRefOid,isCrossRepository` ; refus si `isCrossRepository` (fork, hors périmètre) ; vérification que `origin` pointe sur `owner/repo` ; `git fetch origin <headRefName>` ; `git worktree add --detach <worktree> <headRefOid>`
+- Entrée : `workspaceId: String`, `reviewId: String`, `folder: String`, `owner: String`, `repo: String`, `number: u64`
+  - `folder` : dossier du dépôt local du workspace (celui que `github_detect_repo(folder)` reçoit). Ajouté par la décision R-H : sans clone local, aucun `git worktree add` n'est possible, et la vérification de `origin` en a besoin. Ordre des arguments : `workspaceId, reviewId, folder, owner, repo, number`.
+- Sortie : `Result<String, String>` : chemin absolu du worktree, `<review_dir>/worktree` (`review_dir` dans `src-tauri/src/reviews.rs`, dans l'app data)
+- Étapes : `gh pr view <number> --repo owner/repo --json headRefName,headRefOid,headRepositoryOwner,isCrossRepository` ; refus si `isCrossRepository` ou si `headRepositoryOwner.login` n'est pas `owner` (fork, hors périmètre) ; vérification que `origin` pointe sur `owner/repo` ; `git fetch origin <headRefName>` ; `git worktree add --detach <worktree> <headRefOid>`
+- Validation : `owner`, `repo`, `number` (≥ 1) validés avant `--repo` ; `headRefName` refusé s'il est vide, commence par `-`, contient `..` ou hors `[A-Za-z0-9._/-]` ; `headRefOid` refusé s'il ne fait pas 40 caractères hexadécimaux
+- Si le dossier du worktree existe déjà : erreur, rien n'est écrasé
 - Erreur : message lisible, la review passe en `error` (FR-014)
 
 ## `read_review_plan`

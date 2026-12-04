@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const GH_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(50);
 
@@ -63,7 +63,7 @@ pub fn validate_list_params(
     }
 }
 
-fn is_valid_name(value: &str) -> bool {
+pub(crate) fn is_valid_name(value: &str) -> bool {
     !value.is_empty()
         && value
             .chars()
@@ -261,7 +261,7 @@ fn parse_items(json: &str) -> Result<Vec<GithubItem>, GithubError> {
         .collect())
 }
 
-fn classify_gh_error(stderr: &str) -> GithubError {
+pub(crate) fn classify_gh_error(stderr: &str) -> GithubError {
     let text = stderr.to_lowercase();
     let (kind, message) = if text.contains("bad credentials") || text.contains("gh auth login") {
         (
