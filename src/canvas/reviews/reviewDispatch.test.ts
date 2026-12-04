@@ -14,6 +14,7 @@ vi.mock("../terminal/ptyBridge", () => ({ ptyWrite: vi.fn(), sessionForCard: vi.
 
 const WS = "ws-dispatch";
 const IMAGES_DIR = "C:\\data\\workspaces\\ws-dispatch\\images";
+const LONG_ROOT = "C:\\Users\\jeanmarie.parent\\AppData\\Local\\Swarmify\\workspaces\\ws-dispatch-chemin-tres-long-pour-le-test-du-rapport\\pr-review-orchestrator-feature-agents-009-dossier-de-test";
 const ORCH_CARD = "orch";
 const ORCH_SESSION = "orch#1";
 const POLL_MS = 2000;
@@ -496,5 +497,26 @@ describe("startReviewDispatch : suivi des reviewers", () => {
     ]);
     const securite = cardOf(store, reviewId, "securite");
     expect(store.getState().nodes.find((n) => n.id === securite)?.data.status).toBe("error");
+  });
+});
+
+describe("startReviewDispatch : demande de rapport", () => {
+  it("le message 2 garde le chemin complet et sa fin, même au-delà de 300 caractères", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "images_dir" ? `${LONG_ROOT}\\images` : base?.(command, args),
+    );
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    setHook(store, cardOf(store, reviewId, "securite"), "idle");
+    await poll();
+
+    const report = sent()[1];
+    expect(report).toContain(`${LONG_ROOT}\\reviews\\${reviewId}\\rapport.md`);
+    expect(report).toMatch(/memory\.md si présent\.\r$/);
   });
 });

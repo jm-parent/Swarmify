@@ -69,9 +69,14 @@ async function sendLine(cardId: string, line: string): Promise<void> {
   await ptyWrite(session, `${line}\r`);
 }
 
-// Une ligne sûre pour le PTY : sans caractères de contrôle, espaces normalisés, 300 caractères au plus.
+// Une ligne sûre pour le PTY : sans caractères de contrôle, espaces normalisés, sans troncature.
+function cleanLine(text: string): string {
+  return text.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+// Message de refus : 300 caractères au plus, sans couper un caractère.
 function ptyLine(text: string): string {
-  return Array.from(text.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim())
+  return Array.from(cleanLine(text))
     .slice(0, 300)
     .join("");
 }
@@ -201,7 +206,7 @@ async function requestReport(d: Dispatch) {
     return;
   }
   try {
-    await sendLine(d.orchestratorCardId, ptyLine(reportRequest(d)));
+    await sendLine(d.orchestratorCardId, cleanLine(reportRequest(d)));
   } catch (err) {
     markError(d, `Demande de rapport non envoyée : ${errorMessage(err)}`);
     return;
