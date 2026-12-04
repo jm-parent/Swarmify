@@ -195,6 +195,21 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     sep,
     invalidReads: 0,
   };
+  // Le worktree doit exister avant le message 1, qui en transmet le chemin à l'orchestrateur.
+  try {
+    const { owner, repo, number } = d.prRef;
+    await invoke<string>("prepare_review_worktree", {
+      workspaceId: activeId,
+      reviewId,
+      folder: store.getState().folder,
+      owner,
+      repo,
+      number,
+    });
+  } catch (err) {
+    markError(d, `Worktree de review non préparé : ${errorMessage(err)}`);
+    return;
+  }
   try {
     await sendLine(orchestratorCardId, planRequest(d));
   } catch (err) {

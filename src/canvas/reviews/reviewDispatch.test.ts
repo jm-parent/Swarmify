@@ -84,6 +84,8 @@ function setup(
       }
       case "review_files_exist":
         return missingBriefs;
+      case "prepare_review_worktree":
+        return "C:\\data\\workspaces\\ws-dispatch\\reviews\\rev\\worktree";
       default:
         return undefined;
     }
