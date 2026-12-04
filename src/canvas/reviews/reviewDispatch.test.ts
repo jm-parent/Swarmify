@@ -26,6 +26,7 @@ const LONG_ROOT = "C:\\Users\\jeanmarie.parent\\AppData\\Local\\Swarmify\\worksp
 const ORCH_CARD = "orch";
 const ORCH_SESSION = "orch#1";
 const POLL_MS = 2000;
+const RETRY_DELAY_MS = 5000;
 
 type Read = string | null | Error;
 type ReviewerAction = { name: "add_reviewer"; args: Record<string, unknown> };
@@ -412,7 +413,7 @@ describe("startReviewDispatch : phase en mémoire", () => {
 });
 
 describe("startReviewDispatch : worktree", () => {
-  it("un échec de préparation du worktree passe la review en erreur sans message ni sondage", async () => {
+  it("un échec de préparation du worktree qui persiste après deux reprises passe la review en erreur sans message ni sondage", async () => {
     const { reviewId } = setup([planOf(reviewer("securite"))]);
     const base = vi.mocked(invoke).getMockImplementation();
     vi.mocked(invoke).mockImplementation(async (command, args) => {
@@ -420,10 +421,12 @@ describe("startReviewDispatch : worktree", () => {
       return base?.(command, args);
     });
 
-    await startReviewDispatch(reviewId, ORCH_CARD);
-    expect(vi.getTimerCount()).toBe(0);
+    const started = startReviewDispatch(reviewId, ORCH_CARD);
+    await poll(RETRY_DELAY_MS * 2);
+    await started;
     await poll(POLL_MS * 3);
 
+    expect(calls("prepare_review_worktree")).toHaveLength(3);
     expect(outcomes()).toEqual([
       expect.objectContaining({
         state: "error",
@@ -432,6 +435,24 @@ describe("startReviewDispatch : worktree", () => {
     ]);
     expect(sent()).toEqual([]);
     expect(readCount()).toBe(0);
+  });
+
+  it("un échec ponctuel de préparation du worktree est repris après 5 s, puis la review démarre", async () => {
+    const { reviewId } = setup([planOf(reviewer("securite"))]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    let failures = 1;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "prepare_review_worktree" && failures-- > 0) throw "gh: timeout";
+      return base?.(command, args);
+    });
+
+    const started = startReviewDispatch(reviewId, ORCH_CARD);
+    await poll(RETRY_DELAY_MS);
+    await started;
+
+    expect(calls("prepare_review_worktree")).toHaveLength(2);
+    expect(sent().some((line) => line.includes(`Review ${reviewId} : dossier`))).toBe(true);
+    expect(outcomes()).toEqual([]);
   });
 });
 

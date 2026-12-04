@@ -19,6 +19,8 @@ const READY_POLL_MS = 250;
 const READY_CAP_MS = 60_000;
 const MAX_INVALID_READS = 5;
 const MAX_UNKNOWN_CHECKS = 3;
+const RETRY_ATTEMPTS = 2;
+const RETRY_DELAY_MS = 5000;
 // Phase en mémoire : elle n'est pas persistée, elle repart de « awaiting_plan » au rechargement.
 const phases = new Map<string, Phase>();
 
@@ -66,6 +68,18 @@ function planRequest(d: Dispatch): string {
 
 function reportRequest(d: Dispatch): string {
   return `Tu es autonome : ne pose aucune question. Lis OBLIGATOIREMENT chaque fichier ${d.folder}${d.sep}findings${d.sep}*.md (un par reviewer) et ${d.folder}${d.sep}memory.md s'il existe. Écris seul ${d.folder}${d.sep}rapport.md en Markdown : un titre #, une synthèse, puis les constats de tous les reviewers sans en omettre aucun. En plus de rapport.md, écris ${d.folder}${d.sep}commentaires.json dans le dossier de la revue, au format {"version":1,"comments":[{"reviewer":"<nom présent dans plan.json>","path":"<chemin relatif au dépôt, sans .. ni chemin absolu>","line":<entier au moins égal à 1>,"body":"<texte Markdown non vide>"}]} : une entrée par point à commenter sur une ligne précise de la PR. Chaque reviewer doit correspondre à un reviewer de plan.json. N'écris pas de commentaire pour un point général : il reste dans le rapport. Si aucun point ne mérite un commentaire, écris "comments": []. Ne demande rien à l'utilisateur. Ne réponds qu'une fois le fichier écrit.`;
+}
+
+// Reprise des erreurs transitoires : deux nouvelles tentatives espacées de RETRY_DELAY_MS, puis l'erreur remonte.
+async function withRetry<T>(action: () => Promise<T>): Promise<T> {
+  for (let retry = 0; ; retry += 1) {
+    try {
+      return await action();
+    } catch (err) {
+      if (retry >= RETRY_ATTEMPTS) throw err;
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    }
+  }
 }
 
 // Copilot passe en « running » à la prise en compte du message (hook userPromptSubmitted) : un signal postérieur à l'envoi la prouve.
@@ -226,24 +240,28 @@ async function requestReport(d: Dispatch) {
   phases.set(d.reviewId, "awaiting_report");
   let modifiedFiles: string[];
   try {
-    modifiedFiles = await invoke<string[]>("check_review_worktree", { workspaceId: d.workspaceId, reviewId: d.reviewId });
+    modifiedFiles = await withRetry(() =>
+      invoke<string[]>("check_review_worktree", { workspaceId: d.workspaceId, reviewId: d.reviewId }),
+    );
   } catch (err) {
     markError(d, `Vérification du worktree impossible : ${errorMessage(err)}`);
     return;
   }
   try {
-    await invoke("record_review_outcome", {
-      workspaceId: d.workspaceId,
-      reviewId: d.reviewId,
-      outcome: { state: "running", modifiedFiles },
-    });
+    await withRetry(() =>
+      invoke("record_review_outcome", {
+        workspaceId: d.workspaceId,
+        reviewId: d.reviewId,
+        outcome: { state: "running", modifiedFiles },
+      }),
+    );
   } catch (err) {
     markError(d, `Enregistrement des fichiers modifiés impossible : ${errorMessage(err)}`);
     return;
   }
   if (!reviewRunning(d)) return;
   try {
-    await sendLine(d, d.orchestratorCardId, cleanLine(reportRequest(d)));
+    await withRetry(() => sendLine(d, d.orchestratorCardId, cleanLine(reportRequest(d))));
   } catch (err) {
     markError(d, `Demande de rapport non envoyée : ${errorMessage(err)}`);
     return;
@@ -352,11 +370,13 @@ async function handlePlan(d: Dispatch, raw: string) {
   }
   try {
     const briefs = validation.reviewers.map((r) => r.brief);
-    const missing = await invoke<string[]>("review_files_exist", {
-      workspaceId: d.workspaceId,
-      reviewId: d.reviewId,
-      paths: briefs,
-    });
+    const missing = await withRetry(() =>
+      invoke<string[]>("review_files_exist", {
+        workspaceId: d.workspaceId,
+        reviewId: d.reviewId,
+        paths: briefs,
+      }),
+    );
     if (missing.length > 0) {
       fail(d, `Plan refusé : brief absent (${missing.join(", ")}).`);
       return;
@@ -434,21 +454,23 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
   // Le worktree doit exister avant le message 1, qui en transmet le chemin à l'orchestrateur.
   try {
     const { owner, repo, number } = d.prRef;
-    await invoke<string>("prepare_review_worktree", {
-      workspaceId: activeId,
-      reviewId,
-      folder: store.getState().folder,
-      owner,
-      repo,
-      number,
-    });
+    await withRetry(() =>
+      invoke<string>("prepare_review_worktree", {
+        workspaceId: activeId,
+        reviewId,
+        folder: store.getState().folder,
+        owner,
+        repo,
+        number,
+      }),
+    );
   } catch (err) {
     markError(d, `Worktree de review non préparé : ${errorMessage(err)}`);
     return;
   }
   try {
     await awaitOrchestratorReady(store, orchestratorCardId);
-    await sendLine(d, orchestratorCardId, planRequest(d));
+    await withRetry(() => sendLine(d, orchestratorCardId, planRequest(d)));
   } catch (err) {
     fail(d, `Demande de plan non envoyée : ${errorMessage(err)}`);
     return;
