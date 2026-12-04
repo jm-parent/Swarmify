@@ -54,14 +54,15 @@ Un échec à n'importe quelle étape refuse le plan entier (FR-002) et ne crée 
 
 ## 6. Worktree isolé
 
-**Décision** : dans l'ordre, depuis la carte de review (`review.json.prRef`) :
-1. `gh pr view <number> --repo <owner>/<repo> --json headRefName,headRefOid` (champs vérifiés sur PR #17) ;
-2. `git -C <workspace> fetch origin <headRefName>` ;
-3. `git -C <workspace> worktree add --detach <reviews/<id>/worktree> <headRefOid>`.
+**Décision** : depuis la carte de review (`review.json.prRef`), sans jamais écrire dans le dépôt de l'utilisateur (R-I, FR-012, SC-004) :
+1. `gh pr view <number> --repo <owner>/<repo> --json headRefName,headRefOid,headRepositoryOwner,isCrossRepository` (champs vérifiés sur PR #17) ; une PR de fork échoue en `error` (hors périmètre, `Assumptions`) ;
+2. cache bare géré par l'application, `workspaces/<workspaceId>/repos/<owner>/<repo>.git`, créé par un clone `.partial` puis renommé ; sérialisé par `CACHE_LOCK` ; `remote set-url` avant chaque fetch ;
+3. `git -C <cache> fetch origin <headRefName>` ;
+4. `git -C <cache> worktree add --detach <reviews/<id>/worktree> <headRefOid>`.
 
-Le `<workspace>` est le clone local dont l'`origin` correspond à `owner/repo` ; sinon `error` (FR-014). Les PR de fork échouent en `error` (hors périmètre, `Assumptions`).
+Le clone de l'utilisateur n'est jamais lu en écriture : il n'est ni fetché ni modifié. Un échec à une étape passe la review en `error` (FR-014).
 
-**Pourquoi `--detach`** : le worktree ne crée pas de branche, donc il ne modifie pas le dépôt utilisateur (FR-012).
+**Pourquoi `--detach`** : le worktree ne crée pas de branche, donc il ne réserve pas une branche de la PR ni ne la modifie (FR-012).
 
 **Pourquoi pas de `git worktree add` sur une branche** : évite de réserver une branche déjà prise par le dépôt de l'utilisateur.
 

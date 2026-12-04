@@ -39,14 +39,14 @@ Une équipe d'agents revoit une pull request :
 
 **Statut d'un reviewer** : `idle` (hook) et présence de `findings/<reviewer>.md`. Une review est terminée quand tous ses reviewers sont dans cet état.
 
-**Worktree** : un seul worktree par review, créé depuis la branche de la PR, partagé par les reviewers. Un seul agent lance build et tests à la fois.
+**Worktree** : un seul worktree par review, détaché à `headRefOid` de la PR, créé depuis un cache bare géré par l'application (jamais dans le dépôt de l'utilisateur), partagé par les reviewers en lecture seule. Un seul agent lance build et tests à la fois.
 
 ## Features
 
 | ID | Feature | Dépend de | Statut |
 |---|---|---|---|
 | 008 | Carte « rapport de PR » en sortie du groupe reviewers | — | implémentée sur `agents/pr-review-orchestrator-feature` (`specs/008-pr-report-card/`), validation manuelle à faire (quickstart, T035) |
-| 009 | Briefs et dispatch des reviewers (action, worktree, lecture seule, plafond) | 002, 007, 008 | à spécifier |
+| 009 | Briefs et dispatch des reviewers (action, worktree, lecture seule, plafond) | 002, 007, 008 | spécifiée (`specs/009-review-dispatch/`), implémentation sur `agents/pr-review-orchestrator-009` |
 | 010 | Lien PR ↔ groupe : glisser une PR sur l'orchestrateur, mémoire d'équipe | 007, 009 | à spécifier |
 | 011 | Publication des commentaires GitHub validés | 008, 010 | à spécifier |
 
