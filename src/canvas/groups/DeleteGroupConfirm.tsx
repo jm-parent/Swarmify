@@ -9,14 +9,17 @@ interface DeleteGroupConfirmProps {
 
 // Un groupe qui contient des agents : l'utilisateur choisit leur sort avant la suppression.
 export function DeleteGroupConfirm({ count, onKeepAgents, onDeleteAgents, onCancel }: DeleteGroupConfirmProps) {
-  const agents = count > 1 ? `${count} agents` : `${count} agent`;
+  const plural = count > 1;
+  const message = plural
+    ? `Ce groupe contient ${count} agents. Garder les agents les laisse sur le canvas, sans groupe. Supprimer les agents retire aussi leurs cartes et arrête leurs sessions en cours.`
+    : `Ce groupe contient 1 agent. Garder l'agent le laisse sur le canvas, sans groupe. Supprimer l'agent retire aussi sa carte et arrête sa session en cours.`;
   return (
     <ConfirmDialog
       title="Supprimer le groupe ?"
-      message={`Ce groupe contient ${agents}. Les garder les libère sur le canvas. Les supprimer retire aussi leurs cartes et arrête leurs sessions en cours.`}
-      confirmLabel="Supprimer aussi les agents"
+      message={message}
+      confirmLabel={plural ? "Supprimer les agents" : "Supprimer l'agent"}
       onConfirm={onDeleteAgents}
-      secondaryLabel="Garder les agents"
+      secondaryLabel={plural ? "Garder les agents" : "Garder l'agent"}
       onSecondary={onKeepAgents}
       onCancel={onCancel}
     />

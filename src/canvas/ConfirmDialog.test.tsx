@@ -57,4 +57,23 @@ describe("ConfirmDialog", () => {
     act(() => keydown(window, "Escape"));
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+
+  it("passe en disposition à trois actions seulement avec une action intermédiaire", () => {
+    expect(document.querySelector(".confirm-actions--triple")).toBeNull();
+
+    act(() =>
+      root.render(
+        <ConfirmDialog
+          title="Supprimer ?"
+          message="Action irréversible."
+          confirmLabel="Supprimer"
+          onConfirm={vi.fn()}
+          onCancel={onCancel}
+          secondaryLabel="Garder"
+          onSecondary={vi.fn()}
+        />,
+      ),
+    );
+    expect(document.querySelector(".confirm-actions--triple")).not.toBeNull();
+  });
 });

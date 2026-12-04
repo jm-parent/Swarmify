@@ -41,6 +41,7 @@ export function ConfirmDialog({
   onSecondary,
 }: ConfirmDialogProps) {
   const cardRef = useRef<HTMLDivElement>(null);
+  const hasSecondary = Boolean(secondaryLabel && onSecondary);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -64,11 +65,11 @@ export function ConfirmDialog({
       >
         <h2 id="confirm-title" className="confirm-title">{title}</h2>
         <p id="confirm-message" className="confirm-message">{message}</p>
-        <div className="confirm-actions">
+        <div className={hasSecondary ? "confirm-actions confirm-actions--triple" : "confirm-actions"}>
           <button type="button" className="confirm-cancel" onClick={onCancel} autoFocus>
             Annuler
           </button>
-          {secondaryLabel && onSecondary && (
+          {hasSecondary && (
             <button type="button" className="confirm-secondary" onClick={onSecondary}>
               {secondaryLabel}
             </button>
