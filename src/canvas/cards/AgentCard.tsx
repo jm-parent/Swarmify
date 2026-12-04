@@ -212,6 +212,8 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     const next = statusFromSignal(signalState, signalAt, launchedAt);
     if (next === null) return;
     const current = boardApi.getState().nodes.find((n) => n.id === id)?.data.status;
+    // Un reviewer en erreur garde son erreur : le signal suivant ne la réécrit pas (FR-015).
+    if (data.reviewId !== undefined && current === "error") return;
     if (current !== next) updateCard(id, { status: next });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, signalState, signalAt, launchedAt]);
