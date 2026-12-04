@@ -387,6 +387,7 @@ async function handlePlan(d: Dispatch, raw: string) {
       fail(d, `Plan refusé : ${failed.message}${suffix}`);
       return;
     }
+    ctx.reorganize();
     phases.set(d.reviewId, "dispatched");
     d.reviewers = reviewerCards(d);
     watch(d);

@@ -100,7 +100,7 @@ function setup(
     }
   });
   vi.mocked(sessionForCard).mockImplementation((cardId) => (cardId === ORCH_CARD ? ORCH_SESSION : undefined));
-  return { reviewId, store };
+  return { reviewId, store, ctx };
 }
 
 function calls(command: string) {
@@ -715,5 +715,14 @@ describe("startReviewDispatch : rapport et fin de review (US4)", () => {
 
     expect(outcomes().slice(-1)).toEqual([expect.objectContaining({ state: "error" })]);
     expect(agentCards(store, reviewId).map((c) => c.data.reviewer).sort()).toEqual(["perf", "securite"]);
+  });
+
+  it("réorganise le board une fois les reviewers créés", async () => {
+    const { reviewId, store, ctx } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite", "perf"]);
+
+    expect(ctx.reorganize).toHaveBeenCalledOnce();
   });
 });
