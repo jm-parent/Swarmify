@@ -266,6 +266,26 @@ describe("startReviewDispatch : plan refusé ou déjà dispatché", () => {
     expect(sent().filter((line) => line.includes("Plan refusé"))).toHaveLength(1);
   });
 
+  it("un échec d'add_reviewer en cours de lot retire les cartes déjà créées par ce lot", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
+    const addToGroup = store.getState().addAgentToGroup;
+    let attempts = 0;
+    store.setState({
+      addAgentToGroup: (agentId, groupId) => {
+        if (++attempts === 2) throw new Error("groupe verrouillé");
+        addToGroup(agentId, groupId);
+      },
+    });
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+
+    expect(agentCards(store, reviewId)).toHaveLength(0);
+    expect(outcomes()).toEqual([
+      expect.objectContaining({ state: "error", errorReason: "Plan refusé : groupe verrouillé" }),
+    ]);
+  });
+
   it("le message de refus part une fois, sur une ligne sans caractère de contrôle", async () => {
     const { reviewId } = setup([planOf(reviewer("a\nb"))]);
 

@@ -291,6 +291,15 @@ async function tick(d: Dispatch) {
   await handlePlan(d, read.value);
 }
 
+// Compare aux ids d'avant le lot : une commande peut échouer après avoir créé sa carte, sans la renvoyer.
+function removeLotCards(d: Dispatch, before: ReadonlySet<string>) {
+  for (const node of d.store.getState().nodes) {
+    if (!before.has(node.id) && node.type === "agent" && node.data.reviewId === d.reviewId) {
+      d.store.getState().removeCard(node.id);
+    }
+  }
+}
+
 async function handlePlan(d: Dispatch, raw: string) {
   const existingNames = d.store
     .getState()
@@ -330,8 +339,10 @@ async function handlePlan(d: Dispatch, raw: string) {
       fail(d, `Plan refusé : ${planned.kind === "rejected" ? planned.message : "confirmation requise."}`);
       return;
     }
+    const before = new Set(d.store.getState().nodes.map((n) => n.id));
     const failed = runLot(planned.plan, ctx).find((r) => r.status !== "done");
     if (failed) {
+      removeLotCards(d, before);
       fail(d, `Plan refusé : ${failed.message}`);
       return;
     }
