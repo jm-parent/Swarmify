@@ -6,7 +6,7 @@ import { CardFrame } from "../cards/CardFrame";
 import { errorMessage } from "../images";
 import { REVIEW_POLL_MS, toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
 import type { BoardNode, PrRef, ReportContent, ReviewState, Severity } from "../types";
-import { closeReview } from "./reportOps";
+import { closeReview, ReviewReloadError } from "./reportOps";
 
 const STATE_LABEL: Record<ReviewState, string> = {
   running: "review en cours",
@@ -95,11 +95,15 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
       const { workspaceId, updateCard } = store.getState();
       updateCard(id, { review: await closeReview(workspaceId, target) });
     } catch (err) {
-      setCloseError(errorMessage(err));
+      setCloseError(err instanceof ReviewReloadError ? err.message : `Impossible de clore la review : ${errorMessage(err)}`);
     } finally {
       setClosing(false);
     }
   }
+
+  useEffect(() => {
+    if (state !== "running") setCloseError(undefined);
+  }, [state]);
 
   // Interroge la review tant qu'elle tourne. Une lecture échouée garde l'état précédent : nouvelle tentative au tick suivant.
   useEffect(() => {
@@ -154,7 +158,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
           </div>
           {closeError && (
             <p role="alert" className="report-error-reason">
-              Impossible de clore la review : {closeError}
+              {closeError}
             </p>
           )}
           <div className="nodrag nowheel report-body">

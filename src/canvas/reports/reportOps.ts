@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { MarkerType, type Edge, type XYPosition } from "@xyflow/react";
+import { errorMessage } from "../images";
 import { toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
 import type { BoardNode, ReportContent, ReviewData, ReviewState } from "../types";
 
@@ -8,14 +9,24 @@ export const REPORT_CARD_SIZE = { width: 360, height: 320 };
 
 type ReviewWithoutReport = Omit<ReviewData, "report">;
 
+// La review est close côté Rust mais sa relecture a échoué : le message doit le dire.
+export class ReviewReloadError extends Error {
+  constructor(cause: unknown) {
+    super(`Review close ; relecture impossible : ${errorMessage(cause)}`);
+    this.name = "ReviewReloadError";
+  }
+}
+
 // Clôt la review côté Rust, puis relit la review : l'appelant la reporte telle quelle sur la carte.
 export async function closeReview(workspaceId: string, reviewId: string): Promise<ReviewData> {
   await invoke("close_review", { workspaceId, reviewId });
-  const { review, report } = await invoke<{ review: ReviewRecord; report: RawReport }>("read_review_report", {
-    workspaceId,
-    reviewId,
-  });
-  return { ...toReview(review), report: toReportContent(report) };
+  let read: { review: ReviewRecord; report: RawReport };
+  try {
+    read = await invoke<{ review: ReviewRecord; report: RawReport }>("read_review_report", { workspaceId, reviewId });
+  } catch (err) {
+    throw new ReviewReloadError(err);
+  }
+  return { ...toReview(read.review), report: toReportContent(read.report) };
 }
 
 function outputOf(group: BoardNode): XYPosition {

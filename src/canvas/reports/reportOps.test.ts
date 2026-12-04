@@ -137,6 +137,14 @@ describe("closeReview", () => {
     expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1);
   });
 
+  it("signale que la review est close quand seule la relecture échoue", async () => {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("rapport illisible"));
+
+    await expect(closeReview("ws-1", "rev-1")).rejects.toThrow("Review close ; relecture impossible : rapport illisible");
+  });
+
   it("renvoie la review relue, en erreur « annulée par l'utilisateur »", async () => {
     vi.mocked(invoke)
       .mockResolvedValueOnce(undefined)
