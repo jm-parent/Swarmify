@@ -36,7 +36,7 @@ Validation (refus total, FR-002) : version inconnue, action inconnue, action mal
 |---|---|---|
 | `reviewer` | string | `[A-Za-z0-9_-]`, unique dans le plan et dans la review (FR-007, FR-008) |
 | `title` | string | titre affiché sur la carte, non vide |
-| `cli` | `copilot` \| `claude` \| `codex` \| `shell` | provider de la carte |
+| `cli` | `copilot` | provider de la carte ; seul Copilot est accepté (reviewers en autopilot, sans shell) |
 | `brief` | string | doit valoir `briefs/<reviewer>.md` |
 
 Le groupe n'est pas un argument. Swarmify l'injecte à partir de `review.groupId`.

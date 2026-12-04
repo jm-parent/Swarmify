@@ -54,11 +54,12 @@ export async function reviewFolder(workspaceId: string, reviewId: string): Promi
 function planRequest(d: Dispatch): string {
   const { owner, repo, number } = d.prRef;
   return [
-    `Review ${d.reviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}, worktree en lecture seule ${d.folder}${d.sep}worktree. Tu es autonome : ne pose aucune question, tranche seul et consigne tes hypothèses dans les briefs.`,
+    `Review ${d.reviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}, worktree en lecture seule ${d.folder}${d.sep}worktree. Tu es l'orchestrateur : tu ne fais PAS la revue, tu ne rédiges aucun finding. Tu es autonome : ne pose aucune question, tranche seul et consigne tes hypothèses dans les briefs.`,
     `Écris d'abord un brief par reviewer dans ${d.folder}${d.sep}briefs${d.sep}<reviewer>.md, puis ${d.folder}${d.sep}plan.json en dernier ;`,
     `chaque fichier passe par un fichier temporaire renommé, et un brief existant n'est jamais réécrit.`,
-    `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot|claude|codex","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
-    `Tu n'as pas le shell : ne lance ni build ni test, et ne modifie ni le worktree ni les fichiers suivis. Les briefs demandent une seule commande de build ou de test à la fois.`,
+    `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
+    `Swarmify crée les reviewers à partir de ton plan : ce sont eux qui lisent le code et font la revue, chacun sur un axe précis décrit dans son brief.`,
+    `Les reviewers n'ont pas le shell : ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
   ].join(" ");
 }
 
@@ -365,6 +366,7 @@ async function handlePlan(d: Dispatch, raw: string) {
         reviewId: d.reviewId,
         groupId: d.groupId,
         briefPath: `${d.folder}${d.sep}${r.brief.split("/").join(d.sep)}`,
+        reviewFolder: d.folder,
       },
     }));
     const planned = planLot(lot, ctx, { allowInternal: true });

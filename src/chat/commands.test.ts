@@ -259,6 +259,7 @@ function reviewerArgs(overrides: Record<string, string> = {}): Record<string, st
     reviewId: "r1",
     groupId: "g1",
     briefPath: "C:/projet/reviews/r1/briefs/Sec.md",
+    reviewFolder: "C:/projet/reviews/r1",
     ...overrides,
   };
 }
@@ -280,11 +281,11 @@ describe("commande add_reviewer, enregistrement", () => {
 });
 
 describe("commande add_reviewer, cli et groupe", () => {
-  it("refuse cli shell pour un reviewer, sans créer de carte", () => {
+  it.each(["claude", "shell"])("refuse le cli %s pour un reviewer, sans créer de carte", (cli) => {
     const { store, ctx } = contextFor([groupNode("g1", "Revue")]);
     const before = store.getState().nodes;
     const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
-    expect(() => add.resolve!(reviewerArgs({ cli: "shell" }), ctx)).toThrow("cli shell non supporté");
+    expect(() => add.resolve!(reviewerArgs({ cli }), ctx)).toThrow("cli non supporté pour un reviewer");
     expect(store.getState().nodes).toBe(before);
   });
 

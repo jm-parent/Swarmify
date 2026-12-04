@@ -112,9 +112,10 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
         }),
       ];
       const cwd = folder;
-      // Un orchestrateur de revue n'écrit que dans le dossier de revue (cf. copilotScopeFlags).
-      const orchestrator = boardApi.getState().nodes.find((n) => n.id === id)?.data.orchestrator;
-      const scope = orchestrator ? { reviewFolder: orchestrator.reviewFolder, repoFolder: folder } : undefined;
+      // Orchestrateur ou reviewer de revue : écriture limitée au dossier de revue (cf. copilotScopeFlags).
+      const node = boardApi.getState().nodes.find((n) => n.id === id)?.data;
+      const reviewDir = node?.orchestrator?.reviewFolder ?? node?.reviewFolder;
+      const scope = reviewDir ? { reviewFolder: reviewDir, repoFolder: folder } : undefined;
       const spec = buildLaunch(cfg, resume, scope);
       // Avant ptySpawn : les signaux écrits après ce lancement ont at >= spawnedAt.
       updateCard(id, { spawnedAt: Date.now() });

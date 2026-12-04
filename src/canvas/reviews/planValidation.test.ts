@@ -47,12 +47,16 @@ describe("validatePlan : plan valide", () => {
     ]);
   });
 
-  it.each(["copilot", "claude", "codex", "shell"])(
-    "accepte le cli %s",
+  it.each(["claude", "codex", "shell"])(
+    "accepte seulement le cli copilot, refuse le cli %s",
     (cli) => {
-      expect(accepted(validPlan({ cli }))[0].cli).toBe(cli);
+      expect(refusal(validPlan({ cli }))).toContain("cli non autorisé");
     },
   );
+
+  it("accepte copilot", () => {
+    expect(accepted(validPlan({ cli: "copilot" }))[0].cli).toBe("copilot");
+  });
 
   it("accepte exactement 4 actions (plafond inclus)", () => {
     const actions = ["a", "b", "c", "d"].map((reviewer) =>

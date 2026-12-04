@@ -31,7 +31,7 @@ Fichier écrit par l'agent orchestrateur dans `reviews/<reviewId>/plan.json`. Lu
 | `reviewer` respecte `^[A-Za-z0-9_-]+$` | FR-007 |
 | `reviewer` est unique dans le plan | FR-007 |
 | `title` est une chaîne non vide | FR-003 |
-| `cli` vaut `copilot`, `claude`, `codex` ou `shell` | FR-003 |
+| `cli` vaut `copilot` (seul provider accepté) | FR-003 |
 | `brief` vaut exactement `briefs/<reviewer>.md` | FR-006 |
 | Le fichier `briefs/<reviewer>.md` existe | FR-006 |
 | Aucun reviewer de ce nom n'existe déjà sur le plateau de la review | FR-008 |

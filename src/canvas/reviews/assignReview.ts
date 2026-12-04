@@ -4,7 +4,6 @@ import { errorMessage } from "../images";
 import { useImportNotice } from "../ImportNotice";
 import { membersOf } from "../groups/groupOps";
 import { closeReview, createReportCard, stackReportCards } from "../reports/reportOps";
-import { sessionForCard } from "../terminal/ptyBridge";
 import type { BoardNode, PrRef } from "../types";
 import { reviewFolder, startReviewDispatch } from "./reviewDispatch";
 
@@ -16,21 +15,24 @@ function notify(message: string) {
   useImportNotice.getState().show([message]);
 }
 
-// Un agent copilot de l'équipe, à l'arrêt, sans revue en cours, peut devenir orchestrateur.
-function reusableOrchestrator(store: BoardStore, groupId: string): BoardNode | undefined {
+// Agent copilot de l'équipe, hors cartes reviewer : seuls ceux-ci peuvent porter le périmètre d'orchestrateur.
+function isCopilotAgent(n: BoardNode): boolean {
+  return n.data.terminal?.preset === ORCHESTRATOR_PRESET && n.data.terminal.shell === "powershell" && !n.data.reviewId;
+}
+
+function reviewRunning(nodes: BoardNode[], reviewId: string): boolean {
+  return nodes.some((n) => n.type === "pr-report" && n.data.review?.reviewId === reviewId && n.data.review?.state === "running");
+}
+
+// L'orchestrateur en place reçoit la nouvelle revue. Sinon, le premier agent copilot libre de l'équipe le devient.
+function pickOrchestrator(store: BoardStore, groupId: string): BoardNode | undefined {
   const { nodes, signals } = store.getState();
-  const reviewRunning = (reviewId: string) =>
-    nodes.some((n) => n.type === "pr-report" && n.data.review?.reviewId === reviewId && n.data.review?.state === "running");
-  return membersOf(nodes, groupId).find((n) => {
-    const { terminal, reviewId, orchestrator } = n.data;
-    return (
-      terminal?.preset === ORCHESTRATOR_PRESET &&
-      terminal.shell === "powershell" &&
-      !reviewId &&
-      !(orchestrator && reviewRunning(orchestrator.reviewId)) &&
-      sessionForCard(n.id) !== undefined &&
-      signals[n.id]?.state === "idle"
-    );
+  const agents = membersOf(nodes, groupId).filter(isCopilotAgent);
+  const incumbent = agents.find((n) => n.data.orchestrator);
+  if (incumbent) return incumbent;
+  return agents.find((n) => {
+    const state = signals[n.id]?.state;
+    return state !== "running" && state !== "waiting";
   });
 }
 
@@ -39,6 +41,11 @@ export async function assignPrToReviewTeam(store: BoardStore, groupId: string, p
   const groupExists = () => store.getState().nodes.some((n) => n.id === groupId && n.type === "group");
   if (!groupExists()) {
     notify("Équipe introuvable sur le board");
+    return;
+  }
+  const incumbent = pickOrchestrator(store, groupId);
+  if (incumbent?.data.orchestrator && reviewRunning(store.getState().nodes, incumbent.data.orchestrator.reviewId)) {
+    notify("L'orchestrateur de l'équipe est déjà en revue");
     return;
   }
   const { workspaceId } = store.getState();
@@ -64,7 +71,7 @@ export async function assignPrToReviewTeam(store: BoardStore, groupId: string, p
   }
 
   const orchestrator = { reviewId, reviewFolder: folder, assignedAt: Date.now() };
-  const reused = reusableOrchestrator(store, groupId);
+  const reused = pickOrchestrator(store, groupId);
   let orchestratorId: string | undefined = reused?.id;
   if (reused) {
     store.getState().updateCard(reused.id, { orchestrator, pendingLaunch: true });

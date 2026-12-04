@@ -1,6 +1,6 @@
 const MAX_REVIEWERS = 4;
 const REVIEWER_NAME = /^[A-Za-z0-9_-]+$/;
-const CLIS = ["copilot", "claude", "codex", "shell"];
+const CLIS = ["copilot"];
 
 export type PlanReviewer = {
   reviewer: string;
@@ -76,7 +76,7 @@ export function validatePlan(
     }
     if (typeof cli !== "string" || !CLIS.includes(cli)) {
       return refuse(
-        `${label} : cli non autorisé (copilot, claude, codex ou shell).`,
+        `${label} : cli non autorisé (seul copilot est accepté).`,
       );
     }
     const expectedBrief = `briefs/${reviewer}.md`;

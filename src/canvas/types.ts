@@ -121,6 +121,8 @@ export interface CardData extends Record<string, unknown> {
   // Présents uniquement sur les cartes reviewer créées par le plan d'orchestration.
   reviewId?: string;
   reviewer?: string;
+  // Dossier de la revue d'un reviewer : son périmètre d'écriture (cf. copilotScopeFlags).
+  reviewFolder?: string;
   // Horodatage (ms) du dernier lancement de la carte.
   spawnedAt?: number;
   // Présent uniquement sur l'orchestrateur d'une review affectée.

@@ -187,7 +187,7 @@ afterEach(() => {
 
 describe("startReviewDispatch : plan valide", () => {
   it("crée une carte par reviewer, rattachée au groupe, avec son brief", async () => {
-    const { reviewId, store } = setup([planOf(reviewer("securite", "copilot"), reviewer("perf", "claude"))]);
+    const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
 
     await startReviewDispatch(reviewId, ORCH_CARD);
     await poll();
@@ -199,7 +199,8 @@ describe("startReviewDispatch : plan valide", () => {
       expect(card.parentId).toBe("group");
       expect(card.data.startCommand).toContain(`${reviewFolder(reviewId)}\\briefs\\${name}.md`);
     }
-    expect(cards.find((c) => c.data.reviewer === "perf")?.data.terminal?.preset).toBe("claude");
+    expect(cards.find((c) => c.data.reviewer === "perf")?.data.terminal?.preset).toBe("copilot");
+    expect(cards.find((c) => c.data.reviewer === "securite")?.data.reviewFolder).toBe(reviewFolder(reviewId));
   });
 
   it("envoie la demande de plan à l'orchestrateur sur une ligne, avec le dossier de la review", async () => {

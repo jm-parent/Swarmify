@@ -322,11 +322,13 @@ interface AddReviewerArgs {
   reviewId: string;
   groupId: string;
   briefPath: string;
+  reviewFolder: string;
 }
 
 // `brief` est accepté pour le plan mais non lu : l'existence du fichier est vérifiée par le dispatcher (T010).
-const SHELL_REVIEWER_REFUSED =
-  "cli shell non supporté pour un reviewer : le brief doit être appliqué par un agent (copilot, claude ou codex)";
+// Seul copilot sait appliquer le périmètre de revue (cf. copilotScopeFlags) : les reviewers ne tournent pas ailleurs.
+const CLI_REVIEWER_REFUSED =
+  "cli non supporté pour un reviewer : seul copilot applique le périmètre de lecture seule de la revue";
 
 // PowerShell lit les guillemets typographiques comme des guillemets : ils sont refusés, avec `"`. L'apostrophe reste
 // littérale dans la chaîne entre guillemets doubles du startCommand ; `$` et le backtick restent refusés (voir la décision en attente).
@@ -352,9 +354,10 @@ register<AddReviewerArgs, ChatContext>({
     { name: "reviewId", type: "string", required: true, description: "Identifiant de la review" },
     { name: "groupId", type: "string", required: true, description: "Identifiant du groupe de review" },
     { name: "briefPath", type: "string", required: true, description: "Chemin absolu du brief du reviewer" },
+    { name: "reviewFolder", type: "string", required: true, description: "Dossier de la revue (périmètre d'écriture)" },
   ],
   resolve: ({ cli, reviewId, groupId, reviewer, briefPath }, ctx) => {
-    if (cli === "shell") throw new Error(SHELL_REVIEWER_REFUSED);
+    if (cli !== "copilot") throw new Error(CLI_REVIEWER_REFUSED);
     checkBriefPath(briefPath, reviewId, reviewer);
     const nodes = ctx.store.getState().nodes;
     if (!nodes.some((n) => n.id === groupId && n.type === "group")) {
@@ -366,12 +369,13 @@ register<AddReviewerArgs, ChatContext>({
     }
     return { ok: true };
   },
-  run: ({ reviewer, title, cli, reviewId, groupId, briefPath }, ctx) => {
+  run: ({ reviewer, title, cli, reviewId, groupId, briefPath, reviewFolder }, ctx) => {
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
     ctx.store.getState().updateCard(id, {
       title,
       reviewId,
       reviewer,
+      reviewFolder,
       terminal: { shell: "powershell", preset: cli, cwd: "", sessionId: crypto.randomUUID() },
       startCommand: `Lis le brief de review puis applique-le : "${briefPath}"`,
     });

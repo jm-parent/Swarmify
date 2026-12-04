@@ -6,14 +6,12 @@ import { closeReview } from "../reports/reportOps";
 import type { BoardNode } from "../types";
 import { startReviewDispatch } from "./reviewDispatch";
 import { assignPrToReviewTeam, ORCHESTRATOR_PRESET } from "./assignReview";
-import { sessionForCard } from "../terminal/ptyBridge";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("./reviewDispatch", () => ({
   startReviewDispatch: vi.fn(),
   reviewFolder: vi.fn(async (_ws: string, reviewId: string) => ({ folder: `C:\\data\\reviews\\${reviewId}`, sep: "\\" })),
 }));
-vi.mock("../terminal/ptyBridge", () => ({ sessionForCard: vi.fn() }));
 vi.mock("../reports/reportOps", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../reports/reportOps")>()),
   closeReview: vi.fn(),
@@ -89,12 +87,10 @@ describe("assignPrToReviewTeam", () => {
     expect(store.getState().nodes.some((n) => n.type === "pr-report")).toBe(false);
   });
 
-  it("reuses an idle copilot agent of the team as orchestrator and relaunches it", async () => {
+  it("reuses a fresh copilot agent of the team as orchestrator, without creating a second one", async () => {
     const store = createBoardStore("ws-test", "C:\\projet", []);
     const groupId = reviewTeam(store);
     const agentId = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET])[0];
-    vi.mocked(sessionForCard).mockImplementation((id) => (id === agentId ? "copilot#1" : undefined));
-    store.setState({ signals: { [agentId]: { state: "idle" } } as never });
 
     await assignPrToReviewTeam(store, groupId, prRef);
 
@@ -106,11 +102,11 @@ describe("assignPrToReviewTeam", () => {
     expect(agent?.data.pendingLaunch).toBe(true);
   });
 
-  it("does not take an agent still orchestrating another running review", async () => {
+  it("refuses the assignment when the orchestrator of the team is already in a running review", async () => {
     const store = createBoardStore("ws-test", "C:\\projet", []);
     const groupId = reviewTeam(store);
-    const busyId = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET])[0];
-    store.getState().updateCard(busyId, { orchestrator: { reviewId: "rev-busy", reviewFolder: "C:\\x", assignedAt: 0 } });
+    const orchestratorId = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET])[0];
+    store.getState().updateCard(orchestratorId, { orchestrator: { reviewId: "rev-busy", reviewFolder: "C:\\x", assignedAt: 0 } });
     store.setState({
       nodes: [
         ...store.getState().nodes,
@@ -121,14 +117,28 @@ describe("assignPrToReviewTeam", () => {
           data: { review: { reviewId: "rev-busy", groupId, state: "running" } },
         } as unknown as BoardNode,
       ],
-      signals: { [busyId]: { state: "idle" } } as never,
     });
-    vi.mocked(sessionForCard).mockImplementation((id) => (id === busyId ? "copilot#2" : undefined));
+
+    await assignPrToReviewTeam(store, groupId, prRef);
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(dispatchMock).not.toHaveBeenCalled();
+    expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(1);
+    expect(useImportNotice.getState().messages[0]).toContain("déjà en revue");
+  });
+
+  it("does not take a copilot agent that is currently running, and adds a new orchestrator instead", async () => {
+    const store = createBoardStore("ws-test", "C:\\projet", []);
+    const groupId = reviewTeam(store);
+    const busyId = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET])[0];
+    store.setState({ signals: { [busyId]: { state: "running", at: Date.now() } } as never });
 
     await assignPrToReviewTeam(store, groupId, prRef);
 
     const [, orchestratorId] = dispatchMock.mock.calls[0];
     expect(orchestratorId).not.toBe(busyId);
     expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(2);
+    const orchestrator = store.getState().nodes.find((n) => n.id === orchestratorId);
+    expect(orchestrator?.data.orchestrator?.reviewId).toBeDefined();
   });
 });

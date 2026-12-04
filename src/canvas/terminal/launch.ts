@@ -17,17 +17,20 @@ const GIT_BASH = "C:\\Program Files\\Git\\bin\\bash.exe";
 
 const DEFAULT_AGENT_MODEL = "claude-haiku-5.5";
 
-// Périmètre d'un orchestrateur de revue : lecture partout, écriture seulement dans le dossier de revue.
+// Périmètre d'un orchestrateur ou d'un reviewer : lecture partout, écriture seulement dans le dossier de revue.
 export interface OrchestratorScope {
   reviewFolder: string;
   repoFolder: string;
 }
 
 // Les règles --deny-tool l'emportent sur les --allow-tool : le dépôt et le worktree restent en lecture seule.
+// --autopilot et --allow-all-paths évitent toute question à l'utilisateur ; les deny ferment l'écriture hors dossier de revue.
 function copilotScopeFlags(scope: OrchestratorScope): string {
   const { reviewFolder, repoFolder } = scope;
   return [
+    "--autopilot",
     "--no-ask-user",
+    "--allow-all-paths",
     `--add-dir "${reviewFolder}"`,
     "--allow-tool=read",
     `--allow-tool="write(${reviewFolder}\\**)"`,
