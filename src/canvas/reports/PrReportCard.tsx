@@ -111,6 +111,8 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
   const typedLength = useTypedLength(liveText?.length ?? 0, liveEnabled);
   // Reviewers du plan validé : la publication ne concerne que ces propositions.
   const [knownReviewers, setKnownReviewers] = useState<string[]>();
+  // Plan du lancement absent ou invalide : les propositions ne peuvent pas être rattachées.
+  const [planUnreadable, setPlanUnreadable] = useState(false);
 
   async function close(target: string) {
     setClosing(true);
@@ -135,6 +137,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
   // Le plan a été validé au lancement de la review : le plateau n'est pas recontrôlé ici.
   useEffect(() => {
     setKnownReviewers(undefined);
+    setPlanUnreadable(false);
     if (state === undefined || state === "running" || reviewId === undefined) return;
     let stopped = false;
     async function loadReviewers() {
@@ -144,9 +147,15 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
           reviewId,
         });
         const plan = raw === null ? undefined : validatePlan(raw, []);
-        if (!stopped) setKnownReviewers(plan?.ok ? plan.reviewers.map((r) => r.reviewer) : undefined);
+        if (!stopped) {
+          setKnownReviewers(plan?.ok ? plan.reviewers.map((r) => r.reviewer) : undefined);
+          setPlanUnreadable(raw !== null && !plan?.ok);
+        }
       } catch {
-        if (!stopped) setKnownReviewers(undefined);
+        if (!stopped) {
+          setKnownReviewers(undefined);
+          setPlanUnreadable(true);
+        }
       }
     }
     void loadReviewers();
@@ -252,6 +261,11 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
               running={review.state === "running"}
             />
             {liveEnabled && <span className="report-caret" aria-hidden="true" />}
+            {knownReviewers === undefined && planUnreadable && review.state !== "running" && (
+              <p role="alert" className="report-error-reason">
+                Plan de review illisible : propositions non affichées
+              </p>
+            )}
             {knownReviewers !== undefined && review.state !== "running" && (
               <PublicationList
                 reviewId={review.reviewId}

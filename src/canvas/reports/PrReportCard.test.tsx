@@ -177,4 +177,18 @@ describe("PrReportCard : propositions de commentaires", () => {
     expect(invoke).not.toHaveBeenCalledWith("read_review_comments", expect.anything());
     expect(container.querySelector(".publication-list")).toBeNull();
   });
+
+  it("signale un plan de review illisible au lieu de masquer les propositions sans explication", async () => {
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "read_review_plan") return "{ pas du json";
+      throw new Error(`commande inattendue : ${command}`);
+    });
+
+    await act(async () => root.render(createElement(PrReportCard, cardProps("done"))));
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Plan de review illisible : propositions non affichées",
+    );
+    expect(invoke).not.toHaveBeenCalledWith("read_review_comments", expect.anything());
+  });
 });
