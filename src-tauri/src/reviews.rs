@@ -201,7 +201,7 @@ fn reconcile_interrupted(record: &mut ReviewRecord, active_ids: &HashSet<String>
 pub struct ReviewLocks(Mutex<HashMap<String, Arc<Mutex<()>>>>);
 
 // ponytail: lock entries are never evicted; one small entry per review id seen by this process.
-fn with_review_lock<T>(locks: &ReviewLocks, review_id: &str, f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_review_lock<T>(locks: &ReviewLocks, review_id: &str, f: impl FnOnce() -> T) -> T {
     let lock = {
         let mut map = locks.0.lock().unwrap_or_else(|err| err.into_inner());
         Arc::clone(map.entry(review_id.to_string()).or_default())
