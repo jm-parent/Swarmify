@@ -618,6 +618,39 @@ mod tests {
     }
 
     #[test]
+    fn restart_during_dispatch_marks_review_error_and_keeps_failed_reviewers() {
+        let tmp = TempReviews::new("restart-dispatch");
+        tmp.write_review(
+            "rev-1",
+            r#"{
+  "version": 1,
+  "reviewId": "rev-1",
+  "groupId": "node-42",
+  "prRef": { "owner": "jm-parent", "repo": "Swarmify", "number": 123 },
+  "state": "running",
+  "startedAt": 1785715200000,
+  "endedAt": null,
+  "errorReason": null,
+  "failedReviewers": [{ "name": "securite", "reason": "CLI indisponible" }],
+  "dismissed": false
+}"#,
+        );
+
+        let records = read_review_reports(&ReviewLocks::default(), &tmp.0, &HashSet::new(), true);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].state, ReviewState::Error);
+        assert_eq!(records[0].error_reason.as_deref(), Some("review interrompue"));
+        assert!(records[0].ended_at.is_some());
+        assert_eq!(records[0].failed_reviewers.len(), 1);
+        assert_eq!(records[0].failed_reviewers[0].name, "securite");
+
+        let stored = read_review_record(&tmp.0.join("rev-1")).unwrap();
+        assert_eq!(stored.state, ReviewState::Error);
+        assert_eq!(stored.failed_reviewers.len(), 1);
+        assert_eq!(stored.failed_reviewers[0].reason, "CLI indisponible");
+    }
+
+    #[test]
     fn review_dir_rejects_invalid_and_reserved_review_ids() {
         let tmp = TempReviews::new("dir-ids");
         assert!(review_dir_in(&tmp.0, "CON").is_err());
