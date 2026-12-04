@@ -618,8 +618,9 @@ mod tests {
     }
 
     #[test]
-    fn restart_during_dispatch_marks_review_error_and_keeps_failed_reviewers() {
+    fn restart_sweep_marks_running_review_error_and_keeps_failed_reviewers() {
         let tmp = TempReviews::new("restart-dispatch");
+        let swept = Mutex::new(Vec::new());
         tmp.write_review(
             "rev-1",
             r#"{
@@ -636,7 +637,9 @@ mod tests {
 }"#,
         );
 
-        let records = read_review_reports(&ReviewLocks::default(), &tmp.0, &HashSet::new(), true);
+        let sweep = claim_startup_sweep(&swept, &tmp.0);
+        let records = read_review_reports(&ReviewLocks::default(), &tmp.0, &HashSet::new(), sweep);
+        assert!(sweep);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].state, ReviewState::Error);
         assert_eq!(records[0].error_reason.as_deref(), Some("review interrompue"));
