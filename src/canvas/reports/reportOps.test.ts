@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import type { BoardNode, ReviewState } from "../types";
-import { createReportEdge, followReportCards, reportEdgesOf, stackReportCards } from "./reportOps";
+import { closeReview, createReportEdge, followReportCards, reportEdgesOf, stackReportCards } from "./reportOps";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 function report(id: string, groupId: string, position = { x: 0, y: 0 }): BoardNode {
   return {
@@ -100,6 +103,58 @@ describe("reportEdgesOf", () => {
 
     expect(edges.map((e) => [e.source, e.target])).toEqual([["gA", "r1"]]);
     expect(edges[0].animated).toBe(false);
+  });
+});
+
+describe("closeReview", () => {
+  const prRef = { owner: "o", repo: "r", number: 1 };
+  const missing = { kind: "missing", expectedPath: "rapport.md" };
+
+  beforeEach(() => {
+    vi.mocked(invoke).mockReset();
+  });
+
+  it("appelle close_review puis relit la review avec les mêmes identifiants", async () => {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({
+        review: { reviewId: "rev-1", groupId: "gA", prRef, state: "error", errorReason: "annulée par l'utilisateur", failedReviewers: [], dismissed: false, startedAt: 1 },
+        report: missing,
+      });
+
+    await closeReview("ws-1", "rev-1");
+
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["close_review", { workspaceId: "ws-1", reviewId: "rev-1" }],
+      ["read_review_report", { workspaceId: "ws-1", reviewId: "rev-1" }],
+    ]);
+  });
+
+  it("lève l'erreur de close_review sans relire la review", async () => {
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("review.json illisible"));
+
+    await expect(closeReview("ws-1", "rev-1")).rejects.toThrow("review.json illisible");
+    expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1);
+  });
+
+  it("renvoie la review relue, en erreur « annulée par l'utilisateur »", async () => {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({
+        review: { reviewId: "rev-1", groupId: "gA", prRef, state: "error", errorReason: "annulée par l'utilisateur", failedReviewers: [], dismissed: false, startedAt: 1 },
+        report: missing,
+      });
+
+    await expect(closeReview("ws-1", "rev-1")).resolves.toEqual({
+      reviewId: "rev-1",
+      groupId: "gA",
+      prRef,
+      state: "error",
+      errorReason: "annulée par l'utilisateur",
+      failedReviewers: [],
+      dismissed: false,
+      report: missing,
+    });
   });
 });
 

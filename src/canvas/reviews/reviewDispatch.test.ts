@@ -520,6 +520,20 @@ describe("startReviewDispatch : demande de rapport", () => {
     expect(report).toContain(`${LONG_ROOT}\\reviews\\${reviewId}\\rapport.md`);
     expect(report).toMatch(/memory\.md si présent\.\r$/);
   });
+
+  it("ne envoie pas le message 2 quand la review a été close pendant le tour des reviewers", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    store.getState().updateCard("pr", { review: { ...reviewData(reviewId), state: "error", errorReason: "annulée par l'utilisateur" } });
+    launchReviewers(store, reviewId);
+    setHook(store, cardOf(store, reviewId, "securite"), "idle");
+    await poll(POLL_MS * 2);
+
+    expect(sent()).toHaveLength(1);
+  });
 });
 
 const VALID_REPORT = "# Revue\n## majeur\n- Chemin non validé\n";

@@ -1,10 +1,22 @@
+import { invoke } from "@tauri-apps/api/core";
 import { MarkerType, type Edge, type XYPosition } from "@xyflow/react";
+import { toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
 import type { BoardNode, ReportContent, ReviewData, ReviewState } from "../types";
 
 export const REPORT_CARD_GAP = 12;
 export const REPORT_CARD_SIZE = { width: 360, height: 320 };
 
 type ReviewWithoutReport = Omit<ReviewData, "report">;
+
+// Clôt la review côté Rust, puis relit la review : l'appelant la reporte telle quelle sur la carte.
+export async function closeReview(workspaceId: string, reviewId: string): Promise<ReviewData> {
+  await invoke("close_review", { workspaceId, reviewId });
+  const { review, report } = await invoke<{ review: ReviewRecord; report: RawReport }>("read_review_report", {
+    workspaceId,
+    reviewId,
+  });
+  return { ...toReview(review), report: toReportContent(report) };
+}
 
 function outputOf(group: BoardNode): XYPosition {
   return { x: group.position.x + (group.width ?? 0), y: group.position.y + (group.height ?? 0) / 2 };

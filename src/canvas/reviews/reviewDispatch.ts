@@ -185,6 +185,15 @@ async function monitor(d: Dispatch) {
   );
 }
 
+// La review close depuis la carte de rapport n'est plus « running » sur le plateau : pas de demande de rapport.
+// Sans carte de rapport, la review garde le comportement antérieur.
+function reviewRunning(d: Dispatch): boolean {
+  const review = d.store
+    .getState()
+    .nodes.find((n) => n.type === "pr-report" && n.data.review?.reviewId === d.reviewId)?.data.review;
+  return review === undefined || review.state === "running";
+}
+
 // La phase passe à « awaiting_report » avant le premier await : monitor ne relance plus de demande.
 async function requestReport(d: Dispatch) {
   phases.set(d.reviewId, "awaiting_report");
@@ -205,6 +214,7 @@ async function requestReport(d: Dispatch) {
     markError(d, `Enregistrement des fichiers modifiés impossible : ${errorMessage(err)}`);
     return;
   }
+  if (!reviewRunning(d)) return;
   try {
     await sendLine(d.orchestratorCardId, cleanLine(reportRequest(d)));
   } catch (err) {

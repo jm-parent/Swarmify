@@ -1,10 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeProps } from "@xyflow/react";
 import { useBoardApi } from "../boardStore";
 import { CardFrame } from "../cards/CardFrame";
+import { errorMessage } from "../images";
 import { REVIEW_POLL_MS, toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
 import type { BoardNode, PrRef, ReportContent, ReviewState, Severity } from "../types";
+import { closeReview } from "./reportOps";
 
 const STATE_LABEL: Record<ReviewState, string> = {
   running: "review en cours",
@@ -83,6 +85,21 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
   const store = useBoardApi();
   const state = review?.state;
   const reviewId = review?.reviewId;
+  const [closing, setClosing] = useState(false);
+  const [closeError, setCloseError] = useState<string>();
+
+  async function close(target: string) {
+    setClosing(true);
+    setCloseError(undefined);
+    try {
+      const { workspaceId, updateCard } = store.getState();
+      updateCard(id, { review: await closeReview(workspaceId, target) });
+    } catch (err) {
+      setCloseError(errorMessage(err));
+    } finally {
+      setClosing(false);
+    }
+  }
 
   // Interroge la review tant qu'elle tourne. Une lecture échouée garde l'état précédent : nouvelle tentative au tick suivant.
   useEffect(() => {
@@ -129,7 +146,17 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
             <span className="report-state" data-state={review.state} aria-live="polite">
               {STATE_LABEL[review.state]}
             </span>
+            {review.state === "running" && (
+              <button type="button" className="nodrag report-close" disabled={closing} onClick={() => void close(review.reviewId)}>
+                Clore
+              </button>
+            )}
           </div>
+          {closeError && (
+            <p role="alert" className="report-error-reason">
+              Impossible de clore la review : {closeError}
+            </p>
+          )}
           <div className="nodrag nowheel report-body">
             {review.state === "error" && (
               <>
