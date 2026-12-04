@@ -465,7 +465,7 @@ describe("startReviewDispatch : suivi des reviewers", () => {
     expect(outcomes()).toEqual([]);
 
     await poll();
-    expect(outcomes()).toEqual([]);
+    expect(outcomes()).toEqual([expect.objectContaining({ state: "running" })]);
     expect(calls("review_files_exist")).toHaveLength(3);
     await poll(POLL_MS * 3);
     expect(calls("review_files_exist")).toHaveLength(3);

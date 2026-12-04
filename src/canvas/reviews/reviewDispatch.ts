@@ -4,12 +4,13 @@ import { planLot, runLot, type LotAction } from "../../chat/executor";
 import { useWorkspaceStore } from "../../workspaces/workspaceStore";
 import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
+import { toReportContent, type RawReport, type ReviewRecord } from "../persistence";
 import { ptyWrite, sessionForCard } from "../terminal/ptyBridge";
 import type { FailedReviewer, ReviewData } from "../types";
 import { validatePlan } from "./planValidation";
 import { reviewerStatus, type ReviewerStatus } from "./reviewerTracking";
 
-type Phase = "awaiting_plan" | "dispatched" | "error";
+type Phase = "awaiting_plan" | "dispatched" | "awaiting_report" | "error";
 
 const POLL_MS = 2000;
 const MAX_INVALID_READS = 5;
@@ -56,6 +57,10 @@ function planRequest(d: Dispatch): string {
     `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot|claude|codex","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
     `Une seule commande de build ou de test à la fois dans le worktree ; ne modifie ni le worktree ni les fichiers suivis.`,
   ].join(" ");
+}
+
+function reportRequest(d: Dispatch): string {
+  return `Écris seul ${d.folder}${d.sep}rapport.md (# titre, ## critique/majeur/mineur/suggestion, - entrée, \`chemin:ligne\` opt.). Lis findings/*.md et memory.md si présent.`;
 }
 
 async function sendLine(cardId: string, line: string): Promise<void> {
@@ -165,7 +170,7 @@ async function monitor(d: Dispatch) {
   }
   const failed = verdicts.filter((v) => v.status === "error");
   if (failed.length === 0) {
-    // T022 : ici viendront la demande de rapport et la vérification finale, une fois tous les reviewers finished.
+    await requestReport(d);
     return;
   }
   markError(
@@ -173,6 +178,62 @@ async function monitor(d: Dispatch) {
     `Reviewers en erreur : ${failed.map((v) => v.name).join(", ")}.`,
     failed.map((v) => ({ name: v.name, reason: v.reason })),
   );
+}
+
+// La phase passe à « awaiting_report » avant le premier await : monitor ne relance plus de demande.
+async function requestReport(d: Dispatch) {
+  phases.set(d.reviewId, "awaiting_report");
+  let modifiedFiles: string[];
+  try {
+    modifiedFiles = await invoke<string[]>("check_review_worktree", { workspaceId: d.workspaceId, reviewId: d.reviewId });
+  } catch (err) {
+    markError(d, `Vérification du worktree impossible : ${errorMessage(err)}`);
+    return;
+  }
+  try {
+    await invoke("record_review_outcome", {
+      workspaceId: d.workspaceId,
+      reviewId: d.reviewId,
+      outcome: { state: "running", modifiedFiles },
+    });
+  } catch (err) {
+    markError(d, `Enregistrement des fichiers modifiés impossible : ${errorMessage(err)}`);
+    return;
+  }
+  try {
+    await sendLine(d.orchestratorCardId, ptyLine(reportRequest(d)));
+  } catch (err) {
+    markError(d, `Demande de rapport non envoyée : ${errorMessage(err)}`);
+    return;
+  }
+  scheduleReport(d);
+}
+
+function scheduleReport(d: Dispatch) {
+  setTimeout(() => void pollReport(d), POLL_MS);
+}
+
+// Un échec, qu'il vienne de l'IPC ou d'une réponse inattendue, ne change pas l'état : la lecture est reprogrammée.
+async function pollReport(d: Dispatch) {
+  if (phases.get(d.reviewId) !== "awaiting_report") return;
+  try {
+    const { review, report } = await invoke<{ review: ReviewRecord; report: RawReport }>("read_review_report", {
+      workspaceId: d.workspaceId,
+      reviewId: d.reviewId,
+    });
+    if (review.state !== "running") return;
+    if (toReportContent(report).kind !== "ok") {
+      scheduleReport(d);
+      return;
+    }
+    await invoke("record_review_outcome", {
+      workspaceId: d.workspaceId,
+      reviewId: d.reviewId,
+      outcome: { state: "done" },
+    });
+  } catch {
+    scheduleReport(d);
+  }
 }
 
 function invalidRead(d: Dispatch) {
