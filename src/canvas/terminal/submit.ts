@@ -7,6 +7,7 @@ const CONFIRM_POLL_MS = 250;
 const QUIET_MS = 1500;
 const QUIET_POLL_MS = 250;
 const QUIET_CAP_MS = 30_000;
+const READY_CAP_MS = 60_000;
 
 // Dernière sortie PTY par session. Heuristique : un TUI qui ne dessine plus depuis QUIET_MS est prêt à lire.
 const lastOutput = new Map<string, number>();
@@ -15,6 +16,27 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 export function markPtyOutput(session: string): void {
   lastOutput.set(session, Date.now());
+}
+
+// Attend que `ready()` soit vrai, au plus READY_CAP_MS. Au-delà, on tente quand même.
+export async function awaitPtyReady(ready: () => boolean): Promise<void> {
+  await holds(ready, READY_CAP_MS);
+}
+
+// Une saisie tapée pendant un écran de chargement est perdue : on n'envoie qu'une fois prêt, et on retape une fois si non prise.
+export async function submitWhenReady(
+  session: string,
+  text: string,
+  taken: (since: number) => boolean,
+  ready: () => boolean,
+): Promise<void> {
+  await awaitPtyReady(ready);
+  try {
+    await ptySubmitConfirmed(session, text, taken);
+  } catch {
+    await awaitPtyReady(ready);
+    await ptySubmitConfirmed(session, text, taken);
+  }
 }
 
 // Écrit le texte, puis Entrée à part : dans un même chunk, le TUI le prend pour un collage et ne soumet pas.

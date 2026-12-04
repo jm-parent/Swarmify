@@ -8,7 +8,7 @@ import { useBoardApi, useBoardStore, type CardSignalState } from "../boardStore"
 import type { BoardNode, CardStatus } from "../types";
 import { buildLaunch, type AgentPreset, type TerminalConfig } from "../terminal/launch";
 import { onPtyExit, onPtyOutput, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../terminal/ptyBridge";
-import { awaitPtyQuiet, markPtyOutput, ptySubmitConfirmed } from "../terminal/submit";
+import { awaitPtyQuiet, markPtyOutput, submitWhenReady } from "../terminal/submit";
 import { PROVIDERS, useCliStatus } from "../providers";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { CardFrame } from "./CardFrame";
@@ -22,6 +22,18 @@ export function statusFromSignal(
   if (state === undefined || at === undefined) return null;
   if (launchedAt !== undefined && at < launchedAt) return null;
   return state;
+}
+
+// Copilot ignore la saisie tant que sa politique de compte charge (texte affiché sans espaces : robuste aux retours à la ligne).
+const POLICY_LOADING = "policyisstillloading";
+
+// Écran visible du terminal, espaces retirés.
+function screenText(term: Terminal | null): string {
+  if (!term) return "";
+  const buffer = term.buffer.active;
+  let text = "";
+  for (let y = 0; y < term.rows; y++) text += buffer.getLine(buffer.viewportY + y)?.translateToString(true) ?? "";
+  return text.replace(/\s+/g, "").toLowerCase();
 }
 
 export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
@@ -218,7 +230,8 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           const signal = boardApi.getState().signals[id];
           return signal?.state === "running" && signal.at >= sentAt;
         };
-        await ptySubmitConfirmed(session, command, taken).catch((err) => setError(String(err)));
+        const ready = () => !screenText(termRef.current).includes(POLICY_LOADING);
+        await submitWhenReady(session, command, taken, ready).catch((err) => setError(String(err)));
       });
     }, 0);
     return () => {

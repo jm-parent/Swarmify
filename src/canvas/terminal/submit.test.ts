@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { ptyWrite } = vi.hoisted(() => ({ ptyWrite: vi.fn(async (_session: string, _text: string) => {}) }));
 vi.mock("./ptyBridge", () => ({ ptyWrite }));
 
-import { awaitPtyQuiet, markPtyOutput, ptySubmit, ptySubmitConfirmed } from "./submit";
+import { awaitPtyQuiet, markPtyOutput, ptySubmit, ptySubmitConfirmed, submitWhenReady } from "./submit";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -54,6 +54,28 @@ describe("ptySubmitConfirmed", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await outcome).toBe("message non pris en compte par la session.");
     expect(enters()).toBe(4);
+  });
+});
+
+describe("submitWhenReady", () => {
+  const commandWrites = () => ptyWrite.mock.calls.filter(([, text]) => text === "brief").length;
+
+  it("writes nothing until the session is ready", async () => {
+    let ready = false;
+    const done = submitWhenReady("ready-first", "brief", () => true, () => ready);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(commandWrites()).toBe(0);
+    ready = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await done;
+    expect(commandWrites()).toBe(1);
+  });
+
+  it("retypes the command once when the first one is not taken", async () => {
+    const done = submitWhenReady("retype-once", "brief", () => commandWrites() >= 2, () => true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await done;
+    expect(commandWrites()).toBe(2);
   });
 });
 
