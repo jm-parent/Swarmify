@@ -27,7 +27,7 @@ function formatPrRef({ owner, repo, number }: PrRef): string {
   return `${owner}/${repo}#${number}`;
 }
 
-function ReportBody({ report }: { report: ReportContent }) {
+function ReportBody({ report, running }: { report: ReportContent; running: boolean }) {
   switch (report.kind) {
     case "ok":
       return (
@@ -63,6 +63,14 @@ function ReportBody({ report }: { report: ReportContent }) {
         </>
       );
     case "missing":
+      // Placeholder posé à la création : le rapport n'existe pas encore tant que la revue tourne.
+      if (running) {
+        return (
+          <div role="status" className="report-message">
+            <p>Revue en cours…</p>
+          </div>
+        );
+      }
       return (
         <div role="status" className="report-message">
           <p>Rapport introuvable.</p>
@@ -200,7 +208,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
                 )}
               </>
             )}
-            <ReportBody report={review.report} />
+            <ReportBody report={review.report} running={review.state === "running"} />
           </div>
         </>
       )}

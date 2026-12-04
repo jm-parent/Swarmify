@@ -8,7 +8,7 @@ import { markFreshGroup } from "./animations/groupMotion";
 import { followReportCards } from "./reports/reportOps";
 import { pickAgentName } from "./agentNames";
 import type { AgentPreset } from "./terminal/launch";
-import type { BoardNode, CardType, GithubKind, GithubRepo, GithubStateFilter, GroupRole, ImageAsset } from "./types";
+import type { BoardNode, CardType, GithubKind, GithubRepo, GithubStateFilter, GroupRole, GroupTeamType, ImageAsset } from "./types";
 
 const HISTORY_LIMIT = 100;
 const PASTE_OFFSET = 40;
@@ -135,7 +135,7 @@ export interface BoardState {
   undo: () => void;
   redo: () => void;
   // Actions de groupe (contrat : specs/002-agent-groups/contracts/group-api.md).
-  createGroup: (options?: { name?: string; role?: GroupRole; position?: XYPosition }) => string;
+  createGroup: (options?: { name?: string; role?: GroupRole; teamType?: GroupTeamType; position?: XYPosition }) => string;
   createGroupWithAgents: (options: {
     name: string;
     role: GroupRole;

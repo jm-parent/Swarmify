@@ -73,8 +73,13 @@ export type GroupRole =
   | "security"
   | "general";
 
+// "review" : équipe qui accepte une PR via le menu « Affecter à ».
+export type GroupTeamType = "review" | "standard";
+
 export interface GroupMeta {
   role: GroupRole;
+  // Absent sur les boards anciens : traité comme "standard".
+  teamType?: GroupTeamType;
   // Taille choisie à la main, ou la taille par défaut d'un groupe vide.
   minSize: { width: number; height: number };
 }
