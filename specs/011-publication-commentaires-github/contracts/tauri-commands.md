@@ -25,7 +25,7 @@ Proposal = {
   reviewedCommit: string
 }
 
-RejectedEntry = { index: number, reason: string }
+RejectedEntry = { index: number, reviewer?: string, reason: string }
 
 ReviewCommentsView = {
   status: "absent" | "ok" | "illisible",

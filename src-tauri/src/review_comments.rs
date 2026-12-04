@@ -324,11 +324,47 @@ fn read_side_lines(dir: &Path, warnings: &mut Vec<String>) -> HashMap<String, Ha
     }
 }
 
-fn read_publications_or_empty(dir: &Path, warnings: &mut Vec<String>) -> PublicationsFile {
-    read_publications(dir).unwrap_or_else(|err| {
-        warnings.push(format!("{err} ; aucune publication n'est affichée"));
-        PublicationsFile::empty()
+/// Relit `publications.json` sous verrou et normalise les publications interrompues (R7). Un fichier
+/// illisible n'est jamais écrasé : il donne un avertissement et aucune publication n'est affichée.
+fn settle_publications(
+    locks: &ReviewLocks,
+    review_id: &str,
+    dir: &Path,
+    warnings: &mut Vec<String>,
+) -> PublicationsFile {
+    with_review_lock(locks, review_id, || {
+        let mut file = match read_publications(dir) {
+            Ok(file) => file,
+            Err(err) => {
+                warnings.push(format!("{err} ; aucune publication n'est affichée"));
+                return PublicationsFile::empty();
+            }
+        };
+        if mark_interrupted(review_id, &mut file)
+            && let Err(err) = write_publications(dir, &file)
+        {
+            warnings.push(err);
+        }
+        file
     })
+}
+
+/// Un `en cours` qui n'est pas en vol dans ce processus est une publication interrompue : il devient
+/// `échec` « interrompue », et seul un clic sur « Réessayer » le republie. Retourne `true` si `file`
+/// a changé.
+fn mark_interrupted(review_id: &str, file: &mut PublicationsFile) -> bool {
+    let active = in_flight();
+    let mut changed = false;
+    for (id, entry) in file.publications.iter_mut() {
+        let key: InFlightKey = (review_id.to_string(), id.clone());
+        if entry.state == ProposalState::InFlight && !active.contains(&key) {
+            entry.state = ProposalState::Failed;
+            entry.reason = Some("interrompue".into());
+            entry.updated_at = now_ms();
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn read_reviewed_commit(dir: &Path, warnings: &mut Vec<String>) -> String {
@@ -377,34 +413,51 @@ fn to_proposal(
     }
 }
 
-fn read_review_comments_in(dir: &Path, known: &[String]) -> Result<ReviewCommentsView, String> {
+/// Lit la vue de la review et normalise d'abord les publications interrompues, sous le verrou.
+/// Ne jamais l'appeler sous le verrou de cette review : il n'est pas réentrant.
+fn read_review_comments_in(
+    locks: &ReviewLocks,
+    review_id: &str,
+    dir: &Path,
+    known: &[String],
+) -> Result<ReviewCommentsView, String> {
     if !dir.is_dir() {
         return Err("Dossier de la review introuvable.".into());
     }
     let mut warnings = Vec::new();
+    let publications = settle_publications(locks, review_id, dir, &mut warnings);
+    Ok(comments_view(dir, known, &publications, warnings))
+}
+
+/// Vue calculée à partir des publications déjà chargées : appelable sous le verrou de la review.
+fn comments_view(
+    dir: &Path,
+    known: &[String],
+    publications: &PublicationsFile,
+    mut warnings: Vec<String>,
+) -> ReviewCommentsView {
     let entries = match read_comments_file(dir) {
         CommentsFile::Absent => {
-            return Ok(ReviewCommentsView {
+            return ReviewCommentsView {
                 status: CommentsStatus::Absent,
                 status_reason: None,
                 proposals: Vec::new(),
                 rejected: Vec::new(),
                 warnings,
-            });
+            };
         }
         CommentsFile::Unreadable(reason) => {
-            return Ok(ReviewCommentsView {
+            return ReviewCommentsView {
                 status: CommentsStatus::Illisible,
                 status_reason: Some(reason),
                 proposals: Vec::new(),
                 rejected: Vec::new(),
                 warnings,
-            });
+            };
         }
         CommentsFile::Readable(entries) => entries,
     };
     let side_lines = read_side_lines(dir, &mut warnings);
-    let publications = read_publications_or_empty(dir, &mut warnings);
     let reviewed_commit = read_reviewed_commit(dir, &mut warnings);
 
     let mut proposals = Vec::new();
@@ -414,7 +467,7 @@ fn read_review_comments_in(dir: &Path, known: &[String]) -> Result<ReviewComment
             Ok(comment) => proposals.push(to_proposal(
                 comment,
                 &side_lines,
-                &publications,
+                publications,
                 &reviewed_commit,
             )),
             Err(reason) => rejected.push(RejectedEntry {
@@ -427,24 +480,25 @@ fn read_review_comments_in(dir: &Path, known: &[String]) -> Result<ReviewComment
             }),
         }
     }
-    Ok(ReviewCommentsView {
+    ReviewCommentsView {
         status: CommentsStatus::Ok,
         status_reason: None,
         proposals,
         rejected,
         warnings,
-    })
+    }
 }
 
 #[tauri::command]
 pub fn read_review_comments(
     app: AppHandle,
+    locks: State<'_, ReviewLocks>,
     workspace_id: String,
     review_id: String,
     known_reviewers: Vec<String>,
 ) -> Result<ReviewCommentsView, String> {
     let dir = review_dir(&app, &workspace_id, &review_id)?;
-    read_review_comments_in(&dir, &known_reviewers)
+    read_review_comments_in(&locks, &review_id, &dir, &known_reviewers)
 }
 
 type InFlightKey = (String, String);
@@ -525,7 +579,8 @@ fn publish_in(
         if !is_valid_name(&record.pr_ref.owner) || !is_valid_name(&record.pr_ref.repo) {
             return Err("Dépôt de la review invalide : publication impossible.".into());
         }
-        let view = read_review_comments_in(dir, known)?;
+        mark_interrupted(review_id, file);
+        let view = comments_view(dir, known, file, Vec::new());
         if view.status != CommentsStatus::Ok {
             return Err(view
                 .status_reason
@@ -661,7 +716,8 @@ fn reject_in(
 ) -> Result<Proposal, String> {
     let key: InFlightKey = (review_id.to_string(), id.to_string());
     update_publications(locks, review_id, dir, |file| {
-        let view = read_review_comments_in(dir, known)?;
+        mark_interrupted(review_id, file);
+        let view = comments_view(dir, known, file, Vec::new());
         if view.status != CommentsStatus::Ok {
             return Err(view
                 .status_reason
@@ -899,7 +955,8 @@ diff --git "a/x y.rs" "b/x y.rs"
     #[test]
     fn absent_comments_file_means_no_proposal_and_no_error() {
         let dir = TempDir::new("absent");
-        let view = read_review_comments_in(&dir.0, &known()).unwrap();
+        let view = read_review_comments_in(&ReviewLocks::default(), "rev-absent", &dir.0, &known())
+            .unwrap();
         assert_eq!(view.status, CommentsStatus::Absent);
         assert!(view.proposals.is_empty() && view.rejected.is_empty());
     }
@@ -909,8 +966,13 @@ diff --git "a/x y.rs" "b/x y.rs"
         let dir = TempDir::new("unreadable-comments");
         for body in ["{ pas du json", r#"{"version": 2, "comments": []}"#] {
             fs::write(dir.0.join(COMMENTS_FILE), body).unwrap();
-            let view = read_review_comments_in(&dir.0, &known()).unwrap();
-            assert_eq!(view.status, CommentsStatus::Illisible);
+            let view = read_review_comments_in(
+                &ReviewLocks::default(),
+                "rev-unreadable",
+                &dir.0,
+                &known(),
+            )
+            .unwrap();
             assert!(view.status_reason.is_some());
             assert!(view.proposals.is_empty());
         }
@@ -957,7 +1019,13 @@ diff --git "a/x y.rs" "b/x y.rs"
         );
         write_publications(&dir.0, &publications).unwrap();
 
-        let view = read_review_comments_in(&dir.0, &known()).unwrap();
+        let view = read_review_comments_in(
+            &ReviewLocks::default(),
+            "rev-integrated",
+            &dir.0,
+            &known(),
+        )
+        .unwrap();
         assert_eq!(view.status, CommentsStatus::Ok);
         assert!(view.warnings.is_empty());
         assert_eq!(view.rejected.len(), 1);
@@ -975,6 +1043,17 @@ diff --git "a/x y.rs" "b/x y.rs"
     }
 
     const GH_OK: &str = r#"{"html_url": "https://github.test/pull/123#discussion_r1"}"#;
+
+    /// Double de `gh` : compte les appels et répond `reply`.
+    fn gh_double<'a>(
+        calls: &'a Cell<u32>,
+        reply: Result<&'static str, &'static str>,
+    ) -> impl FnOnce(&str, &str) -> Result<String, String> + 'a {
+        move |_, _| {
+            calls.set(calls.get() + 1);
+            reply.map(str::to_owned).map_err(str::to_owned)
+        }
+    }
 
     fn publish_fixture(name: &str, reviewed_commit: Option<&str>) -> TempDir {
         let dir = TempDir::new(name);
@@ -1064,10 +1143,14 @@ diff --git "a/x y.rs" "b/x y.rs"
             Some("https://github.test/pull/123#discussion_r1")
         );
 
-        let second = publish_in(&locks, "rev-double", &dir.0, &known(), &id, |_, _| {
-            calls.set(calls.get() + 1);
-            Ok(GH_OK.into())
-        })
+        let second = publish_in(
+            &locks,
+            "rev-double",
+            &dir.0,
+            &known(),
+            &id,
+            gh_double(&calls, Ok(GH_OK)),
+        )
         .unwrap();
         assert_eq!(calls.get(), 1);
         assert_eq!(second.state, ProposalState::Published);
@@ -1116,6 +1199,82 @@ diff --git "a/x y.rs" "b/x y.rs"
         })
         .unwrap();
         assert_eq!(retried.state, ProposalState::Published);
+    }
+
+    #[test]
+    fn interrupted_publication_loaded_without_flight_becomes_failed_and_stays_stored() {
+        let dir = publish_fixture("interrupted-load", Some("c0ffee"));
+        let id = proposal_id("security", "src/a.ts", 2, "Inline");
+        let mut publications = PublicationsFile::empty();
+        publications.publications.insert(
+            id.clone(),
+            PublicationEntry {
+                state: ProposalState::InFlight,
+                reviewed_commit: "c0ffee".into(),
+                link: None,
+                reason: None,
+                updated_at: 1,
+            },
+        );
+        write_publications(&dir.0, &publications).unwrap();
+
+        let view = read_review_comments_in(
+            &ReviewLocks::default(),
+            "rev-interrupted",
+            &dir.0,
+            &known(),
+        )
+        .unwrap();
+        assert_eq!(view.proposals[0].state, ProposalState::Failed);
+        assert_eq!(view.proposals[0].reason.as_deref(), Some("interrompue"));
+        let stored = read_publications(&dir.0).unwrap();
+        assert_eq!(stored.publications[&id].state, ProposalState::Failed);
+        assert_eq!(
+            stored.publications[&id].reason.as_deref(),
+            Some("interrompue")
+        );
+    }
+
+    #[test]
+    fn read_during_flight_keeps_the_in_flight_state() {
+        let dir = publish_fixture("read-in-flight", Some("c0ffee"));
+        let locks = ReviewLocks::default();
+        let id = proposal_id("security", "src/a.ts", 2, "Inline");
+        let mut during = None;
+        let published = publish_in(&locks, "rev-read-flight", &dir.0, &known(), &id, |_, _| {
+            during = Some(read_review_comments_in(
+                &locks,
+                "rev-read-flight",
+                &dir.0,
+                &known(),
+            ));
+            Ok(GH_OK.into())
+        })
+        .unwrap();
+        let view = during.unwrap().unwrap();
+        assert_eq!(view.proposals[0].state, ProposalState::InFlight);
+        assert_eq!(view.proposals[0].reason, None);
+        assert_eq!(published.state, ProposalState::Published);
+    }
+
+    #[test]
+    fn publishing_leaves_the_review_report_untouched() {
+        let dir = publish_fixture("report-untouched", Some("c0ffee"));
+        let report = "# Rapport\n\nContenu intact.\n";
+        fs::write(dir.0.join("rapport.md"), report).unwrap();
+        let calls = Cell::new(0);
+        let id = proposal_id("security", "src/a.ts", 2, "Inline");
+        publish_in(
+            &ReviewLocks::default(),
+            "rev-report",
+            &dir.0,
+            &known(),
+            &id,
+            gh_double(&calls, Ok(GH_OK)),
+        )
+        .unwrap();
+        assert_eq!(calls.get(), 1);
+        assert_eq!(fs::read_to_string(dir.0.join("rapport.md")).unwrap(), report);
     }
 
     #[test]
@@ -1208,10 +1367,7 @@ diff --git "a/x y.rs" "b/x y.rs"
             &dir.0,
             &known(),
             &id,
-            |_, _| {
-                calls.set(calls.get() + 1);
-                Ok(GH_OK.into())
-            },
+            gh_double(&calls, Ok(GH_OK)),
         )
         .unwrap_err();
         assert_eq!(calls.get(), 0);

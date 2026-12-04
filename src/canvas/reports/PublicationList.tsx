@@ -117,6 +117,16 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
                         Publier
                       </button>
                     )}
+                    {canPublish && proposal.state === "échec" && (
+                      <button
+                        type="button"
+                        className="nodrag publication-button"
+                        disabled={publishing.has(proposal.id)}
+                        onClick={() => void publish(proposal)}
+                      >
+                        Réessayer
+                      </button>
+                    )}
                     {(shownState === "en attente" || shownState === "échec") && (
                       <button type="button" className="nodrag publication-button" onClick={() => void reject(proposal)}>
                         Rejeter

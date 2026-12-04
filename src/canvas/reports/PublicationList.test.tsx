@@ -119,6 +119,31 @@ describe("PublicationList", () => {
     expect(container.textContent).toContain("refusé par GitHub");
   });
 
+  it("réessaie une publication en échec, bouton désactivé pendant l'appel", async () => {
+    await render([proposal({ state: "échec", reason: "refusé par GitHub" })]);
+    let resolveRetry!: (value: Proposal) => void;
+    vi.mocked(invoke).mockImplementation((command: string) => {
+      if (command === "publish_review_comment") {
+        return new Promise<Proposal>((resolve) => (resolveRetry = resolve));
+      }
+      throw new Error(`commande inattendue : ${command}`);
+    });
+
+    const retry = () => Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (button) => button.textContent === "Réessayer",
+    );
+    expect(container.textContent).toContain("refusé par GitHub");
+    act(() => retry()!.click());
+
+    expect(publishCalls()).toHaveLength(1);
+    expect(retry()!.disabled).toBe(true);
+    expect(container.querySelector("li")?.dataset.state).toBe("en cours");
+
+    await act(async () => resolveRetry(proposal({ state: "publiée", link: "https://github.com/o/r/pull/1#discussion_r2" })));
+    expect(container.querySelector("li")?.dataset.state).toBe("publiée");
+    expect(retry()).toBeUndefined();
+  });
+
   it("rejette la proposition puis recharge la liste sans bouton d'action", async () => {
     await render([proposal()]);
     vi.mocked(invoke).mockImplementation(async (command: string) => {
