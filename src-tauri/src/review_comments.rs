@@ -617,6 +617,67 @@ pub fn publish_review_comment(
     )
 }
 
+/// Rejet définitif : `en attente` (sans entrée de publication) ou `échec` devient `rejetée`.
+fn reject_in(
+    locks: &ReviewLocks,
+    review_id: &str,
+    dir: &Path,
+    known: &[String],
+    id: &str,
+) -> Result<Proposal, String> {
+    let key: InFlightKey = (review_id.to_string(), id.to_string());
+    update_publications(locks, review_id, dir, |file| {
+        let view = read_review_comments_in(dir, known)?;
+        if view.status != CommentsStatus::Ok {
+            return Err(view
+                .status_reason
+                .unwrap_or_else(|| "commentaires.json absent.".into()));
+        }
+        let mut proposal = view
+            .proposals
+            .into_iter()
+            .find(|proposal| proposal.id == id)
+            .ok_or("Proposition introuvable.")?;
+
+        if in_flight().contains(&key) || proposal.state == ProposalState::InFlight {
+            return Err("Publication en cours : rejet impossible.".into());
+        }
+        if proposal.state == ProposalState::Published {
+            return Err("Proposition déjà publiée : rejet impossible.".into());
+        }
+        if proposal.state == ProposalState::Rejected {
+            return Ok(proposal);
+        }
+
+        file.publications.insert(
+            id.to_string(),
+            PublicationEntry {
+                state: ProposalState::Rejected,
+                reviewed_commit: proposal.reviewed_commit.clone(),
+                link: None,
+                reason: None,
+                updated_at: now_ms(),
+            },
+        );
+        proposal.state = ProposalState::Rejected;
+        proposal.reason = None;
+        Ok(proposal)
+    })
+}
+
+#[tauri::command]
+pub fn reject_review_comment(
+    app: AppHandle,
+    locks: State<'_, ReviewLocks>,
+    workspace_id: String,
+    review_id: String,
+    known_reviewers: Vec<String>,
+    id: String,
+) -> Result<Proposal, String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    reject_in(&locks, &review_id, &dir, &known_reviewers, &id)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -630,7 +691,7 @@ mod tests {
         COMMENTS_FILE, CommentsStatus, MAX_BODY_CHARS, PR_DIFF_FILE, PUBLICATIONS_FILE, Placement,
         ProposalState, PublicationEntry, PublicationsFile, check_comment, fnv1a_64, in_flight,
         new_side_lines, proposal_id, publish_in, read_publications, read_review_comments_in,
-        update_publications, write_publications,
+        reject_in, update_publications, write_publications,
     };
     use crate::reviews::ReviewLocks;
 
@@ -1003,5 +1064,94 @@ diff --git "a/x y.rs" "b/x y.rs"
         .unwrap_err();
         assert!(err.contains("commit relu"), "{err}");
         assert!(!dir.0.join(PUBLICATIONS_FILE).exists());
+    }
+
+    #[test]
+    fn reject_marks_a_pending_proposal_as_rejected() {
+        let dir = publish_fixture("reject-pending", Some("c0ffee"));
+        let locks = ReviewLocks::default();
+        let id = proposal_id("security", "src/a.ts", 2, "Inline");
+        let rejected = reject_in(&locks, "rev-reject", &dir.0, &known(), &id).unwrap();
+        assert_eq!(rejected.state, ProposalState::Rejected);
+        let stored = read_publications(&dir.0).unwrap();
+        assert_eq!(stored.publications[&id].state, ProposalState::Rejected);
+    }
+
+    #[test]
+    fn reject_marks_a_failed_proposal_as_rejected() {
+        let dir = publish_fixture("reject-failed", Some("c0ffee"));
+        let locks = ReviewLocks::default();
+        let id = proposal_id("security", "src/a.ts", 2, "Inline");
+        publish_in(
+            &locks,
+            "rev-reject-failed",
+            &dir.0,
+            &known(),
+            &id,
+            |_, _| Err("Validation Failed".into()),
+        )
+        .unwrap();
+        let rejected = reject_in(&locks, "rev-reject-failed", &dir.0, &known(), &id).unwrap();
+        assert_eq!(rejected.state, ProposalState::Rejected);
+        assert_eq!(rejected.reason, None);
+    }
+
+    #[test]
+    fn reject_is_refused_while_in_flight_or_once_published() {
+        let dir = publish_fixture("reject-refused", Some("c0ffee"));
+        let locks = ReviewLocks::default();
+        let id = proposal_id("security", "src/a.ts", 2, "Inline");
+        let mut during_flight = None;
+        let published = publish_in(
+            &locks,
+            "rev-reject-refused",
+            &dir.0,
+            &known(),
+            &id,
+            |_, _| {
+                during_flight = Some(reject_in(
+                    &locks,
+                    "rev-reject-refused",
+                    &dir.0,
+                    &known(),
+                    &id,
+                ));
+                Ok(GH_OK.into())
+            },
+        )
+        .unwrap();
+        assert_eq!(published.state, ProposalState::Published);
+        let err = during_flight.unwrap().unwrap_err();
+        assert!(err.contains("en cours"), "{err}");
+
+        let err = reject_in(&locks, "rev-reject-refused", &dir.0, &known(), &id).unwrap_err();
+        assert!(err.contains("déjà publiée"), "{err}");
+        let stored = read_publications(&dir.0).unwrap();
+        assert_eq!(stored.publications[&id].state, ProposalState::Published);
+    }
+
+    #[test]
+    fn rejected_proposal_is_refused_by_publish_without_a_gh_call() {
+        let dir = publish_fixture("publish-rejected", Some("c0ffee"));
+        let locks = ReviewLocks::default();
+        let id = proposal_id("security", "src/a.ts", 2, "Inline");
+        reject_in(&locks, "rev-publish-rejected", &dir.0, &known(), &id).unwrap();
+        let calls = Cell::new(0);
+        let err = publish_in(
+            &locks,
+            "rev-publish-rejected",
+            &dir.0,
+            &known(),
+            &id,
+            |_, _| {
+                calls.set(calls.get() + 1);
+                Ok(GH_OK.into())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(calls.get(), 0);
+        assert!(err.contains("rejetée"), "{err}");
+        let stored = read_publications(&dir.0).unwrap();
+        assert_eq!(stored.publications[&id].state, ProposalState::Rejected);
     }
 }

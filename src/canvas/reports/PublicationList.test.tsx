@@ -119,6 +119,29 @@ describe("PublicationList", () => {
     expect(container.textContent).toContain("refusé par GitHub");
   });
 
+  it("rejette la proposition puis recharge la liste sans bouton d'action", async () => {
+    await render([proposal()]);
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "reject_review_comment") return proposal({ state: "rejetée" });
+      if (command === "read_review_comments") return view([proposal({ state: "rejetée" })]);
+      throw new Error(`commande inattendue : ${command}`);
+    });
+
+    const reject = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (button) => button.textContent === "Rejeter",
+    )!;
+    await act(async () => reject.click());
+
+    expect(invoke).toHaveBeenCalledWith("reject_review_comment", {
+      workspaceId: "ws-1",
+      reviewId: "rev-1",
+      knownReviewers: ["security"],
+      id: "p1",
+    });
+    expect(container.querySelector("li")?.dataset.state).toBe("rejetée");
+    expect(container.querySelector("button")).toBeNull();
+  });
+
   it("garde la proposition en attente et affiche l'erreur quand la publication est refusée avant appel", async () => {
     await render([proposal()]);
     vi.mocked(invoke).mockImplementation(async (command: string) => {

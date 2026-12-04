@@ -5,6 +5,7 @@ import { errorMessage } from "../images";
 import {
   publishReviewComment,
   readReviewComments,
+  rejectReviewComment,
   type Proposal,
   type ReviewCommentsView,
 } from "../reviews/commentsApi";
@@ -19,7 +20,7 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
   const store = useBoardApi();
   const [view, setView] = useState<ReviewCommentsView>();
   const [loadError, setLoadError] = useState<string>();
-  const [publishError, setPublishError] = useState<string>();
+  const [actionError, setActionError] = useState<string>();
   const [publishing, setPublishing] = useState<ReadonlySet<string>>(() => new Set());
   // Garde synchrone : deux clics dans le même tick ne doivent pas partir deux fois.
   const inFlight = useRef(new Set<string>());
@@ -44,7 +45,7 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
     if (inFlight.current.has(proposal.id)) return;
     inFlight.current.add(proposal.id);
     setPublishing(new Set(inFlight.current));
-    setPublishError(undefined);
+    setActionError(undefined);
     try {
       const { workspaceId } = store.getState();
       const next = await publishReviewComment(workspaceId, reviewId, knownReviewers, proposal.id);
@@ -52,10 +53,21 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
         current && { ...current, proposals: current.proposals.map((p) => (p.id === next.id ? next : p)) },
       );
     } catch (err) {
-      setPublishError(`Publication impossible : ${errorMessage(err)}`);
+      setActionError(`Publication impossible : ${errorMessage(err)}`);
     } finally {
       inFlight.current.delete(proposal.id);
       setPublishing(new Set(inFlight.current));
+    }
+  }
+
+  async function reject(proposal: Proposal) {
+    setActionError(undefined);
+    try {
+      const { workspaceId } = store.getState();
+      await rejectReviewComment(workspaceId, reviewId, knownReviewers, proposal.id);
+      setView(await readReviewComments(workspaceId, reviewId, knownReviewers));
+    } catch (err) {
+      setActionError(`Rejet impossible : ${errorMessage(err)}`);
     }
   }
 
@@ -80,7 +92,7 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
   return (
     <section className="publication-list" aria-label="Commentaires proposés">
       <p className="publication-title">Commentaires proposés</p>
-      {publishError && <p role="alert" className="report-error-reason">{publishError}</p>}
+      {actionError && <p role="alert" className="report-error-reason">{actionError}</p>}
       <ul>
         {view.proposals.map((proposal) => {
           const shownState = publishing.has(proposal.id) ? "en cours" : proposal.state;
@@ -101,6 +113,11 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
                 {canPublish && shownState === "en attente" && (
                   <button type="button" className="nodrag publication-button" onClick={() => void publish(proposal)}>
                     Publier
+                  </button>
+                )}
+                {(shownState === "en attente" || shownState === "échec") && (
+                  <button type="button" className="nodrag publication-button" onClick={() => void reject(proposal)}>
+                    Rejeter
                   </button>
                 )}
                 {proposal.state === "publiée" && link !== undefined && (

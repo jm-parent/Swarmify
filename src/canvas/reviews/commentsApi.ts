@@ -48,3 +48,12 @@ export function publishReviewComment(
 ): Promise<Proposal> {
   return invoke<Proposal>("publish_review_comment", { workspaceId, reviewId, knownReviewers, id });
 }
+
+export function rejectReviewComment(
+  workspaceId: string,
+  reviewId: string,
+  knownReviewers: string[],
+  id: string,
+): Promise<Proposal> {
+  return invoke<Proposal>("reject_review_comment", { workspaceId, reviewId, knownReviewers, id });
+}
