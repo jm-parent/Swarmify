@@ -232,6 +232,14 @@ describe("commande delete_card", () => {
 });
 
 describe("commande add_reviewer, chemin du brief", () => {
+  it("accepte une apostrophe dans le chemin : elle reste littérale dans la chaîne entre guillemets", () => {
+    const { ctx } = contextFor([groupNode("g1", "Revue")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    const briefPath = "C:/Users/L'Oréal/reviews/r1/briefs/Alice.md";
+    const args = { reviewer: "Alice", title: "Alice", cli: "copilot", brief: "b", reviewId: "r1", groupId: "g1", briefPath };
+    expect(() => add.resolve!(args, ctx)).not.toThrow();
+  });
+
   it("rejette un guillemet typographique dans briefPath, qui PowerShell lit comme un guillemet", () => {
     const { ctx } = contextFor([groupNode("g1", "Revue")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;

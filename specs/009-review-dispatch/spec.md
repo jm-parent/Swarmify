@@ -94,7 +94,7 @@ Quand tous les reviewers ont fini, Swarmify demande à l'orchestrateur de rédig
 ### Edge Cases
 
 - Le plan n'arrive jamais : aucun délai n'est appliqué, la review reste `running` sans reviewer créé jusqu'à ce que l'utilisateur la clôture (FR-021).
-- Un second plan est écrit après un premier plan accepté : il est refusé, la review n'accepte qu'un plan.
+- Un second plan est écrit après un premier plan accepté : il est ignoré, la review n'accepte qu'un plan.
 - La branche de la PR est introuvable : la review passe à `error` avant la création de tout reviewer.
 - Swarmify redémarre pendant le dispatch : la review est traitée comme interrompue (comportement de 008), les reviewers déjà créés restent visibles.
 - Deux écritures concurrentes de `review.json` (fin d'un reviewer et réconciliation au démarrage) : aucune écriture ne doit être perdue, et `dismissed: true` n'est jamais réinitialisé.
