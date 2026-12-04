@@ -431,7 +431,7 @@ fn apply_outcome(record: &mut ReviewRecord, outcome: ReviewOutcome, now: u64) {
     }
 }
 
-fn read_review_record(dir: &Path) -> Result<ReviewRecord, String> {
+pub(crate) fn read_review_record(dir: &Path) -> Result<ReviewRecord, String> {
     let body = fs::read_to_string(dir.join("review.json"))
         .map_err(|err| format!("review.json illisible : {err}"))?;
     let record: ReviewRecord =

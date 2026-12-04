@@ -59,7 +59,7 @@ fn review_files_exist_in(dir: &Path, paths: &[String]) -> Result<Vec<String>, St
     Ok(missing)
 }
 
-fn is_confined_relative(raw: &str) -> bool {
+pub(crate) fn is_confined_relative(raw: &str) -> bool {
     !raw.is_empty()
         && !raw.starts_with(['/', '\\'])
         && Path::new(raw)

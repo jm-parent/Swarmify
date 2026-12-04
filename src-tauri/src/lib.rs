@@ -72,6 +72,7 @@ pub fn run() {
             review_dispatch::review_files_exist,
             review_dispatch::prepare_review_worktree,
             review_dispatch::check_review_worktree,
+            review_comments::read_review_comments,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -6,10 +6,17 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::AppHandle;
 
 use crate::hooks::write_atomic;
-use crate::reviews::{ReviewLocks, with_review_lock};
+use crate::review_dispatch::is_confined_relative;
+use crate::reviews::{ReviewLocks, read_review_record, review_dir, with_review_lock};
 
+const COMMENTS_FILE: &str = "commentaires.json";
+const COMMENTS_VERSION: u64 = 1;
+const PR_DIFF_FILE: &str = "pr.diff";
+const MAX_BODY_CHARS: usize = 65_536;
 const PUBLICATIONS_FILE: &str = "publications.json";
 const PUBLICATIONS_VERSION: u32 = 1;
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -75,6 +82,8 @@ pub struct ReviewCommentsView {
     pub status_reason: Option<String>,
     pub proposals: Vec<Proposal>,
     pub rejected: Vec<RejectedEntry>,
+    /// Problèmes non bloquants (pr.diff, publications.json, review.json) : la lecture continue.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,15 +216,237 @@ fn write_publications(dir: &Path, file: &PublicationsFile) -> Result<(), String>
     write_atomic(&dir.join(PUBLICATIONS_FILE), &body)
 }
 
+enum CommentsFile {
+    Absent,
+    Readable(Vec<Value>),
+    Unreadable(String),
+}
+
+#[derive(Deserialize)]
+struct RawCommentsFile {
+    version: Option<u64>,
+    comments: Option<Vec<Value>>,
+}
+
+fn read_comments_file(dir: &Path) -> CommentsFile {
+    let body = match fs::read_to_string(dir.join(COMMENTS_FILE)) {
+        Ok(body) => body,
+        Err(err) if err.kind() == ErrorKind::NotFound => return CommentsFile::Absent,
+        Err(err) => {
+            return CommentsFile::Unreadable(format!("commentaires.json illisible : {err}"));
+        }
+    };
+    let file: RawCommentsFile = match serde_json::from_str(&body) {
+        Ok(file) => file,
+        Err(err) => return CommentsFile::Unreadable(format!("commentaires.json invalide : {err}")),
+    };
+    if file.version != Some(COMMENTS_VERSION) {
+        let version = file
+            .version
+            .map_or("absente".to_string(), |v| v.to_string());
+        return CommentsFile::Unreadable(format!(
+            "version de commentaires.json non prise en charge : {version}"
+        ));
+    }
+    match file.comments {
+        Some(comments) => CommentsFile::Readable(comments),
+        None => CommentsFile::Unreadable("commentaires.json : champ comments absent".to_string()),
+    }
+}
+
+struct CheckedComment {
+    reviewer: String,
+    path: String,
+    line: u64,
+    body: String,
+}
+
+/// Règles de `contracts/commentaires-json.md`. Une ligne hors diff n'est pas refusée : elle
+/// devient un commentaire général au placement.
+fn check_comment(entry: &Value, known: &[String]) -> Result<CheckedComment, String> {
+    if !entry.is_object() {
+        return Err("entrée qui n'est pas un objet".into());
+    }
+    let reviewer = entry
+        .get("reviewer")
+        .and_then(Value::as_str)
+        .ok_or("reviewer absent ou non textuel")?;
+    if !known.iter().any(|name| name == reviewer) {
+        return Err(format!("reviewer inconnu : {reviewer}"));
+    }
+    let path = entry
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or("path absent ou non textuel")?;
+    if !is_confined_relative(path) {
+        return Err(format!("chemin refusé : {path}"));
+    }
+    let line = entry
+        .get("line")
+        .and_then(Value::as_u64)
+        .filter(|line| *line >= 1)
+        .ok_or("line doit être un entier supérieur ou égal à 1")?;
+    let body = entry
+        .get("body")
+        .and_then(Value::as_str)
+        .ok_or("body absent ou non textuel")?;
+    if body.trim().is_empty() {
+        return Err("body vide".into());
+    }
+    if body.chars().count() > MAX_BODY_CHARS {
+        return Err(format!(
+            "body trop long (maximum {MAX_BODY_CHARS} caractères)"
+        ));
+    }
+    Ok(CheckedComment {
+        reviewer: reviewer.to_string(),
+        path: path.to_string(),
+        line,
+        body: body.to_string(),
+    })
+}
+
+fn read_side_lines(dir: &Path, warnings: &mut Vec<String>) -> HashMap<String, HashSet<u64>> {
+    match fs::read_to_string(dir.join(PR_DIFF_FILE)) {
+        Ok(diff) => new_side_lines(&diff),
+        Err(err) => {
+            warnings.push(format!(
+                "pr.diff illisible, toutes les propositions sont générales : {err}"
+            ));
+            HashMap::new()
+        }
+    }
+}
+
+fn read_publications_or_empty(dir: &Path, warnings: &mut Vec<String>) -> PublicationsFile {
+    read_publications(dir).unwrap_or_else(|err| {
+        warnings.push(format!("{err} ; aucune publication n'est affichée"));
+        PublicationsFile::empty()
+    })
+}
+
+fn read_reviewed_commit(dir: &Path, warnings: &mut Vec<String>) -> String {
+    match read_review_record(dir) {
+        // Absent avant la spec 011 : la publication refusera la proposition.
+        Ok(record) => record.reviewed_commit.unwrap_or_default(),
+        Err(err) => {
+            warnings.push(format!("{err} ; le commit relu est inconnu"));
+            String::new()
+        }
+    }
+}
+
+fn to_proposal(
+    comment: CheckedComment,
+    side_lines: &HashMap<String, HashSet<u64>>,
+    publications: &PublicationsFile,
+    reviewed_commit: &str,
+) -> Proposal {
+    let id = proposal_id(
+        &comment.reviewer,
+        &comment.path,
+        comment.line,
+        &comment.body,
+    );
+    let placement = if side_lines
+        .get(&comment.path)
+        .is_some_and(|lines| lines.contains(&comment.line))
+    {
+        Placement::Inline
+    } else {
+        Placement::General
+    };
+    let publication = publications.publications.get(&id);
+    Proposal {
+        state: publication.map_or(ProposalState::Pending, |entry| entry.state),
+        reason: publication.and_then(|entry| entry.reason.clone()),
+        link: publication.and_then(|entry| entry.link.clone()),
+        reviewed_commit: reviewed_commit.to_string(),
+        id,
+        reviewer: comment.reviewer,
+        path: comment.path,
+        line: comment.line,
+        body: comment.body,
+        placement,
+    }
+}
+
+fn read_review_comments_in(dir: &Path, known: &[String]) -> Result<ReviewCommentsView, String> {
+    if !dir.is_dir() {
+        return Err("Dossier de la review introuvable.".into());
+    }
+    let mut warnings = Vec::new();
+    let entries = match read_comments_file(dir) {
+        CommentsFile::Absent => {
+            return Ok(ReviewCommentsView {
+                status: CommentsStatus::Absent,
+                status_reason: None,
+                proposals: Vec::new(),
+                rejected: Vec::new(),
+                warnings,
+            });
+        }
+        CommentsFile::Unreadable(reason) => {
+            return Ok(ReviewCommentsView {
+                status: CommentsStatus::Illisible,
+                status_reason: Some(reason),
+                proposals: Vec::new(),
+                rejected: Vec::new(),
+                warnings,
+            });
+        }
+        CommentsFile::Readable(entries) => entries,
+    };
+    let side_lines = read_side_lines(dir, &mut warnings);
+    let publications = read_publications_or_empty(dir, &mut warnings);
+    let reviewed_commit = read_reviewed_commit(dir, &mut warnings);
+
+    let mut proposals = Vec::new();
+    let mut rejected = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        match check_comment(entry, known) {
+            Ok(comment) => proposals.push(to_proposal(
+                comment,
+                &side_lines,
+                &publications,
+                &reviewed_commit,
+            )),
+            Err(reason) => rejected.push(RejectedEntry { index, reason }),
+        }
+    }
+    Ok(ReviewCommentsView {
+        status: CommentsStatus::Ok,
+        status_reason: None,
+        proposals,
+        rejected,
+        warnings,
+    })
+}
+
+#[tauri::command]
+pub fn read_review_comments(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    known_reviewers: Vec<String>,
+) -> Result<ReviewCommentsView, String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    read_review_comments_in(&dir, &known_reviewers)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
     use std::fs;
     use std::path::{Path, PathBuf};
 
+    use serde_json::{Value, json};
+
     use super::{
-        PUBLICATIONS_FILE, ProposalState, PublicationEntry, fnv1a_64, new_side_lines, proposal_id,
-        read_publications, update_publications,
+        COMMENTS_FILE, CommentsStatus, MAX_BODY_CHARS, PR_DIFF_FILE, PUBLICATIONS_FILE, Placement,
+        ProposalState, PublicationEntry, PublicationsFile, check_comment, fnv1a_64, new_side_lines,
+        proposal_id, read_publications, read_review_comments_in, update_publications,
+        write_publications,
     };
     use crate::reviews::ReviewLocks;
 
@@ -331,5 +562,136 @@ diff --git "a/x y.rs" "b/x y.rs"
             fs::read_to_string(dir.0.join(PUBLICATIONS_FILE)).unwrap(),
             "{ pas du json"
         );
+    }
+
+    fn known() -> Vec<String> {
+        vec!["security".to_string(), "perf".to_string()]
+    }
+
+    fn entry(reviewer: &str, path: &str, line: Value, body: &str) -> Value {
+        json!({ "reviewer": reviewer, "path": path, "line": line, "body": body })
+    }
+
+    #[test]
+    fn check_comment_refuses_unknown_or_missing_reviewer() {
+        let unknown = entry("intrus", "src/a.ts", json!(1), "Corps");
+        assert!(check_comment(&unknown, &known()).is_err());
+        let missing = json!({ "path": "src/a.ts", "line": 1, "body": "Corps" });
+        assert!(check_comment(&missing, &known()).is_err());
+        assert!(check_comment(&entry("perf", "src/a.ts", json!(1), "Corps"), &known()).is_ok());
+    }
+
+    #[test]
+    fn check_comment_refuses_unsafe_paths_and_accepts_spaces_and_quotes() {
+        for path in ["../x", "/abs", "a/../b", ""] {
+            assert!(
+                check_comment(&entry("perf", path, json!(1), "Corps"), &known()).is_err(),
+                "{path} doit être refusé"
+            );
+        }
+        for path in ["src/a b.ts", "src/\"q\".ts"] {
+            assert!(
+                check_comment(&entry("perf", path, json!(1), "Corps"), &known()).is_ok(),
+                "{path} doit être accepté"
+            );
+        }
+    }
+
+    #[test]
+    fn check_comment_requires_an_integer_line_of_at_least_one() {
+        for line in [json!(0), json!("12"), json!(1.5), json!(-1)] {
+            assert!(
+                check_comment(&entry("perf", "src/a.ts", line.clone(), "Corps"), &known()).is_err(),
+                "{line} doit être refusé"
+            );
+        }
+        assert!(check_comment(&entry("perf", "src/a.ts", json!(1), "Corps"), &known()).is_ok());
+    }
+
+    #[test]
+    fn check_comment_requires_a_body_within_the_limit() {
+        assert!(check_comment(&entry("perf", "src/a.ts", json!(1), "  \n "), &known()).is_err());
+        let too_long = "x".repeat(MAX_BODY_CHARS + 1);
+        assert!(check_comment(&entry("perf", "src/a.ts", json!(1), &too_long), &known()).is_err());
+        let at_limit = "x".repeat(MAX_BODY_CHARS);
+        assert!(check_comment(&entry("perf", "src/a.ts", json!(1), &at_limit), &known()).is_ok());
+    }
+
+    #[test]
+    fn absent_comments_file_means_no_proposal_and_no_error() {
+        let dir = TempDir::new("absent");
+        let view = read_review_comments_in(&dir.0, &known()).unwrap();
+        assert_eq!(view.status, CommentsStatus::Absent);
+        assert!(view.proposals.is_empty() && view.rejected.is_empty());
+    }
+
+    #[test]
+    fn unreadable_comments_file_gives_no_proposal_and_a_reason() {
+        let dir = TempDir::new("unreadable-comments");
+        for body in ["{ pas du json", r#"{"version": 2, "comments": []}"#] {
+            fs::write(dir.0.join(COMMENTS_FILE), body).unwrap();
+            let view = read_review_comments_in(&dir.0, &known()).unwrap();
+            assert_eq!(view.status, CommentsStatus::Illisible);
+            assert!(view.status_reason.is_some());
+            assert!(view.proposals.is_empty());
+        }
+    }
+
+    #[test]
+    fn comments_are_placed_checked_and_joined_with_publications() {
+        let dir = TempDir::new("integrated");
+        fs::write(
+            dir.0.join(PR_DIFF_FILE),
+            "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,1 +1,2 @@\n keep\n+added\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.0.join(COMMENTS_FILE),
+            r#"{"version": 1, "comments": [
+                {"reviewer": "security", "path": "src/a.ts", "line": 2, "body": "Inline"},
+                {"reviewer": "perf", "path": "src/a.ts", "line": 99, "body": "Général"},
+                {"reviewer": "intrus", "path": "src/a.ts", "line": 1, "body": "Rejeté"}
+            ]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.0.join("review.json"),
+            r#"{
+  "version": 1, "reviewId": "rev-1", "groupId": "node-42",
+  "prRef": { "owner": "jm-parent", "repo": "Swarmify", "number": 123 },
+  "state": "done", "startedAt": 1, "endedAt": null, "errorReason": null,
+  "failedReviewers": [], "dismissed": false, "reviewedCommit": "c0ffee"
+}"#,
+        )
+        .unwrap();
+        let inline_id = proposal_id("security", "src/a.ts", 2, "Inline");
+        let mut publications = PublicationsFile::empty();
+        publications.publications.insert(
+            inline_id.clone(),
+            PublicationEntry {
+                state: ProposalState::Published,
+                reviewed_commit: "c0ffee".into(),
+                link: Some("https://example.test/1".into()),
+                reason: None,
+                updated_at: 1,
+            },
+        );
+        write_publications(&dir.0, &publications).unwrap();
+
+        let view = read_review_comments_in(&dir.0, &known()).unwrap();
+        assert_eq!(view.status, CommentsStatus::Ok);
+        assert!(view.warnings.is_empty());
+        assert_eq!(view.rejected.len(), 1);
+        assert_eq!(view.rejected[0].index, 2);
+        assert_eq!(view.proposals.len(), 2);
+        let inline = &view.proposals[0];
+        assert_eq!(inline.id, inline_id);
+        assert_eq!(inline.placement, Placement::Inline);
+        assert_eq!(inline.state, ProposalState::Published);
+        assert_eq!(inline.link.as_deref(), Some("https://example.test/1"));
+        assert_eq!(inline.reviewed_commit, "c0ffee");
+        let general = &view.proposals[1];
+        assert_eq!(general.placement, Placement::General);
+        assert_eq!(general.state, ProposalState::Pending);
     }
 }
