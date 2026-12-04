@@ -137,13 +137,15 @@ fn prepare_worktree(
 
 // Lecture seule : n'écrit aucun fichier ; `record_review_outcome` seul écrit `review.json`.
 #[tauri::command]
-pub fn check_review_worktree(
+pub async fn check_review_worktree(
     app: AppHandle,
     workspace_id: String,
     review_id: String,
 ) -> Result<Vec<String>, String> {
     let worktree = review_dir(&app, &workspace_id, &review_id)?.join("worktree");
-    check_worktree_in(&worktree)
+    tauri::async_runtime::spawn_blocking(move || check_worktree_in(&worktree))
+        .await
+        .map_err(|err| format!("Lecture du worktree interrompue : {err}"))?
 }
 
 // `--no-optional-locks` empêche `status` de rafraîchir l'index du worktree.
@@ -157,27 +159,31 @@ fn check_worktree_in(worktree: &Path) -> Result<Vec<String>, String> {
             "--no-optional-locks",
             "status",
             "--porcelain",
+            "-z",
             "--untracked-files=no",
         ],
     )?;
     Ok(parse_porcelain_paths(&output))
 }
 
-// Format `XY chemin` ; pour un renommage (`R  ancien -> nouveau`), le chemin utile est la destination.
+// Porcelain `-z` : entrées `XY chemin` terminées par NUL, jamais entre guillemets. Un renommage ou une
+// copie est suivi du champ source, sauté ici : le chemin utile est la destination.
 fn parse_porcelain_paths(output: &str) -> Vec<String> {
-    output
-        .lines()
-        .filter(|line| !line.starts_with("??"))
-        .filter_map(|line| {
-            let status = line.get(..2)?;
-            let path = line.get(3..)?.trim_end_matches('\r');
-            let destination = match path.split_once(" -> ") {
-                Some((_, new)) if status.contains(['R', 'C']) => new,
-                _ => path,
-            };
-            Some(destination.to_string())
-        })
-        .collect()
+    let mut fields = output.split('\0');
+    let mut paths = Vec::new();
+    while let Some(entry) = fields.next() {
+        let (Some(status), Some(path)) = (entry.get(..2), entry.get(3..)) else {
+            continue;
+        };
+        if status == "??" {
+            continue;
+        }
+        if status.contains(['R', 'C']) {
+            fields.next();
+        }
+        paths.push(path.to_string());
+    }
+    paths
 }
 
 fn validate_pr_ref(owner: &str, repo: &str, number: u64) -> Result<(), String> {
@@ -565,10 +571,10 @@ mod tests {
 
     #[test]
     fn parse_porcelain_paths_keeps_tracked_changes_and_skips_untracked() {
-        let output = " M a.txt\nM  b.txt\n?? c.txt\nR  old.txt -> new.txt\n";
+        let output = " M a.txt\0M  b.txt\0?? c.txt\0R  new.txt\0old.txt\0M  caf\u{e9} notes.md\0R  renamed.md\0old -> source.md\0";
         assert_eq!(
             parse_porcelain_paths(output),
-            vec!["a.txt", "b.txt", "new.txt"]
+            vec!["a.txt", "b.txt", "new.txt", "caf\u{e9} notes.md", "renamed.md"]
         );
     }
 
@@ -596,6 +602,15 @@ mod tests {
         assert_eq!(
             check_worktree_in(&dir.0),
             Ok(vec!["tracked.txt".to_string()])
+        );
+    }
+
+    #[test]
+    fn check_worktree_errors_when_worktree_is_missing() {
+        let dir = TempDir::new("missing-worktree");
+        assert_eq!(
+            check_worktree_in(&dir.0.join("worktree")),
+            Err("Worktree de la review introuvable.".to_string())
         );
     }
 }
