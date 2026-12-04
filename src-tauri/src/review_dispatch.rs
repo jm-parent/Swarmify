@@ -128,7 +128,7 @@ fn prepare_worktree(
     let cache_str = path_str(&cache)?;
     let _guard = CACHE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     sync_bare_cache(&origin, &cache, &head.ref_name)?;
-    run_git(
+    run_git_bare(
         cache_str,
         &["worktree", "add", "--detach", worktree, &head.oid],
     )?;
@@ -210,8 +210,8 @@ fn bare_cache_path(workspace_root: &Path, owner: &str, repo: &str) -> PathBuf {
 fn sync_bare_cache(origin: &str, cache: &Path, ref_name: &str) -> Result<(), String> {
     let cache_str = path_str(cache)?;
     if cache.exists() {
-        run_git(cache_str, &["remote", "set-url", "origin", origin])?;
-        return run_git(cache_str, &["fetch", "origin", ref_name]);
+        run_git_bare(cache_str, &["remote", "set-url", "origin", origin])?;
+        return run_git_bare(cache_str, &["fetch", "origin", ref_name]);
     }
     clone_bare_cache(origin, cache)
 }
@@ -266,9 +266,18 @@ fn run_git(folder: &str, args: &[&str]) -> Result<(), String> {
     run_git_stdout(folder, args).map(|_| ())
 }
 
+// Un dépôt nu n'est pas découvert par `-C` quand git tourne avec `safe.bareRepository=explicit` : on le désigne par `--git-dir`.
+fn run_git_bare(git_dir: &str, args: &[&str]) -> Result<(), String> {
+    run_git_scoped(&["--git-dir", git_dir], args).map(|_| ())
+}
+
 fn run_git_stdout(folder: &str, args: &[&str]) -> Result<String, String> {
+    run_git_scoped(&["-C", folder], args)
+}
+
+fn run_git_scoped(scope: &[&str], args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
-        .args(["-C", folder])
+        .args(scope)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
