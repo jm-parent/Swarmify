@@ -22,6 +22,27 @@ vi.mock("../boardStore", () => ({ useBoardApi: () => store }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+function cardProps(state: "running" | "done") {
+  return {
+    id: "card-1",
+    selected: false,
+    data: {
+      title: "Rapport de revue",
+      status: "idle",
+      collapsed: false,
+      review: {
+        reviewId: "rev-1",
+        groupId: "group-1",
+        prRef: { owner: "o", repo: "r", number: 1 },
+        state,
+        failedReviewers: [],
+        dismissed: false,
+        report: { kind: "missing", expectedPath: "x" },
+      },
+    },
+  } as unknown as NodeProps<BoardNode>;
+}
+
 describe("PrReportCard : clore une review", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -32,25 +53,7 @@ describe("PrReportCard : clore une review", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
-    const props = {
-      id: "card-1",
-      selected: false,
-      data: {
-        title: "Rapport de revue",
-        status: "idle",
-        collapsed: false,
-        review: {
-          reviewId: "rev-1",
-          groupId: "group-1",
-          prRef: { owner: "o", repo: "r", number: 1 },
-          state: "running",
-          failedReviewers: [],
-          dismissed: false,
-          report: { kind: "missing", expectedPath: "x" },
-        },
-      },
-    } as unknown as NodeProps<BoardNode>;
-    act(() => root.render(createElement(PrReportCard, props)));
+    act(() => root.render(createElement(PrReportCard, cardProps("running"))));
   });
 
   afterEach(() => {
@@ -70,5 +73,34 @@ describe("PrReportCard : clore une review", () => {
     await act(async () => document.querySelector<HTMLButtonElement>(".confirm-danger")!.click());
     expect(closeReview).toHaveBeenCalledWith("ws-1", "rev-1");
     expect(updateCard).toHaveBeenCalledWith("card-1", { review: expect.objectContaining({ state: "error" }) });
+  });
+
+  it("Annuler ferme le dialogue sans clore la review", () => {
+    act(() => container.querySelector<HTMLButtonElement>(".report-close")!.click());
+    act(() => document.querySelector<HTMLButtonElement>(".confirm-cancel")!.click());
+
+    expect(closeReview).not.toHaveBeenCalled();
+    expect(document.querySelector(".confirm-card")).toBeNull();
+  });
+
+  it("pendant la clôture, le bouton affiche « Annulation… » et est désactivé", async () => {
+    let resolveClose!: (value: Awaited<ReturnType<typeof closeReview>>) => void;
+    vi.mocked(closeReview).mockReturnValue(new Promise((resolve) => (resolveClose = resolve)));
+
+    act(() => container.querySelector<HTMLButtonElement>(".report-close")!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>(".confirm-danger")!.click());
+
+    const button = container.querySelector<HTMLButtonElement>(".report-close")!;
+    expect(button.textContent).toBe("Annulation…");
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => resolveClose({ state: "error" } as Awaited<ReturnType<typeof closeReview>>));
+  });
+
+  it("n'affiche pas le bouton Clore une fois la review terminée", () => {
+    act(() => root.render(createElement(PrReportCard, cardProps("done"))));
+
+    expect(container.querySelector(".report-close")).toBeNull();
   });
 });

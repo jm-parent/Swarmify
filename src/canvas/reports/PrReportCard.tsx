@@ -147,7 +147,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
         </div>
       ) : (
         <>
-          {confirmClose && (
+          {confirmClose && review.state === "running" && (
             <ConfirmDialog
               title="Clore la review ?"
               message="La review sera annulée et passée en erreur (« annulée par l'utilisateur »). Elle ne peut pas être reprise."
