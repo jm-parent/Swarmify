@@ -104,6 +104,9 @@ fn prepare_worktree(
             worktree.display()
         ));
     }
+    let review_dir = worktree
+        .parent()
+        .ok_or("Dossier de la review introuvable.")?;
     let worktree = worktree.to_str().ok_or("Chemin du worktree non UTF-8.")?;
 
     let repo_full = format!("{owner}/{repo}");
@@ -124,6 +127,8 @@ fn prepare_worktree(
         .filter(|url| remote_points_to(url, owner, repo))
         .ok_or_else(|| format!("L'origine du dépôt local ne pointe pas sur {repo_full}."))?;
 
+    write_pr_context(review_dir, &repo_full, number)?;
+
     let cache = bare_cache_path(workspace_root, owner, repo);
     let cache_str = path_str(&cache)?;
     let _guard = CACHE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
@@ -133,6 +138,31 @@ fn prepare_worktree(
         &["worktree", "add", "--detach", worktree, &head.oid],
     )?;
     Ok(worktree.to_string())
+}
+
+// Le reviewer n'a pas de shell : le contexte de la PR est posé à côté du worktree, hors du dépôt.
+fn write_pr_context(review_dir: &Path, repo_full: &str, number: u64) -> Result<(), String> {
+    let number = number.to_string();
+    let details = run_gh(&[
+        "pr",
+        "view",
+        &number,
+        "--repo",
+        repo_full,
+        "--json",
+        "title,body,url,baseRefName,headRefName,changedFiles,additions,deletions",
+    ])
+    .map_err(gh_failure)?;
+    let diff = run_gh(&["pr", "diff", &number, "--repo", repo_full]).map_err(gh_failure)?;
+    let markdown = pr_markdown(&details)?;
+
+    fs::create_dir_all(review_dir)
+        .map_err(|err| format!("Dossier de la review inaccessible : {err}"))?;
+    fs::write(review_dir.join("pr.md"), markdown)
+        .map_err(|err| format!("Écriture de pr.md impossible : {err}"))?;
+    fs::write(review_dir.join("pr.diff"), diff)
+        .map_err(|err| format!("Écriture de pr.diff impossible : {err}"))?;
+    Ok(())
 }
 
 // Lecture seule : n'écrit aucun fichier ; `record_review_outcome` seul écrit `review.json`.
@@ -310,6 +340,37 @@ struct RawLogin {
     login: String,
 }
 
+#[derive(Deserialize)]
+struct RawPrDetails {
+    title: String,
+    body: Option<String>,
+    url: String,
+    #[serde(rename = "baseRefName")]
+    base_ref_name: String,
+    #[serde(rename = "headRefName")]
+    head_ref_name: String,
+    #[serde(rename = "changedFiles")]
+    changed_files: u64,
+    additions: u64,
+    deletions: u64,
+}
+
+fn pr_markdown(json: &str) -> Result<String, String> {
+    let raw: RawPrDetails = serde_json::from_str(json)
+        .map_err(|_| "Réponse GitHub illisible pour les détails de la PR.".to_string())?;
+    Ok(format!(
+        "# {title}\n\n- URL : {url}\n- Branche : {head} → {base}\n- Fichiers modifiés : {files} (+{additions} / -{deletions})\n\n## Description\n\n{body}\n",
+        title = raw.title,
+        url = raw.url,
+        head = raw.head_ref_name,
+        base = raw.base_ref_name,
+        files = raw.changed_files,
+        additions = raw.additions,
+        deletions = raw.deletions,
+        body = raw.body.unwrap_or_default().trim(),
+    ))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct PrHead {
     ref_name: String,
@@ -357,8 +418,8 @@ mod tests {
 
     use super::{
         PrHead, bare_cache_path, check_worktree_in, parse_porcelain_paths, parse_pr_head,
-        partial_cache_path, read_review_plan_in, remote_points_to, review_files_exist_in,
-        validate_pr_ref,
+        partial_cache_path, pr_markdown, read_review_plan_in, remote_points_to,
+        review_files_exist_in, validate_pr_ref,
     };
     use serde_json::{Value, json};
     use std::process::Command;
@@ -504,6 +565,32 @@ mod tests {
                 "attendu refusé : {ref_name:?} {oid:?}"
             );
         }
+    }
+
+    #[test]
+    fn pr_markdown_keeps_title_refs_stats_and_body() {
+        let json = r#"{
+            "title": "Ajoute le cache",
+            "body": "  Corps de la PR.  ",
+            "url": "https://github.com/octo-cat/hello/pull/7",
+            "baseRefName": "main",
+            "headRefName": "feature/x",
+            "changedFiles": 2,
+            "additions": 30,
+            "deletions": 4
+        }"#;
+        let md = pr_markdown(json).unwrap();
+        assert!(md.starts_with("# Ajoute le cache\n"));
+        assert!(md.contains("feature/x → main"));
+        assert!(md.contains("2 (+30 / -4)"));
+        assert!(md.contains("Corps de la PR.\n"));
+    }
+
+    #[test]
+    fn pr_markdown_accepts_empty_body_and_refuses_garbage() {
+        let json = r#"{"title":"t","body":null,"url":"u","baseRefName":"main","headRefName":"h","changedFiles":0,"additions":0,"deletions":0}"#;
+        assert!(pr_markdown(json).unwrap().ends_with("## Description\n\n\n"));
+        assert!(pr_markdown("{}").is_err());
     }
 
     #[test]

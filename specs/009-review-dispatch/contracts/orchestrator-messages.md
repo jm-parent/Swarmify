@@ -10,6 +10,7 @@ Contenu attendu :
 
 - l'identifiant de la review et le dossier absolu `reviews/<reviewId>/`
 - la référence de la PR (`owner/repo#number`) et le chemin absolu du worktree, en lecture seule pour les reviewers
+- les chemins `pr.md` (titre, description, stats) et `pr.diff` (diff complet), écrits par Swarmify dans le dossier de la review ; les reviewers les lisent avec le worktree, sans shell
 - l'ordre d'écriture : d'abord un fichier `briefs/<reviewer>.md` par reviewer, puis `plan.json` en dernier
 - chaque fichier est écrit dans un fichier temporaire puis renommé (FR-020) ; un brief existant n'est jamais réécrit (FR-008)
 - le format de `plan.json` (renvoi au [contrat](./plan-json.md), pas de copie intégrale)
