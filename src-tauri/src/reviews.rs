@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+use crate::github::is_valid_name;
 use crate::hooks::{now_ms, write_atomic};
 use crate::workspaces::workspace_dir;
 
@@ -129,9 +130,25 @@ fn claim_startup_sweep(swept: &Mutex<Vec<PathBuf>>, reviews_dir: &Path) -> bool 
     true
 }
 
-/// Ids of reviews still running in this process. Always empty in 008; feature 009 feeds it.
+/// Review ids persisted as running by this process, kept in step with review.json.
+static ACTIVE_REVIEWS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Ids of reviews still running in this process; the startup sweep spares them.
 pub fn active_review_ids() -> HashSet<String> {
-    HashSet::new()
+    ACTIVE_REVIEWS
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .iter()
+        .cloned()
+        .collect()
+}
+
+fn mark_review_active(review_id: &str, running: bool) {
+    let mut ids = ACTIVE_REVIEWS.lock().unwrap_or_else(|err| err.into_inner());
+    ids.retain(|id| id.as_str() != review_id);
+    if running {
+        ids.push(review_id.to_string());
+    }
 }
 
 fn read_review_reports(
@@ -204,7 +221,9 @@ fn update_review_in(
         if record == before {
             return Ok(());
         }
-        persist_review(&dir.join("review.json"), &record)
+        persist_review(&dir.join("review.json"), &record)?;
+        mark_review_active(review_id, record.state == ReviewState::Running);
+        Ok(())
     })
 }
 
@@ -305,6 +324,58 @@ pub struct ReviewOutcome {
 }
 
 #[tauri::command]
+pub fn create_review(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    group_id: String,
+    pr_ref: PrRef,
+) -> Result<(), String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    let locks = app.state::<ReviewLocks>();
+    create_review_in(&locks, &review_id, &dir, &group_id, &pr_ref, now_ms())
+}
+
+fn create_review_in(
+    locks: &ReviewLocks,
+    review_id: &str,
+    dir: &Path,
+    group_id: &str,
+    pr_ref: &PrRef,
+    now: u64,
+) -> Result<(), String> {
+    if !is_valid_id(group_id) {
+        return Err("Identifiant de groupe invalide".to_string());
+    }
+    if !is_valid_name(&pr_ref.owner) || !is_valid_name(&pr_ref.repo) || pr_ref.number == 0 {
+        return Err("Référence de PR invalide".to_string());
+    }
+    with_review_lock(locks, review_id, || {
+        let path = dir.join("review.json");
+        if path.exists() {
+            return Err("Review déjà existante".to_string());
+        }
+        fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+        let record = ReviewRecord {
+            version: REVIEW_VERSION,
+            review_id: review_id.to_string(),
+            group_id: group_id.to_string(),
+            pr_ref: pr_ref.clone(),
+            state: ReviewState::Running,
+            started_at: now,
+            ended_at: None,
+            error_reason: None,
+            failed_reviewers: Vec::new(),
+            dismissed: false,
+            modified_files: Vec::new(),
+        };
+        persist_review(&path, &record)?;
+        mark_review_active(review_id, true);
+        Ok(())
+    })
+}
+
+#[tauri::command]
 pub fn record_review_outcome(
     app: AppHandle,
     workspace_id: String,
@@ -380,11 +451,12 @@ mod tests {
     use std::sync::Mutex;
 
     use super::{
-        claim_startup_sweep, close_review_in, dismiss_review_in, is_valid_review_id,
+        active_review_ids, claim_startup_sweep, close_review_in, create_review_in,
+        dismiss_review_in, is_valid_review_id,
         is_valid_reviewer_name, is_valid_workspace_id, persist_review, read_review_record,
         read_review_report_in, read_review_reports, reconcile_interrupted,
         record_review_outcome_in, review_dir_in, update_review_in, FailedReviewer, ReportContent,
-        ReviewLocks, ReviewOutcome, ReviewRecord, ReviewState,
+        PrRef, ReviewLocks, ReviewOutcome, ReviewRecord, ReviewState,
     };
 
     struct TempReviews(PathBuf);
@@ -729,6 +801,72 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         assert!(dismiss_review_in(&ReviewLocks::default(), "empty", &dir).is_err());
         assert!(!dir.join("review.json").exists());
+    }
+
+    fn pr_ref(number: u64) -> PrRef {
+        PrRef {
+            owner: "jm-parent".into(),
+            repo: "Swarmify".into(),
+            number,
+        }
+    }
+
+    #[test]
+    fn create_review_writes_running_record_visible_to_the_sweep() {
+        let tmp = TempReviews::new("create-running");
+        let dir = tmp.0.join("rev-create-1");
+        create_review_in(
+            &ReviewLocks::default(),
+            "rev-create-1",
+            &dir,
+            "node-42",
+            &pr_ref(18),
+            1785715200000,
+        )
+        .unwrap();
+        let record = read_review_record(&dir).unwrap();
+        assert_eq!(record.state, ReviewState::Running);
+        assert_eq!(record.group_id, "node-42");
+        assert_eq!(record.pr_ref, pr_ref(18));
+        assert_eq!(record.started_at, 1785715200000);
+        let records = read_review_reports(&ReviewLocks::default(), &tmp.0, &active_review_ids(), true);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].state, ReviewState::Running);
+    }
+
+    #[test]
+    fn create_review_refuses_an_existing_review() {
+        let tmp = TempReviews::new("create-exists");
+        let dir = tmp.0.join("rev-create-2");
+        let locks = ReviewLocks::default();
+        create_review_in(&locks, "rev-create-2", &dir, "node-42", &pr_ref(18), 1).unwrap();
+        assert!(create_review_in(&locks, "rev-create-2", &dir, "node-42", &pr_ref(18), 2).is_err());
+        assert_eq!(read_review_record(&dir).unwrap().started_at, 1);
+    }
+
+    #[test]
+    fn create_review_rejects_invalid_group_or_pr_ref_without_writing() {
+        let tmp = TempReviews::new("create-invalid");
+        let dir = tmp.0.join("rev-create-3");
+        let locks = ReviewLocks::default();
+        assert!(create_review_in(&locks, "rev-create-3", &dir, "../evil", &pr_ref(18), 1).is_err());
+        assert!(create_review_in(&locks, "rev-create-3", &dir, "node-42", &pr_ref(0), 1).is_err());
+        let empty_owner = PrRef {
+            owner: String::new(),
+            ..pr_ref(18)
+        };
+        assert!(create_review_in(&locks, "rev-create-3", &dir, "node-42", &empty_owner, 1).is_err());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn closing_a_created_review_releases_its_active_slot() {
+        let tmp = TempReviews::new("create-close");
+        let dir = tmp.0.join("rev-create-4");
+        let locks = ReviewLocks::default();
+        create_review_in(&locks, "rev-create-4", &dir, "node-42", &pr_ref(18), 1).unwrap();
+        close_review_in(&locks, "rev-create-4", &dir).unwrap();
+        assert!(!active_review_ids().contains("rev-create-4"));
     }
 
     fn outcome(state: ReviewState) -> ReviewOutcome {

@@ -36,6 +36,7 @@ fn main() {
             "dismiss_review_report",
             "record_review_outcome",
             "close_review",
+            "create_review",
             "read_review_plan",
             "review_files_exist",
             "prepare_review_worktree",

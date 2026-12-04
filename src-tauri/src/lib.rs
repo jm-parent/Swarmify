@@ -66,6 +66,7 @@ pub fn run() {
             reviews::dismiss_review_report,
             reviews::record_review_outcome,
             reviews::close_review,
+            reviews::create_review,
             review_dispatch::read_review_plan,
             review_dispatch::review_files_exist,
             review_dispatch::prepare_review_worktree,
