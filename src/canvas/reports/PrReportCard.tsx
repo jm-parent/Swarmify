@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeProps } from "@xyflow/react";
 import { useBoardApi } from "../boardStore";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { CardFrame } from "../cards/CardFrame";
 import { errorMessage } from "../images";
 import { REVIEW_POLL_MS, toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
@@ -85,6 +86,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
   const store = useBoardApi();
   const state = review?.state;
   const reviewId = review?.reviewId;
+  const [confirmClose, setConfirmClose] = useState(false);
   const [closing, setClosing] = useState(false);
   const [closeError, setCloseError] = useState<string>();
 
@@ -145,14 +147,33 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
         </div>
       ) : (
         <>
+          {confirmClose && (
+            <ConfirmDialog
+              title="Clore la review ?"
+              message="La review sera annulée et passée en erreur (« annulée par l'utilisateur »). Elle ne peut pas être reprise."
+              confirmLabel="Clore la review"
+              onConfirm={() => {
+                setConfirmClose(false);
+                void close(review.reviewId);
+              }}
+              onCancel={() => setConfirmClose(false)}
+            />
+          )}
           <div className="report-header">
             <h2 className="report-ref">{formatPrRef(review.prRef)}</h2>
             <span className="report-state" data-state={review.state} aria-live="polite">
               {STATE_LABEL[review.state]}
             </span>
             {review.state === "running" && (
-              <button type="button" className="nodrag report-close" disabled={closing} onClick={() => void close(review.reviewId)}>
-                Clore
+              <button
+                type="button"
+                className="nodrag report-close"
+                disabled={closing}
+                aria-busy={closing}
+                aria-label={`Clore la review ${formatPrRef(review.prRef)}`}
+                onClick={() => setConfirmClose(true)}
+              >
+                {closing ? "Annulation…" : "Clore"}
               </button>
             )}
           </div>
