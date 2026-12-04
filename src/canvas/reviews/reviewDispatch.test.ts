@@ -361,6 +361,7 @@ describe("startReviewDispatch : worktree", () => {
     });
 
     await startReviewDispatch(reviewId, ORCH_CARD);
+    expect(vi.getTimerCount()).toBe(0);
     await poll(POLL_MS * 3);
 
     expect(outcomes()).toEqual([
@@ -576,7 +577,7 @@ describe("startReviewDispatch : rapport et fin de review (US4)", () => {
     expect(doneArgs).toEqual({ workspaceId: WS, reviewId, outcome: { state: "done" } });
   });
 
-  it("dismissed: true n'est pas réécrit par le passage en done", async () => {
+  it("une review fermée (dismissed) reste enregistrée en done", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
     findingsPresent(["findings/securite.md"]);
     reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT }, dismissed: true }]);
@@ -596,7 +597,9 @@ describe("startReviewDispatch : rapport et fin de review (US4)", () => {
     await finishReviewers(store, reviewId, ["securite", "perf"]);
     await poll(POLL_MS * 3);
 
-    expect(outcomes()).toEqual([expect.objectContaining({ state: "error" })]);
+    expect(outcomes()).toEqual([
+      expect.objectContaining({ state: "error", failedReviewers: [expect.objectContaining({ name: "securite" })] }),
+    ]);
     expect(calls("check_review_worktree")).toHaveLength(0);
     expect(calls("read_review_report")).toHaveLength(0);
     expect(sent()).toHaveLength(1);
