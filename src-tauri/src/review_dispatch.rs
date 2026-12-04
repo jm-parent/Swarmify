@@ -71,7 +71,7 @@ fn is_confined_relative(raw: &str) -> bool {
 static CACHE_LOCK: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
-pub fn prepare_review_worktree(
+pub async fn prepare_review_worktree(
     app: AppHandle,
     workspace_id: String,
     review_id: String,
@@ -82,7 +82,11 @@ pub fn prepare_review_worktree(
 ) -> Result<String, String> {
     let worktree = review_dir(&app, &workspace_id, &review_id)?.join("worktree");
     let workspace_root = workspace_dir(&app, &workspace_id)?;
-    prepare_worktree(&folder, &workspace_root, &worktree, &owner, &repo, number)
+    tauri::async_runtime::spawn_blocking(move || {
+        prepare_worktree(&folder, &workspace_root, &worktree, &owner, &repo, number)
+    })
+    .await
+    .map_err(|err| format!("Préparation du worktree interrompue : {err}"))?
 }
 
 fn prepare_worktree(
@@ -155,12 +159,43 @@ fn bare_cache_path(workspace_root: &Path, owner: &str, repo: &str) -> PathBuf {
 fn sync_bare_cache(origin: &str, cache: &Path, ref_name: &str) -> Result<(), String> {
     let cache_str = path_str(cache)?;
     if cache.exists() {
+        run_git(cache_str, &["remote", "set-url", "origin", origin])?;
         return run_git(cache_str, &["fetch", "origin", ref_name]);
     }
+    clone_bare_cache(origin, cache)
+}
+
+// Le clone part dans `<cache>.partial` puis est renommé : un clone interrompu ne laisse jamais un `<cache>` qui bloquerait les reviews suivantes.
+fn clone_bare_cache(origin: &str, cache: &Path) -> Result<(), String> {
     let parent = cache.parent().ok_or("Chemin du cache invalide.")?;
+    let partial = partial_cache_path(cache)?;
     fs::create_dir_all(parent)
         .map_err(|err| format!("Dossier du cache git inaccessible : {err}"))?;
-    run_git(path_str(parent)?, &["clone", "--bare", origin, cache_str])
+    remove_leftover(&partial)?;
+    if let Err(err) = run_git(
+        path_str(parent)?,
+        &["clone", "--bare", origin, path_str(&partial)?],
+    ) {
+        let _ = fs::remove_dir_all(&partial);
+        return Err(err);
+    }
+    fs::rename(&partial, cache)
+        .map_err(|err| format!("Installation du cache git impossible : {err}"))
+}
+
+fn partial_cache_path(cache: &Path) -> Result<PathBuf, String> {
+    let name = cache
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("Chemin du cache invalide.")?;
+    Ok(cache.with_file_name(format!("{name}.partial")))
+}
+
+fn remove_leftover(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    fs::remove_dir_all(path).map_err(|err| format!("Nettoyage du clone partiel impossible : {err}"))
 }
 
 fn path_str(path: &Path) -> Result<&str, String> {
@@ -257,8 +292,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        PrHead, bare_cache_path, parse_pr_head, read_review_plan_in, remote_points_to,
-        review_files_exist_in, validate_pr_ref,
+        PrHead, bare_cache_path, parse_pr_head, partial_cache_path, read_review_plan_in,
+        remote_points_to, review_files_exist_in, validate_pr_ref,
     };
     use serde_json::{Value, json};
 
@@ -429,11 +464,27 @@ mod tests {
     }
 
     #[test]
-    fn bare_cache_lives_under_workspace_repos_folder() {
+    fn bare_cache_lives_under_workspace_and_never_under_user_folder() {
         let root = Path::new("workspace-root");
+        let user_folder = Path::new("user-clone");
+        let cache = bare_cache_path(root, "octo-cat", "hello");
+        assert_eq!(cache, root.join("repos").join("octo-cat").join("hello.git"));
+        assert!(cache.starts_with(root));
+        assert!(!cache.starts_with(user_folder));
+    }
+
+    #[test]
+    fn partial_cache_path_is_a_sibling_of_the_cache() {
+        let cache = Path::new("workspace-root")
+            .join("repos")
+            .join("octo-cat")
+            .join("hello.git");
         assert_eq!(
-            bare_cache_path(root, "octo-cat", "hello"),
-            root.join("repos").join("octo-cat").join("hello.git")
+            partial_cache_path(&cache),
+            Ok(Path::new("workspace-root")
+                .join("repos")
+                .join("octo-cat")
+                .join("hello.git.partial"))
         );
     }
 
