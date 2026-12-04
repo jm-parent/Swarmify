@@ -292,9 +292,10 @@ async function tick(d: Dispatch) {
 }
 
 // Compare aux ids d'avant le lot : une commande peut échouer après avoir créé sa carte, sans la renvoyer.
+// Pas de filtre reviewId : la carte peut ne pas encore être étiquetée, et runLot est synchrone.
 function removeLotCards(d: Dispatch, before: ReadonlySet<string>) {
   for (const node of d.store.getState().nodes) {
-    if (!before.has(node.id) && node.type === "agent" && node.data.reviewId === d.reviewId) {
+    if (!before.has(node.id) && node.type === "agent") {
       d.store.getState().removeCard(node.id);
     }
   }
@@ -342,8 +343,14 @@ async function handlePlan(d: Dispatch, raw: string) {
     const before = new Set(d.store.getState().nodes.map((n) => n.id));
     const failed = runLot(planned.plan, ctx).find((r) => r.status !== "done");
     if (failed) {
-      removeLotCards(d, before);
-      fail(d, `Plan refusé : ${failed.message}`);
+      let cleanupError: string | null = null;
+      try {
+        removeLotCards(d, before);
+      } catch (cleanup) {
+        cleanupError = errorMessage(cleanup);
+      }
+      const suffix = cleanupError ? ` Nettoyage incomplet : ${cleanupError}` : "";
+      fail(d, `Plan refusé : ${failed.message}${suffix}`);
       return;
     }
     phases.set(d.reviewId, "dispatched");

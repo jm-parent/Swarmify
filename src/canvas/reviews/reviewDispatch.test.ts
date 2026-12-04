@@ -280,9 +280,34 @@ describe("startReviewDispatch : plan refusé ou déjà dispatché", () => {
     await startReviewDispatch(reviewId, ORCH_CARD);
     await poll();
 
-    expect(agentCards(store, reviewId)).toHaveLength(0);
+    expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(0);
     expect(outcomes()).toEqual([
       expect.objectContaining({ state: "error", errorReason: "Plan refusé : groupe verrouillé" }),
+    ]);
+  });
+
+  it("un nettoyage qui échoue garde le motif du refus dans le message", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
+    const addToGroup = store.getState().addAgentToGroup;
+    let attempts = 0;
+    store.setState({
+      addAgentToGroup: (agentId, groupId) => {
+        if (++attempts === 2) throw new Error("groupe verrouillé");
+        addToGroup(agentId, groupId);
+      },
+      removeCard: () => {
+        throw new Error("verrou");
+      },
+    });
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+
+    expect(outcomes()).toEqual([
+      expect.objectContaining({
+        state: "error",
+        errorReason: "Plan refusé : groupe verrouillé Nettoyage incomplet : verrou",
+      }),
     ]);
   });
 
