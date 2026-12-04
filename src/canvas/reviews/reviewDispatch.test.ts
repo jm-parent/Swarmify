@@ -437,6 +437,7 @@ describe("startReviewDispatch : suivi des reviewers", () => {
     await poll();
     launchReviewers(store, reviewId);
     store.getState().updateCard(cardOf(store, reviewId, "securite"), { status: "error" });
+    const sentBefore = sent().length;
     await poll();
 
     expect(outcomes()).toEqual([
@@ -445,7 +446,6 @@ describe("startReviewDispatch : suivi des reviewers", () => {
         failedReviewers: [expect.objectContaining({ name: "securite", reason: "processus du reviewer terminé en erreur" })],
       }),
     ]);
-    const sentBefore = sent().length;
     const checksBefore = calls("review_files_exist").length;
     await poll(POLL_MS * 3);
     expect(outcomes()).toHaveLength(1);
@@ -494,5 +494,7 @@ describe("startReviewDispatch : suivi des reviewers", () => {
         ],
       }),
     ]);
+    const securite = cardOf(store, reviewId, "securite");
+    expect(store.getState().nodes.find((n) => n.id === securite)?.data.status).toBe("error");
   });
 });

@@ -126,6 +126,16 @@ async function checkFindings(d: Dispatch, name: string): Promise<FindingsCheck> 
 }
 
 async function verdictOf(d: Dispatch, reviewer: Reviewer): Promise<Verdict> {
+  const verdict = await judge(d, reviewer);
+  // Toute issue en erreur passe la carte en erreur, quel que soit le chemin qui l'a produite.
+  if (verdict.status === "error") {
+    const card = d.store.getState().nodes.find((n) => n.id === reviewer.cardId);
+    if (card && card.data.status !== "error") d.store.getState().updateCard(card.id, { status: "error" });
+  }
+  return verdict;
+}
+
+async function judge(d: Dispatch, reviewer: Reviewer): Promise<Verdict> {
   const { name } = reviewer;
   const { nodes, signals } = d.store.getState();
   const card = nodes.find((n) => n.id === reviewer.cardId);
@@ -143,7 +153,6 @@ async function verdictOf(d: Dispatch, reviewer: Reviewer): Promise<Verdict> {
   if (status === "running" && card.data.status === "error") {
     return { name, status: "error", reason: "processus du reviewer terminé en erreur" };
   }
-  if (status === "error" && card.data.status !== "error") d.store.getState().updateCard(card.id, { status: "error" });
   return { name, status, reason: `findings/${name}.md absent à la fin du tour` };
 }
 
