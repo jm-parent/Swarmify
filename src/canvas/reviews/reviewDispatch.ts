@@ -1,0 +1,479 @@
+import { invoke } from "@tauri-apps/api/core";
+import { getChatContext } from "../../chat/chatRegistry";
+import { planLot, runLot, type LotAction } from "../../chat/executor";
+import { useWorkspaceStore } from "../../workspaces/workspaceStore";
+import type { BoardStore } from "../boardStore";
+import { errorMessage } from "../images";
+import { toReportContent, type RawReport, type ReviewRecord } from "../persistence";
+import { sessionForCard } from "../terminal/ptyBridge";
+import { awaitPtyQuiet, ptySubmitConfirmed } from "../terminal/submit";
+import type { FailedReviewer, ReviewData } from "../types";
+import { publishReviewCommentsAuto } from "./commentsApi";
+import { validatePlan } from "./planValidation";
+import { reviewerStatus, type ReviewerStatus } from "./reviewerTracking";
+
+type Phase = "awaiting_plan" | "dispatched" | "awaiting_report" | "error";
+
+const POLL_MS = 2000;
+const READY_POLL_MS = 250;
+const READY_CAP_MS = 60_000;
+const MAX_INVALID_READS = 5;
+const MAX_UNKNOWN_CHECKS = 3;
+const RETRY_ATTEMPTS = 2;
+const RETRY_DELAY_MS = 5000;
+// Phase en mémoire : elle n'est pas persistée, elle repart de « awaiting_plan » au rechargement.
+const phases = new Map<string, Phase>();
+
+// Une carte reviewer créée par le plan ; son nom reste connu même si la carte est supprimée ensuite.
+interface Reviewer {
+  cardId: string;
+  name: string;
+}
+
+interface Dispatch {
+  workspaceId: string;
+  store: BoardStore;
+  reviewId: string;
+  orchestratorCardId: string;
+  groupId: string;
+  prRef: ReviewData["prRef"];
+  folder: string;
+  sep: string;
+  invalidReads: number;
+  reviewers: Reviewer[];
+  // Appels review_files_exist consécutifs en échec, par reviewer.
+  unknownChecks: Map<string, number>;
+}
+
+// Pas de helper frontend pour reviews/ : le dossier est dérivé de images_dir, qui vit dans le même workspace_dir.
+export async function reviewFolder(workspaceId: string, reviewId: string): Promise<{ folder: string; sep: string }> {
+  const imagesDir = await invoke<string>("images_dir", { workspaceId });
+  const match = /^(.*)([\\/])images$/.exec(imagesDir);
+  if (!match) throw new Error(`Dossier d'images inattendu : ${imagesDir}`);
+  const sep = match[2];
+  return { folder: `${match[1]}${sep}reviews${sep}${reviewId}`, sep };
+}
+
+function planRequest(d: Dispatch): string {
+  const { owner, repo, number } = d.prRef;
+  return [
+    `Review ${d.reviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Lis ${d.folder}${d.sep}pr.md (titre, description, stats) et ${d.folder}${d.sep}pr.diff (diff complet) ; le worktree en lecture seule ${d.folder}${d.sep}worktree sert à lire le code complet. Tu es l'orchestrateur : tu ne fais PAS la revue, tu ne rédiges aucun finding. Tu es autonome : ne pose aucune question, tranche seul et consigne tes hypothèses dans les briefs.`,
+    `Écris d'abord un brief par reviewer dans ${d.folder}${d.sep}briefs${d.sep}<reviewer>.md, puis ${d.folder}${d.sep}plan.json en dernier ;`,
+    `les dossiers briefs/ et findings/ existent déjà : n'en crée aucun. Écris chaque fichier directement sous son nom final avec l'outil d'écriture, sans shell ni fichier temporaire ; un brief existant n'est jamais réécrit.`,
+    `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
+    `Swarmify crée les reviewers à partir de ton plan : ce sont eux qui lisent le code et font la revue, chacun sur un axe précis décrit dans son brief, et chacun écrit son constat dans ${d.folder}${d.sep}findings${d.sep}<reviewer>.md.`,
+    `Les reviewers n'ont pas le shell : ils lisent pr.md, pr.diff et le worktree. Ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
+  ].join(" ");
+}
+
+function reportRequest(d: Dispatch): string {
+  return `Tu es autonome : ne pose aucune question. Lis OBLIGATOIREMENT chaque fichier ${d.folder}${d.sep}findings${d.sep}*.md (un par reviewer) et ${d.folder}${d.sep}memory.md s'il existe. Écris seul ${d.folder}${d.sep}rapport.md en Markdown : un titre #, une synthèse, puis les constats de tous les reviewers sans en omettre aucun. En plus de rapport.md, écris ${d.folder}${d.sep}commentaires.json dans le dossier de la revue, au format {"version":1,"comments":[{"reviewer":"<nom présent dans plan.json>","path":"<chemin relatif au dépôt, sans .. ni chemin absolu>","line":<entier au moins égal à 1>,"body":"<texte Markdown non vide>"}]} : une entrée par point à commenter sur une ligne précise de la PR. Chaque reviewer doit correspondre à un reviewer de plan.json. N'écris pas de commentaire pour un point général : il reste dans le rapport. Si aucun point ne mérite un commentaire, écris "comments": []. Ne demande rien à l'utilisateur. Ne réponds qu'une fois le fichier écrit.`;
+}
+
+// Reprise des erreurs transitoires : deux nouvelles tentatives espacées de RETRY_DELAY_MS, puis l'erreur remonte.
+async function withRetry<T>(action: () => Promise<T>): Promise<T> {
+  for (let retry = 0; ; retry += 1) {
+    try {
+      return await action();
+    } catch (err) {
+      if (retry >= RETRY_ATTEMPTS) throw err;
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    }
+  }
+}
+
+// Copilot passe en « running » à la prise en compte du message (hook userPromptSubmitted) : un signal postérieur à l'envoi la prouve.
+async function sendLine(d: Dispatch, cardId: string, line: string): Promise<void> {
+  const session = sessionForCard(cardId);
+  if (!session) throw new Error("Terminal de l'orchestrateur introuvable.");
+  const taken = (since: number) => {
+    const signal = d.store.getState().signals[cardId];
+    return signal?.state === "running" && signal.at >= since;
+  };
+  await ptySubmitConfirmed(session, line, taken);
+}
+
+// Prêt = session lancée après l'affectation, puis sortie PTY calme. Sans marqueur d'affectation, seule la session compte.
+async function awaitOrchestratorReady(store: BoardStore, cardId: string): Promise<void> {
+  const nodeData = () => store.getState().nodes.find((n) => n.id === cardId)?.data;
+  const assignedAt = nodeData()?.orchestrator?.assignedAt ?? 0;
+  const deadline = Date.now() + READY_CAP_MS;
+  for (;;) {
+    const spawnedAt = nodeData()?.spawnedAt ?? 0;
+    const session = sessionForCard(cardId);
+    if (session && spawnedAt >= assignedAt) {
+      await awaitPtyQuiet(session, spawnedAt);
+      return;
+    }
+    if (Date.now() >= deadline) throw new Error("session de l'orchestrateur non lancée.");
+    await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
+  }
+}
+
+// Une ligne sûre pour le PTY : sans caractères de contrôle, espaces normalisés, sans troncature.
+function cleanLine(text: string): string {
+  return text.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+// Message de refus : 300 caractères au plus, sans couper un caractère.
+function ptyLine(text: string): string {
+  return Array.from(cleanLine(text))
+    .slice(0, 300)
+    .join("");
+}
+
+function markError(d: Dispatch, reason: string, failedReviewers?: FailedReviewer[]) {
+  phases.set(d.reviewId, "error");
+  void invoke("record_review_outcome", {
+    workspaceId: d.workspaceId,
+    reviewId: d.reviewId,
+    outcome: { state: "error", errorReason: reason, failedReviewers },
+  }).catch(() => {});
+}
+
+// Refus de plan : passage en erreur puis message 3, une seule fois.
+function fail(d: Dispatch, reason: string) {
+  markError(d, reason);
+  sendLine(d, d.orchestratorCardId, ptyLine(`Review ${d.reviewId} : ${reason}`)).catch(() => {});
+}
+
+function schedule(d: Dispatch) {
+  setTimeout(() => void tick(d), POLL_MS);
+}
+
+// Le suivi ne démarre que pour une review « dispatched ».
+function watch(d: Dispatch) {
+  if (phases.get(d.reviewId) !== "dispatched") return;
+  setTimeout(() => void monitor(d), POLL_MS);
+}
+
+function reviewerCards(d: Dispatch): Reviewer[] {
+  return d.store
+    .getState()
+    .nodes.flatMap((n) => (n.type === "agent" && n.data.reviewId === d.reviewId && n.data.reviewer ? [{ cardId: n.id, name: n.data.reviewer }] : []));
+}
+
+interface Verdict {
+  name: string;
+  status: ReviewerStatus;
+  reason: string;
+}
+
+// Un échec d'appel est « unknown » : il ne prouve ni la présence ni l'absence des findings.
+type FindingsCheck = "present" | "absent" | "unknown";
+
+// Un fichier findings/<reviewer>.md n'est vérifié que si le hook est idle.
+async function checkFindings(d: Dispatch, name: string): Promise<FindingsCheck> {
+  try {
+    const missing = await invoke<string[]>("review_files_exist", {
+      workspaceId: d.workspaceId,
+      reviewId: d.reviewId,
+      paths: [`findings/${name}.md`],
+    });
+    return missing.length === 0 ? "present" : "absent";
+  } catch {
+    return "unknown";
+  }
+}
+
+async function verdictOf(d: Dispatch, reviewer: Reviewer): Promise<Verdict> {
+  const verdict = await judge(d, reviewer);
+  // Toute issue en erreur passe la carte en erreur, quel que soit le chemin qui l'a produite.
+  if (verdict.status === "error") {
+    const card = d.store.getState().nodes.find((n) => n.id === reviewer.cardId);
+    if (card && card.data.status !== "error") d.store.getState().updateCard(card.id, { status: "error" });
+  }
+  return verdict;
+}
+
+async function judge(d: Dispatch, reviewer: Reviewer): Promise<Verdict> {
+  const { name } = reviewer;
+  const { nodes, signals } = d.store.getState();
+  const card = nodes.find((n) => n.id === reviewer.cardId);
+  if (!card) return { name, status: "error", reason: "carte supprimée pendant la review" };
+  const check = signals[card.id]?.state === "idle" ? await checkFindings(d, name) : undefined;
+  if (check === "unknown") {
+    const checks = (d.unknownChecks.get(name) ?? 0) + 1;
+    d.unknownChecks.set(name, checks);
+    if (checks < MAX_UNKNOWN_CHECKS) return { name, status: "running", reason: "" };
+    return { name, status: "error", reason: "vérification des findings impossible (appel IPC échoué)" };
+  }
+  if (check !== undefined) d.unknownChecks.delete(name);
+  const status = reviewerStatus(card, signals, check === "present");
+  // Une carte en erreur sans signal idle après son lancement (échec de spawn, sortie PTY non nulle) ne se réglera pas seule.
+  if (status === "running" && card.data.status === "error") {
+    return { name, status: "error", reason: "processus du reviewer terminé en erreur" };
+  }
+  return { name, status, reason: `findings/${name}.md absent à la fin du tour` };
+}
+
+async function monitor(d: Dispatch) {
+  if (phases.get(d.reviewId) !== "dispatched") return;
+  const verdicts = await Promise.all(d.reviewers.map((r) => verdictOf(d, r)));
+  if (verdicts.some((v) => v.status === "running")) {
+    watch(d);
+    return;
+  }
+  const failed = verdicts.filter((v) => v.status === "error");
+  if (failed.length === 0) {
+    await requestReport(d);
+    return;
+  }
+  markError(
+    d,
+    `Reviewers en erreur : ${failed.map((v) => v.name).join(", ")}.`,
+    failed.map((v) => ({ name: v.name, reason: v.reason })),
+  );
+}
+
+// La review close depuis la carte de rapport n'est plus « running » sur le plateau : pas de demande de rapport.
+// Sans carte de rapport, la review garde le comportement antérieur.
+function reviewRunning(d: Dispatch): boolean {
+  const review = d.store
+    .getState()
+    .nodes.find((n) => n.type === "pr-report" && n.data.review?.reviewId === d.reviewId)?.data.review;
+  return review === undefined || review.state === "running";
+}
+
+// La phase passe à « awaiting_report » avant le premier await : monitor ne relance plus de demande.
+async function requestReport(d: Dispatch) {
+  phases.set(d.reviewId, "awaiting_report");
+  let modifiedFiles: string[];
+  try {
+    modifiedFiles = await withRetry(() =>
+      invoke<string[]>("check_review_worktree", { workspaceId: d.workspaceId, reviewId: d.reviewId }),
+    );
+  } catch (err) {
+    markError(d, `Vérification du worktree impossible : ${errorMessage(err)}`);
+    return;
+  }
+  try {
+    await withRetry(() =>
+      invoke("record_review_outcome", {
+        workspaceId: d.workspaceId,
+        reviewId: d.reviewId,
+        outcome: { state: "running", modifiedFiles },
+      }),
+    );
+  } catch (err) {
+    markError(d, `Enregistrement des fichiers modifiés impossible : ${errorMessage(err)}`);
+    return;
+  }
+  if (!reviewRunning(d)) return;
+  try {
+    await withRetry(() => sendLine(d, d.orchestratorCardId, cleanLine(reportRequest(d))));
+  } catch (err) {
+    markError(d, `Demande de rapport non envoyée : ${errorMessage(err)}`);
+    return;
+  }
+  scheduleReport(d);
+}
+
+function scheduleReport(d: Dispatch) {
+  setTimeout(() => void pollReport(d), POLL_MS);
+}
+
+// Un échec, qu'il vienne de l'IPC ou d'une réponse inattendue, ne change pas l'état : la lecture est reprogrammée.
+async function pollReport(d: Dispatch) {
+  if (phases.get(d.reviewId) !== "awaiting_report") return;
+  try {
+    const { review, report } = await invoke<{ review: ReviewRecord; report: RawReport }>("read_review_report", {
+      workspaceId: d.workspaceId,
+      reviewId: d.reviewId,
+    });
+    if (review.state !== "running") return;
+    const content = toReportContent(report);
+    if (content.kind !== "text" || content.raw.trim() === "") {
+      scheduleReport(d);
+      return;
+    }
+    await invoke("record_review_outcome", {
+      workspaceId: d.workspaceId,
+      reviewId: d.reviewId,
+      outcome: { state: "done" },
+    });
+    // Publication des commentaires en arrière-plan : elle ne bloque pas la fin de la revue.
+    publishReviewCommentsAuto(d.workspaceId, d.reviewId, reviewerNames(d)).catch(console.error);
+  } catch {
+    scheduleReport(d);
+  }
+}
+
+function invalidRead(d: Dispatch) {
+  d.invalidReads += 1;
+  if (d.invalidReads >= MAX_INVALID_READS) {
+    // Pas de message 3 : le contrat le réserve au refus de plan, l'erreur est visible dans l'UI.
+    markError(d, `Plan refusé : plan.json illisible ou JSON invalide après ${MAX_INVALID_READS} lectures successives.`);
+    return;
+  }
+  schedule(d);
+}
+
+function isJson(raw: string): boolean {
+  try {
+    JSON.parse(raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function tick(d: Dispatch) {
+  if (phases.get(d.reviewId) !== "awaiting_plan") return;
+  const read = await invoke<string | null>("read_review_plan", {
+    workspaceId: d.workspaceId,
+    reviewId: d.reviewId,
+  }).then(
+    (value) => ({ ok: true as const, value }),
+    () => ({ ok: false as const, value: null }),
+  );
+  if (!read.ok || (read.value !== null && !isJson(read.value))) {
+    invalidRead(d);
+    return;
+  }
+  if (read.value === null) {
+    schedule(d);
+    return;
+  }
+  d.invalidReads = 0;
+  await handlePlan(d, read.value);
+}
+
+// Compare aux ids d'avant le lot : une commande peut échouer après avoir créé sa carte, sans la renvoyer.
+// Pas de filtre reviewId : la carte peut ne pas encore être étiquetée, et runLot est synchrone.
+// Une suppression en échec n'empêche pas de retirer les autres cartes du lot ; la première erreur est relancée à la fin.
+function removeLotCards(d: Dispatch, before: ReadonlySet<string>) {
+  let failure: { error: unknown } | null = null;
+  for (const node of d.store.getState().nodes) {
+    if (!before.has(node.id) && node.type === "agent") {
+      try {
+        d.store.getState().removeCard(node.id);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  }
+  if (failure) throw failure.error;
+}
+
+function reviewerNames(d: Dispatch): string[] {
+  return d.store
+    .getState()
+    .nodes.flatMap((n) => (n.type === "agent" && n.data.reviewId === d.reviewId && n.data.reviewer ? [n.data.reviewer] : []));
+}
+
+async function handlePlan(d: Dispatch, raw: string) {
+  const validation = validatePlan(raw, reviewerNames(d));
+  if (!validation.ok) {
+    fail(d, validation.reason);
+    return;
+  }
+  try {
+    const briefs = validation.reviewers.map((r) => r.brief);
+    const missing = await withRetry(() =>
+      invoke<string[]>("review_files_exist", {
+        workspaceId: d.workspaceId,
+        reviewId: d.reviewId,
+        paths: briefs,
+      }),
+    );
+    if (missing.length > 0) {
+      fail(d, `Plan refusé : brief absent (${missing.join(", ")}).`);
+      return;
+    }
+    const ctx = getChatContext(d.workspaceId);
+    if (!ctx) throw new Error("le board de ce workspace n'est pas ouvert.");
+    const lot: LotAction[] = validation.reviewers.map((r) => ({
+      name: "add_reviewer",
+      args: {
+        reviewer: r.reviewer,
+        title: r.title,
+        cli: r.cli,
+        brief: r.brief,
+        reviewId: d.reviewId,
+        groupId: d.groupId,
+        briefPath: `${d.folder}${d.sep}${r.brief.split("/").join(d.sep)}`,
+        reviewFolder: d.folder,
+      },
+    }));
+    const planned = planLot(lot, ctx, { allowInternal: true });
+    if (planned.kind !== "ready") {
+      fail(d, `Plan refusé : ${planned.kind === "rejected" ? planned.message : "confirmation requise."}`);
+      return;
+    }
+    const before = new Set(d.store.getState().nodes.map((n) => n.id));
+    const failed = runLot(planned.plan, ctx).find((r) => r.status !== "done");
+    if (failed) {
+      let cleanupError: string | null = null;
+      try {
+        removeLotCards(d, before);
+      } catch (cleanup) {
+        cleanupError = errorMessage(cleanup);
+      }
+      const suffix = cleanupError ? ` Nettoyage incomplet : ${cleanupError}` : "";
+      fail(d, `Plan refusé : ${failed.message}${suffix}`);
+      return;
+    }
+    ctx.reorganize();
+    phases.set(d.reviewId, "dispatched");
+    d.reviewers = reviewerCards(d);
+    watch(d);
+  } catch (err) {
+    fail(d, `Plan refusé : ${errorMessage(err)}`);
+  }
+}
+
+export async function startReviewDispatch(reviewId: string, orchestratorCardId: string): Promise<void> {
+  if (phases.has(reviewId)) return;
+  const { activeId, open } = useWorkspaceStore.getState();
+  if (!activeId || !open[activeId]) throw new Error("Aucun board ouvert : la review ne peut pas être dispatchée.");
+  const store = open[activeId].store;
+  const review = store
+    .getState()
+    .nodes.find((n) => n.type === "pr-report" && n.data.review?.reviewId === reviewId)?.data.review;
+  if (!review) throw new Error(`Review introuvable sur le board : ${reviewId}.`);
+  // Posée avant le premier await : un appel concurrent voit la phase et sort.
+  phases.set(reviewId, "awaiting_plan");
+  const { folder, sep } = await reviewFolder(activeId, reviewId).catch((err: unknown) => {
+    phases.delete(reviewId);
+    throw err;
+  });
+  const d: Dispatch = {
+    workspaceId: activeId,
+    store,
+    reviewId,
+    orchestratorCardId,
+    groupId: review.groupId,
+    prRef: review.prRef,
+    folder,
+    sep,
+    invalidReads: 0,
+    reviewers: [],
+    unknownChecks: new Map(),
+  };
+  // Le worktree doit exister avant le message 1, qui en transmet le chemin à l'orchestrateur.
+  try {
+    const { owner, repo, number } = d.prRef;
+    await withRetry(() =>
+      invoke<string>("prepare_review_worktree", {
+        workspaceId: activeId,
+        reviewId,
+        folder: store.getState().folder,
+        owner,
+        repo,
+        number,
+      }),
+    );
+  } catch (err) {
+    markError(d, `Worktree de review non préparé : ${errorMessage(err)}`);
+    return;
+  }
+  try {
+    await awaitOrchestratorReady(store, orchestratorCardId);
+    await withRetry(() => sendLine(d, orchestratorCardId, planRequest(d)));
+  } catch (err) {
+    fail(d, `Demande de plan non envoyée : ${errorMessage(err)}`);
+    return;
+  }
+  schedule(d);
+}

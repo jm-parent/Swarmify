@@ -7,6 +7,7 @@ import { useShallow } from "zustand/react/shallow";
 import { withFlip } from "../animations/flip";
 import { animateOut, nodeElements, playGroupIntro, takeFreshGroup } from "../animations/groupMotion";
 import { useBoardApi, useBoardStore } from "../boardStore";
+import { DeleteGroupConfirm } from "../groups/DeleteGroupConfirm";
 import { countMembers, GROUP_ROLES, GroupError, minimumGroupSize, type GroupCount } from "../groups/groupOps";
 import { RadialMenu, type RadialItem } from "../RadialMenu";
 import type { BoardNode, GroupRole } from "../types";
@@ -53,7 +54,13 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
   const dropRect = useBoardStore((s) => (s.dropPreview?.groupId === id ? s.dropPreview.rect : null));
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const store = useBoardApi();
-  const requestDelete = () => animateOut(nodeElements([id]), () => removeCard(id));
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleteGroupOnly = () => animateOut(nodeElements([id]), () => removeCard(id));
+  const deleteGroupWithAgents = () => {
+    const agentIds = store.getState().nodes.filter((n) => n.parentId === id).map((n) => n.id);
+    animateOut(nodeElements([id, ...agentIds]), () => removeCard(id, true));
+  };
+  const requestDelete = () => (count.total > 0 ? setConfirmDelete(true) : deleteGroupOnly());
   const menuItems: RadialItem[] = [
     { id: "agent", label: "Ajouter un agent", icon: Bot, onSelect: () => withFlip(() => addNewAgentToGroup(id)) },
     { id: "arrange", label: "Réarranger", icon: LayoutGrid, onSelect: () => withFlip(() => arrangeGroup(id)) },
@@ -106,6 +113,20 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
         setMenuAt({ x: e.clientX, y: e.clientY });
       }}
     >
+      {confirmDelete && (
+        <DeleteGroupConfirm
+          count={count.total}
+          onKeepAgents={() => {
+            setConfirmDelete(false);
+            deleteGroupOnly();
+          }}
+          onDeleteAgents={() => {
+            setConfirmDelete(false);
+            deleteGroupWithAgents();
+          }}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      )}
       <svg className="group-trace" aria-hidden="true">
         <rect ref={traceRef} x="0.75" y="0.75" width="100%" height="100%" rx="8" pathLength={1} />
       </svg>

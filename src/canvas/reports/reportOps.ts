@@ -1,4 +1,7 @@
+import { invoke } from "@tauri-apps/api/core";
 import { MarkerType, type Edge, type XYPosition } from "@xyflow/react";
+import { errorMessage } from "../images";
+import { toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
 import type { BoardNode, ReportContent, ReviewData, ReviewState } from "../types";
 
 export const REPORT_CARD_GAP = 12;
@@ -6,17 +9,39 @@ export const REPORT_CARD_SIZE = { width: 360, height: 320 };
 
 type ReviewWithoutReport = Omit<ReviewData, "report">;
 
+// La review est close côté Rust mais sa relecture a échoué : le message doit le dire.
+export class ReviewReloadError extends Error {
+  constructor(cause: unknown) {
+    super(`Review close ; relecture impossible : ${errorMessage(cause)}`);
+    this.name = "ReviewReloadError";
+  }
+}
+
+// Clôt la review côté Rust, puis relit la review : l'appelant la reporte telle quelle sur la carte.
+export async function closeReview(workspaceId: string, reviewId: string): Promise<ReviewData> {
+  await invoke("close_review", { workspaceId, reviewId });
+  let read: { review: ReviewRecord; report: RawReport };
+  try {
+    read = await invoke<{ review: ReviewRecord; report: RawReport }>("read_review_report", { workspaceId, reviewId });
+  } catch (err) {
+    throw new ReviewReloadError(err);
+  }
+  return { ...toReview(read.review), report: toReportContent(read.report) };
+}
+
 function outputOf(group: BoardNode): XYPosition {
   return { x: group.position.x + (group.width ?? 0), y: group.position.y + (group.height ?? 0) / 2 };
 }
 
-// Index 0 = la carte la plus récente, la plus proche de la sortie du groupe.
-function slotPosition(group: BoardNode, index: number): XYPosition {
+// Coin haut de la pile, juste à droite de la sortie du groupe.
+function anchorOf(group: BoardNode): XYPosition {
   const output = outputOf(group);
-  return {
-    x: output.x + REPORT_CARD_GAP,
-    y: output.y + index * (REPORT_CARD_SIZE.height + REPORT_CARD_GAP),
-  };
+  return { x: output.x + REPORT_CARD_GAP, y: output.y };
+}
+
+// Hauteur mesurée par React Flow ; avant la mesure, l'estimation de départ.
+function heightOf(card: BoardNode): number {
+  return card.measured?.height ?? REPORT_CARD_SIZE.height;
 }
 
 function isReportOf(node: BoardNode, groupId: string): boolean {
@@ -27,9 +52,8 @@ export function createReportCard(group: BoardNode, review: ReviewWithoutReport, 
   return {
     id: crypto.randomUUID(),
     type: "pr-report",
-    position: slotPosition(group, 0),
+    position: anchorOf(group),
     width: REPORT_CARD_SIZE.width,
-    height: REPORT_CARD_SIZE.height,
     selected: false,
     data: {
       title: "Rapport de revue",
@@ -42,7 +66,34 @@ export function createReportCard(group: BoardNode, review: ReviewWithoutReport, 
 
 // `cards` est ordonné de la plus récente à la plus ancienne : la nouvelle carte va en premier.
 export function stackReportCards(group: BoardNode, cards: BoardNode[]): BoardNode[] {
-  return cards.map((card, index) => ({ ...card, position: slotPosition(group, index) }));
+  const anchor = anchorOf(group);
+  let y = anchor.y;
+  return cards.map((card) => {
+    const placed = { ...card, position: { x: anchor.x, y } };
+    y += heightOf(card) + REPORT_CARD_GAP;
+    return placed;
+  });
+}
+
+// Recale les cartes d'un groupe : une carte qui a changé de taille ne doit pas recouvrir celle du dessous.
+export function restackReports(nodes: BoardNode[], groupId: string): BoardNode[] {
+  const group = nodes.find((n) => n.id === groupId && n.type === "group");
+  if (!group) return nodes;
+  const cards = nodes.filter((n) => isReportOf(n, groupId)).reverse();
+  const restacked = new Map(stackReportCards(group, cards).map((card) => [card.id, card]));
+  return nodes.map((n) => restacked.get(n.id) ?? n);
+}
+
+// Ne recale que les groupes dont une carte de rapport a été mesurée à une autre hauteur.
+export function restackMeasuredReports(before: BoardNode[], after: BoardNode[]): BoardNode[] {
+  const previousHeight = new Map(before.map((n) => [n.id, n.measured?.height]));
+  const groupIds = new Set<string>();
+  for (const n of after) {
+    if (n.type === "pr-report" && n.data.review && n.measured?.height !== previousHeight.get(n.id)) {
+      groupIds.add(n.data.review.groupId);
+    }
+  }
+  return [...groupIds].reduce((nodes, groupId) => restackReports(nodes, groupId), after);
 }
 
 // `skip` : cartes dont la position est déjà gérée par React Flow (sélectionnées pendant un glissement).

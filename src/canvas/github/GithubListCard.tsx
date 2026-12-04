@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Pencil, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
+import { Pencil, Plus, RefreshCw, Users } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useBoardStore } from "../boardStore";
+import { useBoardApi, useBoardStore } from "../boardStore";
 import { CardFrame } from "../cards/CardFrame";
-import type { CardData, GithubKind, GithubRepo, GithubStateFilter } from "../types";
+import { teamTypeOf } from "../groups/groupOps";
+import { RadialMenu, type RadialItem } from "../RadialMenu";
+import { assignPrToReviewTeam, REVIEW_TEAM_NAME } from "../reviews/assignReview";
+import type { CardData, GithubKind, GithubRepo, GithubStateFilter, PrRef } from "../types";
 import { listGithubItems, type GithubError, type GithubItem } from "./githubApi";
 import {
   errorMessage,
@@ -85,6 +89,12 @@ function RepoForm({ initial, onSubmit, onCancel }: RepoFormProps) {
 export function GithubListCard({ id, data, selected, kind }: GithubListCardProps) {
   const setGithubRepo = useBoardStore((s) => s.setGithubRepo);
   const setGithubState = useBoardStore((s) => s.setGithubState);
+  const nodes = useBoardStore((s) => s.nodes);
+  const api = useBoardApi();
+  const reviewTeams = useMemo(
+    () => nodes.filter((n) => n.type === "group" && teamTypeOf(n) === "review"),
+    [nodes],
+  );
   const repo = data.github?.repo ?? null;
   const state = data.github?.state ?? "open";
   const owner = repo?.owner ?? null;
@@ -93,7 +103,25 @@ export function GithubListCard({ id, data, selected, kind }: GithubListCardProps
   const [listing, setListing] = useState<Listing | null>(null);
   const [refreshState, setRefreshState] = useState<RefreshState>("running");
   const [reloadTick, setReloadTick] = useState(0);
+  const [assignMenu, setAssignMenu] = useState<{ x: number; y: number; pr: PrRef } | null>(null);
   const requestIdRef = useRef(0);
+
+  const createTeamAndAssign = (pr: PrRef) => {
+    const card = api.getState().nodes.find((n) => n.id === id);
+    const position = card ? { x: card.position.x + (card.width ?? 0) + 40, y: card.position.y } : undefined;
+    const groupId = api.getState().createGroup({ name: REVIEW_TEAM_NAME, role: "reviewers", teamType: "review", position });
+    void assignPrToReviewTeam(api, groupId, pr);
+  };
+
+  const assignItems = (pr: PrRef): RadialItem[] => [
+    ...reviewTeams.map((team) => ({
+      id: team.id,
+      label: team.data.title,
+      icon: Users,
+      onSelect: () => void assignPrToReviewTeam(api, team.id, pr),
+    })),
+    { id: "create-review-team", label: "Créer équipe Review", icon: Plus, onSelect: () => createTeamAndAssign(pr) },
+  ];
 
   const key = owner !== null && name !== null ? `${kind}:${owner}/${name}:${state}` : null;
 
@@ -146,6 +174,12 @@ export function GithubListCard({ id, data, selected, kind }: GithubListCardProps
               type="button"
               className="nodrag github-item"
               onClick={() => void openUrl(item.url).catch(() => {})}
+              onContextMenu={(e) => {
+                if (kind !== "pulls" || owner === null || name === null) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setAssignMenu({ x: e.clientX, y: e.clientY, pr: { owner, repo: name, number: item.number } });
+              }}
             >
               <span>#{item.number}</span> <span>{item.title}</span>{" "}
               <span>{STATE_LABEL[item.state] ?? item.state}</span> <span>{item.author}</span>{" "}
@@ -216,6 +250,16 @@ export function GithubListCard({ id, data, selected, kind }: GithubListCardProps
           {renderBody()}
         </>
       )}
+      {assignMenu !== null &&
+        createPortal(
+          <RadialMenu
+            x={assignMenu.x}
+            y={assignMenu.y}
+            items={assignItems(assignMenu.pr)}
+            onClose={() => setAssignMenu(null)}
+          />,
+          document.body,
+        )}
     </CardFrame>
   );
 }

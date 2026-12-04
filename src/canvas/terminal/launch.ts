@@ -17,25 +17,50 @@ const GIT_BASH = "C:\\Program Files\\Git\\bin\\bash.exe";
 
 const DEFAULT_AGENT_MODEL = "claude-haiku-5.5";
 
+// Périmètre d'un orchestrateur ou d'un reviewer : lecture partout, écriture seulement dans le dossier de revue.
+export interface OrchestratorScope {
+  reviewFolder: string;
+  repoFolder: string;
+}
+
+// Les règles --deny-tool l'emportent sur les --allow-tool : le dépôt et le worktree restent en lecture seule.
+// --autopilot et --allow-all-paths évitent toute question à l'utilisateur ; les deny ferment l'écriture hors dossier de revue.
+function copilotScopeFlags(scope: OrchestratorScope): string {
+  const { reviewFolder, repoFolder } = scope;
+  return [
+    "--autopilot",
+    "--no-ask-user",
+    "--allow-all-paths",
+    `--add-dir "${reviewFolder}"`,
+    "--allow-tool=read",
+    `--allow-tool="write(${reviewFolder}\\**)"`,
+    `--deny-tool="write(${repoFolder}\\**)"`,
+    `--deny-tool="write(${reviewFolder}\\worktree\\**)"`,
+    "--deny-tool=shell",
+  ].join(" ");
+}
+
 // Commande de l'agent. Codex n'expose pas d'identifiant de session à la création :
 // la reprise passe par « codex resume --last ». Le modèle n'est imposé qu'à la création, pas à la reprise.
-function agentCommand(config: TerminalConfig, resume: boolean): string | undefined {
+function agentCommand(config: TerminalConfig, resume: boolean, scope?: OrchestratorScope): string | undefined {
   const { preset, sessionId } = config;
   switch (preset) {
     case "shell":
       return undefined;
     case "claude":
       return resume ? `claude --resume ${sessionId}` : `claude --session-id ${sessionId} --model ${DEFAULT_AGENT_MODEL}`;
-    case "copilot":
-      return resume ? `copilot --resume=${sessionId}` : `copilot --session-id=${sessionId} --model ${DEFAULT_AGENT_MODEL}`;
+    case "copilot": {
+      const base = resume ? `copilot --resume=${sessionId}` : `copilot --session-id=${sessionId} --model ${DEFAULT_AGENT_MODEL}`;
+      return scope ? `${base} ${copilotScopeFlags(scope)}` : base;
+    }
     case "codex":
       return resume ? "codex resume --last" : "codex";
   }
 }
 
 // Enveloppe la commande dans le shell choisi. Sans commande, le shell reste ouvert.
-export function buildLaunch(config: TerminalConfig, resume: boolean): LaunchSpec {
-  const command = agentCommand(config, resume);
+export function buildLaunch(config: TerminalConfig, resume: boolean, scope?: OrchestratorScope): LaunchSpec {
+  const command = agentCommand(config, resume, scope);
   switch (config.shell) {
     case "powershell":
       return command

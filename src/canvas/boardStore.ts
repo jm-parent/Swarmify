@@ -5,10 +5,10 @@ import type { NodeChangeset, XYPosition } from "@xyflow/react";
 import * as groupOps from "./groups/groupOps";
 import { layoutWorkspace } from "./groups/workspaceLayout";
 import { markFreshGroup } from "./animations/groupMotion";
-import { followReportCards } from "./reports/reportOps";
+import { followReportCards, restackMeasuredReports } from "./reports/reportOps";
 import { pickAgentName } from "./agentNames";
 import type { AgentPreset } from "./terminal/launch";
-import type { BoardNode, CardType, GithubKind, GithubRepo, GithubStateFilter, GroupRole, ImageAsset } from "./types";
+import type { BoardNode, CardType, GithubKind, GithubRepo, GithubStateFilter, GroupRole, GroupTeamType, ImageAsset } from "./types";
 
 const HISTORY_LIMIT = 100;
 const PASTE_OFFSET = 40;
@@ -93,13 +93,20 @@ export interface CardSignal {
   state: CardSignalState;
   // Epoch en millisecondes, tel qu'écrit par le hook.
   at: number;
+  // Outil en cours d'exécution (PreToolUse), absent sinon.
+  tool?: string | null;
 }
 
 // Évite de notifier les abonnés à chaque relecture (1 s) quand rien n'a changé.
 function sameSignals(a: Record<string, CardSignal>, b: Record<string, CardSignal>): boolean {
   const ids = Object.keys(b);
   if (Object.keys(a).length !== ids.length) return false;
-  return ids.every((id) => a[id]?.state === b[id].state && a[id]?.at === b[id].at);
+  return ids.every(
+    (id) =>
+      a[id]?.state === b[id].state &&
+      a[id]?.at === b[id].at &&
+      (a[id]?.tool ?? null) === (b[id].tool ?? null),
+  );
 }
 
 export interface BoardState {
@@ -127,15 +134,15 @@ export interface BoardState {
   replaceImage: (id: string, asset: ImageAsset) => void;
   patchImageAsset: (id: string, fromFile: string, asset: ImageAsset) => void;
   updateCard: (id: string, patch: Partial<BoardNode["data"]>) => void;
-  deleteSelected: () => void;
-  removeCard: (id: string) => void;
+  deleteSelected: (withAgents?: boolean) => void;
+  removeCard: (id: string, withAgents?: boolean) => void;
   clearSelection: () => void;
   copySelected: () => void;
   paste: () => string[];
   undo: () => void;
   redo: () => void;
   // Actions de groupe (contrat : specs/002-agent-groups/contracts/group-api.md).
-  createGroup: (options?: { name?: string; role?: GroupRole; position?: XYPosition }) => string;
+  createGroup: (options?: { name?: string; role?: GroupRole; teamType?: GroupTeamType; position?: XYPosition }) => string;
   createGroupWithAgents: (options: {
     name: string;
     role: GroupRole;
@@ -178,7 +185,10 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     launchedAt: {},
     settingsOpen: false,
 
-    onNodesChange: (changes) => set({ nodes: changes.applyTo(get().nodes) }),
+    onNodesChange: (changes) => {
+      const before = get().nodes;
+      set({ nodes: restackMeasuredReports(before, changes.applyTo(before)) });
+    },
 
     // Appelé avant une modification structurelle (ajout, suppression, déplacement, redimensionnement).
     // L'édition de texte dans une carte ne passe pas par l'historique.
@@ -284,30 +294,34 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
 
     clearSelection: () => set((s) => ({ nodes: s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)) })),
 
-    deleteSelected: () => {
+    deleteSelected: (withAgents = false) => {
       const { nodes } = get();
       if (!nodes.some((n) => n.selected)) return;
       get().checkpoint();
       const selectedGroups = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
-      // Un membre d'un cadre supprimé est libéré, jamais supprimé (FR-012).
+      // Un membre d'un cadre supprimé est libéré, jamais supprimé (FR-012), sauf si l'utilisateur supprime aussi les agents.
       const released = new Set(
-        nodes.filter((n) => n.selected && n.parentId !== undefined && selectedGroups.has(n.parentId)).map((n) => n.id),
+        withAgents
+          ? []
+          : nodes
+              .filter((n) => n.selected && n.parentId !== undefined && selectedGroups.has(n.parentId))
+              .map((n) => n.id),
       );
       const doomed = new Set(nodes.filter((n) => n.selected && !released.has(n.id)).map((n) => n.id));
       const parents = new Set(
         nodes.filter((n) => doomed.has(n.id) && n.parentId !== undefined).map((n) => n.parentId as string),
       );
       let next = nodes;
-      for (const id of selectedGroups) next = groupOps.deleteGroup(next, id);
+      for (const id of selectedGroups) next = groupOps.deleteGroup(next, id, withAgents);
       next = next.filter((n) => !doomed.has(n.id)).map((n) => (released.has(n.id) ? { ...n, selected: false } : n));
       set({ nodes: refitGroups(next, parents) });
     },
 
-    removeCard: (id) => {
+    removeCard: (id, withAgents = false) => {
       const target = get().nodes.find((n) => n.id === id);
       get().checkpoint();
       set((s) => {
-        if (target?.type === "group") return { nodes: groupOps.deleteGroup(s.nodes, id) };
+        if (target?.type === "group") return { nodes: groupOps.deleteGroup(s.nodes, id, withAgents) };
         const parents = new Set(target?.parentId !== undefined ? [target.parentId] : []);
         return { nodes: refitGroups(s.nodes.filter((n) => n.id !== id), parents) };
       });

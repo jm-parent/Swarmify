@@ -149,15 +149,10 @@ describe("persistence", () => {
   });
 
   describe("conversion du rapport", () => {
-    it("analyse un rapport bien formé et rend malformé un rapport hors format", () => {
-      expect(toReportContent({ kind: "text", raw: "# Titre\n\n## critique\n- `a.ts:1` — Texte." })).toEqual({
-        kind: "ok",
-        title: "Titre",
-        levels: [{ severity: "critique", findings: [{ severity: "critique", location: "a.ts:1", text: "Texte." }] }],
-      });
-      expect(toReportContent({ kind: "text", raw: "## inconnu\n- a" })).toEqual({
-        kind: "malformed",
-        raw: "## inconnu\n- a",
+    it("transmet le markdown brut tel quel", () => {
+      expect(toReportContent({ kind: "text", raw: "# Titre\n\n## Verdict\n- `a.ts:1` — Texte." })).toEqual({
+        kind: "text",
+        raw: "# Titre\n\n## Verdict\n- `a.ts:1` — Texte.",
       });
     });
   });
@@ -193,7 +188,7 @@ describe("persistence", () => {
       expect(card?.data.review).toMatchObject({
         reviewId: "rev-1",
         groupId: "g1",
-        report: { kind: "ok", title: "Rapport", levels: [] },
+        report: { kind: "text", raw: "# Rapport" },
       });
       expect(invoke).toHaveBeenCalledWith("read_review_report", { workspaceId: "ws-review", reviewId: "rev-1" });
     });

@@ -205,6 +205,19 @@ describe("planLot", () => {
 
 });
 
+describe("planLot, commandes internes", () => {
+  it("traite une commande interne comme inconnue sans allowInternal, et l'accepte avec", () => {
+    const run = vi.fn(() => result("exec_interne", "done"));
+    register({ name: "exec_interne", description: "", args: [], internal: true, run });
+
+    const refused = planLot([{ name: "exec_interne", args: {} }], ctx);
+    expect(refused).toMatchObject({ kind: "rejected", reason: "unknown_command" });
+
+    const accepted = planLot([{ name: "exec_interne", args: {} }], ctx, { allowInternal: true });
+    expect(accepted.kind).toBe("ready");
+  });
+});
+
 describe("runLot", () => {
   it.each(["failed", "target_missing"] as const)(
     "arrête au premier statut %s et marque les suivantes not_run",

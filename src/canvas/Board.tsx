@@ -45,6 +45,8 @@ import { AddBar } from "./AddBar";
 import { ChatBar } from "../chat/ChatBar";
 import { withFlip } from "./animations/flip";
 import { animateOut, nodeElements } from "./animations/groupMotion";
+import { DeleteGroupConfirm } from "./groups/DeleteGroupConfirm";
+import { countMembers } from "./groups/groupOps";
 import type { BoardNode, GithubKind } from "./types";
 import { GroupComposer } from "./GroupComposer";
 import { ProviderRail } from "./ProviderRail";
@@ -83,10 +85,20 @@ const nodeTypes = {
   "pr-report": PrReportCard,
 } satisfies NodeTypes;
 
-// Nœuds qui disparaissent avec la sélection, sauf les agents d'un cadre supprimé : ils sont libérés (FR-012).
-function vanishingIds(nodes: BoardNode[]): string[] {
+// Nœuds qui disparaissent avec la sélection. Sans withAgents, les agents d'un cadre supprimé sont libérés (FR-012) ; avec, ils disparaissent aussi.
+function vanishingIds(nodes: BoardNode[], withAgents = false): string[] {
   const groups = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
-  return nodes.filter((n) => n.selected && !(n.parentId !== undefined && groups.has(n.parentId))).map((n) => n.id);
+  const inSelectedGroup = (n: BoardNode) => n.parentId !== undefined && groups.has(n.parentId);
+  return nodes
+    .filter((n) => (withAgents ? n.selected || (n.type === "agent" && inSelectedGroup(n)) : n.selected && !inSelectedGroup(n)))
+    .map((n) => n.id);
+}
+
+// Nombre d'agents rattachés aux cadres sélectionnés : leur sort doit être demandé avant la suppression.
+function selectedGroupMembers(nodes: BoardNode[]): number {
+  return nodes
+    .filter((n) => n.type === "group" && n.selected)
+    .reduce((sum, group) => sum + countMembers(nodes, group.id).total, 0);
 }
 
 // Les cartes de rapport suivent leur groupe : `origins` garde la dernière position vue de chaque groupe glissé.
@@ -227,6 +239,16 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
   const [highlightType, setHighlightType] = useState<string | null>(null);
   const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
+  // Nombre d'agents des cadres sélectionnés, quand la touche Suppr doit demander leur sort.
+  const [deletePrompt, setDeletePrompt] = useState<number | null>(null);
+  const deleteSelection = useCallback(
+    (withAgents: boolean) => {
+      const { nodes, workspaceId } = store.getState();
+      dismissReviewReports(workspaceId, nodes.filter((n) => n.selected && n.type === "pr-report"));
+      animateOut(nodeElements(vanishingIds(nodes, withAgents)), () => store.getState().deleteSelected(withAgents));
+    },
+    [store],
+  );
   const { screenToFlowPosition } = useReactFlow();
   const closeMenu = useCallback(() => {
     setMenu(null);
@@ -355,9 +377,9 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       } else if (mod && key === "z") {
         store.getState().undo();
       } else if (e.key === "Delete") {
-        const { nodes, workspaceId } = store.getState();
-        dismissReviewReports(workspaceId, nodes.filter((n) => n.selected && n.type === "pr-report"));
-        animateOut(nodeElements(vanishingIds(nodes)), () => store.getState().deleteSelected());
+        const members = selectedGroupMembers(store.getState().nodes);
+        if (members > 0) setDeletePrompt(members);
+        else deleteSelection(false);
       } else if (e.key === "Escape") {
         store.getState().clearSelection();
       } else {
@@ -374,7 +396,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [pasteFromClipboard, store]);
+  }, [deleteSelection, pasteFromClipboard, store]);
 
   return (
     <ReactFlow
@@ -435,6 +457,20 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         />
       )}
       {composerAt && <GroupComposer position={composerAt} onClose={() => setComposerAt(null)} />}
+      {deletePrompt !== null && (
+        <DeleteGroupConfirm
+          count={deletePrompt}
+          onKeepAgents={() => {
+            setDeletePrompt(null);
+            deleteSelection(false);
+          }}
+          onDeleteAgents={() => {
+            setDeletePrompt(null);
+            deleteSelection(true);
+          }}
+          onCancel={() => setDeletePrompt(null)}
+        />
+      )}
     </ReactFlow>
   );
 }

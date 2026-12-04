@@ -13,6 +13,8 @@ interface CardFrameProps {
   headerAction?: ReactNode;
   // Garde les proportions au redimensionnement (cartes image).
   keepAspectRatio?: boolean;
+  // Poignée de redimensionnement (absente des cartes dont la hauteur suit le contenu).
+  resizable?: boolean;
   // Remplace le point de statut en tête (ex. logo du CLI) ; null n'affiche rien.
   leading?: ReactNode;
   // Affiche l'indicateur d'état texte + forme + couleur (cartes agent).
@@ -21,7 +23,7 @@ interface CardFrameProps {
 }
 
 // Cadre commun à tous les types de cartes : titre, statut, redimensionnement.
-export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, leading, showState, children }: CardFrameProps) {
+export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, resizable = true, leading, showState, children }: CardFrameProps) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const refitGroupOf = useBoardStore((s) => s.refitGroupOf);
@@ -33,14 +35,16 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, l
       className={`card status-${data.status}${selected ? " selected" : ""}`}
       data-tone={showState ? state.tone : undefined}
     >
-      <NodeResizer
-        isVisible={selected}
-        minWidth={180}
-        minHeight={120}
-        keepAspectRatio={keepAspectRatio}
-        onResizeStart={checkpoint}
-        onResizeEnd={() => refitGroupOf(id)}
-      />
+      {resizable && (
+        <NodeResizer
+          isVisible={selected}
+          minWidth={180}
+          minHeight={120}
+          keepAspectRatio={keepAspectRatio}
+          onResizeStart={checkpoint}
+          onResizeEnd={() => refitGroupOf(id)}
+        />
+      )}
       <div className="card-header">
         {leading !== undefined ? leading : <span className="card-status" aria-label={data.status} />}
         {showState && (

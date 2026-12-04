@@ -5,7 +5,7 @@ import { useBoardApi, type CardSignal, type CardSignalState } from "../boardStor
 const POLL_INTERVAL_MS = 1000;
 const KNOWN_STATES: readonly string[] = ["running", "waiting", "idle"];
 
-type RawSignals = Record<string, { state: string; at: number }>;
+type RawSignals = Record<string, { state: string; at: number; tool?: string | null }>;
 
 function isSignalState(value: unknown): value is CardSignalState {
   return typeof value === "string" && KNOWN_STATES.includes(value);
@@ -16,9 +16,9 @@ function sanitize(raw: unknown): Record<string, CardSignal> {
   if (!raw || typeof raw !== "object") return out;
   for (const [id, entry] of Object.entries(raw as Record<string, unknown>)) {
     if (!entry || typeof entry !== "object") continue;
-    const { state, at } = entry as { state?: unknown; at?: unknown };
+    const { state, at, tool } = entry as { state?: unknown; at?: unknown; tool?: unknown };
     if (isSignalState(state) && typeof at === "number" && Number.isFinite(at)) {
-      out[id] = { state, at };
+      out[id] = { state, at, tool: typeof tool === "string" ? tool : null };
     }
   }
   return out;

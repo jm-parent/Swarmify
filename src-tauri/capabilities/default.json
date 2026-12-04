@@ -40,6 +40,18 @@
     "allow-github-list-items",
     "allow-list-review-reports",
     "allow-read-review-report",
-    "allow-dismiss-review-report"
+    "allow-dismiss-review-report",
+    "allow-record-review-outcome",
+    "allow-close-review",
+    "allow-create-review",
+    "allow-read-review-plan",
+    "allow-review-files-exist",
+    "allow-prepare-review-worktree",
+    "allow-check-review-worktree",
+    "allow-read-review-comments",
+    "allow-check-review-target",
+    "allow-publish-review-comment",
+    "allow-publish-review-comments-auto",
+    "allow-reject-review-comment"
   ]
 }

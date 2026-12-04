@@ -1,5 +1,5 @@
 import type { XYPosition } from "@xyflow/react";
-import type { BoardNode, GroupRole } from "../types";
+import type { BoardNode, GroupRole, GroupTeamType } from "../types";
 import { removeReportCards } from "../reports/reportOps";
 
 export const GROUP_ROLES = [
@@ -88,9 +88,14 @@ function release(node: BoardNode, position: XYPosition): BoardNode {
   return freed;
 }
 
+// Les boards anciens n'ont pas de teamType : ils restent des équipes standard.
+export function teamTypeOf(group: BoardNode): GroupTeamType {
+  return group.data.group?.teamType ?? "standard";
+}
+
 export function createGroup(
   nodes: BoardNode[],
-  options: { name?: string; role?: GroupRole; position?: XYPosition; id?: string } = {},
+  options: { name?: string; role?: GroupRole; teamType?: GroupTeamType; position?: XYPosition; id?: string } = {},
 ): { nodes: BoardNode[]; id: string } {
   const title = (options.name ?? DEFAULT_GROUP_NAME).trim();
   if (!title) throw new GroupError("EMPTY_NAME", "Le nom du groupe ne peut pas être vide");
@@ -104,7 +109,12 @@ export function createGroup(
     width: DEFAULT_GROUP_SIZE.width,
     height: DEFAULT_GROUP_SIZE.height,
     selected: false,
-    data: { title, status: "idle", collapsed: false, group: { role, minSize: { ...DEFAULT_GROUP_SIZE } } },
+    data: {
+      title,
+      status: "idle",
+      collapsed: false,
+      group: { role, teamType: options.teamType ?? "standard", minSize: { ...DEFAULT_GROUP_SIZE } },
+    },
   };
   return { nodes: groupsFirst([group, ...nodes]), id };
 }
@@ -148,13 +158,14 @@ export function removeAgentFromGroup(nodes: BoardNode[], agentId: string): Board
   return fitGroup(nodes.map((n) => (n.id === agentId ? release(n, position) : n)), agent.parentId);
 }
 
-// Les membres ne sont jamais supprimés : ils deviennent libres à leur position absolue (FR-012).
-export function deleteGroup(nodes: BoardNode[], groupId: string): BoardNode[] {
+// Par défaut les membres sont libérés à leur position absolue (FR-012) ; withAgents les supprime avec le cadre.
+export function deleteGroup(nodes: BoardNode[], groupId: string, withAgents = false): BoardNode[] {
   findGroup(nodes, groupId);
-  const released = nodes
-    .filter((n) => n.id !== groupId)
-    .map((n) => (n.type === "agent" && n.parentId === groupId ? release(n, absolutePosition(nodes, n)) : n));
-  return removeReportCards(released, groupId);
+  const isMember = (n: BoardNode) => n.type === "agent" && n.parentId === groupId;
+  const kept = nodes
+    .filter((n) => n.id !== groupId && !(withAgents && isMember(n)))
+    .map((n) => (!withAgents && isMember(n) ? release(n, absolutePosition(nodes, n)) : n));
+  return removeReportCards(kept, groupId);
 }
 
 interface Box {
@@ -232,7 +243,7 @@ export function resizeGroup(nodes: BoardNode[], groupId: string, size: { width: 
   const min = minimumGroupSize(nodes, groupId);
   const minSize = { width: Math.max(size.width, min.width), height: Math.max(size.height, min.height) };
   const withSize = nodes.map((n) =>
-    n.id === groupId ? { ...n, data: { ...n.data, group: { role: n.data.group?.role ?? "general", minSize } } } : n,
+    n.id === groupId ? { ...n, data: { ...n.data, group: { ...n.data.group, role: n.data.group?.role ?? "general", minSize } } } : n,
   );
   return fitGroup(withSize, groupId);
 }

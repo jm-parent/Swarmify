@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import type { BoardNode, ReviewState } from "../types";
-import { createReportEdge, followReportCards, reportEdgesOf, stackReportCards } from "./reportOps";
+import { closeReview, createReportEdge, followReportCards, reportEdgesOf, restackMeasuredReports, stackReportCards } from "./reportOps";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 function report(id: string, groupId: string, position = { x: 0, y: 0 }): BoardNode {
   return {
@@ -103,6 +106,66 @@ describe("reportEdgesOf", () => {
   });
 });
 
+describe("closeReview", () => {
+  const prRef = { owner: "o", repo: "r", number: 1 };
+  const missing = { kind: "missing", expectedPath: "rapport.md" };
+
+  beforeEach(() => {
+    vi.mocked(invoke).mockReset();
+  });
+
+  it("appelle close_review puis relit la review avec les mêmes identifiants", async () => {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({
+        review: { reviewId: "rev-1", groupId: "gA", prRef, state: "error", errorReason: "annulée par l'utilisateur", failedReviewers: [], dismissed: false, startedAt: 1 },
+        report: missing,
+      });
+
+    await closeReview("ws-1", "rev-1");
+
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["close_review", { workspaceId: "ws-1", reviewId: "rev-1" }],
+      ["read_review_report", { workspaceId: "ws-1", reviewId: "rev-1" }],
+    ]);
+  });
+
+  it("lève l'erreur de close_review sans relire la review", async () => {
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("review.json illisible"));
+
+    await expect(closeReview("ws-1", "rev-1")).rejects.toThrow("review.json illisible");
+    expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1);
+  });
+
+  it("signale que la review est close quand seule la relecture échoue", async () => {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("rapport illisible"));
+
+    await expect(closeReview("ws-1", "rev-1")).rejects.toThrow("Review close ; relecture impossible : rapport illisible");
+  });
+
+  it("renvoie la review relue, en erreur « annulée par l'utilisateur »", async () => {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({
+        review: { reviewId: "rev-1", groupId: "gA", prRef, state: "error", errorReason: "annulée par l'utilisateur", failedReviewers: [], dismissed: false, startedAt: 1 },
+        report: missing,
+      });
+
+    await expect(closeReview("ws-1", "rev-1")).resolves.toEqual({
+      reviewId: "rev-1",
+      groupId: "gA",
+      prRef,
+      state: "error",
+      errorReason: "annulée par l'utilisateur",
+      failedReviewers: [],
+      dismissed: false,
+      report: missing,
+    });
+  });
+});
+
 describe("stackReportCards", () => {
   it("place la carte la plus récente au plus près de la sortie du groupe, espacées de 12 px", () => {
     const owner = group("gA", { x: 100, y: 200 });
@@ -120,5 +183,19 @@ describe("stackReportCards", () => {
     expect(oldest.y - middle.y - 320).toBe(12);
     expect(newest.x).toBe(middle.x);
     expect(middle.x).toBe(oldest.x);
+  });
+});
+
+describe("restackMeasuredReports", () => {
+  it("descend la carte du dessous quand la carte du dessus est mesurée plus haute", () => {
+    const owner = group("gA", { x: 100, y: 200 });
+    const [newest, oldest] = stackReportCards(owner, [report("newest", "gA"), report("oldest", "gA")]);
+    const before = [owner, oldest, newest];
+    const after = before.map((n) => (n.id === "newest" ? { ...n, measured: { width: 360, height: 500 } } : n));
+
+    const restacked = restackMeasuredReports(before, after);
+
+    expect(restacked.find((n) => n.id === "newest")?.position.y).toBe(newest.position.y);
+    expect(restacked.find((n) => n.id === "oldest")?.position.y).toBe(newest.position.y + 500 + 12);
   });
 });

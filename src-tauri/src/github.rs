@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const GH_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(50);
 
@@ -63,7 +63,7 @@ pub fn validate_list_params(
     }
 }
 
-fn is_valid_name(value: &str) -> bool {
+pub(crate) fn is_valid_name(value: &str) -> bool {
     !value.is_empty()
         && value
             .chars()
@@ -87,10 +87,9 @@ pub fn parse_github_remote(url: &str) -> Option<RepoRef> {
     })
 }
 
-#[tauri::command]
-pub fn github_detect_repo(folder: String) -> Option<RepoRef> {
+pub(crate) fn origin_url(folder: &str) -> Option<String> {
     let output = Command::new("git")
-        .args(["-C", &folder, "remote", "get-url", "origin"])
+        .args(["-C", folder, "remote", "get-url", "origin"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
@@ -99,7 +98,37 @@ pub fn github_detect_repo(folder: String) -> Option<RepoRef> {
     if !output.status.success() {
         return None;
     }
-    parse_github_remote(&String::from_utf8_lossy(&output.stdout))
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+#[tauri::command]
+pub fn github_detect_repo(folder: String) -> Option<RepoRef> {
+    parse_github_remote(&origin_url(&folder)?)
+}
+
+fn spawn_failure(err: std::io::Error) -> GithubError {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        GithubError {
+            kind: GithubErrorKind::GhMissing,
+            message: "GitHub CLI (gh) est introuvable. Installe-le pour utiliser ce module.".into(),
+        }
+    } else {
+        unknown(err.to_string())
+    }
+}
+
+fn gh_outcome(success: bool, stdout: &[u8], stderr: &[u8]) -> Result<String, GithubError> {
+    if success {
+        return Ok(String::from_utf8_lossy(stdout).into_owned());
+    }
+    let text = String::from_utf8_lossy(stderr);
+    let first_line = text.lines().next().unwrap_or("").trim();
+    let message = if first_line.is_empty() {
+        "GitHub CLI (gh) a échoué sans message.".to_string()
+    } else {
+        first_line.to_string()
+    };
+    Err(unknown(message))
 }
 
 pub fn run_gh(args: &[&str]) -> Result<String, GithubError> {
@@ -110,18 +139,7 @@ pub fn run_gh(args: &[&str]) -> Result<String, GithubError> {
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                GithubError {
-                    kind: GithubErrorKind::GhMissing,
-                    message:
-                        "GitHub CLI (gh) est introuvable. Installe-le pour utiliser ce module."
-                            .into(),
-                }
-            } else {
-                unknown(e.to_string())
-            }
-        })?;
+        .map_err(spawn_failure)?;
 
     // Lues en parallèle : un pipe plein bloquerait `gh` et donc la boucle d'attente.
     let stdout = read_in_background(child.stdout.take());
@@ -146,18 +164,52 @@ pub fn run_gh(args: &[&str]) -> Result<String, GithubError> {
 
     let stdout = stdout.join().unwrap_or_default();
     let stderr = stderr.join().unwrap_or_default();
-    if status.success() {
-        Ok(String::from_utf8_lossy(&stdout).into_owned())
-    } else {
-        let text = String::from_utf8_lossy(&stderr);
-        let first_line = text.lines().next().unwrap_or("").trim();
-        let message = if first_line.is_empty() {
-            "GitHub CLI (gh) a échoué sans message.".to_string()
-        } else {
-            first_line.to_string()
-        };
-        Err(unknown(message))
-    }
+    gh_outcome(status.success(), &stdout, &stderr)
+}
+
+// Corps passé sur stdin (`gh api --input -`) : un Markdown multiligne ne traverse pas les arguments (R3).
+pub fn run_gh_stdin(args: &[&str], body: &str) -> Result<String, GithubError> {
+    let mut child = Command::new("gh")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(spawn_failure)?;
+
+    // Écrit en arrière-plan ; fermer stdin à la fin de l'écriture signale la fin du corps à gh.
+    let stdin = child.stdin.take();
+    let body = body.to_owned();
+    let writer = thread::spawn(move || {
+        if let Some(mut stdin) = stdin {
+            let _ = stdin.write_all(body.as_bytes());
+        }
+    });
+    let stdout = read_in_background(child.stdout.take());
+    let stderr = read_in_background(child.stderr.take());
+
+    let deadline = Instant::now() + GH_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(GithubError {
+                    kind: GithubErrorKind::Offline,
+                    message: "GitHub ne répond pas.".into(),
+                });
+            }
+            Err(e) => return Err(unknown(e.to_string())),
+        }
+    };
+
+    let _ = writer.join();
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
+    gh_outcome(status.success(), &stdout, &stderr)
 }
 
 fn read_in_background<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<Vec<u8>> {
@@ -261,7 +313,7 @@ fn parse_items(json: &str) -> Result<Vec<GithubItem>, GithubError> {
         .collect())
 }
 
-fn classify_gh_error(stderr: &str) -> GithubError {
+pub(crate) fn classify_gh_error(stderr: &str) -> GithubError {
     let text = stderr.to_lowercase();
     let (kind, message) = if text.contains("bad credentials") || text.contains("gh auth login") {
         (

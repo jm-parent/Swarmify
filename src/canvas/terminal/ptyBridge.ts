@@ -12,6 +12,18 @@ interface ExitPayload {
   code: number | null;
 }
 
+const sessionByCard = new Map<string, string>();
+
+// La session est `${cardId}#${n}` : l'identifiant de carte précède le dernier '#'.
+function cardIdOf(session: string): string {
+  const hash = session.lastIndexOf("#");
+  return hash === -1 ? session : session.slice(0, hash);
+}
+
+export function sessionForCard(cardId: string): string | undefined {
+  return sessionByCard.get(cardId);
+}
+
 export function ptySpawn(
   id: string,
   spec: LaunchSpec,
@@ -20,6 +32,7 @@ export function ptySpawn(
   rows: number,
   env: Record<string, string> = {},
 ) {
+  sessionByCard.set(cardIdOf(id), id);
   return invoke<void>("pty_spawn", { id, file: spec.file, args: spec.args, cwd, cols, rows, env });
 }
 
@@ -32,6 +45,9 @@ export function ptyResize(id: string, cols: number, rows: number) {
 }
 
 export function ptyKill(id: string) {
+  for (const [cardId, session] of sessionByCard) {
+    if (session === id) sessionByCard.delete(cardId);
+  }
   return invoke<void>("pty_kill", { id });
 }
 

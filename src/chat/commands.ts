@@ -313,3 +313,76 @@ register<AddAgentToGroupArgs, ChatContext>({
     return { name: "add_agent_to_group", status: "done", message: "Agent rattaché au groupe.", cardId: agent_id };
   },
 });
+
+interface AddReviewerArgs {
+  reviewer: string;
+  title: string;
+  cli: AgentPreset;
+  brief: string;
+  reviewId: string;
+  groupId: string;
+  briefPath: string;
+  reviewFolder: string;
+}
+
+// `brief` est accepté pour le plan mais non lu : l'existence du fichier est vérifiée par le dispatcher (T010).
+// Seul copilot sait appliquer le périmètre de revue (cf. copilotScopeFlags) : les reviewers ne tournent pas ailleurs.
+const CLI_REVIEWER_REFUSED =
+  "cli non supporté pour un reviewer : seul copilot applique le périmètre de lecture seule de la revue";
+
+// PowerShell lit les guillemets typographiques comme des guillemets : ils sont refusés, avec `"`. L'apostrophe reste
+// littérale dans la chaîne entre guillemets doubles du startCommand ; `$` et le backtick restent refusés (voir la décision en attente).
+function checkBriefPath(briefPath: string, reviewId: string, reviewer: string) {
+  const normalized = briefPath.replace(/\\/g, "/");
+  const absolute = /^([A-Za-z]:)?\//.test(normalized);
+  const tail = `/reviews/${reviewId}/briefs/${reviewer}.md`;
+  if (!absolute || !normalized.endsWith(tail) || /\p{Cc}|["$`\u00AB\u00BB\u2018-\u201F\u2033\u2036]/u.test(briefPath)) {
+    throw new Error(`Chemin de brief invalide : « ${briefPath} ».`);
+  }
+}
+
+register<AddReviewerArgs, ChatContext>({
+  name: "add_reviewer",
+  description:
+    "Crée la carte d'un reviewer de la review courante. Commande interne du dispatch : ne pas l'appeler directement.",
+  internal: true,
+  args: [
+    { name: "reviewer", type: "string", required: true, description: "Nom du reviewer" },
+    { name: "title", type: "string", required: true, description: "Titre de la carte" },
+    { name: "cli", type: "enum", required: true, values: CLI_ORDER, description: "CLI du reviewer" },
+    { name: "brief", type: "string", required: true, description: "Brief du reviewer, tel que dans le plan" },
+    { name: "reviewId", type: "string", required: true, description: "Identifiant de la review" },
+    { name: "groupId", type: "string", required: true, description: "Identifiant du groupe de review" },
+    { name: "briefPath", type: "string", required: true, description: "Chemin absolu du brief du reviewer" },
+    { name: "reviewFolder", type: "string", required: true, description: "Dossier de la revue (périmètre d'écriture)" },
+  ],
+  resolve: ({ cli, reviewId, groupId, reviewer, briefPath }, ctx) => {
+    if (cli !== "copilot") throw new Error(CLI_REVIEWER_REFUSED);
+    checkBriefPath(briefPath, reviewId, reviewer);
+    const nodes = ctx.store.getState().nodes;
+    if (!nodes.some((n) => n.id === groupId && n.type === "group")) {
+      throw new Error(`Groupe de review introuvable : ${groupId}.`);
+    }
+    const wanted = reviewer.toLowerCase();
+    if (nodes.some((n) => n.data.reviewId === reviewId && n.data.reviewer?.toLowerCase() === wanted)) {
+      throw new Error(`Reviewer déjà présent sur la review : « ${reviewer} ».`);
+    }
+    return { ok: true };
+  },
+  run: ({ reviewer, title, cli, reviewId, groupId, briefPath, reviewFolder }, ctx) => {
+    const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
+    // Le brief est validé (checkBriefPath) : il finit par briefs/<reviewer>.md, le constat va dans findings/ du même dossier.
+    const findingsPath = briefPath.replace(/briefs([\\/])[^\\/]+$/, `findings$1${reviewer}.md`);
+    ctx.store.getState().updateCard(id, {
+      title,
+      reviewId,
+      reviewer,
+      reviewFolder,
+      terminal: { shell: "powershell", preset: cli, cwd: "", sessionId: crypto.randomUUID() },
+      startCommand: `Lis le brief de review puis applique-le : "${briefPath}". Ton constat final va dans "${findingsPath}" (# titre, ## critique/majeur/mineur/suggestion, - entrée, chemin:ligne facultatif), puis termine ton tour.`,
+    });
+    ctx.store.getState().addAgentToGroup(id, groupId);
+    return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} créé.`, cardId: id };
+  },
+});
+

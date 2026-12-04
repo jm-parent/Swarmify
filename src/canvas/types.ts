@@ -34,21 +34,8 @@ export interface FailedReviewer {
   name: string;
   reason: string;
 }
-export type Severity = "critique" | "majeur" | "mineur" | "suggestion";
-export interface Finding {
-  severity: Severity;
-  // Texte brut après le séparateur « — ».
-  text: string;
-  // « chemin:ligne » si présent.
-  location?: string;
-}
-export interface Level {
-  severity: Severity;
-  findings: Finding[];
-}
 export type ReportContent =
-  | { kind: "ok"; title?: string; levels: Level[] }
-  | { kind: "malformed"; raw: string }
+  | { kind: "text"; raw: string }
   | { kind: "missing"; expectedPath: string }
   | { kind: "unreadable"; reason: string };
 export interface ReviewData {
@@ -59,6 +46,7 @@ export interface ReviewData {
   errorReason?: string;
   failedReviewers: FailedReviewer[];
   dismissed: boolean;
+  modifiedFiles?: string[];
   report: ReportContent;
 }
 
@@ -72,8 +60,13 @@ export type GroupRole =
   | "security"
   | "general";
 
+// "review" : équipe qui accepte une PR via le menu « Affecter à ».
+export type GroupTeamType = "review" | "standard";
+
 export interface GroupMeta {
   role: GroupRole;
+  // Absent sur les boards anciens : traité comme "standard".
+  teamType?: GroupTeamType;
   // Taille choisie à la main, ou la taille par défaut d'un groupe vide.
   minSize: { width: number; height: number };
 }
@@ -112,6 +105,24 @@ export interface CardData extends Record<string, unknown> {
   github?: GithubModuleData;
   // Présent uniquement sur les nœuds de type "pr-report".
   review?: ReviewData;
+  // Présents uniquement sur les cartes reviewer créées par le plan d'orchestration.
+  reviewId?: string;
+  reviewer?: string;
+  // Dossier de la revue d'un reviewer : son périmètre d'écriture (cf. copilotScopeFlags).
+  reviewFolder?: string;
+  // Horodatage (ms) du dernier lancement de la carte.
+  spawnedAt?: number;
+  // Présent uniquement sur l'orchestrateur d'une review affectée.
+  orchestrator?: OrchestratorRole;
+  // Relance la carte avec son rôle orchestrateur (agent réutilisé) ; retiré au lancement.
+  pendingLaunch?: boolean;
+}
+
+export interface OrchestratorRole {
+  reviewId: string;
+  reviewFolder: string;
+  // Instant (ms) de l'affectation : une session lancée avant ne compte pas comme prête.
+  assignedAt: number;
 }
 
 export type BoardNode = Node<CardData, CardType>;

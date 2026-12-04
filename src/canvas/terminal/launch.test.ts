@@ -33,4 +33,15 @@ describe("buildLaunch", () => {
     const spec = buildLaunch({ ...base, shell: "wsl", preset: "shell" }, false);
     expect(spec).toEqual({ file: "wsl.exe", args: [] });
   });
+
+  it("borne l'orchestrateur Copilot à son dossier de revue, en autopilot et sans question ni shell", () => {
+    const scope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo" };
+    const spec = buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
+    const command = spec.args[spec.args.length - 1];
+    expect(command).toBe(
+      'copilot --session-id=abc --model claude-haiku-5.5 --autopilot --no-ask-user --allow-all-paths ' +
+        '--add-dir "C:\\rev\\r1" --allow-tool=read --allow-tool="write(C:\\rev\\r1\\**)" ' +
+        '--deny-tool="write(C:\\repo\\**)" --deny-tool="write(C:\\rev\\r1\\worktree\\**)" --deny-tool=shell',
+    );
+  });
 });

@@ -4,7 +4,6 @@ import { dedupeGithubModules, parseBoard, parseBoardNodes, serializeBoard } from
 import type { BoardStore } from "./boardStore";
 import { errorMessage, imagesFolderFor, importImageAsset, joinImagePath } from "./images";
 import { useImportNotice } from "./ImportNotice";
-import { parseRapport } from "./reports/rapportParser";
 import { createReportCard, stackReportCards } from "./reports/reportOps";
 import type { BoardNode, ImageAsset, ReportContent, ReviewData } from "./types";
 
@@ -80,7 +79,11 @@ export function attachAutosave(store: BoardStore): () => void {
 }
 
 // Forme de list_review_reports : camelCase, sans corps de rapport ; errorReason vaut null quand il est absent côté Rust.
-export type ReviewRecord = Omit<ReviewData, "report" | "errorReason"> & { startedAt: number; errorReason: string | null };
+export type ReviewRecord = Omit<ReviewData, "report" | "errorReason"> & {
+  startedAt: number;
+  errorReason: string | null;
+  reviewedCommit?: string;
+};
 
 // Forme de report renvoyée par read_review_report (tag `kind`).
 export type RawReport =
@@ -105,7 +108,7 @@ export function toReview(record: ReviewRecord): Omit<ReviewData, "report"> {
 export function toReportContent(report: RawReport): ReportContent {
   switch (report.kind) {
     case "text":
-      return parseRapport(report.raw);
+      return { kind: "text", raw: report.raw };
     case "missing":
       return { kind: "missing", expectedPath: report.expectedPath };
     case "unreadable":

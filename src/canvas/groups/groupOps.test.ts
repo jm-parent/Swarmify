@@ -16,6 +16,7 @@ import {
   settleMembership,
   listGroups,
   resizeGroup,
+  teamTypeOf,
 } from "./groupOps";
 
 const terminal = { shell: "powershell", preset: "copilot", cwd: "", sessionId: "s" } as const;
@@ -97,7 +98,23 @@ describe("groupOps", () => {
     const { nodes, id } = createGroup([agent("a1")]);
     expect(nodes[0].id).toBe(id);
     expect(nodes[0].data.title).toBe("Nouveau groupe");
-    expect(nodes[0].data.group).toEqual({ role: "general", minSize: { width: 600, height: 440 } });
+    expect(nodes[0].data.group).toEqual({ role: "general", teamType: "standard", minSize: { width: 600, height: 440 } });
+  });
+
+  it("crée une équipe Review et la traite comme standard par défaut", () => {
+    const review = createGroup([], { role: "reviewers", teamType: "review" });
+    expect(teamTypeOf(review.nodes[0])).toBe("review");
+    expect(teamTypeOf(createGroup([]).nodes[0])).toBe("standard");
+  });
+
+  it("traite un board ancien sans teamType comme standard", () => {
+    expect(teamTypeOf(group("g1", { x: 0, y: 0 }))).toBe("standard");
+  });
+
+  it("conserve le teamType lors d'un redimensionnement", () => {
+    const { nodes, id } = createGroup([], { teamType: "review" });
+    const resized = resizeGroup(nodes, id, { width: 700, height: 500 });
+    expect(resized[0].data.group?.teamType).toBe("review");
   });
 
   it("refuse un renommage vide sans modifier le tableau", () => {
@@ -131,6 +148,16 @@ describe("groupOps", () => {
     expect(after.some((n) => n.id === "gA")).toBe(false);
     expect(freed?.parentId).toBeUndefined();
     expect(freed?.position).toEqual({ x: 600, y: 400 });
+  });
+
+  it("supprime les membres d'un groupe supprimé avec ses agents", () => {
+    const nodes = [
+      group("gA", { x: 500, y: 300 }),
+      agent("a1", { x: 100, y: 100 }, "idle", "gA"),
+      agent("a2", { x: 200, y: 100 }, "idle"),
+    ];
+    const after = deleteGroup(nodes, "gA", true);
+    expect(after.map((n) => n.id)).toEqual(["a2"]);
   });
 
   it("compte les membres et les membres actifs", () => {
