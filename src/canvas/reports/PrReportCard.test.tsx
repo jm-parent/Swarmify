@@ -18,7 +18,11 @@ const { updateCard, store } = vi.hoisted(() => {
   const updateCard = vi.fn();
   return { updateCard, store: { getState: () => ({ workspaceId: "ws-1", updateCard, nodes: [] }) } };
 });
-vi.mock("../boardStore", () => ({ useBoardApi: () => store }));
+vi.mock("../boardStore", () => ({
+  useBoardApi: () => store,
+  useBoardStore: (selector: (s: { signals: Record<string, unknown>; nodes: unknown[] }) => unknown) =>
+    selector({ signals: {}, nodes: [] }),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

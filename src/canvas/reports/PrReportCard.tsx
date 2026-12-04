@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeProps } from "@xyflow/react";
 import ReactMarkdown from "react-markdown";
-import { useBoardApi } from "../boardStore";
+import { useBoardApi, useBoardStore } from "../boardStore";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { CardFrame } from "../cards/CardFrame";
 import { errorMessage } from "../images";
 import { REVIEW_POLL_MS, toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
+import { reviewActivities, type AgentActivity } from "../reviews/agentActivity";
 import type { BoardNode, PrRef, ReportContent, ReviewState } from "../types";
 import { closeReview, ReviewReloadError } from "./reportOps";
 
@@ -78,9 +79,25 @@ function ReportBody({ report, running }: { report: ReportContent; running: boole
   }
 }
 
+function AgentActivityList({ activities }: { activities: AgentActivity[] }) {
+  if (activities.length === 0) return null;
+  return (
+    <ul className="report-activity" aria-label="Activité des agents">
+      {activities.map((activity) => (
+        <li key={activity.id} data-role={activity.role} data-tone={activity.tone}>
+          <span className="report-activity-name">{activity.name}</span>
+          <span className="report-activity-label">{activity.label}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
   const review = data.review;
   const store = useBoardApi();
+  const signals = useBoardStore((s) => s.signals);
+  const nodes = useBoardStore((s) => s.nodes);
   const state = review?.state;
   const reviewId = review?.reviewId;
   const [confirmClose, setConfirmClose] = useState(false);
@@ -188,6 +205,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
             </p>
           )}
           <div className="nodrag nowheel report-body">
+            {review.state === "running" && <AgentActivityList activities={reviewActivities(review, nodes, signals)} />}
             {review.state === "error" && (
               <>
                 {review.errorReason && <p className="report-error-reason">{review.errorReason}</p>}

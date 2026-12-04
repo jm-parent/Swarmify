@@ -93,13 +93,20 @@ export interface CardSignal {
   state: CardSignalState;
   // Epoch en millisecondes, tel qu'écrit par le hook.
   at: number;
+  // Outil en cours d'exécution (PreToolUse), absent sinon.
+  tool?: string | null;
 }
 
 // Évite de notifier les abonnés à chaque relecture (1 s) quand rien n'a changé.
 function sameSignals(a: Record<string, CardSignal>, b: Record<string, CardSignal>): boolean {
   const ids = Object.keys(b);
   if (Object.keys(a).length !== ids.length) return false;
-  return ids.every((id) => a[id]?.state === b[id].state && a[id]?.at === b[id].at);
+  return ids.every(
+    (id) =>
+      a[id]?.state === b[id].state &&
+      a[id]?.at === b[id].at &&
+      (a[id]?.tool ?? null) === (b[id].tool ?? null),
+  );
 }
 
 export interface BoardState {

@@ -2417,6 +2417,31 @@ body,
   }
 }
 
+.report-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.report-activity li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+
+.report-activity li[data-tone="error"] .report-activity-label {
+  color: var(--danger, #d33);
+}
+
+.report-activity-name {
+  font-weight: 600;
+}
+
 .report-markdown {
   line-height: 1.5;
 }

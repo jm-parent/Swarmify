@@ -17,12 +17,16 @@ pub struct HooksState {
 pub struct CardSignal {
     pub state: String,
     pub at: u64,
+    // Outil en cours d'appel (ex. « read », « edit »), présent seulement pendant un pré-outil.
+    pub tool: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
 struct SignalFile {
     state: String,
     at: u64,
+    #[serde(default)]
+    tool: Option<String>,
 }
 
 /// Entry point of the hook binary. Always returns 0 so the CLI is never blocked.
@@ -38,7 +42,15 @@ pub fn run_hook(event_arg: &str) -> i32 {
     let Some((event, state)) = signal_for(event_arg, &stdin) else {
         return 0;
     };
-    if let Err(err) = write_signal(Path::new(&hooks_dir), &card_id, &event, state, now_ms()) {
+    let tool = tool_for_event(&event, &stdin);
+    if let Err(err) = write_signal(
+        Path::new(&hooks_dir),
+        &card_id,
+        &event,
+        state,
+        tool.as_deref(),
+        now_ms(),
+    ) {
         let _ = writeln!(
             io::stderr(),
             "swarmify hook: could not write signal for card {card_id}: {err}"
@@ -72,6 +84,7 @@ fn write_signal(
     card_id: &str,
     event: &str,
     state: &str,
+    tool: Option<&str>,
     at_ms: u64,
 ) -> io::Result<()> {
     if !is_valid_card_id(card_id) {
@@ -83,7 +96,7 @@ fn write_signal(
     fs::create_dir_all(hooks_dir)?;
     let target = hooks_dir.join(format!("{card_id}.json"));
     let tmp = hooks_dir.join(format!("{card_id}.json.tmp"));
-    let body = serde_json::json!({ "event": event, "state": state, "at": at_ms }).to_string();
+    let body = serde_json::json!({ "event": event, "state": state, "tool": tool, "at": at_ms }).to_string();
     let result = fs::write(&tmp, body).and_then(|()| fs::rename(&tmp, &target));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -130,6 +143,7 @@ pub fn read_signals(dir: &Path, since_ms: u64) -> HashMap<String, CardSignal> {
                 CardSignal {
                     state: file.state,
                     at: file.at,
+                    tool: file.tool,
                 },
             ))
         })
@@ -159,6 +173,19 @@ fn map_event(event: &str, notification_type: Option<&str>) -> Option<&'static st
 fn copilot_tool_name(stdin: &str) -> Option<String> {
     let json: serde_json::Value = serde_json::from_str(stdin).ok()?;
     json.get("toolName")?.as_str().map(str::to_owned)
+}
+
+/// Name of the tool about to run, kept on the signal so the UI can say what the agent is doing.
+/// Only pre-tool events carry it; any other event clears it.
+fn tool_for_event(event: &str, stdin: &str) -> Option<String> {
+    if !matches!(event, "PreToolUse" | "preToolUse") {
+        return None;
+    }
+    let json: serde_json::Value = serde_json::from_str(stdin).ok()?;
+    json.get("toolName")
+        .or_else(|| json.get("tool_name"))?
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// Copilot's question to the user is the `ask_user` tool: its `preToolUse` is the waiting signal.
@@ -612,8 +639,8 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 mod tests {
     use super::{
         hooks_installed_in_file, install_hooks_file, install_in, map_event, prepare_hooks_dir,
-        read_signals, resolve_event, signal_for, status_in, uninstall_hooks_file, uninstall_in,
-        write_signal, Outcome,
+        read_signals, resolve_event, signal_for, status_in, tool_for_event, uninstall_hooks_file,
+        uninstall_in, write_signal, Outcome,
     };
     use serde_json::Value;
     use std::fs;
@@ -683,7 +710,7 @@ mod tests {
         let dir = tmp.hooks_dir();
         let (event, state) =
             signal_for("Stop", r#"{"hook_event_name":"Stop"}"#).expect("Stop is mapped");
-        write_signal(&dir, "card-1", &event, state, 1234).unwrap();
+        write_signal(&dir, "card-1", &event, state, None, 1234).unwrap();
 
         let body = read_json(&dir.join("card-1.json"));
         assert_eq!(body["event"], "Stop");
@@ -698,12 +725,27 @@ mod tests {
         let stdin = r#"{"hook_event_name":"PermissionRequest","tool_name":"Bash"}"#;
         let (event, state) =
             signal_for("PermissionRequest", stdin).expect("PermissionRequest is mapped");
-        write_signal(&dir, "card-2", &event, state, 5678).unwrap();
+        write_signal(&dir, "card-2", &event, state, None, 5678).unwrap();
 
         let body = read_json(&dir.join("card-2.json"));
         assert_eq!(body["event"], "PermissionRequest");
         assert_eq!(body["state"], "waiting");
         assert_eq!(body["at"], 5678);
+    }
+
+    #[test]
+    fn pre_tool_signal_keeps_tool_name_until_next_event() {
+        let tmp = TempDir::new("tool-name");
+        let dir = tmp.hooks_dir();
+        let stdin = r#"{"hook_event_name":"PreToolUse","tool_name":"Read"}"#;
+        let event = "PreToolUse";
+        let tool = tool_for_event(event, stdin);
+        write_signal(&dir, "card-3", event, "running", tool.as_deref(), 1).unwrap();
+        assert_eq!(read_signals(&dir, 0)["card-3"].tool.as_deref(), Some("Read"));
+
+        assert_eq!(tool_for_event("PostToolUse", stdin), None);
+        write_signal(&dir, "card-3", "PostToolUse", "running", None, 2).unwrap();
+        assert_eq!(read_signals(&dir, 0)["card-3"].tool, None);
     }
 
     #[test]
@@ -718,7 +760,7 @@ mod tests {
         let dir = tmp.hooks_dir();
         for id in ["", "../escape", "a/b", "a.b", "card 1"] {
             assert!(
-                write_signal(&dir, id, "Stop", "idle", 1).is_err(),
+                write_signal(&dir, id, "Stop", "idle", None, 1).is_err(),
                 "{id:?} should be rejected"
             );
         }
@@ -730,8 +772,8 @@ mod tests {
     fn second_write_replaces_first_and_leaves_no_tmp_file() {
         let tmp = TempDir::new("replace");
         let dir = tmp.hooks_dir();
-        write_signal(&dir, "card-1", "UserPromptSubmit", "running", 1).unwrap();
-        write_signal(&dir, "card-1", "Stop", "idle", 2).unwrap();
+        write_signal(&dir, "card-1", "UserPromptSubmit", "running", None, 1).unwrap();
+        write_signal(&dir, "card-1", "Stop", "idle", None, 2).unwrap();
 
         assert_eq!(entries(&dir), vec!["card-1.json".to_owned()]);
         let body = read_json(&dir.join("card-1.json"));
@@ -823,8 +865,8 @@ mod tests {
         let dir = tmp.hooks_dir();
         assert!(read_signals(&dir, 0).is_empty());
 
-        write_signal(&dir, "old", "Stop", "idle", 100).unwrap();
-        write_signal(&dir, "new", "PermissionRequest", "waiting", 101).unwrap();
+        write_signal(&dir, "old", "Stop", "idle", None, 100).unwrap();
+        write_signal(&dir, "new", "PermissionRequest", "waiting", None, 101).unwrap();
 
         let signals = read_signals(&dir, 100);
         assert_eq!(signals.len(), 1);
@@ -836,7 +878,7 @@ mod tests {
     fn read_signals_skips_unreadable_and_malformed_files() {
         let tmp = TempDir::new("read-malformed");
         let dir = tmp.hooks_dir();
-        write_signal(&dir, "good", "Stop", "idle", 10).unwrap();
+        write_signal(&dir, "good", "Stop", "idle", None, 10).unwrap();
         fs::write(dir.join("bad-json.json"), "not json").unwrap();
         fs::write(dir.join("no-at.json"), r#"{"state":"idle"}"#).unwrap();
         fs::write(dir.join("half.json.tmp"), r#"{"state":"idle","at":20}"#).unwrap();
@@ -851,7 +893,7 @@ mod tests {
     fn prepare_hooks_dir_empties_previous_run() {
         let tmp = TempDir::new("prepare");
         let dir = tmp.hooks_dir();
-        write_signal(&dir, "stale", "Stop", "idle", 1).unwrap();
+        write_signal(&dir, "stale", "Stop", "idle", None, 1).unwrap();
 
         prepare_hooks_dir(&dir).unwrap();
 
