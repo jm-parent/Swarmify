@@ -8,7 +8,7 @@ import { useBoardApi, useBoardStore, type CardSignalState } from "../boardStore"
 import type { BoardNode, CardStatus } from "../types";
 import { buildLaunch, type AgentPreset, type TerminalConfig } from "../terminal/launch";
 import { onPtyExit, onPtyOutput, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../terminal/ptyBridge";
-import { awaitPtyQuiet, markPtyOutput, ptySubmit } from "../terminal/submit";
+import { awaitPtyQuiet, markPtyOutput, ptySubmitConfirmed } from "../terminal/submit";
 import { PROVIDERS, useCliStatus } from "../providers";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { CardFrame } from "./CardFrame";
@@ -213,7 +213,12 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
         if (!command || !session) return;
         // Le CLI dessine son écran d'accueil au démarrage : la commande n'est écrite qu'une fois celui-ci calme.
         await awaitPtyQuiet(session, since);
-        await ptySubmit(session, command).catch(() => {});
+        // Copilot passe en « running » à la prise en compte du prompt : sans ce signal, l'Entrée est renvoyée.
+        const taken = (sentAt: number) => {
+          const signal = boardApi.getState().signals[id];
+          return signal?.state === "running" && signal.at >= sentAt;
+        };
+        await ptySubmitConfirmed(session, command, taken).catch((err) => setError(String(err)));
       });
     }, 0);
     return () => {
