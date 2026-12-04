@@ -5,7 +5,7 @@ import type { NodeChangeset, XYPosition } from "@xyflow/react";
 import * as groupOps from "./groups/groupOps";
 import { layoutWorkspace } from "./groups/workspaceLayout";
 import { markFreshGroup } from "./animations/groupMotion";
-import { followReportCards } from "./reports/reportOps";
+import { followReportCards, restackMeasuredReports } from "./reports/reportOps";
 import { pickAgentName } from "./agentNames";
 import type { AgentPreset } from "./terminal/launch";
 import type { BoardNode, CardType, GithubKind, GithubRepo, GithubStateFilter, GroupRole, GroupTeamType, ImageAsset } from "./types";
@@ -185,7 +185,10 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     launchedAt: {},
     settingsOpen: false,
 
-    onNodesChange: (changes) => set({ nodes: changes.applyTo(get().nodes) }),
+    onNodesChange: (changes) => {
+      const before = get().nodes;
+      set({ nodes: restackMeasuredReports(before, changes.applyTo(before)) });
+    },
 
     // Appelé avant une modification structurelle (ajout, suppression, déplacement, redimensionnement).
     // L'édition de texte dans une carte ne passe pas par l'historique.

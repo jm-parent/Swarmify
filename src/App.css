@@ -2441,9 +2441,6 @@ body,
 }
 
 .report-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
   overflow-wrap: anywhere;
   cursor: text;
 }

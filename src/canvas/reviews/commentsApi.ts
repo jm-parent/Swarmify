@@ -50,6 +50,14 @@ export function publishReviewComment(
   return invoke<Proposal>("publish_review_comment", { workspaceId, reviewId, knownReviewers, id });
 }
 
+export function publishReviewCommentsAuto(
+  workspaceId: string,
+  reviewId: string,
+  knownReviewers: string[],
+): Promise<void> {
+  return invoke<void>("publish_review_comments_auto", { workspaceId, reviewId, knownReviewers });
+}
+
 export interface ReviewTarget {
   state: string;
   isCrossRepository: boolean;

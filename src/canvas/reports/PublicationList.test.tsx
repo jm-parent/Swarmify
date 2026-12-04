@@ -78,42 +78,16 @@ describe("PublicationList", () => {
     container.remove();
   });
 
-  it("n'appelle publish_review_comment qu'après un clic sur Publier", async () => {
-    await render([proposal({ id: "p1" }), proposal({ id: "p2", body: "Autre point", line: 9 })]);
+  it("n'affiche ni les propositions en attente ni les publiées, sans appel de publication", async () => {
+    await render([proposal({ id: "p1" }), proposal({ id: "p2", state: "publiée", link: "https://github.com/o/r/pull/1#discussion_r0" })]);
 
-    expect(container.textContent).toContain("Corrige ceci");
-    expect(container.querySelectorAll("li")).toHaveLength(2);
-    expect(container.querySelector("li")?.dataset.state).toBe("en attente");
-    expect(container.querySelector('button[aria-label="Publier le commentaire de security sur src/a.ts:3"]')).not.toBeNull();
+    expect(container.querySelector("li")).toBeNull();
+    expect(container.querySelector(".publication-button")).toBeNull();
     expect(publishCalls()).toHaveLength(0);
   });
 
-  it("publie la proposition cliquée et affiche le lien du commentaire publié", async () => {
-    await render([proposal()]);
-    vi.mocked(invoke).mockImplementation(async (command: string) => {
-      if (command === "publish_review_comment") {
-        return proposal({ state: "publiée", link: "https://github.com/o/r/pull/1#discussion_r1" });
-      }
-      throw new Error(`commande inattendue : ${command}`);
-    });
-
-    await act(async () => container.querySelector<HTMLButtonElement>(".publication-button")!.click());
-
-    expect(invoke).toHaveBeenCalledWith("publish_review_comment", {
-      workspaceId: "ws-1",
-      reviewId: "rev-1",
-      knownReviewers: ["security"],
-      id: "p1",
-    });
-    expect(container.querySelector("li")?.dataset.state).toBe("publiée");
-    expect(container.querySelector(".publication-button")?.textContent).toBe("Voir le commentaire");
-
-    await act(async () => container.querySelector<HTMLButtonElement>(".publication-button")!.click());
-    expect(openUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/1#discussion_r1");
-  });
-
   it("ne lance qu'une publication quand on clique deux fois avant la réponse", async () => {
-    await render([proposal()]);
+    await render([proposal({ state: "échec", reason: "refusé par GitHub" })]);
     let resolvePublish!: (value: Proposal) => void;
     vi.mocked(invoke).mockImplementation((command: string) => {
       if (command === "publish_review_comment") {
@@ -159,48 +133,34 @@ describe("PublicationList", () => {
     expect(container.querySelector("li")?.dataset.state).toBe("en cours");
 
     await act(async () => resolveRetry(proposal({ state: "publiée", link: "https://github.com/o/r/pull/1#discussion_r2" })));
-    expect(container.querySelector("li")?.dataset.state).toBe("publiée");
+    expect(container.querySelector("li")).toBeNull();
     expect(retry()).toBeUndefined();
   });
 
-  it("rejette la proposition puis recharge la liste sans bouton d'action", async () => {
-    await render([proposal()]);
-    vi.mocked(invoke).mockImplementation(async (command: string) => {
-      if (command === "reject_review_comment") return proposal({ state: "rejetée" });
-      if (command === "read_review_comments") return view([proposal({ state: "rejetée" })]);
-      throw new Error(`commande inattendue : ${command}`);
-    });
+  it("affiche une proposition rejetée sans bouton d'action", async () => {
+    await render([proposal({ state: "rejetée", reason: "Hors périmètre" })]);
 
-    const reject = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (button) => button.textContent === "Rejeter",
-    )!;
-    await act(async () => reject.click());
-
-    expect(invoke).toHaveBeenCalledWith("reject_review_comment", {
-      workspaceId: "ws-1",
-      reviewId: "rev-1",
-      knownReviewers: ["security"],
-      id: "p1",
-    });
     expect(container.querySelector("li")?.dataset.state).toBe("rejetée");
+    expect(container.textContent).toContain("Hors périmètre");
     expect(container.querySelector("button")).toBeNull();
   });
 
-  it("garde la proposition en attente et affiche l'erreur quand la publication est refusée avant appel", async () => {
-    await render([proposal()]);
+  it("affiche l'erreur quand GitHub refuse la nouvelle tentative", async () => {
+    await render([proposal({ state: "échec", reason: "refusé par GitHub" })]);
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command === "publish_review_comment") throw "La PR est fermée.";
+      if (command === "read_review_comments") return view([proposal({ state: "échec", reason: "refusé par GitHub" })]);
       throw new Error(`commande inattendue : ${command}`);
     });
 
     await act(async () => container.querySelector<HTMLButtonElement>(".publication-button")!.click());
 
-    expect(container.querySelector("li")?.dataset.state).toBe("en attente");
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("La PR est fermée.");
+    expect(container.querySelector("li")?.dataset.state).toBe("échec");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Publication impossible : La PR est fermée.");
   });
 
-  it("affiche l'état relu et n'offre plus Publier quand l'écriture locale échoue après un POST réussi", async () => {
-    await render([proposal()]);
+  it("affiche l'état relu et n'offre plus Réessayer quand l'écriture locale échoue après un POST réussi", async () => {
+    await render([proposal({ state: "échec", reason: "refusé par GitHub" })]);
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command === "publish_review_comment") throw "écriture de publications.json impossible";
       if (command === "read_review_comments") {
@@ -211,34 +171,11 @@ describe("PublicationList", () => {
 
     await act(async () => container.querySelector<HTMLButtonElement>(".publication-button")!.click());
 
-    expect(container.querySelector("li")?.dataset.state).toBe("publiée");
+    expect(container.querySelector("li")).toBeNull();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "Publication impossible : écriture de publications.json impossible",
     );
-    const labels = Array.from(container.querySelectorAll("button")).map((button) => button.textContent);
-    expect(labels).toEqual(["Voir le commentaire"]);
-  });
-
-  it("ne lance qu'un rejet quand on clique deux fois, bouton désactivé pendant l'appel", async () => {
-    await render([proposal()]);
-    let resolveReject!: (value: Proposal) => void;
-    vi.mocked(invoke).mockImplementation((command: string) => {
-      if (command === "reject_review_comment") return new Promise<Proposal>((resolve) => (resolveReject = resolve));
-      if (command === "read_review_comments") return Promise.resolve(view([proposal({ state: "rejetée" })]));
-      throw new Error(`commande inattendue : ${command}`);
-    });
-    const reject = () =>
-      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Rejeter")!;
-
-    act(() => {
-      reject().click();
-      reject().click();
-    });
-    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "reject_review_comment")).toHaveLength(1);
-    expect(reject().disabled).toBe(true);
-
-    await act(async () => resolveReject(proposal({ state: "rejetée" })));
-    expect(container.querySelector("li")?.dataset.state).toBe("rejetée");
+    expect(container.querySelectorAll("button")).toHaveLength(0);
   });
 
   it("explique une publication interrompue au lieu d'afficher la raison brute", async () => {
@@ -251,32 +188,30 @@ describe("PublicationList", () => {
     expect(paragraphs).not.toContain("interrompue");
   });
 
-  it("n'active pas Publier tant que la cible de la PR n'est pas vérifiée", async () => {
+  it("n'affiche Réessayer qu'après la vérification de la PR", async () => {
     let resolveTarget!: (value: ReviewTarget) => void;
-    await render([proposal()], () => new Promise<ReviewTarget>((resolve) => (resolveTarget = resolve)));
+    await render([proposal({ state: "échec", reason: "refusé par GitHub" })], () => new Promise<ReviewTarget>((resolve) => (resolveTarget = resolve)));
 
     expect(container.textContent).toContain("Vérification de la PR…");
-    expect(container.querySelector('button[aria-label^="Publier"]')).toBeNull();
+    expect(container.querySelector(".publication-button")).toBeNull();
 
     await act(async () => resolveTarget(target()));
     expect(container.textContent).not.toContain("Vérification de la PR…");
-    expect(container.querySelector(".publication-button")?.textContent).toBe("Publier");
+    expect(container.querySelector(".publication-button")?.textContent).toBe("Réessayer");
   });
 
-  it("indique pourquoi rien n'est publiable quand la review n'est pas terminée", async () => {
+  it("n'offre pas Réessayer tant que la review n'est pas terminée", async () => {
     vi.mocked(invoke).mockImplementation(async (command: string) => {
-      if (command === "read_review_comments") return view([proposal()]);
-      if (command === "check_review_target") return target();
+      if (command === "read_review_comments") return view([proposal({ state: "échec", reason: "refusé par GitHub" })]);
       throw new Error(`commande inattendue : ${command}`);
     });
     await act(async () =>
       root.render(createElement(PublicationList, { reviewId: "rev-1", knownReviewers: ["security"], canPublish: false })),
     );
 
-    expect(container.querySelector('[role="status"]')?.textContent).toBe(
-      "Publication indisponible : la review n'est pas terminée.",
-    );
-    expect(container.querySelector(".publication-button")?.textContent).toBe("Rejeter");
+    expect(container.querySelector("li")?.dataset.state).toBe("échec");
+    expect(container.querySelector(".publication-button")).toBeNull();
+    expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "check_review_target")).toBe(false);
   });
 
   it("affiche les entrées ignorées avec reviewer, index et raison, sans bouton", async () => {
@@ -326,21 +261,20 @@ describe("PublicationList", () => {
   });
 
   it("affiche un avertissement si la tête de la PR a bougé, sans bloquer la publication", async () => {
-    await render([proposal()], async () => target({ headRefOid: "def456", headMoved: true }));
+    await render([proposal({ state: "échec", reason: "refusé par GitHub" })], async () => target({ headRefOid: "def456", headMoved: true }));
 
     expect(container.querySelector(".report-message")?.textContent).toContain("La tête de la PR a changé");
     expect(container.querySelector('[role="status"]')?.classList.contains("state-color-warn")).toBe(true);
     expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(container.querySelector(".publication-button")?.textContent).toBe("Publier");
+    expect(container.querySelector(".publication-button")?.textContent).toBe("Réessayer");
   });
 
   it("refuse la publication avec le motif quand la PR est fermée, sans appel de publication", async () => {
-    await render([proposal()], () => Promise.reject("La PR est fermée."));
+    await render([proposal({ state: "échec", reason: "refusé par GitHub" })], () => Promise.reject("La PR est fermée."));
 
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Publication bloquée : La PR est fermée.");
-    expect(container.querySelector("li")?.dataset.state).toBe("en attente");
-    const labels = Array.from(container.querySelectorAll("button")).map((button) => button.textContent);
-    expect(labels).toEqual(["Rejeter"]);
+    expect(container.querySelector("li")?.dataset.state).toBe("échec");
+    expect(container.querySelectorAll("button")).toHaveLength(0);
     expect(publishCalls()).toHaveLength(0);
   });
 

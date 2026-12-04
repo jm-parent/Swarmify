@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { BoardNode, ReviewState } from "../types";
-import { closeReview, createReportEdge, followReportCards, reportEdgesOf, stackReportCards } from "./reportOps";
+import { closeReview, createReportEdge, followReportCards, reportEdgesOf, restackMeasuredReports, stackReportCards } from "./reportOps";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -183,5 +183,19 @@ describe("stackReportCards", () => {
     expect(oldest.y - middle.y - 320).toBe(12);
     expect(newest.x).toBe(middle.x);
     expect(middle.x).toBe(oldest.x);
+  });
+});
+
+describe("restackMeasuredReports", () => {
+  it("descend la carte du dessous quand la carte du dessus est mesurée plus haute", () => {
+    const owner = group("gA", { x: 100, y: 200 });
+    const [newest, oldest] = stackReportCards(owner, [report("newest", "gA"), report("oldest", "gA")]);
+    const before = [owner, oldest, newest];
+    const after = before.map((n) => (n.id === "newest" ? { ...n, measured: { width: 360, height: 500 } } : n));
+
+    const restacked = restackMeasuredReports(before, after);
+
+    expect(restacked.find((n) => n.id === "newest")?.position.y).toBe(newest.position.y);
+    expect(restacked.find((n) => n.id === "oldest")?.position.y).toBe(newest.position.y + 500 + 12);
   });
 });

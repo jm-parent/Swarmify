@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::github::{is_valid_name, run_gh, run_gh_stdin};
 use crate::hooks::{now_ms, write_atomic};
@@ -519,8 +519,6 @@ enum Claim {
         body: String,
         proposal: Proposal,
         pr: PrRef,
-        // Entrée d'avant la réservation : rétablie si la PR est refusée avant tout POST.
-        prior: Option<PublicationEntry>,
     },
 }
 
@@ -654,7 +652,7 @@ fn publish_in(
     dir: &Path,
     known: &[String],
     id: &str,
-    view: impl FnOnce(&[&str]) -> Result<String, String>,
+    view: impl Fn(&[&str]) -> Result<String, String>,
     gh: impl FnOnce(&str, &str) -> Result<String, String>,
 ) -> Result<Proposal, String> {
     let key: InFlightKey = (review_id.to_string(), id.to_string());
@@ -698,7 +696,6 @@ fn publish_in(
             );
         }
 
-        let prior = file.publications.get(id).cloned();
         file.publications.insert(
             id.to_string(),
             PublicationEntry {
@@ -717,7 +714,6 @@ fn publish_in(
             body,
             proposal,
             pr: record.pr_ref.clone(),
-            prior,
         })
     });
     let claim = match claim {
@@ -729,24 +725,21 @@ fn publish_in(
             return Err(err);
         }
     };
-    let (endpoint, body, proposal, pr, prior) = match claim {
+    let (endpoint, body, proposal, pr) = match claim {
         Claim::Current(proposal) => return Ok(proposal),
         Claim::Started {
             endpoint,
             body,
             proposal,
             pr,
-            prior,
-        } => (endpoint, body, proposal, pr, prior),
+        } => (endpoint, body, proposal, pr),
     };
 
-    if let Err(reason) = check_target_in(&pr, &proposal.reviewed_commit, view) {
-        return Err(release_claim(
-            locks, review_id, dir, &key, id, prior, reason,
-        ));
-    }
-
-    let outcome = gh(&endpoint, &body);
+    // Un refus de la PR (fermée, fusionnée, fork) reste une échec enregistrée : rien n'est envoyé.
+    let outcome = match check_target_in(&pr, &proposal.reviewed_commit, &view) {
+        Ok(_) => gh(&endpoint, &body),
+        Err(reason) => Err(reason),
+    };
     let entry = match &outcome {
         Ok(stdout) => PublicationEntry {
             state: ProposalState::Published,
@@ -782,52 +775,107 @@ fn publish_in(
     Ok(proposal)
 }
 
-/// Annule une réservation refusée avant tout POST : la proposition revient à son état d'avant.
-fn release_claim(
-    locks: &ReviewLocks,
-    review_id: &str,
-    dir: &Path,
-    key: &InFlightKey,
-    id: &str,
-    prior: Option<PublicationEntry>,
-    reason: String,
-) -> String {
-    let restored = update_publications(locks, review_id, dir, |file| {
-        match prior {
-            Some(entry) => file.publications.insert(id.to_string(), entry),
-            None => file.publications.remove(id),
-        };
-        Ok(())
-    });
-    in_flight().remove(key);
-    match restored {
-        Ok(()) => reason,
-        Err(err) => format!("{reason} État non restauré : {err}"),
+/// Pauses entre les tentatives d'une publication en `échec` : 3 tentatives au plus.
+const RETRY_DELAYS_MS: [u64; 2] = [2000, 4000];
+
+/// Relance tant que la publication reste en `échec`. Une erreur ou un autre état arrête la boucle.
+fn publish_with_retry(
+    attempt: impl Fn() -> Result<Proposal, String>,
+    pause: impl Fn(u64),
+) -> Result<Proposal, String> {
+    let mut result = attempt();
+    for delay in RETRY_DELAYS_MS {
+        if !matches!(&result, Ok(proposal) if proposal.state == ProposalState::Failed) {
+            break;
+        }
+        pause(delay);
+        result = attempt();
     }
+    result
+}
+
+fn publish_with_gh_retry(
+    app: &AppHandle,
+    workspace_id: &str,
+    review_id: &str,
+    known: &[String],
+    id: &str,
+) -> Result<Proposal, String> {
+    let dir = review_dir(app, workspace_id, review_id)?;
+    let locks = app.state::<ReviewLocks>();
+    publish_with_retry(
+        || {
+            publish_in(
+                &locks,
+                review_id,
+                &dir,
+                known,
+                id,
+                |args| run_gh(args).map_err(gh_failure),
+                |endpoint, body| {
+                    run_gh_stdin(&["api", "--method", "POST", endpoint, "--input", "-"], body)
+                        .map_err(|err| err.message)
+                },
+            )
+        },
+        |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+    )
 }
 
 #[tauri::command]
-pub fn publish_review_comment(
+pub async fn publish_review_comment(
     app: AppHandle,
-    locks: State<'_, ReviewLocks>,
     workspace_id: String,
     review_id: String,
     known_reviewers: Vec<String>,
     id: String,
 ) -> Result<Proposal, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        publish_with_gh_retry(&app, &workspace_id, &review_id, &known_reviewers, &id)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+fn pending_ids(view: &ReviewCommentsView) -> Vec<String> {
+    view.proposals
+        .iter()
+        .filter(|proposal| proposal.state == ProposalState::Pending)
+        .map(|proposal| proposal.id.clone())
+        .collect()
+}
+
+/// Fin de review : publie sur GitHub les propositions `en attente`, en tâche de fond. Les rejetées,
+/// publiées, en cours et en échec ne sont jamais renvoyées automatiquement.
+#[tauri::command]
+pub fn publish_review_comments_auto(
+    app: AppHandle,
+    locks: State<'_, ReviewLocks>,
+    workspace_id: String,
+    review_id: String,
+    known_reviewers: Vec<String>,
+) -> Result<(), String> {
     let dir = review_dir(&app, &workspace_id, &review_id)?;
-    publish_in(
-        &locks,
-        &review_id,
-        &dir,
-        &known_reviewers,
-        &id,
-        |args| run_gh(args).map_err(gh_failure),
-        |endpoint, body| {
-            run_gh_stdin(&["api", "--method", "POST", endpoint, "--input", "-"], body)
-                .map_err(|err| err.message)
-        },
-    )
+    let view = read_review_comments_in(&locks, &review_id, &dir, &known_reviewers)?;
+    let ids = pending_ids(&view);
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        for id in ids {
+            if let Err(err) = publish_with_gh_retry(
+                &handle,
+                &workspace_id,
+                &review_id,
+                &known_reviewers,
+                &id,
+            ) {
+                eprintln!("publication automatique impossible pour {id} : {err}");
+            }
+        }
+    });
+    Ok(())
 }
 
 /// Rejet définitif : `en attente` (sans entrée de publication) ou `échec` devient `rejetée`.
@@ -894,7 +942,7 @@ pub fn reject_review_comment(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::collections::HashSet;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -903,9 +951,10 @@ mod tests {
 
     use super::{
         COMMENTS_FILE, CommentsStatus, MAX_BODY_CHARS, PR_DIFF_FILE, PUBLICATIONS_FILE, Placement,
-        ProposalState, PublicationEntry, PublicationsFile, check_comment, check_target_in,
-        fnv1a_64, in_flight, new_side_lines, proposal_id, publish_in, read_publications,
-        read_review_comments_in, reject_in, update_publications, write_publications,
+        Proposal, ProposalState, PublicationEntry, PublicationsFile, ReviewCommentsView,
+        check_comment, check_target_in, fnv1a_64, in_flight, new_side_lines, pending_ids,
+        proposal_id, publish_in, publish_with_retry, read_publications, read_review_comments_in,
+        reject_in, update_publications, write_publications,
     };
     use crate::reviews::{PrRef, ReviewLocks};
 
@@ -1562,7 +1611,7 @@ diff --git "a/x y.rs" "b/x y.rs"
         let locks = ReviewLocks::default();
         let id = proposal_id("security", "src/a.ts", 2, "Inline");
         let calls = Cell::new(0);
-        let err = publish_in(
+        let proposal = publish_in(
             &locks,
             "rev-closed",
             &dir.0,
@@ -1574,16 +1623,120 @@ diff --git "a/x y.rs" "b/x y.rs"
             },
             gh_double(&calls, Ok(GH_OK)),
         )
-        .unwrap_err();
-        assert!(err.contains("fermée"), "{err}");
+        .unwrap();
+        assert_eq!(proposal.state, ProposalState::Failed);
+        assert!(proposal.reason.unwrap_or_default().contains("fermée"));
         assert_eq!(calls.get(), 0);
-        assert!(
-            !read_publications(&dir.0)
-                .unwrap()
-                .publications
-                .contains_key(&id)
-        );
+        let entry = read_publications(&dir.0)
+            .unwrap()
+            .publications
+            .remove(&id)
+            .unwrap();
+        assert_eq!(entry.state, ProposalState::Failed);
         assert!(!in_flight().contains(&("rev-closed".to_string(), id.clone())));
+    }
+
+    fn failed_proposal() -> Proposal {
+        Proposal {
+            id: "p".into(),
+            reviewer: "security".into(),
+            path: "src/a.ts".into(),
+            line: 2,
+            body: "Corps".into(),
+            placement: Placement::Inline,
+            state: ProposalState::Failed,
+            reason: Some("réseau".into()),
+            link: None,
+            reviewed_commit: "c0ffee".into(),
+        }
+    }
+
+    #[test]
+    fn retry_stops_at_the_first_published_attempt() {
+        let attempts = Cell::new(0);
+        let pauses = RefCell::new(Vec::new());
+        let result = publish_with_retry(
+            || {
+                attempts.set(attempts.get() + 1);
+                if attempts.get() == 1 {
+                    Ok(failed_proposal())
+                } else {
+                    Ok(Proposal {
+                        state: ProposalState::Published,
+                        ..failed_proposal()
+                    })
+                }
+            },
+            |ms| pauses.borrow_mut().push(ms),
+        )
+        .unwrap();
+        assert_eq!(result.state, ProposalState::Published);
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(*pauses.borrow(), vec![2000]);
+    }
+
+    #[test]
+    fn retry_gives_up_after_three_failed_attempts_with_growing_pauses() {
+        let attempts = Cell::new(0);
+        let pauses = RefCell::new(Vec::new());
+        let result = publish_with_retry(
+            || {
+                attempts.set(attempts.get() + 1);
+                Ok(failed_proposal())
+            },
+            |ms| pauses.borrow_mut().push(ms),
+        )
+        .unwrap();
+        assert_eq!(result.state, ProposalState::Failed);
+        assert_eq!(attempts.get(), 3);
+        assert_eq!(*pauses.borrow(), vec![2000, 4000]);
+    }
+
+    #[test]
+    fn retry_does_not_repeat_a_technical_error() {
+        let attempts = Cell::new(0);
+        let result = publish_with_retry(
+            || {
+                attempts.set(attempts.get() + 1);
+                Err("commentaires.json illisible".to_string())
+            },
+            |_| panic!("aucune pause attendue"),
+        );
+        assert!(result.is_err());
+        assert_eq!(attempts.get(), 1);
+    }
+
+    #[test]
+    fn only_pending_proposals_are_published_automatically() {
+        let view = ReviewCommentsView {
+            status: CommentsStatus::Ok,
+            status_reason: None,
+            proposals: vec![
+                Proposal {
+                    id: "a".into(),
+                    state: ProposalState::Pending,
+                    ..failed_proposal()
+                },
+                Proposal {
+                    id: "b".into(),
+                    state: ProposalState::Rejected,
+                    ..failed_proposal()
+                },
+                Proposal {
+                    id: "c".into(),
+                    state: ProposalState::Failed,
+                    ..failed_proposal()
+                },
+                Proposal {
+                    id: "d".into(),
+                    state: ProposalState::Published,
+                    ..failed_proposal()
+                },
+            ],
+            rejected: Vec::new(),
+            warnings: Vec::new(),
+        };
+        assert_eq!(pending_ids(&view), vec!["a".to_string()]);
     }
 
     #[test]

@@ -1,22 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useBoardApi } from "../boardStore";
 import { errorMessage } from "../images";
 import {
   checkReviewTarget,
   publishReviewComment,
   readReviewComments,
-  rejectReviewComment,
   type Proposal,
   type ReviewCommentsView,
   type ReviewTarget,
 } from "../reviews/commentsApi";
 
-function isPublishable(proposal: Proposal): boolean {
-  return proposal.state === "en attente" || proposal.state === "échec";
+// Les commentaires sont publiés automatiquement en fin de revue : seul un échec se relance à la main.
+function isRetryable(proposal: Proposal): boolean {
+  return proposal.state === "échec";
 }
-
-type BusyAction = "publication" | "rejet";
 
 const INTERRUPTED_REASON = "interrompue";
 
@@ -33,9 +30,9 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
   const [actionError, setActionError] = useState<string>();
   const [target, setTarget] = useState<ReviewTarget>();
   const [targetRefusal, setTargetRefusal] = useState<string>();
-  const [busy, setBusy] = useState<ReadonlyMap<string, BusyAction>>(() => new Map());
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   // Garde synchrone : deux clics dans le même tick ne doivent pas partir deux fois.
-  const inFlight = useRef(new Map<string, BusyAction>());
+  const inFlight = useRef(new Set<string>());
 
   useEffect(() => {
     let stopped = false;
@@ -44,7 +41,7 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
       (next) => {
         if (stopped) return;
         setView(next);
-        if (!next.proposals.some(isPublishable)) return;
+        if (!canPublish || !next.proposals.some(isRetryable)) return;
         checkReviewTarget(workspaceId, reviewId).then(
           (checked) => {
             if (!stopped) setTarget(checked);
@@ -61,18 +58,18 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
     return () => {
       stopped = true;
     };
-  }, [reviewId, knownReviewers, store]);
+  }, [reviewId, knownReviewers, canPublish, store]);
 
-  function begin(id: string, action: BusyAction): boolean {
+  function begin(id: string): boolean {
     if (inFlight.current.has(id)) return false;
-    inFlight.current.set(id, action);
-    setBusy(new Map(inFlight.current));
+    inFlight.current.add(id);
+    setBusy(new Set(inFlight.current));
     return true;
   }
 
   function end(id: string) {
     inFlight.current.delete(id);
-    setBusy(new Map(inFlight.current));
+    setBusy(new Set(inFlight.current));
   }
 
   async function reloadView() {
@@ -85,7 +82,7 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
   }
 
   async function publish(proposal: Proposal) {
-    if (!begin(proposal.id, "publication")) return;
+    if (!begin(proposal.id)) return;
     setActionError(undefined);
     try {
       const { workspaceId } = store.getState();
@@ -98,20 +95,6 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
       // Le POST peut avoir réussi alors que l'écriture locale a échoué : on affiche l'état réel.
       await reloadView();
       setActionError(`Publication impossible : ${message}`);
-    } finally {
-      end(proposal.id);
-    }
-  }
-
-  async function reject(proposal: Proposal) {
-    if (!begin(proposal.id, "rejet")) return;
-    setActionError(undefined);
-    try {
-      const { workspaceId } = store.getState();
-      await rejectReviewComment(workspaceId, reviewId, knownReviewers, proposal.id);
-      setView(await readReviewComments(workspaceId, reviewId, knownReviewers));
-    } catch (err) {
-      setActionError(`Rejet impossible : ${errorMessage(err)}`);
     } finally {
       end(proposal.id);
     }
@@ -133,39 +116,33 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
       </div>
     );
   }
-  if (view.proposals.length === 0 && view.rejected.length === 0) return null;
+  const shownProposals = view.proposals.filter((p) => p.state === "rejetée" || p.state === "échec");
+  if (shownProposals.length === 0 && view.rejected.length === 0 && actionError === undefined) return null;
   const publishable = canPublish && target !== undefined && targetRefusal === undefined;
   const checkingTarget =
-    canPublish && target === undefined && targetRefusal === undefined && view.proposals.some(isPublishable);
+    canPublish && target === undefined && targetRefusal === undefined && shownProposals.some(isRetryable);
 
   return (
-    <section className="publication-list" aria-label="Commentaires proposés">
-      {view.proposals.length > 0 && (
+    <section className="publication-list" aria-label="Commentaires non publiés">
+      {actionError && <p role="alert" className="report-error-reason">{actionError}</p>}
+      {shownProposals.length > 0 && (
         <>
-          <p className="publication-title">Commentaires proposés</p>
+          <p className="publication-title">Commentaires non publiés</p>
           {targetRefusal !== undefined && (
             <p role="alert" className="report-error-reason">
               Publication bloquée : {targetRefusal}
             </p>
           )}
           {checkingTarget && <p role="status" className="report-message">Vérification de la PR…</p>}
-          {!canPublish && view.proposals.some((p) => p.state === "en attente") && (
-            <p role="status" className="report-message">
-              Publication indisponible : la review n'est pas terminée.
-            </p>
-          )}
           {target?.headMoved && (
             <p role="status" className="report-message state-color-warn">
               La tête de la PR a changé depuis la revue : les commentaires seront publiés sur le commit relu (
               {target.reviewedCommit.slice(0, 7)}).
             </p>
           )}
-          {actionError && <p role="alert" className="report-error-reason">{actionError}</p>}
           <ul>
-            {view.proposals.map((proposal) => {
-              const action = busy.get(proposal.id);
-              const shownState = action === "publication" ? "en cours" : proposal.state;
-              const link = proposal.link;
+            {shownProposals.map((proposal) => {
+              const shownState = busy.has(proposal.id) ? "en cours" : proposal.state;
               const location = `${proposal.reviewer} sur ${proposal.path}:${proposal.line}`;
               return (
                 <li key={proposal.id} className="publication-item" data-state={shownState}>
@@ -186,53 +163,20 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
                   ) : (
                     proposal.reason && <p className="report-error-reason">{proposal.reason}</p>
                   )}
-                  <div className="publication-actions">
-                    {publishable && proposal.state === "en attente" && (
+                  {publishable && isRetryable(proposal) && (
+                    <div className="publication-actions">
                       <button
                         type="button"
                         className="nodrag publication-button"
                         disabled={busy.has(proposal.id)}
-                        aria-busy={action === "publication"}
-                        aria-label={`Publier le commentaire de ${location}`}
-                        onClick={() => void publish(proposal)}
-                      >
-                        Publier
-                      </button>
-                    )}
-                    {publishable && proposal.state === "échec" && (
-                      <button
-                        type="button"
-                        className="nodrag publication-button"
-                        disabled={busy.has(proposal.id)}
-                        aria-busy={action === "publication"}
+                        aria-busy={busy.has(proposal.id)}
                         aria-label={`Réessayer la publication du commentaire de ${location}`}
                         onClick={() => void publish(proposal)}
                       >
                         Réessayer
                       </button>
-                    )}
-                    {(proposal.state === "en attente" || proposal.state === "échec") && (
-                      <button
-                        type="button"
-                        className="nodrag publication-button"
-                        disabled={busy.has(proposal.id)}
-                        aria-busy={action === "rejet"}
-                        aria-label={`Rejeter le commentaire de ${location}`}
-                        onClick={() => void reject(proposal)}
-                      >
-                        Rejeter
-                      </button>
-                    )}
-                    {proposal.state === "publiée" && link !== undefined && (
-                      <button
-                        type="button"
-                        className="nodrag publication-button"
-                        onClick={() => void openUrl(link).catch(() => {})}
-                      >
-                        Voir le commentaire
-                      </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </li>
               );
             })}

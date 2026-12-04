@@ -8,6 +8,7 @@ import { toReportContent, type RawReport, type ReviewRecord } from "../persisten
 import { sessionForCard } from "../terminal/ptyBridge";
 import { awaitPtyQuiet, ptySubmitConfirmed } from "../terminal/submit";
 import type { FailedReviewer, ReviewData } from "../types";
+import { publishReviewCommentsAuto } from "./commentsApi";
 import { validatePlan } from "./planValidation";
 import { reviewerStatus, type ReviewerStatus } from "./reviewerTracking";
 
@@ -56,7 +57,7 @@ function planRequest(d: Dispatch): string {
   return [
     `Review ${d.reviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Lis ${d.folder}${d.sep}pr.md (titre, description, stats) et ${d.folder}${d.sep}pr.diff (diff complet) ; le worktree en lecture seule ${d.folder}${d.sep}worktree sert à lire le code complet. Tu es l'orchestrateur : tu ne fais PAS la revue, tu ne rédiges aucun finding. Tu es autonome : ne pose aucune question, tranche seul et consigne tes hypothèses dans les briefs.`,
     `Écris d'abord un brief par reviewer dans ${d.folder}${d.sep}briefs${d.sep}<reviewer>.md, puis ${d.folder}${d.sep}plan.json en dernier ;`,
-    `chaque fichier passe par un fichier temporaire renommé, et un brief existant n'est jamais réécrit.`,
+    `les dossiers briefs/ et findings/ existent déjà : n'en crée aucun. Écris chaque fichier directement sous son nom final avec l'outil d'écriture, sans shell ni fichier temporaire ; un brief existant n'est jamais réécrit.`,
     `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
     `Swarmify crée les reviewers à partir de ton plan : ce sont eux qui lisent le code et font la revue, chacun sur un axe précis décrit dans son brief, et chacun écrit son constat dans ${d.folder}${d.sep}findings${d.sep}<reviewer>.md.`,
     `Les reviewers n'ont pas le shell : ils lisent pr.md, pr.diff et le worktree. Ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
@@ -273,6 +274,8 @@ async function pollReport(d: Dispatch) {
       reviewId: d.reviewId,
       outcome: { state: "done" },
     });
+    // Publication des commentaires en arrière-plan : elle ne bloque pas la fin de la revue.
+    publishReviewCommentsAuto(d.workspaceId, d.reviewId, reviewerNames(d)).catch(console.error);
   } catch {
     scheduleReport(d);
   }
@@ -335,11 +338,14 @@ function removeLotCards(d: Dispatch, before: ReadonlySet<string>) {
   if (failure) throw failure.error;
 }
 
-async function handlePlan(d: Dispatch, raw: string) {
-  const existingNames = d.store
+function reviewerNames(d: Dispatch): string[] {
+  return d.store
     .getState()
     .nodes.flatMap((n) => (n.type === "agent" && n.data.reviewId === d.reviewId && n.data.reviewer ? [n.data.reviewer] : []));
-  const validation = validatePlan(raw, existingNames);
+}
+
+async function handlePlan(d: Dispatch, raw: string) {
+  const validation = validatePlan(raw, reviewerNames(d));
   if (!validation.ok) {
     fail(d, validation.reason);
     return;

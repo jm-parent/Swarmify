@@ -24,20 +24,20 @@ Une entrée invalide n'est pas une proposition : elle apparaît dans la liste `r
 ## États (FR-006)
 
 ```text
-en attente ──clic Publier──▶ en cours ──GitHub OK──▶ publiée  (final)
-    │                          │
-    │                          └──GitHub refuse──▶ échec ──clic Réessayer──▶ en cours
-    │                                              │
-    │                                              └── (interrompue au redémarrage)
-    └──clic Rejeter──▶ rejetée (final)
+en attente ──fin de la review──▶ en cours ──GitHub OK──▶ publiée  (final)
+                                    │
+                                    └──GitHub refuse (3 tentatives)──▶ échec ──clic Réessayer──▶ en cours
+                                                                       │
+                                                                       └── (interrompue au redémarrage)
+(proposition invalide, ou rejet) ──▶ rejetée (final)
 ```
 
 Règles de transition, appliquées sous le verrou de la review (`ReviewLocks`) :
 
-- `en attente` ou `échec` → `en cours` : autorisé par Publier ou Réessayer. Écrit **avant** l'appel `gh`.
-- `en cours` → `publiée` ou `échec` : écrit après l'appel `gh`.
-- `en cours` ou `publiée` → aucune autre action : un clic supplémentaire renvoie l'état courant sans appel GitHub (FR-010, FR-012).
-- `en attente` ou `échec` → `rejetée` : autorisé par Rejeter. `rejetée` est final.
+- `en attente` ou `échec` → `en cours` : déclenché par la fin de la review (`en attente`) ou par « Réessayer » (`échec`). Écrit **avant** l'appel `gh`.
+- `en cours` → `publiée` ou `échec` : écrit après l'appel `gh` (ou après la troisième tentative échouée).
+- `en cours` ou `publiée` → aucune autre action : une nouvelle demande renvoie l'état courant sans appel GitHub (FR-010, FR-012).
+- `rejetée` : final, atteint uniquement pour une proposition invalide.
 - Au chargement : `en cours` → `échec` avec `reason = "interrompue"` (edge case de la spec), seulement si la publication n'est pas en vol dans ce processus (ensemble en mémoire, vidé au redémarrage). Cette normalisation est écrite dans `publications.json`.
 
 ## `publications.json` (écrit par Swarmify uniquement)

@@ -149,7 +149,7 @@ describe("PrReportCard : propositions de commentaires", () => {
         return {
           status: "ok",
           proposals: [
-            { id: "p1", reviewer: "security", path: "src/a.ts", line: 3, body: "Corrige ceci", placement: "inline", state: "en attente", reviewedCommit: "abc" },
+            { id: "p1", reviewer: "security", path: "src/a.ts", line: 3, body: "Corrige ceci", placement: "inline", state: "rejetée", reason: "Hors périmètre", reviewedCommit: "abc" },
           ],
           rejected: [],
           warnings: [],
@@ -165,7 +165,7 @@ describe("PrReportCard : propositions de commentaires", () => {
       reviewId: "rev-1",
       knownReviewers: ["security"],
     });
-    expect(container.querySelector(".publication-list")?.textContent).toContain("Corrige ceci");
+    expect(container.querySelector(".publication-list")?.textContent).toContain("Hors périmètre");
     expect(invoke).not.toHaveBeenCalledWith("publish_review_comment", expect.anything());
   });
 

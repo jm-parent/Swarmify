@@ -6,9 +6,9 @@
 
 ## Summary
 
-Ajouter la publication, par clic explicite, des propositions de commentaires que l'orchestrateur écrit dans `commentaires.json` pendant une review. Chaque proposition devient un commentaire inline sur la ligne du commit relu, ou un commentaire général si la ligne est hors diff. Les états (`en attente`, `en cours`, `publiée`, `rejetée`, `échec`) sont persistés dans un fichier propre à Swarmify, `publications.json`, pour survivre au redémarrage et empêcher toute double publication.
+Ajouter la publication automatique des propositions de commentaires que l'orchestrateur écrit dans `commentaires.json` pendant une review. À la fin de la review, chaque proposition valide devient un commentaire inline sur la ligne du commit relu, ou un commentaire général si la ligne est hors diff. Les états (`en attente`, `en cours`, `publiée`, `rejetée`, `échec`) sont persistés dans un fichier propre à Swarmify, `publications.json`, pour survivre au redémarrage et empêcher toute double publication. Le rapport n'affiche que les `rejetée` et les `échec`.
 
-Approche technique (détail dans [research.md](./research.md)) : la validation (lignes du diff, champs, états) et la publication vivent en Rust, dans un module `review_comments.rs`, qui réutilise `pr.diff` déjà écrit au démarrage de la review et le helper `gh`. Aucune dépendance nouvelle : l'appel passe par `gh api --input -`. Le frontend n'affiche que les états et envoie les clics. Le commit relu est enregistré dans `review.json` au moment où le worktree est créé.
+Approche technique (détail dans [research.md](./research.md)) : la validation (lignes du diff, champs, états) et la publication vivent en Rust, dans un module `review_comments.rs`, qui réutilise `pr.diff` déjà écrit au démarrage de la review et le helper `gh`. Aucune dépendance nouvelle : l'appel passe par `gh api --input -`. Le frontend n'affiche que les états et déclenche la publication de fin de review ainsi que les reprises manuelles. Le commit relu est enregistré dans `review.json` au moment où le worktree est créé.
 
 ## Technical Context
 
@@ -32,9 +32,9 @@ Approche technique (détail dans [research.md](./research.md)) : la validation (
 
 **Performance Goals**: Une publication visible sur GitHub en moins de 10 s en réseau normal (SC-002). Validation d'une proposition en moins de 50 ms (lecture de `pr.diff` déjà en mémoire ou sur disque).
 
-**Constraints**: Une seule écriture GitHub autorisée : un commentaire inline ou général validé par clic (FR-014). Pas de stockage de credential (FR-009). Le verrou par review n'est pas tenu pendant l'appel `gh` (double clic renvoie `en cours` immédiatement). Corps limité à 65 536 caractères (R10). `commentaires.json` absent n'est pas une erreur (FR-001).
+**Constraints**: Une seule écriture GitHub autorisée : un commentaire inline ou général par proposition valide, publié automatiquement à la fin de la review (FR-014, Clarifications). Pas de stockage de credential (FR-009). Le verrou par review n'est pas tenu pendant l'appel `gh` (un double déclenchement renvoie `en cours` immédiatement). Retry : 3 tentatives, 2 s puis 4 s (Q5). Corps limité à 65 536 caractères (R10). `commentaires.json` absent n'est pas une erreur (FR-001).
 
-**Scale/Scope**: Quelques dizaines de propositions par review ; une seule review publiée à la fois par clic. Pas de publication groupée (FR-007).
+**Scale/Scope**: Quelques dizaines de propositions par review, publiées à la fin de chaque review. Pas de publication groupée (FR-007 : un commentaire par proposition).
 
 ## Constitution Check
 
@@ -109,7 +109,7 @@ src/canvas/reviews/
 └── assignReview.ts      # inchangé (reviewedCommit posé par prepare_review_worktree)
 
 src/canvas/reports/
-├── PublicationList.tsx  # NOUVEAU : propositions, états, boutons Publier / Rejeter / Réessayer, avertissement de tête
+├── PublicationList.tsx  # NOUVEAU : propositions rejetées et en échec, bouton Réessayer manuel, avertissement de tête
 └── PrReportCard.tsx     # MODIFIÉ : affiche PublicationList sous le rapport
 
 docs/programs/pr-review.md         # MODIFIÉ : ligne 011 pointe vers specs/011-...

@@ -17,19 +17,19 @@ Dans le dossier de la review, écrire à la main un fichier avec trois entrées 
 2. une entrée valide sur une ligne hors diff (placement `general`) ;
 3. une entrée invalide : `reviewer` inconnu, ou `path` avec `..`.
 
-Résultat attendu : la carte « Rapport de revue » affiche deux propositions en `en attente` et une entrée rejetée avec sa raison. Le rapport `.md` reste affiché (FR-004, FR-018).
+Résultat attendu : la carte « Rapport de revue » n'affiche aucune proposition valide, car elles sont publiées sans clic. Elle n'affiche que l'entrée rejetée, avec sa raison. Le rapport `.md` reste affiché (FR-004, FR-018).
 
-## Étape 2 : publication unique
+## Étape 2 : publication automatique unique
 
-1. Cliquer sur « Publier » de l'entrée inline.
-2. Vérifier sur GitHub : un seul commentaire, rattaché à la ligne et au commit relu.
-3. L'état passe à `publiée` avec un lien. Le lien ouvre le commentaire (FR-007, FR-008).
+1. Terminer la review. Ne rien cliquer.
+2. Vérifier sur GitHub : un commentaire par proposition valide, rattaché à sa ligne (inline) ou en commentaire général avec fichier et ligne dans le texte, sur le commit relu.
+3. Le rapport n'affiche aucune trace de ces commentaires (FR-007, FR-008).
 
-## Étape 3 : double clic
+## Étape 3 : pas de double publication
 
-Cliquer deux fois vite sur « Publier » d'une autre proposition.
+Fermer puis rouvrir la carte rapport, puis relancer l'app pendant une review terminée.
 
-Résultat attendu : un seul commentaire sur GitHub (FR-010).
+Résultat attendu : toujours un seul commentaire par proposition (FR-010).
 
 ## Étape 4 : redémarrage
 
@@ -41,20 +41,20 @@ Risque connu de doublon (R7, choix A, accepté) : si Swarmify s'interrompt aprè
 
 ## Étape 5 : refus avant appel GitHub
 
-1. Sur une PR fermée ou fusionnée, cliquer sur « Publier ».
-2. Vérifier : message explicite, état inchangé, aucun commentaire sur GitHub (FR-013).
+1. Sur une PR fermée ou fusionnée, terminer une review : la proposition passe à `échec` après trois tentatives (2 s puis 4 s), sans aucun commentaire créé.
+2. Vérifier : message explicite, état `échec` avec la raison GitHub, aucun commentaire sur GitHub (FR-013).
 3. Sur une PR venant d'un fork, même vérification (FR-016).
 4. Sur une proposition dont le corps dépasse 65 536 caractères (limite indicative, R10), le refus intervient avant tout appel GitHub : message explicite, état inchangé.
 
 ## Étape 6 : tête déplacée
 
-Pousser un commit sur la branche de la PR après la revue, puis cliquer sur « Publier ».
+Pousser un commit sur la branche de la PR après la revue.
 
-Résultat attendu : avertissement visible, publication faite sur le commit relu, sans blocage (FR-015).
+Résultat attendu : avertissement visible sur le rapport, publication faite sur le commit relu, sans blocage (FR-015).
 
 ## Étape 7 : rejet
 
-Cliquer sur « Rejeter » d'une proposition `en attente`. Elle passe à `rejetée`, final, et n'apparaît plus dans les actions de publication. Aucun appel GitHub (FR-011).
+Une proposition invalide (étape 1, entrée 3) reste `rejetée`, final, sans aucun appel GitHub (FR-011). Il n'existe plus de bouton « Rejeter ».
 
 ## Étape 8 : régression
 

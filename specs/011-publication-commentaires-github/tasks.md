@@ -58,35 +58,35 @@
 
 ## Phase 3: User Story 1 - Valider puis publier un commentaire inline (Priority: P1) 🎯 MVP
 
-**Goal**: Le rapport de PR affiche les propositions. Un clic sur « Publier » crée un commentaire inline sur la ligne du commit relu, et la carte affiche le lien.
+**Goal**: À la fin de la review, chaque proposition valide devient automatiquement un commentaire inline sur la ligne du commit relu. Le rapport n'affiche pas les publications réussies (amendement, voir Phase 9).
 
-**Independent Test**: Terminer une review qui propose un commentaire sur un fichier et une ligne du diff. Cliquer sur « Publier ». Vérifier que le commentaire existe sur la PR à la bonne ligne, que la proposition est `publiée`, et que la carte affiche son lien.
+**Independent Test**: Terminer une review qui propose un commentaire sur un fichier et une ligne du diff, sans aucun clic. Vérifier que le commentaire existe sur la PR à la bonne ligne, que la proposition est `publiée`, et que le rapport ne la montre pas.
 
 ### Implementation for User Story 1
 
 - [ ] T014 [P] [US1] Ajouter l'instruction d'écrire `commentaires.json` au message de rapport dans `reportRequest` de `src/canvas/reviews/reviewDispatch.ts` (~ligne 66). Reprendre le texte exact de `contracts/commentaires-json.md`. Préciser que l'orchestrateur ne pose aucune question à l'utilisateur (FR-002).
 - [ ] T015 [US1] Implémenter le placement inline dans `publish_review_comment` (entrée : `workspaceId`, `reviewId`, `id`) dans `src-tauri/src/review_comments.rs` : l'appel `gh` est passé en paramètre (point d'injection créé ici, pour que les tests comptent les appels, voir T025). Corps JSON `{body, commit_id: reviewedCommit, path, line, side: "RIGHT"}` envoyé à `POST repos/{owner}/{repo}/pulls/{n}/comments` via `run_gh_stdin` (R1, R3). Retourner `html_url`. Dépend de T002a, T006 et T012.
 - [ ] T016 [US1] Dans `publish_review_comment`, gérer les transitions `en attente` → `en cours` (écrit avant l'appel gh) → `publiée` (écrit `link`, `reviewedCommit`, `updatedAt`), sous `ReviewLocks`. Le verrou n'est pas tenu pendant l'appel gh (R7). Au passage à `en cours`, sous le même verrou, l'identifiant de la proposition est inscrit dans l'ensemble des publications en vol de ce processus (clé `reviewId` + `id`, en mémoire, vidé au redémarrage). Il en est retiré après l'écriture de l'état final, succès ou échec (H1). Dépend de T015.
-- [ ] T017 [P] [US1] Créer `src/canvas/reports/PublicationList.tsx` : une ligne par proposition avec reviewer, fichier, ligne, texte et état, un bouton « Publier » sur les propositions `en attente`, et le lien vers le commentaire quand l'état est `publiée` (FR-005, FR-017). Dépend de T013.
+- [x] T017 [P] [US1] Créer `src/canvas/reports/PublicationList.tsx` : une ligne par proposition avec reviewer, fichier, ligne, texte et état. Version amendée : voir T045 (ne montre que `rejetée` et `échec`, sans bouton « Publier »).
 - [x] T018 [US1] Brancher `PublicationList` sous le rapport dans `src/canvas/reports/PrReportCard.tsx`. Charger les propositions par `read_review_comments` au montage, avec `knownReviewers` issu du `plan.json` validé (`src/canvas/reviews/planValidation.ts`). Dépend de T017.
 
 **Checkpoint**: US1 fonctionne seule. Publier une proposition inline crée un seul commentaire sur la PR, et seule cette proposition change d'état.
 
 ---
 
-## Phase 4: User Story 2 - Rien n'est publié sans validation (Priority: P1)
+## Phase 4: User Story 2 - Publication sans validation humaine (Priority: P1)
 
-**Goal**: Aucune publication automatique. Une proposition rejetée est finale.
+**Goal**: Publication automatique à la fin de la review, sans aucune validation humaine. Une proposition rejetée (entrée invalide) reste une trace, et n'est jamais publiée.
 
-**Independent Test**: Terminer une review avec cinq propositions valides, puis attendre. Aucun commentaire n'est créé sur la PR tant qu'aucun clic n'a eu lieu. Rejeter une proposition, puis tenter de la publier : rien ne part.
+**Independent Test**: Terminer une review avec cinq propositions valides, sans clic. Les cinq commentaires apparaissent sur la PR, et le rapport n'en affiche aucun.
 
 ### Implementation for User Story 2
 
 - [x] T019 [US2] Implémenter `reject_review_comment` (entrée : `workspaceId`, `reviewId`, `id`) dans `src-tauri/src/review_comments.rs` : `en attente` ou `échec` → `rejetée` (final), sous `ReviewLocks`. Refuser si l'état est `en cours` ou `publiée`. Faire en sorte que `publish_review_comment` refuse une proposition `rejetée`. Dépend de T008.
-- [x] T020 [US2] Dans `src/canvas/reports/PublicationList.tsx`, ajouter le bouton « Rejeter » sur les états `en attente` et `échec`, appelant `reject_review_comment`. Une proposition `rejetée` n'a plus de bouton d'action. Dépend de T017 et T019.
-- [x] T021 [US2] Ajouter `src/canvas/reports/PublicationList.test.tsx` : rendu de propositions `en attente` sans clic ne déclenche aucun appel à `publish_review_comment` (FR-007, SC-001). Dépend de T017.
+- [x] T020 [US2] (Superseded par T045 : plus de bouton « Rejeter », la publication est automatique.) Dans `src/canvas/reports/PublicationList.tsx`, ajouter le bouton « Rejeter » sur les états `en attente` et `échec`, appelant `reject_review_comment`. Dépend de T017 et T019.
+- [x] T021 [US2] (Superseded par T043 : le test vérifie désormais la publication automatique.) Ajouter `src/canvas/reports/PublicationList.test.tsx`. Dépend de T017.
 
-**Checkpoint**: US1 et US2 fonctionnent ensemble. Aucune publication sans clic, et les rejets sont définitifs.
+**Checkpoint**: US1 et US2 fonctionnent ensemble. Publication automatique à la fin de la review, et aucune publication sans clic n'est attendue.
 
 ---
 
@@ -134,7 +134,7 @@
 ### Implementation for User Story 5
 
 - [x] T031 [US5] Implémenter `check_review_target` (entrée : `workspaceId`, `reviewId`) dans `src-tauri/src/review_comments.rs` : `gh pr view --json state,headRefOid,isCrossRepository` (R8), en lecture seule. Renvoyer l'état de la PR, un avertissement si `headRefOid` diffère de `reviewedCommit`, et un refus si la PR est fermée, fusionnée ou issue d'un fork (FR-013, FR-015, FR-016). Dépend de T006 et T008.
-- [x] T032 [US5] Dans `publish_review_comment`, appeler la vérification avant tout POST. Refus (non ouverte, fork, `reviewedCommit` absent) : message explicite, état `en attente`, aucun appel de publication. Head déplacé : avertissement seulement, publication sur `reviewedCommit` (FR-015). Dépend de T031 et T015.
+- [x] T032 [US5] Dans `publish_review_comment`, appeler la vérification avant tout POST. Refus (non ouverte, fork, `reviewedCommit` absent) : aucun appel de publication, et la proposition passe à `échec` avec le message (amendement FR-013, voir T040). Head déplacé : avertissement seulement, publication sur `reviewedCommit` (FR-015). Dépend de T031 et T015.
 - [x] T033 [US5] Dans `src/canvas/reports/PrReportCard.tsx` et `PublicationList.tsx`, appeler `check_review_target` au montage et afficher l'avertissement de tête (FR-015) et les messages de refus. Dépend de T031 et T018.
 
 **Checkpoint**: Toutes les stories fonctionnent indépendamment.
@@ -150,6 +150,25 @@
 - [ ] T036 Exécuter `cargo test --manifest-path C:\Devs\Swarmify.worktrees\pr-review-affecter-equipe\src-tauri\Cargo.toml`, `npx vitest run src/canvas/reviews src/canvas/reports` et le typecheck TypeScript du projet. Comparer à la base T001. Dépend de T021, T024, T029.
 - [ ] T037 Dérouler les scénarios de `specs/011-publication-commentaires-github/quickstart.md`, y compris le risque de doublon après interruption en cours de publication (étape notée dans R7). Vérifier SC-002 (commentaire visible sur GitHub moins de 10 s après le clic, mesure manuelle) et FR-009 (compte gh sans droit d'écriture : refus GitHub affiché, proposition en `échec`). Dépend de T036.
 - [ ] T038 Vérifier `git status` : ne committer que les fichiers de spec et de code. Ne jamais committer `permissions/autogenerated/*.toml` (modifié hors de cette feature). Dépend de T037.
+
+---
+
+## Phase 9: Amendement — publication automatique (Clarifications du 2026-12-04)
+
+**Purpose**: Remplacer la publication par clic par une publication automatique à la fin de la review. Le rapport ne montre que `rejetée` et `échec`. Les tâches T017, T020, T021 et T032 ci-dessus sont superseded par les tâches ci-dessous.
+
+### Implementation
+
+- [ ] T039 [US6] Dans `src-tauri/src/review_comments.rs`, `publish_in` : un refus de la cible (PR fermée, fusionnée, fork) devient `échec` avec le message, au lieu de restaurer l'état précédent (`release_claim` remplacé par un enregistrement commun de l'issue). Retirer `prior` de `Claim::Started`. Passer les closures de `FnOnce` à `Fn`, pour que la boucle de retry puisse les rappeler. Mettre à jour `closed_pr_is_refused_before_any_post_and_the_proposal_stays_pending` : l'état attendu est `échec`. Dépend de T031.
+- [ ] T040 [US6] Dans `src-tauri/src/review_comments.rs`, ajouter `publish_with_retry` : au plus 3 tentatives, attente de 2 000 ms puis 4 000 ms avant les tentatives 2 et 3, arrêt dès que l'état n'est plus `échec`. L'attente est injectable pour les tests (FR-011, Q5). Dépend de T039.
+- [ ] T041 [US6] Dans `src-tauri/src/review_comments.rs`, ajouter la commande `publish_review_comments_auto` (`workspaceId`, `reviewId`, `knownReviewers`) : valide le dossier, lance un `std::thread` avec un clone d'`AppHandle`, puis publie chaque proposition `en attente` via `publish_with_retry`. Les `rejetée`, `publiée`, `échec` et `en cours` ne sont jamais republiées (FR-007, FR-010). Enregistrer la commande dans `src-tauri/src/lib.rs`. Dépend de T040.
+- [ ] T042 [US6] Dans `src/canvas/reviews/commentsApi.ts`, ajouter le wrapper `publishReviewCommentsAuto`. Dans `src/canvas/reviews/reviewDispatch.ts` (`pollReport`), l'appeler sans `await` juste après `record_review_outcome` avec `state: "done"`, avec les `knownReviewers` issus de `validatePlan`. Dépend de T041.
+- [ ] T043 [US6] Tests Rust (dans `review_comments.rs`, avec le double gh de T025) : la publication automatique publie chaque `en attente` une seule fois ; `rejetée` et `publiée` ne sont jamais republiées ; le retry s'arrête au premier succès ; trois échecs donnent `échec` avec le dernier message de GitHub. Dépend de T041.
+- [ ] T045 [US6] Dans `src/canvas/reports/PublicationList.tsx` : supprimer les boutons « Publier » et « Rejeter » ; ne pas afficher les propositions `publiée` ; n'afficher que `rejetée` (avec sa raison) et `échec` (avec le message GitHub et un bouton « Réessayer » manuel qui relance une série de 3 tentatives pour cette seule proposition). Dépend de T042.
+- [ ] T046 [US6] Dans `src/canvas/reports/PrReportCard.tsx` : le rapport s'adapte à son contenu (plus de hauteur fixe). Corriger le rendu Markdown du rapport, signalé par Jean-Marie avec une capture. Dépend de T045.
+- [ ] T047 [US6] Mettre à jour `specs/011-publication-commentaires-github/plan.md` (Summary, Technical Context, Constraints, Structure), `docs/programs/pr-review.md` (ligne 26 : validation par commentaire ; ligne 51 : T035), et la note d'exception FR-014 de `specs/007-github-issues-prs/spec.md` (T002a) pour refléter la publication automatique.
+- [ ] T048 [US6] Commit : inclure la modification du prompt de `reviewDispatch.ts` (ligne 67) et exclure `src-tauri/permissions/autogenerated/*.toml`. Dépend de T049.
+- [ ] T049 [US6] Validation : `npx tsc --noEmit`, `cargo test` dans `src-tauri`, Vitest ciblé sur les fichiers modifiés, puis `npm run tauri dev` pour la vérification visuelle. Dépend de T043, T045, T046.
 
 ---
 
