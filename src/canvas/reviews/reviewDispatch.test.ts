@@ -306,3 +306,26 @@ describe("startReviewDispatch : phase en mémoire", () => {
     expect(readCount()).toBe(1);
   });
 });
+
+describe("startReviewDispatch : worktree", () => {
+  it("un échec de préparation du worktree passe la review en erreur sans message ni sondage", async () => {
+    const { reviewId } = setup([planOf(reviewer("securite"))]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "prepare_review_worktree") throw "gh: not found";
+      return base?.(command, args);
+    });
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll(POLL_MS * 3);
+
+    expect(outcomes()).toEqual([
+      expect.objectContaining({
+        state: "error",
+        errorReason: expect.stringMatching(/^Worktree de review non préparé : gh: not found$/),
+      }),
+    ]);
+    expect(sent()).toEqual([]);
+    expect(readCount()).toBe(0);
+  });
+});
