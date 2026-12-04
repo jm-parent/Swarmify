@@ -150,6 +150,16 @@ describe("groupOps", () => {
     expect(freed?.position).toEqual({ x: 600, y: 400 });
   });
 
+  it("supprime les membres d'un groupe supprimé avec ses agents", () => {
+    const nodes = [
+      group("gA", { x: 500, y: 300 }),
+      agent("a1", { x: 100, y: 100 }, "idle", "gA"),
+      agent("a2", { x: 200, y: 100 }, "idle"),
+    ];
+    const after = deleteGroup(nodes, "gA", true);
+    expect(after.map((n) => n.id)).toEqual(["a2"]);
+  });
+
   it("compte les membres et les membres actifs", () => {
     const members = Array.from({ length: 7 }, (_, i) =>
       agent(`a${i}`, { x: 10 * i, y: 0 }, i < 3 ? "running" : "idle", "gA"),

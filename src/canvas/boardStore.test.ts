@@ -592,6 +592,23 @@ describe("boardStore", () => {
     expect(getState().nodes.filter((n) => n.parentId === groupId)).toHaveLength(2);
   });
 
+  it("supprimer un groupe avec ses agents retire aussi les agents, de façon annulable", () => {
+    const groupId = getState().createGroupWithAgents({
+      name: "G",
+      role: "general",
+      position: { x: 0, y: 0 },
+      presets: ["copilot", "claude"],
+    });
+    setState({ nodes: getState().nodes.map((n) => (n.id === groupId ? { ...n, selected: true } : n)) });
+
+    getState().deleteSelected(true);
+    expect(getState().nodes.filter((n) => n.type === "agent")).toHaveLength(0);
+    expect(getState().nodes.some((n) => n.id === groupId)).toBe(false);
+
+    getState().undo();
+    expect(getState().nodes.filter((n) => n.parentId === groupId)).toHaveLength(2);
+  });
+
   it("un groupe vide à taille minimale nulle garde sa taille par défaut", () => {
     const [group] = fitGroup(
       [{ id: "g1", type: "group", position: { x: 0, y: 0 }, width: 0, height: 0, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 0, height: 0 } } } }],

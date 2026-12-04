@@ -134,8 +134,8 @@ export interface BoardState {
   replaceImage: (id: string, asset: ImageAsset) => void;
   patchImageAsset: (id: string, fromFile: string, asset: ImageAsset) => void;
   updateCard: (id: string, patch: Partial<BoardNode["data"]>) => void;
-  deleteSelected: () => void;
-  removeCard: (id: string) => void;
+  deleteSelected: (withAgents?: boolean) => void;
+  removeCard: (id: string, withAgents?: boolean) => void;
   clearSelection: () => void;
   copySelected: () => void;
   paste: () => string[];
@@ -291,30 +291,34 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
 
     clearSelection: () => set((s) => ({ nodes: s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)) })),
 
-    deleteSelected: () => {
+    deleteSelected: (withAgents = false) => {
       const { nodes } = get();
       if (!nodes.some((n) => n.selected)) return;
       get().checkpoint();
       const selectedGroups = new Set(nodes.filter((n) => n.type === "group" && n.selected).map((n) => n.id));
-      // Un membre d'un cadre supprimé est libéré, jamais supprimé (FR-012).
+      // Un membre d'un cadre supprimé est libéré, jamais supprimé (FR-012), sauf si l'utilisateur supprime aussi les agents.
       const released = new Set(
-        nodes.filter((n) => n.selected && n.parentId !== undefined && selectedGroups.has(n.parentId)).map((n) => n.id),
+        withAgents
+          ? []
+          : nodes
+              .filter((n) => n.selected && n.parentId !== undefined && selectedGroups.has(n.parentId))
+              .map((n) => n.id),
       );
       const doomed = new Set(nodes.filter((n) => n.selected && !released.has(n.id)).map((n) => n.id));
       const parents = new Set(
         nodes.filter((n) => doomed.has(n.id) && n.parentId !== undefined).map((n) => n.parentId as string),
       );
       let next = nodes;
-      for (const id of selectedGroups) next = groupOps.deleteGroup(next, id);
+      for (const id of selectedGroups) next = groupOps.deleteGroup(next, id, withAgents);
       next = next.filter((n) => !doomed.has(n.id)).map((n) => (released.has(n.id) ? { ...n, selected: false } : n));
       set({ nodes: refitGroups(next, parents) });
     },
 
-    removeCard: (id) => {
+    removeCard: (id, withAgents = false) => {
       const target = get().nodes.find((n) => n.id === id);
       get().checkpoint();
       set((s) => {
-        if (target?.type === "group") return { nodes: groupOps.deleteGroup(s.nodes, id) };
+        if (target?.type === "group") return { nodes: groupOps.deleteGroup(s.nodes, id, withAgents) };
         const parents = new Set(target?.parentId !== undefined ? [target.parentId] : []);
         return { nodes: refitGroups(s.nodes.filter((n) => n.id !== id), parents) };
       });

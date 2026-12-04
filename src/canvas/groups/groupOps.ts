@@ -158,13 +158,14 @@ export function removeAgentFromGroup(nodes: BoardNode[], agentId: string): Board
   return fitGroup(nodes.map((n) => (n.id === agentId ? release(n, position) : n)), agent.parentId);
 }
 
-// Les membres ne sont jamais supprimés : ils deviennent libres à leur position absolue (FR-012).
-export function deleteGroup(nodes: BoardNode[], groupId: string): BoardNode[] {
+// Par défaut les membres sont libérés à leur position absolue (FR-012) ; withAgents les supprime avec le cadre.
+export function deleteGroup(nodes: BoardNode[], groupId: string, withAgents = false): BoardNode[] {
   findGroup(nodes, groupId);
-  const released = nodes
-    .filter((n) => n.id !== groupId)
-    .map((n) => (n.type === "agent" && n.parentId === groupId ? release(n, absolutePosition(nodes, n)) : n));
-  return removeReportCards(released, groupId);
+  const isMember = (n: BoardNode) => n.type === "agent" && n.parentId === groupId;
+  const kept = nodes
+    .filter((n) => n.id !== groupId && !(withAgents && isMember(n)))
+    .map((n) => (!withAgents && isMember(n) ? release(n, absolutePosition(nodes, n)) : n));
+  return removeReportCards(kept, groupId);
 }
 
 interface Box {
