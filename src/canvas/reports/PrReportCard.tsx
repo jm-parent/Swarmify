@@ -8,6 +8,7 @@ import { errorMessage } from "../images";
 import { REVIEW_POLL_MS, toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
 import type { BoardNode, PrRef, ReportContent, ReviewState, Severity } from "../types";
 import { closeReview, ReviewReloadError } from "./reportOps";
+import { parseRapportPartial } from "./rapportParser";
 
 const STATE_LABEL: Record<ReviewState, string> = {
   running: "review en cours",
@@ -27,13 +28,33 @@ function formatPrRef({ owner, repo, number }: PrRef): string {
   return `${owner}/${repo}#${number}`;
 }
 
+const TYPE_TICK_MS = 16;
+
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+// Révèle le texte caractère par caractère. Le pas grandit avec le retard, pour rattraper le rapport sans décrocher.
+function useTypedLength(target: number, enabled: boolean): number {
+  const [typed, setTyped] = useState(0);
+  useEffect(() => {
+    if (!enabled || typed >= target) return;
+    const timer = setTimeout(() => {
+      setTyped((current) => Math.min(target, current + Math.max(2, Math.ceil((target - current) / 20))));
+    }, TYPE_TICK_MS);
+    return () => clearTimeout(timer);
+  }, [typed, target, enabled]);
+  return enabled ? Math.min(typed, target) : target;
+}
+
 function ReportBody({ report, running }: { report: ReportContent; running: boolean }) {
   switch (report.kind) {
     case "ok":
       return (
         <>
           {report.title && <p className="report-title">{report.title}</p>}
-          {report.levels.length === 0 && <p className="report-message">Aucun constat dans ce rapport.</p>}
+          {report.intro && <p className="report-intro">{report.intro}</p>}
+          {report.levels.length === 0 && !running && <p className="report-message">Aucun constat dans ce rapport.</p>}
           {report.levels.map((level) => (
             <section key={level.severity} className="report-level" data-severity={level.severity}>
               <h3>{SEVERITY_LABEL[level.severity]}</h3>
@@ -97,6 +118,10 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
   const [confirmClose, setConfirmClose] = useState(false);
   const [closing, setClosing] = useState(false);
   const [closeError, setCloseError] = useState<string>();
+  // Texte brut du rapport pendant qu'il s'écrit ; il alimente l'animation d'écriture.
+  const [liveText, setLiveText] = useState<string>();
+  const liveEnabled = state === "running" && liveText !== undefined && !prefersReducedMotion();
+  const typedLength = useTypedLength(liveText?.length ?? 0, liveEnabled);
 
   async function close(target: string) {
     setClosing(true);
@@ -133,6 +158,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
           { workspaceId, reviewId },
         );
         if (stopped) return;
+        setLiveText(report.kind === "text" ? report.raw : undefined);
         const next = { ...toReview(record), report: toReportContent(report) };
         // Une lecture identique ne réécrit pas le board, sinon la sauvegarde se déclencherait toutes les 2 s.
         const current = nodes.find((n) => n.id === id)?.data.review;
@@ -208,7 +234,11 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
                 )}
               </>
             )}
-            <ReportBody report={review.report} running={review.state === "running"} />
+            <ReportBody
+              report={liveEnabled && liveText !== undefined ? parseRapportPartial(liveText, typedLength) : review.report}
+              running={review.state === "running"}
+            />
+            {liveEnabled && <span className="report-caret" aria-hidden="true" />}
           </div>
         </>
       )}
