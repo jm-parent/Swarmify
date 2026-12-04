@@ -3,12 +3,18 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useBoardApi } from "../boardStore";
 import { errorMessage } from "../images";
 import {
+  checkReviewTarget,
   publishReviewComment,
   readReviewComments,
   rejectReviewComment,
   type Proposal,
   type ReviewCommentsView,
+  type ReviewTarget,
 } from "../reviews/commentsApi";
+
+function isPublishable(proposal: Proposal): boolean {
+  return proposal.state === "en attente" || proposal.state === "échec";
+}
 
 type PublicationListProps = {
   reviewId: string;
@@ -21,6 +27,8 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
   const [view, setView] = useState<ReviewCommentsView>();
   const [loadError, setLoadError] = useState<string>();
   const [actionError, setActionError] = useState<string>();
+  const [target, setTarget] = useState<ReviewTarget>();
+  const [targetRefusal, setTargetRefusal] = useState<string>();
   const [publishing, setPublishing] = useState<ReadonlySet<string>>(() => new Set());
   // Garde synchrone : deux clics dans le même tick ne doivent pas partir deux fois.
   const inFlight = useRef(new Set<string>());
@@ -30,7 +38,17 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
     const { workspaceId } = store.getState();
     readReviewComments(workspaceId, reviewId, knownReviewers).then(
       (next) => {
-        if (!stopped) setView(next);
+        if (stopped) return;
+        setView(next);
+        if (!next.proposals.some(isPublishable)) return;
+        checkReviewTarget(workspaceId, reviewId).then(
+          (checked) => {
+            if (!stopped) setTarget(checked);
+          },
+          (err: unknown) => {
+            if (!stopped) setTargetRefusal(errorMessage(err));
+          },
+        );
       },
       (err: unknown) => {
         if (!stopped) setLoadError(errorMessage(err));
@@ -88,12 +106,24 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
     );
   }
   if (view.proposals.length === 0 && view.rejected.length === 0) return null;
+  const publishable = canPublish && targetRefusal === undefined;
 
   return (
     <section className="publication-list" aria-label="Commentaires proposés">
       {view.proposals.length > 0 && (
         <>
           <p className="publication-title">Commentaires proposés</p>
+          {targetRefusal !== undefined && (
+            <p role="alert" className="report-error-reason">
+              Publication bloquée : {targetRefusal}
+            </p>
+          )}
+          {target?.headMoved && (
+            <p className="report-message">
+              La tête de la PR a changé depuis la revue : les commentaires seront publiés sur le commit relu (
+              {target.reviewedCommit.slice(0, 7)}).
+            </p>
+          )}
           {actionError && <p role="alert" className="report-error-reason">{actionError}</p>}
           <ul>
             {view.proposals.map((proposal) => {
@@ -112,12 +142,12 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
                   <p className="publication-body">{proposal.body}</p>
                   {proposal.reason && <p className="report-error-reason">{proposal.reason}</p>}
                   <div className="publication-actions">
-                    {canPublish && shownState === "en attente" && (
+                    {publishable && shownState === "en attente" && (
                       <button type="button" className="nodrag publication-button" onClick={() => void publish(proposal)}>
                         Publier
                       </button>
                     )}
-                    {canPublish && proposal.state === "échec" && (
+                    {publishable && proposal.state === "échec" && (
                       <button
                         type="button"
                         className="nodrag publication-button"

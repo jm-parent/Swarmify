@@ -50,6 +50,18 @@ export function publishReviewComment(
   return invoke<Proposal>("publish_review_comment", { workspaceId, reviewId, knownReviewers, id });
 }
 
+export interface ReviewTarget {
+  state: string;
+  isCrossRepository: boolean;
+  headRefOid: string;
+  reviewedCommit: string;
+  headMoved: boolean;
+}
+
+export function checkReviewTarget(workspaceId: string, reviewId: string): Promise<ReviewTarget> {
+  return invoke<ReviewTarget>("check_review_target", { workspaceId, reviewId });
+}
+
 export function rejectReviewComment(
   workspaceId: string,
   reviewId: string,

@@ -230,7 +230,7 @@ fn parse_porcelain_paths(output: &str) -> Vec<String> {
     paths
 }
 
-fn validate_pr_ref(owner: &str, repo: &str, number: u64) -> Result<(), String> {
+pub(crate) fn validate_pr_ref(owner: &str, repo: &str, number: u64) -> Result<(), String> {
     let valid_part = |part: &str| is_valid_name(part) && part != "." && part != "..";
     if !valid_part(owner) || !valid_part(repo) || number == 0 {
         return Err("Référence de PR invalide.".into());
@@ -298,7 +298,7 @@ fn path_str(path: &Path) -> Result<&str, String> {
         .ok_or_else(|| format!("Chemin non UTF-8 : {}", path.display()))
 }
 
-fn gh_failure(err: GithubError) -> String {
+pub(crate) fn gh_failure(err: GithubError) -> String {
     if err.kind == GithubErrorKind::Unknown {
         classify_gh_error(&err.message).message
     } else {

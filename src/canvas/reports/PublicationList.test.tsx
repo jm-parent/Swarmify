@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { Proposal, ReviewCommentsView } from "../reviews/commentsApi";
+import type { Proposal, ReviewCommentsView, ReviewTarget } from "../reviews/commentsApi";
 import { PublicationList } from "./PublicationList";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -34,6 +34,17 @@ function view(proposals: Proposal[]): ReviewCommentsView {
   return { status: "ok", proposals, rejected: [], warnings: [] };
 }
 
+function target(overrides: Partial<ReviewTarget> = {}): ReviewTarget {
+  return {
+    state: "OPEN",
+    isCrossRepository: false,
+    headRefOid: "abc123",
+    reviewedCommit: "abc123",
+    headMoved: false,
+    ...overrides,
+  };
+}
+
 function publishCalls() {
   return vi.mocked(invoke).mock.calls.filter(([command]) => command === "publish_review_comment");
 }
@@ -42,9 +53,13 @@ describe("PublicationList", () => {
   let container: HTMLDivElement;
   let root: Root;
 
-  async function render(proposals: Proposal[]) {
+  async function render(
+    proposals: Proposal[],
+    check: () => Promise<ReviewTarget> = async () => target(),
+  ) {
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command === "read_review_comments") return view(proposals);
+      if (command === "check_review_target") return check();
       throw new Error(`commande inattendue : ${command}`);
     });
     await act(async () => root.render(createElement(PublicationList, { reviewId: "rev-1", knownReviewers: ["security"], canPublish: true })));
@@ -224,5 +239,35 @@ describe("PublicationList", () => {
       "version de commentaires.json non prise en charge : 2",
     );
     expect(container.querySelector("button")).toBeNull();
+  });
+
+  it("affiche un avertissement si la tête de la PR a bougé, sans bloquer la publication", async () => {
+    await render([proposal()], async () => target({ headRefOid: "def456", headMoved: true }));
+
+    expect(container.querySelector(".report-message")?.textContent).toContain("La tête de la PR a changé");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector(".publication-button")?.textContent).toBe("Publier");
+  });
+
+  it("refuse la publication avec le motif quand la PR est fermée, sans appel de publication", async () => {
+    await render([proposal()], () => Promise.reject("La PR est fermée."));
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Publication bloquée : La PR est fermée.");
+    expect(container.querySelector("li")?.dataset.state).toBe("en attente");
+    const labels = Array.from(container.querySelectorAll("button")).map((button) => button.textContent);
+    expect(labels).toEqual(["Rejeter"]);
+    expect(publishCalls()).toHaveLength(0);
+  });
+
+  it("ne vérifie la cible de la PR que s'il existe une proposition publiable", async () => {
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "read_review_comments") {
+        return { status: "ok", proposals: [], rejected: [{ index: 0, reason: "reviewer inconnu" }], warnings: [] } satisfies ReviewCommentsView;
+      }
+      throw new Error(`commande inattendue : ${command}`);
+    });
+    await act(async () => root.render(createElement(PublicationList, { reviewId: "rev-1", knownReviewers: ["security"], canPublish: true })));
+
+    expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "check_review_target")).toBe(false);
   });
 });
