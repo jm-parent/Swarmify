@@ -2,9 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
 import { useImportNotice } from "../ImportNotice";
+import { membersOf } from "../groups/groupOps";
 import { closeReview, createReportCard, stackReportCards } from "../reports/reportOps";
-import type { PrRef } from "../types";
-import { startReviewDispatch } from "./reviewDispatch";
+import { sessionForCard } from "../terminal/ptyBridge";
+import type { BoardNode, PrRef } from "../types";
+import { reviewFolder, startReviewDispatch } from "./reviewDispatch";
 
 export const REVIEW_TEAM_NAME = "Équipe Review";
 export const ORCHESTRATOR_PRESET = "copilot";
@@ -12,6 +14,24 @@ const REPORT_EXPECTED_PATH = "rapport.md";
 
 function notify(message: string) {
   useImportNotice.getState().show([message]);
+}
+
+// Un agent copilot de l'équipe, à l'arrêt, sans revue en cours, peut devenir orchestrateur.
+function reusableOrchestrator(store: BoardStore, groupId: string): BoardNode | undefined {
+  const { nodes, signals } = store.getState();
+  const reviewRunning = (reviewId: string) =>
+    nodes.some((n) => n.type === "pr-report" && n.data.review?.reviewId === reviewId && n.data.review?.state === "running");
+  return membersOf(nodes, groupId).find((n) => {
+    const { terminal, reviewId, orchestrator } = n.data;
+    return (
+      terminal?.preset === ORCHESTRATOR_PRESET &&
+      terminal.shell === "powershell" &&
+      !reviewId &&
+      !(orchestrator && reviewRunning(orchestrator.reviewId)) &&
+      sessionForCard(n.id) !== undefined &&
+      signals[n.id]?.state === "idle"
+    );
+  });
 }
 
 // « Affecter à » : crée la revue, ajoute l'orchestrateur à l'équipe, pose la carte de rapport, puis lance le dispatch.
@@ -34,7 +54,24 @@ export async function assignPrToReviewTeam(store: BoardStore, groupId: string, p
     return;
   }
 
-  const [orchestratorId] = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET]);
+  let folder: string;
+  try {
+    ({ folder } = await reviewFolder(workspaceId, reviewId));
+  } catch (err) {
+    await closeReview(workspaceId, reviewId).catch(() => undefined);
+    notify(`Revue impossible : ${errorMessage(err)}`);
+    return;
+  }
+
+  const orchestrator = { reviewId, reviewFolder: folder, assignedAt: Date.now() };
+  const reused = reusableOrchestrator(store, groupId);
+  let orchestratorId: string | undefined = reused?.id;
+  if (reused) {
+    store.getState().updateCard(reused.id, { orchestrator, pendingLaunch: true });
+  } else {
+    [orchestratorId] = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET]);
+    if (orchestratorId) store.getState().updateCard(orchestratorId, { orchestrator });
+  }
   if (!orchestratorId) {
     await closeReview(workspaceId, reviewId).catch(() => undefined);
     notify("Impossible d'ajouter l'orchestrateur à l'équipe");

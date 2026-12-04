@@ -8,6 +8,7 @@ import { useBoardApi, useBoardStore, type CardSignalState } from "../boardStore"
 import type { BoardNode, CardStatus } from "../types";
 import { buildLaunch, type AgentPreset, type TerminalConfig } from "../terminal/launch";
 import { onPtyExit, onPtyOutput, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../terminal/ptyBridge";
+import { awaitPtyQuiet, markPtyOutput, ptySubmit } from "../terminal/submit";
 import { PROVIDERS, useCliStatus } from "../providers";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { CardFrame } from "./CardFrame";
@@ -58,6 +59,8 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   // Identifiant PTY de la session en cours : change à chaque lancement pour ignorer les événements de l'ancienne.
   const sessionRef = useRef<string | null>(null);
   const launchCount = useRef(0);
+  // Vrai une fois le lancement initial planifié : une relance par pendingLaunch ne doit pas doubler celui-ci.
+  const readyRef = useRef(false);
   const unlistenRef = useRef<Array<() => void>>([]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,7 +96,10 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     sessionRef.current = session;
     try {
       unlistenRef.current = [
-        await onPtyOutput(session, (bytes) => term.write(bytes)),
+        await onPtyOutput(session, (bytes) => {
+          term.write(bytes);
+          markPtyOutput(session);
+        }),
         await onPtyExit(session, (code) => {
           if (sessionRef.current !== session) return;
           sessionRef.current = null;
@@ -106,7 +112,10 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
         }),
       ];
       const cwd = folder;
-      const spec = buildLaunch(cfg, resume);
+      // Un orchestrateur de revue n'écrit que dans le dossier de revue (cf. copilotScopeFlags).
+      const orchestrator = boardApi.getState().nodes.find((n) => n.id === id)?.data.orchestrator;
+      const scope = orchestrator ? { reviewFolder: orchestrator.reviewFolder, repoFolder: folder } : undefined;
+      const spec = buildLaunch(cfg, resume, scope);
       // Avant ptySpawn : les signaux écrits après ce lancement ont at >= spawnedAt.
       updateCard(id, { spawnedAt: Date.now() });
       await ptySpawn(session, spec, cwd, term.cols, term.rows, { SWARMIFY_CARD_ID: id });
@@ -191,12 +200,19 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   useEffect(() => {
     const command = data.startCommand;
     if (command) updateCard(id, { startCommand: undefined });
+    const resume = data.pendingLaunch === true;
+    if (resume) updateCard(id, { pendingLaunch: undefined });
     let active = true;
     const timer = window.setTimeout(() => {
       if (!active) return;
-      void launch(false).then(() => {
+      readyRef.current = true;
+      const since = Date.now();
+      void launch(resume).then(async () => {
         const session = sessionRef.current;
-        if (command && session) void ptyWrite(session, `${command}\r`).catch(() => {});
+        if (!command || !session) return;
+        // Le CLI dessine son écran d'accueil au démarrage : la commande n'est écrite qu'une fois celui-ci calme.
+        await awaitPtyQuiet(session, since);
+        await ptySubmit(session, command).catch(() => {});
       });
     }, 0);
     return () => {
@@ -205,6 +221,14 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Orchestrateur réutilisé : la session en cours est remplacée par une reprise avec le périmètre de revue.
+  useEffect(() => {
+    if (!readyRef.current || !data.pendingLaunch) return;
+    updateCard(id, { pendingLaunch: undefined });
+    void launch(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.pendingLaunch]);
 
   // Pendant une session vivante, le statut suit le dernier signal de la carte. Hors session, pty-exit et stop() gardent la main.
   useEffect(() => {
@@ -228,7 +252,12 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       id={id}
       data={data}
       selected={selected}
-      leading={provider ? <provider.Logo size={14} /> : null}
+      leading={
+        <>
+          {provider && <provider.Logo size={14} />}
+          {data.orchestrator && <span className="card-role">Orchestrateur</span>}
+        </>
+      }
       showState
       headerAction={
         <div className="card-actions">

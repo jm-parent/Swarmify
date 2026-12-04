@@ -6,9 +6,14 @@ import { closeReview } from "../reports/reportOps";
 import type { BoardNode } from "../types";
 import { startReviewDispatch } from "./reviewDispatch";
 import { assignPrToReviewTeam, ORCHESTRATOR_PRESET } from "./assignReview";
+import { sessionForCard } from "../terminal/ptyBridge";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("./reviewDispatch", () => ({ startReviewDispatch: vi.fn() }));
+vi.mock("./reviewDispatch", () => ({
+  startReviewDispatch: vi.fn(),
+  reviewFolder: vi.fn(async (_ws: string, reviewId: string) => ({ folder: `C:\\data\\reviews\\${reviewId}`, sep: "\\" })),
+}));
+vi.mock("../terminal/ptyBridge", () => ({ sessionForCard: vi.fn() }));
 vi.mock("../reports/reportOps", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../reports/reportOps")>()),
   closeReview: vi.fn(),
@@ -82,5 +87,48 @@ describe("assignPrToReviewTeam", () => {
     expect(closeMock).toHaveBeenCalledWith("ws-test", reviewId);
     expect(dispatchMock).not.toHaveBeenCalled();
     expect(store.getState().nodes.some((n) => n.type === "pr-report")).toBe(false);
+  });
+
+  it("reuses an idle copilot agent of the team as orchestrator and relaunches it", async () => {
+    const store = createBoardStore("ws-test", "C:\\projet", []);
+    const groupId = reviewTeam(store);
+    const agentId = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET])[0];
+    vi.mocked(sessionForCard).mockImplementation((id) => (id === agentId ? "copilot#1" : undefined));
+    store.setState({ signals: { [agentId]: { state: "idle" } } as never });
+
+    await assignPrToReviewTeam(store, groupId, prRef);
+
+    const { reviewId } = invokeMock.mock.calls[0][1] as { reviewId: string };
+    expect(dispatchMock).toHaveBeenCalledWith(reviewId, agentId);
+    expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(1);
+    const agent = store.getState().nodes.find((n) => n.id === agentId);
+    expect(agent?.data.orchestrator).toMatchObject({ reviewId, reviewFolder: `C:\\data\\reviews\\${reviewId}` });
+    expect(agent?.data.pendingLaunch).toBe(true);
+  });
+
+  it("does not take an agent still orchestrating another running review", async () => {
+    const store = createBoardStore("ws-test", "C:\\projet", []);
+    const groupId = reviewTeam(store);
+    const busyId = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET])[0];
+    store.getState().updateCard(busyId, { orchestrator: { reviewId: "rev-busy", reviewFolder: "C:\\x", assignedAt: 0 } });
+    store.setState({
+      nodes: [
+        ...store.getState().nodes,
+        {
+          id: "report-busy",
+          type: "pr-report",
+          position: { x: 0, y: 0 },
+          data: { review: { reviewId: "rev-busy", groupId, state: "running" } },
+        } as unknown as BoardNode,
+      ],
+      signals: { [busyId]: { state: "idle" } } as never,
+    });
+    vi.mocked(sessionForCard).mockImplementation((id) => (id === busyId ? "copilot#2" : undefined));
+
+    await assignPrToReviewTeam(store, groupId, prRef);
+
+    const [, orchestratorId] = dispatchMock.mock.calls[0];
+    expect(orchestratorId).not.toBe(busyId);
+    expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(2);
   });
 });

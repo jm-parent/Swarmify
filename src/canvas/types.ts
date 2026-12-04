@@ -123,6 +123,17 @@ export interface CardData extends Record<string, unknown> {
   reviewer?: string;
   // Horodatage (ms) du dernier lancement de la carte.
   spawnedAt?: number;
+  // Présent uniquement sur l'orchestrateur d'une review affectée.
+  orchestrator?: OrchestratorRole;
+  // Relance la carte avec son rôle orchestrateur (agent réutilisé) ; retiré au lancement.
+  pendingLaunch?: boolean;
+}
+
+export interface OrchestratorRole {
+  reviewId: string;
+  reviewFolder: string;
+  // Instant (ms) de l'affectation : une session lancée avant ne compte pas comme prête.
+  assignedAt: number;
 }
 
 export type BoardNode = Node<CardData, CardType>;

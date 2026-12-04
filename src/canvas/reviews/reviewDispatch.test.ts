@@ -11,6 +11,14 @@ import { startReviewDispatch } from "./reviewDispatch";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), convertFileSrc: vi.fn() }));
 vi.mock("../terminal/ptyBridge", () => ({ ptyWrite: vi.fn(), sessionForCard: vi.fn() }));
+vi.mock("../terminal/submit", async () => {
+  const bridge = await import("../terminal/ptyBridge");
+  return {
+    ptySubmit: (session: string, text: string) => bridge.ptyWrite(session, `${text}\r`),
+    awaitPtyQuiet: async () => {},
+    markPtyOutput: () => {},
+  };
+});
 
 const WS = "ws-dispatch";
 const IMAGES_DIR = "C:\\data\\workspaces\\ws-dispatch\\images";

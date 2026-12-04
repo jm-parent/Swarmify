@@ -5,7 +5,8 @@ import { useWorkspaceStore } from "../../workspaces/workspaceStore";
 import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
 import { toReportContent, type RawReport, type ReviewRecord } from "../persistence";
-import { ptyWrite, sessionForCard } from "../terminal/ptyBridge";
+import { sessionForCard } from "../terminal/ptyBridge";
+import { awaitPtyQuiet, ptySubmit } from "../terminal/submit";
 import type { FailedReviewer, ReviewData } from "../types";
 import { validatePlan } from "./planValidation";
 import { reviewerStatus, type ReviewerStatus } from "./reviewerTracking";
@@ -13,6 +14,8 @@ import { reviewerStatus, type ReviewerStatus } from "./reviewerTracking";
 type Phase = "awaiting_plan" | "dispatched" | "awaiting_report" | "error";
 
 const POLL_MS = 2000;
+const READY_POLL_MS = 250;
+const READY_CAP_MS = 60_000;
 const MAX_INVALID_READS = 5;
 const MAX_UNKNOWN_CHECKS = 3;
 // Phase en mémoire : elle n'est pas persistée, elle repart de « awaiting_plan » au rechargement.
@@ -40,7 +43,7 @@ interface Dispatch {
 }
 
 // Pas de helper frontend pour reviews/ : le dossier est dérivé de images_dir, qui vit dans le même workspace_dir.
-async function reviewFolder(workspaceId: string, reviewId: string): Promise<{ folder: string; sep: string }> {
+export async function reviewFolder(workspaceId: string, reviewId: string): Promise<{ folder: string; sep: string }> {
   const imagesDir = await invoke<string>("images_dir", { workspaceId });
   const match = /^(.*)([\\/])images$/.exec(imagesDir);
   if (!match) throw new Error(`Dossier d'images inattendu : ${imagesDir}`);
@@ -51,22 +54,39 @@ async function reviewFolder(workspaceId: string, reviewId: string): Promise<{ fo
 function planRequest(d: Dispatch): string {
   const { owner, repo, number } = d.prRef;
   return [
-    `Review ${d.reviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}, worktree en lecture seule ${d.folder}${d.sep}worktree.`,
+    `Review ${d.reviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}, worktree en lecture seule ${d.folder}${d.sep}worktree. Tu es autonome : ne pose aucune question, tranche seul et consigne tes hypothèses dans les briefs.`,
     `Écris d'abord un brief par reviewer dans ${d.folder}${d.sep}briefs${d.sep}<reviewer>.md, puis ${d.folder}${d.sep}plan.json en dernier ;`,
     `chaque fichier passe par un fichier temporaire renommé, et un brief existant n'est jamais réécrit.`,
     `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot|claude|codex","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
-    `Une seule commande de build ou de test à la fois dans le worktree ; ne modifie ni le worktree ni les fichiers suivis.`,
+    `Tu n'as pas le shell : ne lance ni build ni test, et ne modifie ni le worktree ni les fichiers suivis. Les briefs demandent une seule commande de build ou de test à la fois.`,
   ].join(" ");
 }
 
 function reportRequest(d: Dispatch): string {
-  return `Écris seul ${d.folder}${d.sep}rapport.md (# titre, ## critique/majeur/mineur/suggestion, - entrée, \`chemin:ligne\` opt.). Lis findings/*.md et memory.md si présent.`;
+  return `Tu es autonome : ne pose aucune question. Écris seul ${d.folder}${d.sep}rapport.md (# titre, ## critique/majeur/mineur/suggestion, - entrée, \`chemin:ligne\` opt.). Lis findings/*.md et memory.md si présent.`;
 }
 
 async function sendLine(cardId: string, line: string): Promise<void> {
   const session = sessionForCard(cardId);
   if (!session) throw new Error("Terminal de l'orchestrateur introuvable.");
-  await ptyWrite(session, `${line}\r`);
+  await ptySubmit(session, line);
+}
+
+// Prêt = session lancée après l'affectation, puis sortie PTY calme. Sans marqueur d'affectation, seule la session compte.
+async function awaitOrchestratorReady(store: BoardStore, cardId: string): Promise<void> {
+  const nodeData = () => store.getState().nodes.find((n) => n.id === cardId)?.data;
+  const assignedAt = nodeData()?.orchestrator?.assignedAt ?? 0;
+  const deadline = Date.now() + READY_CAP_MS;
+  for (;;) {
+    const spawnedAt = nodeData()?.spawnedAt ?? 0;
+    const session = sessionForCard(cardId);
+    if (session && spawnedAt >= assignedAt) {
+      await awaitPtyQuiet(session, spawnedAt);
+      return;
+    }
+    if (Date.now() >= deadline) throw new Error("session de l'orchestrateur non lancée.");
+    await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
+  }
 }
 
 // Une ligne sûre pour le PTY : sans caractères de contrôle, espaces normalisés, sans troncature.
@@ -412,6 +432,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     return;
   }
   try {
+    await awaitOrchestratorReady(store, orchestratorCardId);
     await sendLine(orchestratorCardId, planRequest(d));
   } catch (err) {
     fail(d, `Demande de plan non envoyée : ${errorMessage(err)}`);

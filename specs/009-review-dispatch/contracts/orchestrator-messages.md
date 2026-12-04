@@ -16,6 +16,7 @@ Contenu attendu :
 - le plafond de 4 reviewers
 - la règle : une seule commande de build ou de test à la fois, à tout moment, dans le worktree (FR-010)
 - l'interdiction de modifier le worktree ou les fichiers suivis (FR-011)
+- l'autonomie : aucune question à Jean-Marie, les décisions sont consignées dans le rapport ; l'orchestrateur n'a pas d'outil shell
 
 Contraintes d'envoi :
 
