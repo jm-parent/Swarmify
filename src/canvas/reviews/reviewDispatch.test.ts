@@ -520,3 +520,124 @@ describe("startReviewDispatch : demande de rapport", () => {
     expect(report).toMatch(/memory\.md si présent\.\r$/);
   });
 });
+
+const VALID_REPORT = "# Revue\n## majeur\n- Chemin non validé\n";
+const MALFORMED_REPORT = "# Revue\n## bizarre\n- Entrée hors niveau\n";
+
+type ReportRead = Error | { report: { kind: "text"; raw: string }; dismissed?: boolean };
+
+// Réponses successives de read_review_report ; la dernière se répète.
+function reportReplies(reviewId: string, replies: ReportRead[]) {
+  const base = vi.mocked(invoke).getMockImplementation();
+  const queue = [...replies];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "read_review_report") {
+      const next = queue.length > 1 ? queue.shift() : queue[0];
+      if (next instanceof Error) throw next;
+      return { review: { reviewId, state: "running", dismissed: next?.dismissed ?? false }, report: next?.report };
+    }
+    return base?.(command, args);
+  });
+}
+
+// Tous les reviewers passent idle avec leurs findings : le tour suivant envoie la demande de rapport.
+async function finishReviewers(store: ReturnType<typeof setup>["store"], reviewId: string, names: string[]) {
+  await poll();
+  launchReviewers(store, reviewId);
+  for (const name of names) setHook(store, cardOf(store, reviewId, name), "idle");
+  await poll();
+}
+
+describe("startReviewDispatch : rapport et fin de review (US4)", () => {
+  it("un rapport malformed laisse la review en running et continue de le sonder", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: MALFORMED_REPORT } }]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll(POLL_MS * 3);
+
+    expect(calls("read_review_report")).toHaveLength(3);
+    expect(outcomes()).toEqual([expect.objectContaining({ state: "running" })]);
+  });
+
+  it("un rapport valide passe la review en done, sans renvoyer les fichiers modifiés", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll();
+
+    expect(outcomes()).toEqual([expect.objectContaining({ state: "running" }), { state: "done" }]);
+    const [, doneArgs] = calls("record_review_outcome").slice(-1)[0];
+    expect(doneArgs).toEqual({ workspaceId: WS, reviewId, outcome: { state: "done" } });
+  });
+
+  it("dismissed: true n'est pas réécrit par le passage en done", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT }, dismissed: true }]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll();
+
+    expect(outcomes().slice(-1)).toEqual([{ state: "done" }]);
+  });
+
+  it("un reviewer en échec passe la review en error sans demande de rapport (FR-015)", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
+    findingsPresent(["findings/perf.md"]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite", "perf"]);
+    await poll(POLL_MS * 3);
+
+    expect(outcomes()).toEqual([expect.objectContaining({ state: "error" })]);
+    expect(calls("check_review_worktree")).toHaveLength(0);
+    expect(calls("read_review_report")).toHaveLength(0);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it("quatre reviewers finis n'envoient qu'une seule demande de rapport (SC-006)", async () => {
+    const names = ["securite", "perf", "qualite", "tests"];
+    const { reviewId, store } = setup([planOf(...names.map((n) => reviewer(n)))]);
+    findingsPresent(names.map((n) => `findings/${n}.md`));
+    reportReplies(reviewId, [{ report: { kind: "text", raw: MALFORMED_REPORT } }]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, names);
+    await poll(POLL_MS * 5);
+
+    expect(calls("check_review_worktree")).toHaveLength(1);
+    expect(sent().filter((line) => line.includes("rapport.md"))).toHaveLength(1);
+    expect(outcomes().filter((o) => o.state === "running")).toHaveLength(1);
+  });
+
+  it("les cartes reviewers restent sur le plateau après done", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
+    findingsPresent(["findings/securite.md", "findings/perf.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite", "perf"]);
+    await poll();
+
+    expect(outcomes().slice(-1)).toEqual([{ state: "done" }]);
+    expect(agentCards(store, reviewId).map((c) => c.data.reviewer).sort()).toEqual(["perf", "securite"]);
+  });
+
+  it("les cartes reviewers restent sur le plateau après error", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
+    findingsPresent(["findings/perf.md"]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite", "perf"]);
+
+    expect(outcomes().slice(-1)).toEqual([expect.objectContaining({ state: "error" })]);
+    expect(agentCards(store, reviewId).map((c) => c.data.reviewer).sort()).toEqual(["perf", "securite"]);
+  });
+});
