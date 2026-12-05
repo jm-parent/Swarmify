@@ -878,7 +878,7 @@ fn report_dispatch_with(
                 record.state = CorrectionState::Running;
                 record.updated_at = now_ms();
                 write_correction_record(dir, &record)?;
-                emit_updated(&record)?;
+                log_emit_failure("correction", emit_updated(&record));
                 Ok(record)
             }
             DispatchOutcome::Refused => {
@@ -891,19 +891,29 @@ fn report_dispatch_with(
                 record.state = CorrectionState::Stopped;
                 record.updated_at = now_ms();
                 write_correction_record(dir, &record)?;
-                emit_updated(&record)?;
-                emit_alert(&Alerte {
-                    kind: AlerteKind::Blocage,
-                    message: motif,
-                    agent: None,
-                    question: None,
-                    options: Vec::new(),
-                    reponse: None,
-                })?;
+                log_emit_failure("correction", emit_updated(&record));
+                log_emit_failure(
+                    "alerte de blocage",
+                    emit_alert(&Alerte {
+                        kind: AlerteKind::Blocage,
+                        message: motif,
+                        agent: None,
+                        question: None,
+                        options: Vec::new(),
+                        reponse: None,
+                    }),
+                );
                 Ok(record)
             }
         }
     })?
+}
+
+/// Émet un événement après l'écriture durable : un échec d'émission ne doit pas faire échouer l'opération.
+fn log_emit_failure(what: &str, emitted: Result<(), String>) {
+    if let Err(err) = emitted {
+        eprintln!("émission impossible pour {what} : {err}");
+    }
 }
 
 /// Résultat final d'une tâche, rapporté par le pipeline une fois son commit fait ou son échec constaté.
@@ -983,7 +993,7 @@ fn record_task_result_with(
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
         apply_task_result(&mut record, result, now_ms())?;
         write_correction_record(dir, &record)?;
-        emit_updated(&record)?;
+        log_emit_failure("correction", emit_updated(&record));
         Ok(record)
     })?
 }
@@ -2024,6 +2034,49 @@ mod tests {
         assert_eq!(record.tasks[0].state, TaskState::Done);
         assert_eq!(read_correction_record(&dir.0).unwrap(), record);
         assert_eq!(emitted, [TaskState::Done]);
+    }
+
+    #[test]
+    fn task_result_stays_durable_when_the_emit_fails() {
+        let dir = TempDir::new("task-result-emit");
+        write_correction_record(&dir.0, &running_with_task()).unwrap();
+        let locks = CorrectionLocks::default();
+        let result = TaskResult {
+            task_id: "t1".into(),
+            agent: "dev-1".into(),
+            state: TaskState::Done,
+            commit_sha: Some("def456".into()),
+        };
+
+        let record = record_task_result_with(&dir.0, "ws-1", "rev-1", &locks, &result, |_| {
+            Err("événement perdu".to_string())
+        })
+        .unwrap();
+
+        assert_eq!(record.tasks[0].state, TaskState::Done);
+        assert_eq!(read_correction_record(&dir.0).unwrap().tasks[0].state, TaskState::Done);
+    }
+
+    #[test]
+    fn refused_dispatch_stays_stopped_when_the_alert_fails_to_emit() {
+        let dir = TempDir::new("refused-emit");
+        write_correction_record(&dir.0, &CorrectionRecord::new("rev-1", "abc123", 1)).unwrap();
+        let locks = CorrectionLocks::default();
+
+        let record = report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Refused,
+            None,
+            |_| Ok(()),
+            |_| Err("alerte perdue".to_string()),
+        )
+        .unwrap();
+
+        assert_eq!(record.state, CorrectionState::Stopped);
+        assert_eq!(read_correction_record(&dir.0).unwrap().state, CorrectionState::Stopped);
     }
 
     #[test]
