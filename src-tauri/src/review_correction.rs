@@ -944,8 +944,10 @@ pub(crate) fn apply_task_result(
         .iter_mut()
         .find(|task| task.id == result.task_id)
         .ok_or_else(|| format!("tâche inconnue : {}", result.task_id))?;
-    if task.state == TaskState::Done {
-        return Err(format!("tâche déjà terminée : {}", result.task_id));
+    match task.state {
+        TaskState::Running => {}
+        TaskState::Done => return Err(format!("tâche déjà terminée : {}", result.task_id)),
+        _ => return Err(format!("tâche n'est pas en cours : {}", result.task_id)),
     }
     task.state = result.state;
     task.agent = result.agent.clone();
@@ -1901,7 +1903,7 @@ mod tests {
             id: "t1".into(),
             constat_ids: vec!["c1".into()],
             agent: "dev".into(),
-            state: TaskState::Pending,
+            state: TaskState::Running,
             commit_sha: None,
             fichiers: vec![],
             depends_on: vec![],
@@ -1977,6 +1979,27 @@ mod tests {
         apply_task_result(&mut failed, &failure, 42).unwrap();
         assert_eq!(failed.tasks[0].state, TaskState::Failed);
         assert_eq!(failed.triage[0].status, ConstatStatus::Failed);
+    }
+
+    #[test]
+    fn task_result_refuses_a_task_that_never_started() {
+        let mut record = running_with_task();
+        record.tasks[0].state = TaskState::Pending;
+        let before_updated_at = record.updated_at;
+        let done = TaskResult {
+            task_id: "t1".into(),
+            agent: "dev-1".into(),
+            state: TaskState::Done,
+            commit_sha: Some("def456".into()),
+        };
+
+        let err = apply_task_result(&mut record, &done, 42).unwrap_err();
+
+        assert!(err.contains("n'est pas en cours"));
+        assert_eq!(record.tasks[0].state, TaskState::Pending);
+        assert_eq!(record.tasks[0].commit_sha, None);
+        assert_eq!(record.triage[0].status, ConstatStatus::ToProcess);
+        assert_eq!(record.updated_at, before_updated_at);
     }
 
     #[test]
