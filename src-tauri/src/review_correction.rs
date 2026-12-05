@@ -916,6 +916,52 @@ fn log_emit_failure(what: &str, emitted: Result<(), String>) {
     }
 }
 
+/// Passe une tâche `en attente` à `en cours` avant que le pipeline ne lance son dev (data-model.md).
+/// Seule une correction `en cours` démarre une tâche, et une tâche déjà démarrée ou finie ne redémarre pas.
+pub(crate) fn start_task(
+    record: &mut CorrectionRecord,
+    task_id: &str,
+    now: u64,
+) -> Result<(), String> {
+    if record.state != CorrectionState::Running {
+        return Err("démarrage de tâche refusé : la correction n'est pas en cours".to_string());
+    }
+    let task = record
+        .tasks
+        .iter_mut()
+        .find(|task| task.id == task_id)
+        .ok_or_else(|| format!("tâche inconnue : {task_id}"))?;
+    match task.state {
+        TaskState::Pending => {}
+        TaskState::Running => return Err(format!("tâche déjà en cours : {task_id}")),
+        TaskState::Done => return Err(format!("tâche déjà terminée : {task_id}")),
+        TaskState::Failed => return Err(format!("tâche déjà en échec : {task_id}")),
+    }
+    task.state = TaskState::Running;
+    record.updated_at = now;
+    Ok(())
+}
+
+/// Démarre une tâche sous le verrou de la PR, puis émet le record une seule fois.
+fn start_task_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    task_id: &str,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        start_task(&mut record, task_id, now_ms())?;
+        write_correction_record(dir, &record)?;
+        log_emit_failure("correction", emit_updated(&record));
+        Ok(record)
+    })?
+}
+
 /// Résultat final d'une tâche, rapporté par le pipeline une fois son commit fait ou son échec constaté.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TaskResult {
@@ -1129,8 +1175,9 @@ mod tests {
         create_correction_worktree, dev_commit_message, git_stdout, initial_dispatch_plan,
         order_tasks, parse_correction_config, parse_triage, read_base_correction_config,
         read_correction_record, read_triage, record_task_result_with, report_dispatch_with,
-        resolve_correction_settings, resume_correction_with, start_correction_with,
-        triage_constats, update_review_json_locked, validate_dispatch_plan, with_pr_lock,
+        resolve_correction_settings, resume_correction_with, start_correction_with, start_task,
+        start_task_with, triage_constats, update_review_json_locked, validate_dispatch_plan,
+        with_pr_lock,
         with_single_retry, write_correction_record,
     };
     use crate::reviews::{PrRef, ReviewLocks, Severity, read_review_record, with_review_lock};
@@ -1905,7 +1952,7 @@ mod tests {
         assert_eq!(plan.agents[0].role, AgentRole::Orchestrateur);
     }
 
-    fn running_with_task() -> CorrectionRecord {
+    fn pending_task_in_running_correction() -> CorrectionRecord {
         let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
         record.state = CorrectionState::Running;
         record.triage = vec![constat("c1", None, "src/a.ts"), constat("c2", None, "src/b.ts")];
@@ -1913,12 +1960,72 @@ mod tests {
             id: "t1".into(),
             constat_ids: vec!["c1".into()],
             agent: "dev".into(),
-            state: TaskState::Running,
+            state: TaskState::Pending,
             commit_sha: None,
             fichiers: vec![],
             depends_on: vec![],
         });
         record
+    }
+
+    fn running_with_task() -> CorrectionRecord {
+        let mut record = pending_task_in_running_correction();
+        start_task(&mut record, "t1", 1).unwrap();
+        record
+    }
+
+    #[test]
+    fn start_task_with_moves_a_pending_task_to_running_and_persists_it() {
+        let dir = TempDir::new("task-start");
+        write_correction_record(&dir.0, &pending_task_in_running_correction()).unwrap();
+        let locks = CorrectionLocks::default();
+
+        let mut emitted = Vec::new();
+        let record = start_task_with(&dir.0, "ws-1", "rev-1", &locks, "t1", |record| {
+            emitted.push(record.tasks[0].state);
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(record.tasks[0].state, TaskState::Running);
+        assert_eq!(read_correction_record(&dir.0).unwrap(), record);
+        assert_eq!(emitted, [TaskState::Running]);
+    }
+
+    #[test]
+    fn start_task_refuses_a_task_that_is_not_pending() {
+        for state in [TaskState::Running, TaskState::Done, TaskState::Failed] {
+            let mut record = running_with_task();
+            record.tasks[0].state = state;
+            assert!(start_task(&mut record, "t1", 42).is_err(), "{state:?}");
+            assert_eq!(record.tasks[0].state, state);
+            assert_eq!(record.updated_at, 1);
+        }
+
+        let mut idle = pending_task_in_running_correction();
+        idle.state = CorrectionState::Pending;
+        assert!(start_task(&mut idle, "t1", 42).is_err());
+        assert_eq!(idle.tasks[0].state, TaskState::Pending);
+    }
+
+    #[test]
+    fn a_task_started_through_the_real_path_takes_its_result() {
+        let dir = TempDir::new("task-start-result");
+        write_correction_record(&dir.0, &pending_task_in_running_correction()).unwrap();
+        let locks = CorrectionLocks::default();
+        start_task_with(&dir.0, "ws-1", "rev-1", &locks, "t1", |_| Ok(())).unwrap();
+        let result = TaskResult {
+            task_id: "t1".into(),
+            agent: "dev-1".into(),
+            state: TaskState::Done,
+            commit_sha: Some("def456".into()),
+        };
+
+        record_task_result_with(&dir.0, "ws-1", "rev-1", &locks, &result, |_| Ok(())).unwrap();
+
+        let record = read_correction_record(&dir.0).unwrap();
+        assert_eq!(record.tasks[0].state, TaskState::Done);
+        assert_eq!(record.triage[0].status, ConstatStatus::Fixed);
     }
 
     #[test]
