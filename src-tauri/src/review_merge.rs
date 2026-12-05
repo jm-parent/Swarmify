@@ -82,7 +82,6 @@ const MANIFESTS: &[&str] = &[
 const SECRET_EXTENSIONS: &[&str] = &["pem", "key", "p12", "pfx"];
 
 const DISABLING_MARKERS: &[&str] = &[
-    "#[ignore]",
     ".skip(",
     "xit(",
     "xdescribe(",
@@ -94,9 +93,10 @@ const DISABLING_MARKERS: &[&str] = &[
 ///
 /// Zones: CI workflows (`.github/workflows/`, `.circleci/`, `.gitlab-ci.yml`,
 /// `azure-pipelines.yml`); dependency manifests and lockfiles by file name; config and
-/// secrets (`.env*`, `.swarmify/`, `.pem`/`.key`/`.p12`/`.pfx`, names containing `secret`
-/// or `credential`); test suppression (a test file that is deleted or adds a disabling
-/// marker). Matching is case-insensitive and treats `\` as `/`.
+/// secrets (`.env*`, `.swarmify/`, `tauri.conf.json`, anything under `capabilities/`,
+/// `.pem`/`.key`/`.p12`/`.pfx`, names containing `secret` or `credential`); test
+/// suppression (a test file that is deleted or adds a disabling marker, including
+/// `#[ignore]` with or without a reason). Matching is case-insensitive and treats `\` as `/`.
 pub fn sensitive_zones(files: &[ChangedFile]) -> Vec<String> {
     files
         .iter()
@@ -124,6 +124,12 @@ fn is_ci_zone(path: &str, name: &str) -> bool {
 
 fn is_config_or_secret(path: &str, name: &str, extension: Option<&str>) -> bool {
     path.starts_with(".swarmify/")
+        || path.ends_with("tauri.conf.json")
+        || path
+            .split('/')
+            .rev()
+            .skip(1)
+            .any(|dir| dir == "capabilities")
         || name.starts_with(".env")
         || extension.is_some_and(|ext| SECRET_EXTENSIONS.contains(&ext))
         || name.contains("secret")
@@ -141,16 +147,25 @@ fn is_test_suppression(file: &ChangedFile, path: &str) -> bool {
 }
 
 fn has_disabling_marker(line: &str) -> bool {
-    DISABLING_MARKERS.iter().any(|marker| {
-        line.match_indices(marker).any(|(index, _)| {
-            // Word-like markers (`xit(`, `t.Skip(`) must not sit inside a longer identifier, e.g. `exit(`.
-            let word_start = marker.starts_with(char::is_alphabetic);
-            !word_start
-                || line[..index]
-                    .chars()
-                    .next_back()
-                    .map_or(true, |before| !(before.is_alphanumeric() || before == '_'))
+    has_ignore_attribute(line)
+        || DISABLING_MARKERS.iter().any(|marker| {
+            line.match_indices(marker).any(|(index, _)| {
+                // Word-like markers (`xit(`, `t.Skip(`) must not sit inside a longer identifier, e.g. `exit(`.
+                let word_start = marker.starts_with(char::is_alphabetic);
+                !word_start
+                    || line[..index]
+                        .chars()
+                        .next_back()
+                        .map_or(true, |before| !(before.is_alphanumeric() || before == '_'))
+            })
         })
+}
+
+/// Matches `#[ignore]` and `#[ignore = "reason"]`, but not other attributes starting with `ignore`.
+fn has_ignore_attribute(line: &str) -> bool {
+    line.match_indices("#[ignore").any(|(index, marker)| {
+        let rest = &line[index + marker.len()..];
+        rest.starts_with(']') || rest.starts_with(" =")
     })
 }
 
@@ -251,6 +266,33 @@ mod tests {
     }
 
     #[test]
+    fn reports_build_red_first_when_several_gates_fail() {
+        let gate = MergeGate {
+            build: Verdict::Red,
+            tests: TestVerdict::Failed,
+            sensitive_files: vec!["Cargo.toml".to_string()],
+            blocking_findings: 2,
+        };
+        assert_eq!(
+            should_merge(&gate),
+            MergeDecision::Stop(StopReason::BuildRed)
+        );
+    }
+
+    #[test]
+    fn reports_sensitive_zone_before_blocking_findings() {
+        let gate = MergeGate {
+            sensitive_files: vec!["Cargo.toml".to_string()],
+            blocking_findings: 1,
+            ..green_gate()
+        };
+        assert_eq!(
+            should_merge(&gate),
+            MergeDecision::Stop(StopReason::SensitiveZone(vec!["Cargo.toml".to_string()]))
+        );
+    }
+
+    #[test]
     fn flags_ci_workflow_files() {
         assert_eq!(
             sensitive_zones(&[file(".github/workflows/ci.yml")]),
@@ -286,6 +328,21 @@ mod tests {
     }
 
     #[test]
+    fn flags_tauri_config_and_capabilities() {
+        let files = [
+            file("src-tauri/tauri.conf.json"),
+            file("src-tauri/capabilities/default.json"),
+        ];
+        assert_eq!(
+            sensitive_zones(&files),
+            vec![
+                "src-tauri/tauri.conf.json",
+                "src-tauri/capabilities/default.json"
+            ]
+        );
+    }
+
+    #[test]
     fn flags_deleted_test_files() {
         let deleted = ChangedFile {
             path: "tests/merge_gate.rs".to_string(),
@@ -299,6 +356,12 @@ mod tests {
     fn flags_disabling_marker_added_to_test_files() {
         let files = [file_with_added("tests/merge_gate.rs", &["#[ignore]"])];
         assert_eq!(sensitive_zones(&files), vec!["tests/merge_gate.rs"]);
+    }
+
+    #[test]
+    fn flags_ignore_with_reason_added_to_test_files() {
+        let files = [file_with_added("tests/foo.rs", &["#[ignore = \"flaky\"]"])];
+        assert_eq!(sensitive_zones(&files), vec!["tests/foo.rs"]);
     }
 
     #[test]
