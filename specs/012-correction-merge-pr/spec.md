@@ -1,6 +1,6 @@
 # Feature Specification: Correction des constats de review et merge automatique
 
-**Feature Branch**: `agents/pr-comment-management-and-corrections`
+**Feature Branch**: `agents/spec-012-correction-merge-pr`
 
 **Created**: 2026-12-05
 
@@ -22,7 +22,17 @@
 - Q: Que fait Swarmify si le repo n'a aucun test ? → A: Il s'arrête et signale. Aucun merge sans filet de tests.
 - Q: Que fait Swarmify si une zone sensible est modifiée ? → A: Il s'arrête et signale, même si tout est vert. Aucun merge automatique.
 - Q: Comment l'humain est-il averti d'un arrêt ? → A: Par le bandeau de supervision (état « en attente ») et par le rapport de correction sur la carte de la PR. Pas de notification système en v1.
+- Q: Comment l'humain est-il averti d'un arrêt ? → A: Par le bandeau de supervision (état « en attente ») et par le rapport de correction sur la carte de la PR. Pas de notification système en v1.
 - Q: Quels cas déclenchent une alerte ? → A: Uniquement les besoins de décision et les blocages. Les succès et les constats hors périmètre n'alertent pas : ils restent dans le rapport.
+- Q: Que se passe-t-il si Swarmify redémarre pendant une correction ? → A: Le cycle est marqué interrompu, le rapport l'indique, une alerte de blocage est créée, et seul un humain peut relancer la correction. Swarmify ne relance pas seul, pour éviter un second push non voulu.
+- Q: Combien de cycles de correction avant d'arrêter ? → A: Deux cycles au maximum par tête de branche. Au-delà, arrêt, rapport et alerte de blocage. Un nouveau push remet le compteur à zéro.
+- Q: Comment est jugé un constat valide ? → A: L'orchestrateur tranche seul et justifie chaque rejet dans le rapport.
+- Q: Que se passe-t-il si une correction est déjà en cours sur la PR ? → A: La seconde attend la fin de la première.
+- Q: Qui est indiqué sur les commits de correction ? → A: Le nom de l'agent de dev qui les a produits.
+- Q: Où la config build/tests est-elle lue ? → A: Depuis la branche de base, jamais depuis la branche de la PR (FR-008).
+- Q: Que devient un échec de réponse ou de résolution d'un fil après merge réussi ? → A: Le merge reste acquis, l'échec va dans le rapport et crée une alerte de décision (FR-022).
+- Q: Que conserve-t-on après un redémarrage ? → A: Triage, tâches déjà faites et cycle en cours, pour reprise à la main (FR-031).
+- Q: Faut-il un délai avant d'alerter l'humain ? → A: Oui. Délai configurable puis un retry, et l'alerte n'est créée que si l'échec persiste (FR-035).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -54,7 +64,7 @@ Avant de fusionner, Swarmify lance build et tests de la branche corrigée, puis 
 
 1. **Given** une branche corrigée avec tests verts et aucun bloquant à la review de contrôle, **When** les contrôles se terminent, **Then** Swarmify fusionne la correction dans la PR.
 2. **Given** une branche corrigée dont les tests échouent, **When** les contrôles se terminent, **Then** rien n'est poussé sur la PR et l'arrêt est signalé.
-3. **Given** une review de contrôle qui remonte encore un bloquant, **When** elle se termine, **Then** rien n'est poussé, l'arrêt est signalé, et aucun second cycle de correction ne démarre.
+3. **Given** une review de contrôle qui remonte encore un bloquant au premier cycle, **When** elle se termine, **Then** rien n'est poussé, un second cycle de correction démarre (FR-032), et le rapport le indique.
 4. **Given** une review de contrôle terminée, **When** elle publie ses propres commentaires, **Then** ces commentaires sont publiés selon la règle de 011, qu'il y ait merge ou arrêt.
 
 ---
@@ -114,7 +124,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 - Un agent de dev échoue : sa tâche est marquée en erreur, les autres tâches continuent, et le cycle s'arrête si une tâche bloquante reste non corrigée.
 - La PR est fermée, fusionnée ou provient d'un fork pendant la correction : aucun push, arrêt signalé.
 - Le head bouge une seconde fois pendant le rebase ou les contrôles : arrêt signalé, pas de boucle de rebase.
-- Swarmify redémarre pendant la correction : la correction est traitée comme interrompue, et le rapport l'indique.
+- Swarmify redémarre pendant la correction : la correction est traitée comme interrompue, le rapport l'indique, une alerte est créée pour l'humain, et seul un humain peut relancer la correction.
 - La publication d'un fil GitHub échoue : la réponse suit la politique de 011 (trois tentatives), et l'échec apparaît dans le rapport sans bloquer le merge déjà fait.
 
 ## Glossaire
@@ -124,7 +134,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 - **Triage** : décision de l'orchestrateur de dev de retenir ou non chaque constat.
 - **Tâche de correction** : instruction donnée à un agent de dev pour corriger un constat retenu.
 - **Architecte** : agent consultatif de l'équipe de dev. Il donne un avis à l'orchestrateur, sans décider.
-- **Cycle de correction** : une passe complète tâches, contrôles, merge. Un seul cycle par review.
+- **Cycle de correction** : une passe complète tâches, contrôles, merge. Deux cycles au maximum par tête de branche (FR-032).
 - **Review de contrôle** : review de la branche corrigée, avec le contrat de 009.
 - **Zone sensible** : fichier dont la modification impose un arrêt (voir FR-010).
 - **Arrêt signalé** : fin de la correction sans push sur la PR, avec rapport et alerte.
@@ -139,7 +149,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 
 - **FR-001**: Swarmify DOIT lancer le cycle de correction automatiquement quand une review passe à `done`, sans action de l'utilisateur.
 - **FR-002**: Chaque constat écrit par un reviewer DOIT porter une gravité parmi bloquant, majeur, mineur et information. Le contrat de constat de 008 et de 009 est étendu en conséquence.
-- **FR-003**: L'orchestrateur de dev DOIT retenir les constats bloquants et majeurs jugés valides, écrire une tâche de correction pour chacun, et lister les autres dans le rapport de correction.
+- **FR-003**: L'orchestrateur de dev DOIT retenir les constats bloquants et majeurs jugés valides, écrire une tâche de correction pour chacun, et lister les autres dans le rapport de correction. L'orchestrateur DOIT justifier clairement chaque constat écarté dans le rapport. Un constat écarté ne crée pas d'alerte.
 - **FR-004**: L'orchestrateur PEUT consulter l'Architecte pendant le triage. L'avis de l'Architecte est consigné dans le rapport et n'est pas contraignant.
 - **FR-005**: Le nombre total d'agents actifs d'une correction ne DOIT pas dépasser 4, Architecte compris. Cela donne au plus 3 agents de dev.
 
@@ -147,7 +157,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 
 - **FR-006**: Les agents de dev DOIVENT travailler dans un worktree dédié, sur une branche de correction créée à partir du head de la PR au moment de la review. Ils ne DOIVENT modifier ni le dépôt de l'utilisateur, ni la branche de la PR.
 - **FR-007**: Les tâches qui touchent des fichiers communs DOIVENT s'exécuter séquentiellement. Les autres peuvent s'exécuter en parallèle.
-- **FR-008**: Swarmify DOIT détecter automatiquement les commandes de build et de tests du projet. Un fichier de configuration du workspace DOIT pouvoir les surcharger.
+- **FR-008**: Swarmify DOIT détecter automatiquement les commandes de build et de tests du projet. Un fichier de configuration du workspace DOIT pouvoir les surcharger. Ce fichier DOIT être lu depuis la branche de base du dépôt, jamais depuis la branche de la PR, pour qu'une PR ne puisse pas modifier ses propres contrôles.
 - **FR-009**: Si aucun test n'est détecté, Swarmify DOIT arrêter le cycle et le signaler. Aucun merge n'a lieu.
 - **FR-010**: Si la branche corrigée modifie une zone sensible, Swarmify DOIT arrêter le cycle et le signaler. Les zones sensibles sont : workflows CI, manifests de dépendances, fichiers de configuration et de secrets, suppression ou désactivation de tests.
 
@@ -156,7 +166,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 - **FR-011**: Avant tout merge, Swarmify DOIT lancer build et tests sur la branche corrigée, puis une review de contrôle.
 - **FR-012**: Swarmify NE DOIT fusionner que si les trois conditions sont vraies : build et tests verts, aucune zone sensible touchée, aucun constat bloquant à la review de contrôle.
 - **FR-013**: Les commentaires de la review de contrôle DOIVENT être publiés selon la règle de 011, qu'il y ait merge ou arrêt.
-- **FR-014**: Il ne DOIT y avoir qu'un seul cycle de correction par review. Si la review de contrôle remonte encore un bloquant, Swarmify DOIT arrêter et signaler, sans lancer de second cycle.
+- **FR-014**: Un cycle de correction est limité par FR-032 : deux cycles au maximum par tête de branche. Si la review de contrôle remonte encore un bloquant après le second cycle, Swarmify DOIT arrêter et signaler.
 
 **Mouvement de la PR et merge**
 
@@ -170,7 +180,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 **Réponse aux fils GitHub**
 
 - **FR-021**: Après un merge réussi, Swarmify DOIT répondre dans le fil de chaque commentaire publié pour un constat corrigé, puis résoudre ce fil. Les fils des constats non corrigés NE DOIVENT pas être modifiés.
-- **FR-022**: La réponse et la résolution suivent la politique d'échec de 011 (trois tentatives). Un échec est écrit dans le rapport et ne remet pas en cause le merge.
+- **FR-022**: La réponse et la résolution suivent la politique d'échec de 011 (trois tentatives). Le merge reste acquis. Si la réponse ou la résolution d'un fil échoue après trois tentatives, Swarmify DOIT écrire l'échec dans le rapport et créer une alerte de décision (FR-025) qui indique le fil concerné.
 
 **Rapport et alertes**
 
@@ -185,7 +195,11 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 
 - **FR-029**: Les fichiers du dossier de review DOIVENT être écrits de façon atomique, selon le contrat de 008 et 009.
 - **FR-030**: Les écritures de `review.json` DOIVENT être sérialisées, selon 009 FR-018.
-- **FR-031**: Un redémarrage pendant la correction DOIT traiter la correction comme interrompue. Le rapport l'indique, et les alertes déjà créées restent visibles.
+- **FR-031**: Un redémarrage pendant la correction DOIT traiter la correction comme interrompue. Le rapport l'indique, une alerte de type blocage est créée sur le bandeau de supervision, et les alertes déjà créées restent visibles. Le triage, les tâches déjà faites et le cycle en cours sont conservés dans le dossier de review, pour permettre une reprise à la main. Swarmify NE DOIT PAS relancer la correction seul : seule une relance déclenchée par l'humain reprend le cycle.
+- **FR-032**: Une correction DOIT s'arrêter après deux cycles de correction au maximum pour une même tête de branche. L'arrêt produit un rapport et une alerte de blocage. Un nouveau push de la PR remet le compteur à zéro.
+- **FR-033**: Une seule correction DOIT tourner à la fois sur une PR. Si une autre correction démarre pendant une correction en cours, elle attend la fin de la première. La correction en cours n'est pas interrompue.
+- **FR-034**: Chaque commit de correction DOIT indiquer le nom de l'agent de dev qui l'a produit. Le merge reste fait avec le compte Git de l'utilisateur.
+- **FR-035**: Avant de créer une alerte pour un arrêt ou un besoin de décision, Swarmify DOIT attendre un délai configurable puis retenter l'action qui a échoué une fois. Une alerte n'est créée que si l'échec persiste. Ce délai et ce retry s'appliquent aux agents de dev, aux exécutions de build et de tests, et à la review de contrôle.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -212,7 +226,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 - Modification humaine d'une correction avant merge.
 - Résolution automatique des conflits de rebase.
 - Force-push, et merge par une PR intermédiaire.
-- Second cycle de correction sur une même review.
+- Troisième cycle de correction ou plus sur une même tête de branche.
 - Notification système hors de Swarmify.
 - Réponse ou résolution des fils de constats non corrigés.
 - Correction sur un repo sans tests (il s'arrête, FR-009).
@@ -231,7 +245,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 
 ## Dependencies
 
-- **008** (carte de rapport et format de constat) : le format de constat reçoit le champ de gravité. La spec 008 vit sur la branche `agents/pr-review-orchestrator-feature` (`specs/008-pr-report-card/`), pas dans ce worktree.
+- **008** (carte de rapport et format de constat) : le format de constat reçoit le champ de gravité. La spec 008 est désormais sur `main` (`specs/008-pr-report-card/`), pas dans ce worktree.
 - **009** (dossier de review, dispatch des reviewers) : la review de contrôle réutilise son contrat. Cette feature introduit l'exception à FR-012 et SC-004.
 - **010** (lien PR ↔ groupe) : pas encore spécifiée. Cette feature suppose que le lien existe.
 - **011** (publication des commentaires) : fournit les commentaires à répondre, la politique de tentatives et les garde-fous de la PR (FR-013 à FR-016).
