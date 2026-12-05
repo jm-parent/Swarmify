@@ -197,42 +197,148 @@ pub struct Verification {
     pub test_tail: Option<String>,
 }
 
-/// Parses `git diff -U0` output. A `+++` line is a file header only before the first hunk of its file;
-/// inside a hunk it is an added line (`++i;` added shows as `+++i;`).
+/// Parses `git diff -U0 --no-renames` output. Paths and deletions come from the header lines of each file
+/// (before its first `@@`). Inside a hunk, a `+` line is added content even when it looks like `+++`.
 pub fn parse_changed_files(diff: &str) -> Vec<ChangedFile> {
     let mut files: Vec<ChangedFile> = Vec::new();
-    let mut in_hunk = false;
+    let mut current: Option<usize> = None;
+    let mut in_header = false;
+    let mut old_path: Option<String> = None;
     for line in diff.lines() {
         if let Some(header) = line.strip_prefix("diff --git ") {
-            in_hunk = false;
             files.push(ChangedFile {
-                path: new_path_of_header(header),
+                path: path_from_git_header(header),
                 deleted: false,
                 added_lines: Vec::new(),
             });
+            current = Some(files.len() - 1);
+            in_header = true;
+            old_path = None;
             continue;
         }
-        let Some(file) = files.last_mut() else {
+        let Some(index) = current else {
             continue;
         };
         if line.starts_with("@@") {
-            in_hunk = true;
-        } else if line.starts_with("deleted file mode") {
-            file.deleted = true;
-        } else if let Some(added) = line.strip_prefix('+') {
-            if in_hunk {
-                file.added_lines.push(added.to_string());
+            in_header = false;
+        } else if !in_header {
+            if let Some(added) = line.strip_prefix('+') {
+                files[index].added_lines.push(added.to_string());
             }
+        } else if let Some(rest) = line.strip_prefix("--- ") {
+            old_path = side_path(rest);
+        } else if let Some(rest) = line.strip_prefix("+++ ") {
+            match (side_path(rest), &old_path) {
+                (Some(new_path), _) => files[index].path = new_path,
+                (None, Some(old)) => files[index].path = old.clone(),
+                (None, None) => {}
+            }
+        } else if line.starts_with("deleted file mode") {
+            files[index].deleted = true;
+        } else if let Some(from) = line.strip_prefix("rename from ") {
+            // Fail closed: the old path of a rename is checked too, even though `--no-renames` avoids renames.
+            files.push(ChangedFile {
+                path: git_name(from),
+                deleted: false,
+                added_lines: Vec::new(),
+            });
+        } else if let Some(to) = line.strip_prefix("rename to ") {
+            files[index].path = git_name(to);
         }
     }
     files
 }
 
-/// `header` is `a/<old> b/<new>`. Known limit: a path that itself contains ` b/` is cut at the wrong place.
-fn new_path_of_header(header: &str) -> String {
-    header
-        .rsplit_once(" b/")
-        .map_or(header, |(_, new_path)| new_path)
+/// Splits a leading C-quoted name (`"..."`, as git writes it for unusual characters) from `text`.
+/// Returns the decoded name and the text after the closing quote. Unquoted text is returned as is.
+fn quoted_prefix(text: &str) -> (String, &str) {
+    let bytes = text.as_bytes();
+    if bytes.first() != Some(&b'"') {
+        return (text.to_string(), "");
+    }
+    let mut decoded = Vec::new();
+    let mut index = 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => {
+                return (
+                    String::from_utf8_lossy(&decoded).into_owned(),
+                    &text[index + 1..],
+                );
+            }
+            b'\\' if index + 1 < bytes.len() => {
+                let escaped = bytes[index + 1];
+                if (b'0'..=b'7').contains(&escaped) {
+                    let digits: Vec<u8> = bytes[index + 1..]
+                        .iter()
+                        .take(3)
+                        .take_while(|digit| (b'0'..=b'7').contains(*digit))
+                        .copied()
+                        .collect();
+                    let value = digits
+                        .iter()
+                        .fold(0u32, |acc, digit| acc * 8 + u32::from(digit - b'0'));
+                    decoded.push(value as u8);
+                    index += 1 + digits.len();
+                } else {
+                    decoded.push(match escaped {
+                        b'a' => 7,
+                        b'b' => 8,
+                        b'f' => 12,
+                        b'n' => b'\n',
+                        b'r' => b'\r',
+                        b't' => b'\t',
+                        b'v' => 11,
+                        other => other,
+                    });
+                    index += 2;
+                }
+            }
+            byte => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    (String::from_utf8_lossy(&decoded).into_owned(), "")
+}
+
+/// Name from a `---`, `+++` or `rename` line. Git adds one trailing tab after a name that contains a space.
+fn git_name(raw: &str) -> String {
+    quoted_prefix(raw.strip_suffix('\t').unwrap_or(raw)).0
+}
+
+/// Path on one side of a `---` or `+++` line, without its `a/` or `b/` prefix. `None` for `/dev/null`.
+fn side_path(rest: &str) -> Option<String> {
+    let name = git_name(rest);
+    if name == "/dev/null" {
+        return None;
+    }
+    let path = name
+        .strip_prefix("a/")
+        .or_else(|| name.strip_prefix("b/"))
+        .unwrap_or(name.as_str());
+    Some(path.to_string())
+}
+
+/// New path from a `diff --git` line (`a/<old> b/<new>`, or quoted sides). Known limit: an unquoted path that
+/// contains ` b/` is cut at the wrong place, until a `+++` or `rename to` line corrects it.
+fn path_from_git_header(header: &str) -> String {
+    let new_side = if header.starts_with('"') {
+        let (_, rest) = quoted_prefix(header);
+        quoted_prefix(rest.trim_start_matches(' ')).0
+    } else if let Some(index) = header.find(" \"") {
+        // An unquoted old side has no `"`, so the first ` "` starts a quoted new side.
+        quoted_prefix(&header[index + 1..]).0
+    } else {
+        return header
+            .rsplit_once(" b/")
+            .map_or(header, |(_, new_path)| new_path)
+            .to_string();
+    };
+    new_side
+        .strip_prefix("b/")
+        .unwrap_or(new_side.as_str())
         .to_string()
 }
 
@@ -242,6 +348,8 @@ pub fn changed_files(worktree: &Path, reviewed_commit: &str) -> Result<Vec<Chang
         return Err(format!("reviewedCommit invalide : {reviewed_commit}"));
     }
     // Keeps non-ASCII paths unquoted, so the header parser and the zone rules see the real name.
+    // The fixed prefixes and `--no-renames` keep the header format even when the user's git config
+    // sets diff.noprefix, diff.mnemonicPrefix or diff.renames.
     let diff = git_stdout(
         worktree,
         &[
@@ -250,6 +358,9 @@ pub fn changed_files(worktree: &Path, reviewed_commit: &str) -> Result<Vec<Chang
             "diff",
             "--no-color",
             "--no-ext-diff",
+            "--no-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             "-U0",
             reviewed_commit,
             "HEAD",
@@ -286,19 +397,8 @@ fn git_stdout(repo: &Path, args: &[&str]) -> Result<String, String> {
 /// Runs one build or test command in `worktree` through the platform shell.
 // ponytail: no timeout, so a hung build or test blocks the cycle. Upgrade: kill the child after a deadline.
 pub fn run_step(worktree: &Path, command: &str) -> StepOutcome {
-    let (shell, flag) = if cfg!(windows) {
-        ("cmd", "/C")
-    } else {
-        ("sh", "-c")
-    };
-    let mut process = Command::new(shell);
-    process
-        .arg(flag)
-        .arg(command)
-        .current_dir(worktree)
-        .stdin(Stdio::null());
-    #[cfg(windows)]
-    process.creation_flags(CREATE_NO_WINDOW);
+    let mut process = shell_command(command);
+    process.current_dir(worktree).stdin(Stdio::null());
     let output = match process.output() {
         Ok(output) => output,
         Err(err) => {
@@ -308,13 +408,35 @@ pub fn run_step(worktree: &Path, command: &str) -> StepOutcome {
             };
         }
     };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let lines: Vec<&str> = stdout.lines().chain(stderr.lines()).collect();
     StepOutcome {
         success: output.status.success(),
-        tail: lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n"),
+        tail: tail(&output.stdout, &output.stderr),
     }
+}
+
+/// `cmd.exe` does not read the `\"` escaping that `Command::arg` applies, so the command line is raw:
+/// `/S` strips the outer quotes and the command keeps its own inner quotes.
+#[cfg(windows)]
+fn shell_command(command: &str) -> Command {
+    let mut process = Command::new("cmd");
+    process.raw_arg(format!("/S /C \"{command}\""));
+    process.creation_flags(CREATE_NO_WINDOW);
+    process
+}
+
+#[cfg(not(windows))]
+fn shell_command(command: &str) -> Command {
+    let mut process = Command::new("sh");
+    process.arg("-c").arg(command);
+    process
+}
+
+/// Last `TAIL_LINES` lines of stdout, then stderr.
+fn tail(stdout: &[u8], stderr: &[u8]) -> String {
+    let stdout = String::from_utf8_lossy(stdout);
+    let stderr = String::from_utf8_lossy(stderr);
+    let lines: Vec<&str> = stdout.lines().chain(stderr.lines()).collect();
+    lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n")
 }
 
 /// Build, then tests (FR-011). Each failing command runs again once after `settings.retry_delay_ms` (FR-035).
@@ -695,6 +817,110 @@ diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n\
     }
 
     #[test]
+    fn rename_header_yields_the_old_path_too() {
+        let diff = "diff --git a/.github/workflows/ci.yml b/docs/ci.yml\n\
+similarity index 100%\n\
+rename from .github/workflows/ci.yml\n\
+rename to docs/ci.yml\n";
+        assert_eq!(
+            sensitive_zones(&parse_changed_files(diff)),
+            vec![".github/workflows/ci.yml"]
+        );
+    }
+
+    #[test]
+    fn unquotes_c_style_paths_in_file_headers() {
+        let diff =
+            "diff --git \"a/.github/work\\146lows/ci.yml\" \"b/.github/work\\146lows/ci.yml\"\n\
+--- \"a/.github/work\\146lows/ci.yml\"\n\
++++ \"b/.github/work\\146lows/ci.yml\"\n\
+@@ -0,0 +1 @@\n\
++name: ci\n\
+diff --git \"a/q\\\"uo\\\\te.rs\" \"b/q\\\"uo\\\\te.rs\"\n\
+new file mode 100644\n\
+--- /dev/null\n\
++++ \"b/q\\\"uo\\\\te.rs\"\n\
+@@ -0,0 +1 @@\n\
++fn main() {}\n";
+        let paths: Vec<String> = parse_changed_files(diff)
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        assert_eq!(paths, vec![".github/workflows/ci.yml", "q\"uo\\te.rs"]);
+    }
+
+    #[test]
+    fn takes_paths_containing_b_slash_from_the_file_headers() {
+        let diff = "diff --git a/src/x b/y.rs b/src/x b/y.rs\n\
+--- a/src/x b/y.rs\t\n\
++++ b/src/x b/y.rs\t\n\
+@@ -1 +1 @@\n\
+-a\n\
++b\n\
+diff --git a/tests/x b/y.rs b/tests/x b/y.rs\n\
+deleted file mode 100644\n\
+--- a/tests/x b/y.rs\t\n\
++++ /dev/null\n\
+@@ -1 +0,0 @@\n\
+-fn a() {}\n";
+        let files = parse_changed_files(diff);
+        assert_eq!(files[0].path, "src/x b/y.rs");
+        assert!(!files[0].deleted);
+        assert_eq!(files[1].path, "tests/x b/y.rs");
+        assert!(files[1].deleted);
+    }
+
+    #[test]
+    fn ignores_file_header_lines_inside_a_hunk() {
+        let diff = "diff --git a/src/a.rs b/src/a.rs\n\
+--- a/src/a.rs\n\
++++ b/src/a.rs\n\
+@@ -1 +1,2 @@\n\
++new\n\
++++ b/.github/workflows/evil.yml\n";
+        assert_eq!(
+            parse_changed_files(diff),
+            vec![ChangedFile {
+                path: "src/a.rs".to_string(),
+                deleted: false,
+                added_lines: vec![
+                    "new".to_string(),
+                    "++ b/.github/workflows/evil.yml".to_string(),
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn tail_keeps_the_last_lines_of_stdout_then_stderr() {
+        let stdout: String = (1..=25).map(|n| format!("out {n}\n")).collect();
+        let lines: Vec<String> = tail(stdout.as_bytes(), b"err\n")
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(lines.len(), TAIL_LINES);
+        assert_eq!(lines.first().map(String::as_str), Some("out 7"));
+        assert_eq!(lines.last().map(String::as_str), Some("err"));
+    }
+
+    #[test]
+    fn run_step_reports_success_and_failure() {
+        let worktree = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let passed = run_step(worktree, "echo step-output");
+        assert!(passed.success);
+        assert_eq!(passed.tail, "step-output");
+        assert!(!run_step(worktree, "exit 3").success);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn run_step_passes_double_quotes_to_cmd_unchanged() {
+        let worktree = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let outcome = run_step(worktree, "echo \"quoted & more\"");
+        assert_eq!(outcome.tail, "\"quoted & more\"");
+    }
+
+    #[test]
     fn verify_skips_tests_when_no_test_command_is_detected() {
         let shell = ScriptedShell::new(vec![reply(true, "built")]);
         let verification = verify(
@@ -737,14 +963,16 @@ diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n\
             reply(false, "first run"),
             reply(false, "second run"),
         ]);
+        let pauses = RefCell::new(Vec::new());
         let verification = verify(
             &settings_with(Some("npm run build"), Some("npm test")),
             |command| shell.run(command),
-            |_| {},
+            |ms| pauses.borrow_mut().push(ms),
         );
         assert_eq!(verification.build, Verdict::Green);
         assert_eq!(verification.tests, TestVerdict::Failed);
         assert_eq!(verification.test_tail.as_deref(), Some("second run"));
+        assert_eq!(pauses.into_inner(), vec![2000]);
     }
 
     #[test]
