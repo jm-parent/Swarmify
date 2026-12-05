@@ -1462,9 +1462,6 @@ fn record_control_review_outcome_with(
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<(CorrectionRecord, bool), String> {
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
-        if record.control_review.is_some() {
-            check_control_pass(dir, review_id, record.control_runs, &outcome.review_folder)?;
-        }
         let control = record
             .control_review
             .as_mut()
@@ -1481,6 +1478,7 @@ fn record_control_review_outcome_with(
         if record.state != CorrectionState::Running {
             return Err("la correction ne peut pas être terminée dans cet état".to_string());
         }
+        check_control_pass(dir, review_id, record.control_runs, &outcome.review_folder)?;
         control.status = ControlReviewStatus::Done;
         control.outcome = Some(outcome);
         record.updated_at = now_ms();
@@ -4419,6 +4417,62 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn replay_of_a_recorded_verdict_survives_a_dev_commit_that_moves_head() {
+        let dir = TempDir::new("control-replay-after-commit");
+        let review = review_in(&dir);
+        seed_control_pass(&review, 1);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.control_runs = 1;
+        record.state = CorrectionState::Running;
+        record.control_review = Some(ControlReview {
+            status: ControlReviewStatus::Pending,
+            outcome: None,
+        });
+        write_correction_record(&review, &record).unwrap();
+        let locks = CorrectionLocks::default();
+        let outcome = || ControlReviewOutcome {
+            verdict: ControlVerdict::Green,
+            blocking_findings: 0,
+            review_folder: "rev-1-control-1".into(),
+        };
+        let (_, fresh) = record_control_review_outcome_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &locks,
+            outcome(),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(fresh);
+        let before = read_correction_record(&review).unwrap();
+        git_stdout(
+            &review.join(CORRECTION_WORKTREE),
+            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "dev"],
+        )
+        .unwrap();
+
+        let emitted = Cell::new(0);
+        let (replay, fresh) = record_control_review_outcome_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &locks,
+            outcome(),
+            |_| {
+                emitted.set(emitted.get() + 1);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert!(!fresh);
+        assert_eq!(emitted.get(), 0);
+        assert_eq!(replay, before);
+        assert_eq!(read_correction_record(&review).unwrap(), before);
     }
 
     #[test]
