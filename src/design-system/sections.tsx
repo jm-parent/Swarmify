@@ -282,11 +282,11 @@ const OVERLAYS: ControlSection = {
   title: "Dialogues et popovers",
   role: "Afficher une décision ou une aide contextuelle au-dessus de la page : le dialogue demande une confirmation, le popover donne une précision attachée à son déclencheur.",
   usage: "Le déclencheur porte aria-expanded. Ouvert, le panneau apparaît à côté du contrôle ; le focus clavier trace un contour sur le panneau. Les démos restent dans la page, qui reste utilisable.",
-  states: ["repos", "actif", "focus"],
+  states: ["repos", "actif", "focus", "désactivé"],
 };
 
 interface OverlayState {
-  id: "closed" | "open" | "focus";
+  id: "closed" | "open" | "focus" | "disabled";
   label: string;
 }
 
@@ -294,6 +294,7 @@ const OVERLAY_STATES: OverlayState[] = [
   { id: "closed", label: "fermé" },
   { id: "open", label: "ouvert" },
   { id: "focus", label: "focus" },
+  { id: "disabled", label: "désactivé" },
 ];
 
 const OVERLAY_KINDS: Array<{ id: "dialog" | "popover"; label: string; trigger: string }> = [
@@ -344,35 +345,56 @@ const TOOLTIPS: ControlSection = {
   title: "Tooltips",
   role: "Préciser le rôle d'un contrôle sans quitter la page : l'infobulle apparaît au survol de son déclencheur ou à son focus clavier.",
   usage: "Le déclencheur porte aria-describedby vers l'infobulle, qui a le rôle tooltip et un texte lisible. Masquée, elle garde sa place sans s'afficher ; visible, elle se place sous le déclencheur.",
-  states: ["repos", "focus"],
+  states: ["repos", "focus", "désactivé"],
 };
 
-const TOOLTIP_STATES: Array<{ id: "hidden" | "visible"; label: string }> = [
+const TOOLTIP_STATES: Array<{ id: "hidden" | "visible" | "disabled"; label: string }> = [
   { id: "hidden", label: "masqué" },
   { id: "visible", label: "visible" },
+  { id: "disabled", label: "désactivé" },
 ];
 
-const TOASTS: ControlSection = {
+export const TOASTS: ControlSection = {
   id: "toasts",
   title: "Toasts",
   role: "Signaler le résultat d'une action sans interrompre la tâche : une information, un succès ou une erreur, annoncés aux lecteurs d'écran.",
   usage: "Chaque toast écrit son statut et porte un repère : la couleur seule ne le distingue pas. Une erreur est annoncée avec role alert, les autres avec role status.",
-  states: ["erreur"],
+  states: ["repos", "focus", "désactivé", "actif", "erreur"],
 };
 
-const TOAST_KINDS: Array<{ id: "info" | "success" | "error"; label: string; marker: string; message: string; role: "status" | "alert" }> = [
-  { id: "info", label: "Info", marker: "i", message: "Agent relancé sur la branche principale.", role: "status" },
-  { id: "success", label: "Succès", marker: "✓", message: "Revue terminée sans erreur.", role: "status" },
-  { id: "error", label: "Erreur", marker: "!", message: "Lancement impossible : quota atteint.", role: "alert" },
+const TOAST_KINDS = {
+  info: { label: "Info", marker: "i", message: "Agent relancé sur la branche principale.", role: "status" },
+  success: { label: "Succès", marker: "✓", message: "Revue terminée sans erreur.", role: "status" },
+  error: { label: "Erreur", marker: "!", message: "Lancement impossible : quota atteint.", role: "alert" },
+} as const;
+
+const TOAST_STATES: Array<{ label: string; kind: keyof typeof TOAST_KINDS; focus?: boolean; disabled?: boolean }> = [
+  { label: "repos", kind: "info" },
+  { label: "focus", kind: "info", focus: true },
+  { label: "désactivé", kind: "info", disabled: true },
+  { label: "actif", kind: "success" },
+  { label: "erreur", kind: "error" },
 ];
 
-const ANIMATIONS: ControlSection = {
+export const ANIMATIONS: ControlSection = {
   id: "animations",
   title: "Animations",
   role: "Rythme de mouvement propre à chaque thème : discret dans Atelier et Sobre clair, expressif dans Néon.",
   usage: "Signaler un agent en cours ou un état actif. Les boucles s'arrêtent si la réduction des animations est activée.",
-  states: ["actif"],
+  states: ["repos", "actif"],
 };
+
+export const CONTROL_SECTIONS: ControlSection[] = [
+  BUTTONS,
+  FIELDS,
+  SELECTION,
+  BADGES,
+  CARDS,
+  OVERLAYS,
+  TOOLTIPS,
+  TOASTS,
+  ANIMATIONS,
+];
 
 export function SectionIntro({ section, themeId }: { section: ControlSection; themeId: ThemeId }) {
   const themeNote = section.themeNote?.[themeId];
@@ -613,7 +635,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
                 <tr key={kind.id} data-family={kind.id}>
                   <th scope="row">{kind.label}</th>
                   {OVERLAY_STATES.map((state) => {
-                    const open = state.id !== "closed";
+                    const open = state.id === "open" || state.id === "focus";
                     const panelId = `ds-${kind.id}-demo-${state.id}`;
                     return (
                       <td key={state.id}>
@@ -621,6 +643,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
                           <button
                             type="button"
                             className="ds-btn ds-btn-ghost"
+                            disabled={state.id === "disabled"}
                             aria-expanded={open}
                             aria-controls={open ? panelId : undefined}
                             aria-label={`${kind.label}, état ${state.label}`}
@@ -679,6 +702,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
                           type="button"
                           className={["ds-btn ds-btn-ghost ds-tooltip-trigger", visible && "is-focus"].filter(Boolean).join(" ")}
                           aria-describedby={tooltipId}
+                          disabled={state.id === "disabled"}
                         >
                           Exporter
                         </button>
@@ -705,9 +729,9 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
             <thead>
               <tr>
                 <th scope="col">Élément</th>
-                {TOAST_KINDS.map((kind) => (
-                  <th key={kind.id} scope="col">
-                    {kind.label}
+                {TOAST_STATES.map((state) => (
+                  <th key={state.label} scope="col">
+                    {state.label}
                   </th>
                 ))}
               </tr>
@@ -715,17 +739,28 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
             <tbody>
               <tr data-family="toast">
                 <th scope="row">Toast</th>
-                {TOAST_KINDS.map((kind) => (
-                  <td key={kind.id}>
-                    <div role={kind.role} className={`ds-toast ds-toast-${kind.id}`}>
-                      <span className="ds-toast-marker" aria-hidden="true">
-                        {kind.marker}
-                      </span>
-                      <span className="ds-toast-label">{kind.label}</span>
-                      <span className="ds-toast-message">{kind.message}</span>
-                    </div>
-                  </td>
-                ))}
+                {TOAST_STATES.map((state) => {
+                  const kind = TOAST_KINDS[state.kind];
+                  return (
+                    <td key={state.label}>
+                      <div role={kind.role} className={`ds-toast ds-toast-${state.kind}`}>
+                        <span className="ds-toast-marker" aria-hidden="true">
+                          {kind.marker}
+                        </span>
+                        <span className="ds-toast-label">{kind.label}</span>
+                        <span className="ds-toast-message">{kind.message}</span>
+                        <button
+                          type="button"
+                          className={["ds-btn ds-btn-ghost", state.focus && "is-focus"].filter(Boolean).join(" ")}
+                          disabled={state.disabled}
+                          aria-label={`Fermer le toast ${kind.label.toLowerCase()}`}
+                        >
+                          Fermer
+                        </button>
+                      </div>
+                    </td>
+                  );
+                })}
               </tr>
             </tbody>
           </table>
@@ -734,6 +769,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
       <section className="ds-section" aria-labelledby={`ds-section-${ANIMATIONS.id}`}>
         <SectionIntro section={ANIMATIONS} themeId={themeId} />
         <div className="ds-section-body">
+          <span className="ds-demo-pill">Agent au repos</span>
           {expressive ? (
             // Clés distinctes : React ne recycle pas le nœud Néon pour le rythme discret, il le démonte.
             <span key="expressif" className="ds-demo-pill ds-neon-halo ds-anim-pulse">
