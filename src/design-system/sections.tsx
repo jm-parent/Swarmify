@@ -347,6 +347,11 @@ const TOOLTIPS: ControlSection = {
   role: "Préciser le rôle d'un contrôle sans quitter la page : l'infobulle apparaît au survol de son déclencheur ou à son focus clavier.",
   usage: "Le déclencheur porte aria-describedby vers l'infobulle, qui a le rôle tooltip et un texte lisible. Masquée, elle garde sa place sans s'afficher ; visible, elle se place sous le déclencheur.",
   states: ["repos", "survol", "focus", "actif", "désactivé"],
+  themeNote: {
+    atelier: "Sans halo : l'infobulle n'a pas de lueur.",
+    neon: "Halo lumineux autour de l'infobulle, propre à Néon.",
+    sobre: "Sans halo dans Sobre clair : l'infobulle n'a pas de lueur.",
+  },
 };
 
 const TOOLTIP_STATES: Array<{ id: "rest" | "hover" | "focus" | "visible" | "disabled"; label: string }> = [
@@ -363,6 +368,11 @@ export const TOASTS: ControlSection = {
   role: "Signaler le résultat d'une action sans interrompre la tâche : une information, un succès ou une erreur, annoncés aux lecteurs d'écran.",
   usage: "Chaque toast écrit son statut et porte un repère : la couleur seule ne le distingue pas. Une erreur est annoncée avec role alert, les autres avec role status.",
   states: ["focus", "désactivé", "erreur"],
+  themeNote: {
+    atelier: "Sans halo : le toast n'a pas de lueur.",
+    neon: "Halo lumineux autour du toast, propre à Néon.",
+    sobre: "Sans halo dans Sobre clair : le toast n'a pas de lueur.",
+  },
 };
 
 const TOAST_KINDS = {
@@ -405,6 +415,11 @@ export const ANIMATIONS: ControlSection = {
   role: "Rythme de mouvement propre à chaque thème : discret dans Atelier et Sobre clair, expressif dans Néon.",
   usage: "Signaler un agent en cours ou un état actif. Les boucles s'arrêtent si la réduction des animations est activée.",
   states: ["repos", "actif"],
+  themeNote: {
+    atelier: "Pas de halo ni de boucle : seules des transitions au survol de la démo.",
+    neon: "Halo et pulsation en boucle, propres à Néon : les autres thèmes n'ont ni halo ni boucle.",
+    sobre: "Pas de halo ni de boucle dans Sobre clair : seules des transitions au survol de la démo.",
+  },
 };
 
 export const CONTROL_SECTIONS: ControlSection[] = [

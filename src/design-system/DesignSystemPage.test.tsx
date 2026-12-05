@@ -37,6 +37,7 @@ const FAMILY_TITLES: Array<{ family: string; selector: string; titles: string[] 
 
 const FR008_STATES: StateName[] = ["repos", "survol", "focus", "actif", "désactivé"];
 const CONTROL_IDS = ["buttons", "fields", "selection", "badges", "cards", "overlays", "tooltips"];
+const HALO_SECTION_IDS = ["tooltips", "toasts", "animations"];
 
 let cleanups: Array<() => void> = [];
 
@@ -524,6 +525,41 @@ describe("DesignSystemPage", () => {
 
     act(() => root.render(createElement(SectionIntro, { section: { ...section, themeNote: undefined }, themeId: "neon" })));
     expect(container.querySelectorAll("p")).toHaveLength(2);
+  });
+
+  it("porte une note de thème pour chaque thème sur les sections à halo ou animation de Néon", () => {
+    for (const id of HALO_SECTION_IDS) {
+      const section = CONTROL_SECTIONS.find((candidate) => candidate.id === id);
+      if (!section) throw new Error(`Section absente : ${id}`);
+
+      for (const theme of THEMES) {
+        expect(section.themeNote?.[theme.id], `${id} / ${theme.id}`).toBeTruthy();
+      }
+    }
+  });
+
+  it("affiche la note de Néon avec le halo, et la note Sobre clair sans halo ni boucle", async () => {
+    const container = await render();
+    const sectionOf = (id: string) => {
+      const element = pageRoot(container).querySelector<HTMLElement>(`section[aria-labelledby="ds-section-${id}"]`);
+      if (!element) throw new Error(`Section absente : ${id}`);
+      return element;
+    };
+
+    await chooseTheme(container, themeOf("neon"));
+    expect(pageRoot(container).querySelector(".ds-neon-halo")).not.toBeNull();
+    for (const id of HALO_SECTION_IDS) {
+      const note = CONTROL_SECTIONS.find((candidate) => candidate.id === id)?.themeNote?.neon;
+      expect(sectionOf(id).textContent, id).toContain(note);
+    }
+
+    await chooseTheme(container, themeOf("sobre"));
+    expect(pageRoot(container).querySelector(".ds-neon-halo, .ds-anim-pulse")).toBeNull();
+    for (const id of HALO_SECTION_IDS) {
+      const section = CONTROL_SECTIONS.find((candidate) => candidate.id === id);
+      expect(sectionOf(id).textContent, id).toContain(section?.themeNote?.sobre);
+      expect(sectionOf(id).textContent, id).not.toContain(section?.themeNote?.neon);
+    }
   });
 
   it("rend neuf cartes agent, chacune avec un libellé Claude ou Codex", async () => {
