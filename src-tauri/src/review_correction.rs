@@ -20,8 +20,8 @@ use crate::review_dispatch::{
     remove_detached_worktree, run_git_scoped, validate_pr_ref,
 };
 use crate::review_merge::{
-    MergeDecision, MergeGate, StepOutcome, StopReason, run_step, sensitive_files, should_merge,
-    verify,
+    MergeDecision, MergeGate, StepOutcome, StopReason, rebase_onto, run_step, sensitive_files,
+    should_merge, verify,
 };
 use crate::reviews::{
     PrRef, ReviewLocks, ReviewRecord, Severity, is_valid_review_id, is_valid_reviewer_name,
@@ -202,6 +202,12 @@ pub struct CorrectionRecord {
     /// Revue de contrôle de la branche corrigée, présente une fois le cycle fini (FR-011).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_review: Option<ControlReview>,
+    /// Tête de la correction après rebase sur une nouvelle tête de PR (U18) ; absente tant qu'aucun rebase n'a eu lieu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_head: Option<String>,
+    /// Nombre de revues de contrôle lancées sur ce cycle ; sert à distinguer chaque relance (U18).
+    #[serde(default)]
+    pub control_runs: u32,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -271,6 +277,8 @@ impl CorrectionRecord {
             rejected: Vec::new(),
             alertes: Vec::new(),
             control_review: None,
+            target_head: None,
+            control_runs: 0,
             created_at: now,
             updated_at: now,
         }
@@ -602,11 +610,13 @@ fn dispatch_plan_for(
     }
 }
 
-/// Émetteurs de la porte de contrôle : état, alerte et plan de dispatch du cycle suivant.
+/// Émetteurs de la porte de contrôle : état, alerte, revue de contrôle relancée après rebase et plan de dispatch du cycle suivant.
 struct CorrectionEmitters<'a> {
     updated: &'a dyn Fn(&CorrectionRecord) -> Result<(), String>,
     alert: &'a dyn Fn(&Alerte) -> Result<(), String>,
+    control: &'a dyn Fn(&ControlReviewEvent) -> Result<(), String>,
     dispatch: &'a dyn Fn(&DispatchPlan) -> Result<(), String>,
+    retry_delay_ms: u64,
 }
 
 /// Plafonds de FR-005, orchestrateur exclu : 3 devs au plus, 1 architecte au plus.
@@ -1245,9 +1255,9 @@ fn cycle_finished(record: &CorrectionRecord) -> bool {
     !record.tasks.is_empty() && record.tasks.iter().all(|task| task.state == TaskState::Done)
 }
 
-/// Identifiant de la revue de contrôle d'un cycle (`<source>-control-<cycle>`) : chaque cycle a le sien.
-fn control_review_id(review_id: &str, cycle: u32) -> String {
-    format!("{review_id}{CONTROL_REVIEW_SUFFIX}-{cycle}")
+/// Identifiant d'une revue de contrôle lancée (`<source>-control-<n>`) : chaque lancement a le sien.
+fn control_review_id(review_id: &str, runs: u32) -> String {
+    format!("{review_id}{CONTROL_REVIEW_SUFFIX}-{runs}")
 }
 
 /// Dossier de la revue de contrôle, frère de la review source.
@@ -1255,29 +1265,34 @@ fn control_folder(dir: &Path, control_review_id: &str) -> PathBuf {
     dir.with_file_name(control_review_id)
 }
 
-/// Charge de la revue de contrôle : le commit de la branche corrigée est celui de la dernière tâche terminée.
-fn control_review_event(
-    dir: &Path,
-    workspace_id: &str,
-    review_id: &str,
-    record: &CorrectionRecord,
-    retry_delay_ms: u64,
-) -> Result<ControlReviewEvent, String> {
-    let head_sha = record
+/// Commit de la branche corrigée : celui de la dernière tâche terminée.
+fn last_task_commit(record: &CorrectionRecord) -> Result<String, String> {
+    record
         .tasks
         .iter()
         .rev()
         .find_map(|task| task.commit_sha.clone())
-        .ok_or_else(|| "commit de la branche corrigée introuvable".to_string())?;
-    Ok(ControlReviewEvent {
+        .ok_or_else(|| "commit de la branche corrigée introuvable".to_string())
+}
+
+/// Charge de la revue de contrôle portant sur `head_sha`, la tête de la branche corrigée à relire.
+fn control_review_event(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    runs: u32,
+    head_sha: &str,
+    retry_delay_ms: u64,
+) -> ControlReviewEvent {
+    ControlReviewEvent {
         workspace_id: workspace_id.into(),
         review_id: review_id.into(),
-        control_review_id: control_review_id(review_id, record.cycles),
+        control_review_id: control_review_id(review_id, runs),
         branch: correction_branch(review_id),
         worktree: dir.join(CORRECTION_WORKTREE).to_string_lossy().into_owned(),
-        head_sha,
+        head_sha: head_sha.into(),
         retry_delay_ms,
-    })
+    }
 }
 
 /// Crée le dossier de la revue de contrôle (`briefs/`, `findings/`) puis émet l'événement.
@@ -1325,8 +1340,8 @@ fn finish_cycle(
         log_emit_failure("correction", emit_updated(record));
         return Ok(());
     }
-    let event = match control_review_event(dir, workspace_id, review_id, record, hooks.retry_delay_ms) {
-        Ok(event) => event,
+    let head_sha = match last_task_commit(record) {
+        Ok(head_sha) => head_sha,
         Err(err) => {
             return stop_control_review(
                 dir,
@@ -1339,6 +1354,29 @@ fn finish_cycle(
             );
         }
     };
+    start_control_review(dir, workspace_id, review_id, record, &head_sha, hooks, emit_updated)
+}
+
+/// Lance une revue de contrôle sur `head_sha` : nouvel identifiant (`control_runs`), revue `en attente` persistée puis émise.
+/// Une émission en échec est relancée une fois ; un second échec arrête la correction (FR-035).
+fn start_control_review(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    record: &mut CorrectionRecord,
+    head_sha: &str,
+    hooks: &ControlReviewHooks,
+    emit_updated: &mut impl FnMut(&CorrectionRecord) -> Result<(), String>,
+) -> Result<(), String> {
+    record.control_runs += 1;
+    let event = control_review_event(
+        dir,
+        workspace_id,
+        review_id,
+        record.control_runs,
+        head_sha,
+        hooks.retry_delay_ms,
+    );
     record.control_review = Some(ControlReview {
         status: ControlReviewStatus::Pending,
         outcome: None,
@@ -1462,16 +1500,13 @@ fn fetch_pr_state(pr: &PrRef) -> Result<PrState, String> {
     serde_json::from_str(&body).map_err(|err| format!("réponse de gh pr view illisible : {err}"))
 }
 
-/// Motif d'arrêt si la PR n'est plus celle qui a été relue. Une tête déplacée arrête aussi (U18 rebasera).
-fn pr_pre_merge_stop(pr: &PrState, reviewed: &str) -> Option<String> {
+/// Motif d'arrêt si la PR n'est plus ouverte ou vient d'un fork. Le mouvement de tête relève de `head_step` (U18).
+fn pr_pre_merge_stop(pr: &PrState) -> Option<String> {
     if pr.state != "OPEN" {
         return Some("la PR n'est plus ouverte".to_string());
     }
     if pr.is_cross_repository {
         return Some("la PR vient d'un fork".to_string());
-    }
-    if !pr.head_ref_oid.eq_ignore_ascii_case(reviewed) {
-        return Some("la tête de la PR a changé depuis la revue".to_string());
     }
     None
 }
@@ -1489,62 +1524,149 @@ fn base_correction_config(cache: &str, base_ref: &str) -> Result<Option<Correcti
     read_base_correction_config(cache, fetched.trim())
 }
 
-/// Porte de fusion (FR-010 à FR-012, T045) : contrôle de la PR, puis build, tests, zones sensibles et constats.
+/// Porte de fusion (FR-010 à FR-012, T045) : contrôle de la PR, puis tête de la PR (U18), puis build, tests, zones sensibles et constats.
 /// Une PR déjà à la tête de la correction (FR-018) est fusionnée sans rejouer la porte.
 /// La décision voyage avec la tête de correction qu'elle a vérifiée (M2).
+/// Une tête déplacée donne `GateStep::Rebase` : la porte ne rebase rien elle-même.
 /// `Err` arrête la correction (fail closed) ; son texte nomme la cause.
 fn control_merge_gate(
     dir: &Path,
     workspace_root: &Path,
     outcome: &ControlReviewOutcome,
-) -> Result<(MergeDecision, String), String> {
+) -> Result<GateStep, String> {
     let snapshot = read_merge_snapshot(dir)?;
-    if sticky_merge_applies(&snapshot.state, &snapshot.reviewed, &snapshot.correction_head) {
-        return Ok((MergeDecision::Merge, snapshot.correction_head));
+    if sticky_merge_applies(&snapshot.state, &snapshot.target, &snapshot.correction_head) {
+        return Ok(GateStep::Decide(MergeDecision::Merge, snapshot.correction_head));
     }
-    if let Some(reason) = pr_pre_merge_stop(&snapshot.state, &snapshot.reviewed) {
+    if let Some(reason) = pr_pre_merge_stop(&snapshot.state) {
         return Err(reason);
+    }
+    let worktree = dir.join(CORRECTION_WORKTREE);
+    match head_step(&snapshot.state.head_ref_oid, &snapshot.target, snapshot.rebased) {
+        HeadStep::Keep => {}
+        HeadStep::MovedAgain => {
+            return Err("la tête de la PR a encore bougé pendant la passe de rebase".to_string());
+        }
+        HeadStep::Rebase => {
+            let new_head = fetch_pr_head(
+                &worktree,
+                workspace_root,
+                &snapshot.pr,
+                &snapshot.state.head_ref_name,
+                &snapshot.state.head_ref_oid,
+            )?;
+            return Ok(GateStep::Rebase {
+                target: snapshot.target,
+                new_head,
+            });
+        }
     }
     let cache = bare_cache_path(workspace_root, &snapshot.pr.owner, &snapshot.pr.repo);
     let base_config = base_correction_config(path_str(&cache)?, &snapshot.state.base_ref_name)?;
-    let worktree = dir.join(CORRECTION_WORKTREE);
     let settings = resolve_correction_settings(&worktree, base_config.as_ref());
     let decision = merge_decision_for(
         &settings,
         |command| run_step(&worktree, command),
         |ms| thread::sleep(Duration::from_millis(ms)),
-        || sensitive_files(&worktree, &snapshot.reviewed),
+        || sensitive_files(&worktree, &snapshot.target),
         outcome.blocking_findings as usize,
     )?;
-    Ok((decision, snapshot.correction_head))
+    Ok(GateStep::Decide(decision, snapshot.correction_head))
+}
+
+/// Ce que la porte décide : fusionner ou arrêter (`Decide`), ou rebaser la correction sur une tête de PR déplacée (`Rebase`, U18).
+#[derive(Debug)]
+enum GateStep {
+    Decide(MergeDecision, String),
+    Rebase { target: String, new_head: String },
+}
+
+/// Tête de la PR contre la cible de la correction (R-U18-6) : égale, elle reste ; déplacée avant toute rebase, elle est rebasée ;
+/// déplacée après une rebase, elle arrête (FR-017).
+#[derive(Debug, PartialEq, Eq)]
+enum HeadStep {
+    Keep,
+    Rebase,
+    MovedAgain,
+}
+
+fn head_step(pr_head: &str, target: &str, rebased: bool) -> HeadStep {
+    if pr_head.eq_ignore_ascii_case(target) {
+        HeadStep::Keep
+    } else if rebased {
+        HeadStep::MovedAgain
+    } else {
+        HeadStep::Rebase
+    }
+}
+
+/// Récupère `refs/heads/<head_ref_name>` dans le cache bare sous `CACHE_LOCK` et vérifie que c'est la tête que GitHub annonce (R-U18-1).
+fn fetch_pr_head(
+    worktree: &Path,
+    workspace_root: &Path,
+    pr: &PrRef,
+    head_ref_name: &str,
+    gh_head: &str,
+) -> Result<String, String> {
+    validate_head_ref_name(worktree, head_ref_name)?;
+    let cache = bare_cache_path(workspace_root, &pr.owner, &pr.repo);
+    let scope = ["--git-dir", path_str(&cache)?];
+    let refspec = format!("refs/heads/{head_ref_name}");
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    run_git_scoped(&scope, &["fetch", "origin", refspec.as_str()])?;
+    let fetched = run_git_scoped(&scope, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?;
+    let fetched = fetched.trim();
+    if !fetched.eq_ignore_ascii_case(gh_head) {
+        return Err("la tête de la PR a changé pendant la récupération".to_string());
+    }
+    Ok(fetched.to_string())
+}
+
+/// Rebase de la correction sur `new_head` (R-U18-2) : `Ok(Ok(tête rebasée))`, ou `Ok(Err(conflit))` qui arrête la correction.
+fn rebase_correction(
+    dir: &Path,
+    target: &str,
+    new_head: &str,
+) -> Result<Result<String, StopReason>, String> {
+    let worktree = dir.join(CORRECTION_WORKTREE);
+    match rebase_onto(&worktree, target, new_head)? {
+        Ok(()) => Ok(Ok(git_stdout(&worktree, &["rev-parse", "HEAD"])?.trim().to_string())),
+        Err(reason) => Ok(Err(reason)),
+    }
 }
 
 /// Rejeu d'une correction déjà poussée : seule une PR `OPEN` ou `MERGED` à la tête de la correction est terminée sans porte.
-fn sticky_merge_applies(state: &PrState, reviewed: &str, correction_head: &str) -> bool {
+fn sticky_merge_applies(state: &PrState, target: &str, correction_head: &str) -> bool {
     matches!(state.state.as_str(), "OPEN" | "MERGED")
-        && merge_target(&state.head_ref_oid, reviewed, correction_head) == MergeTarget::AlreadyMerged
+        && merge_target(&state.head_ref_oid, target, correction_head) == MergeTarget::AlreadyMerged
 }
 
-/// Ce que la porte et la fusion comparent : la PR, la révision relue et la tête de la correction.
+/// Ce que la porte et la fusion comparent : la PR, la cible de la correction et sa tête.
 struct MergeSnapshot {
     pr: PrRef,
     state: PrState,
-    reviewed: String,
+    /// La tête rebasée si la correction a déjà été rebasée, sinon la révision relue (R-U18-5).
+    target: String,
+    /// Une rebase a déjà eu lieu : tout nouveau mouvement de tête arrête (R-U18-6).
+    rebased: bool,
     correction_head: String,
 }
 
 fn read_merge_snapshot(dir: &Path) -> Result<MergeSnapshot, String> {
     let pr = read_pr_ref(dir).ok_or_else(|| "prRef absent de review.json".to_string())?;
     validate_pr_ref(&pr.owner, &pr.repo, pr.number)?;
+    let record = read_correction_in(dir)?.ok_or_else(|| "Aucune correction pour cette review".to_string())?;
     let reviewed = reviewed_commit(dir)?;
     let state = fetch_pr_state(&pr)?;
     let correction_head = git_stdout(&dir.join(CORRECTION_WORKTREE), &["rev-parse", "HEAD"])?
         .trim()
         .to_string();
+    let rebased = record.target_head.is_some();
     Ok(MergeSnapshot {
         pr,
         state,
-        reviewed,
+        target: record.target_head.unwrap_or(reviewed),
+        rebased,
         correction_head,
     })
 }
@@ -1580,9 +1702,9 @@ fn check_gated_head(gated: &str, locked: &str) -> Result<(), String> {
 /// Fusion (FR-018) : pousse la correction sur la branche de la PR. `Err` est le motif d'arrêt.
 fn finish_merge(dir: &Path, snapshot: &MergeSnapshot, gated_head: &str) -> Result<(), String> {
     check_gated_head(gated_head, &snapshot.correction_head)?;
-    match merge_target(&snapshot.state.head_ref_oid, &snapshot.reviewed, &snapshot.correction_head) {
+    match merge_target(&snapshot.state.head_ref_oid, &snapshot.target, &snapshot.correction_head) {
         MergeTarget::AlreadyMerged
-            if sticky_merge_applies(&snapshot.state, &snapshot.reviewed, &snapshot.correction_head) =>
+            if sticky_merge_applies(&snapshot.state, &snapshot.target, &snapshot.correction_head) =>
         {
             Ok(())
         }
@@ -1593,7 +1715,7 @@ fn finish_merge(dir: &Path, snapshot: &MergeSnapshot, gated_head: &str) -> Resul
 }
 
 fn push_to_pr(dir: &Path, snapshot: &MergeSnapshot, verified_sha: &str) -> Result<(), String> {
-    if let Some(reason) = pr_pre_merge_stop(&snapshot.state, &snapshot.reviewed) {
+    if let Some(reason) = pr_pre_merge_stop(&snapshot.state) {
         return Err(reason);
     }
     let worktree = dir.join(CORRECTION_WORKTREE);
@@ -1717,6 +1839,9 @@ fn stop_phrase(reason: &StopReason) -> String {
         StopReason::BlockingRemaining(count) => {
             format!("{count} constat(s) bloquant(s) restent après la correction")
         }
+        StopReason::RebaseConflict(sha) => {
+            format!("la rebase sur la tête {sha} entre en conflit")
+        }
     }
 }
 
@@ -1729,13 +1854,15 @@ fn is_still_gated(record: &CorrectionRecord, outcome: &ControlReviewOutcome) -> 
 /// Applique la décision de la porte, seulement si le record est toujours `en cours` avec cette même issue.
 /// `Merge` pousse la correction vérifiée (`gated_head`) puis passe le record à `terminée` ; un refus arrête la correction,
 /// sauf un constat bloquant au premier cycle : la correction est relancée sur le cycle suivant (FR-032).
+/// `Rebase` rebase la correction sur la tête de PR déplacée, puis relance la revue de contrôle sur la tête rebasée (U18) ;
+/// un conflit arrête la correction sans rien pousser.
 fn apply_control_gate_decision(
     dir: &Path,
     workspace_id: &str,
     review_id: &str,
     locks: &CorrectionLocks,
     outcome: &ControlReviewOutcome,
-    decision: Result<(MergeDecision, String), String>,
+    decision: Result<GateStep, String>,
     emitters: &CorrectionEmitters,
 ) -> Result<CorrectionRecord, String> {
     let key = correction_lock_key(dir, workspace_id, review_id);
@@ -1746,7 +1873,7 @@ fn apply_control_gate_decision(
             return Ok(record);
         }
         let motif = match decision {
-            Ok((MergeDecision::Merge, gated_head)) => {
+            Ok(GateStep::Decide(MergeDecision::Merge, gated_head)) => {
                 match read_merge_snapshot(dir)
                     .and_then(|snapshot| finish_merge(dir, &snapshot, &gated_head))
                 {
@@ -1754,12 +1881,37 @@ fn apply_control_gate_decision(
                     Err(motif) => motif,
                 }
             }
-            Ok((MergeDecision::Stop(StopReason::BlockingRemaining(_)), _))
+            Ok(GateStep::Decide(MergeDecision::Stop(StopReason::BlockingRemaining(_)), _))
                 if record.cycles < CYCLE_LIMIT =>
             {
                 return relaunch_correction_cycle(dir, workspace_id, review_id, record, emitters);
             }
-            Ok((MergeDecision::Stop(reason), _)) => stop_phrase(&reason),
+            Ok(GateStep::Decide(MergeDecision::Stop(reason), _)) => stop_phrase(&reason),
+            Ok(GateStep::Rebase { target, new_head }) => {
+                match rebase_correction(dir, &target, &new_head) {
+                    Ok(Ok(rebased_head)) => {
+                        record.target_head = Some(new_head);
+                        let hooks = ControlReviewHooks {
+                            retry_delay_ms: emitters.retry_delay_ms,
+                            emit_control: emitters.control,
+                            emit_alert: emitters.alert,
+                        };
+                        let mut emit_updated = |record: &CorrectionRecord| (emitters.updated)(record);
+                        let launched = start_control_review(
+                            dir,
+                            workspace_id,
+                            review_id,
+                            &mut record,
+                            &rebased_head,
+                            &hooks,
+                            &mut emit_updated,
+                        );
+                        return launched.map(|()| record);
+                    }
+                    Ok(Err(reason)) => stop_phrase(&reason),
+                    Err(err) => err,
+                }
+            }
             Err(err) => err,
         };
         stop_with_blocage(
@@ -2219,10 +2371,14 @@ pub async fn record_control_review_outcome(
             app.emit(CORRECTION_DISPATCH_EVENT, plan)
                 .map_err(|err| err.to_string())
         };
+        let emit_control = |event: &ControlReviewEvent| emit_control_review(&app, event);
         let emitters = CorrectionEmitters {
             updated: &emit_updated,
             alert: &emit_alert,
+            control: &emit_control,
             dispatch: &emit_dispatch,
+            retry_delay_ms: resolve_correction_settings(&dir.join(CORRECTION_WORKTREE), None)
+                .retry_delay_ms,
         };
         apply_control_gate_decision(
             &dir,
@@ -2347,8 +2503,8 @@ mod tests {
         TaskResult, apply_task_result, base_correction_config, check_resume, commit_dev_task,
         correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
         control_review_event, correction_branch,
-        complete_record, dev_commit_message, finish_merge, git_stdout,
-        check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
+        complete_record, dev_commit_message, finish_merge, git_stdout, head_step, GateStep,
+        HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
         merge_target, MergeSnapshot, MergeTarget, order_tasks, push_fast_forward,
         parse_correction_config,
@@ -4285,19 +4441,24 @@ mod tests {
             head_ref_name: "feat".into(),
             base_ref_name: "main".into(),
         };
-        assert_eq!(pr_pre_merge_stop(&pr("OPEN", false, "ABC123"), "abc123"), None);
+        assert_eq!(pr_pre_merge_stop(&pr("OPEN", false, "ABC123")), None);
         assert_eq!(
-            pr_pre_merge_stop(&pr("CLOSED", false, "abc123"), "abc123").as_deref(),
+            pr_pre_merge_stop(&pr("CLOSED", false, "abc123")).as_deref(),
             Some("la PR n'est plus ouverte")
         );
         assert_eq!(
-            pr_pre_merge_stop(&pr("OPEN", true, "abc123"), "abc123").as_deref(),
+            pr_pre_merge_stop(&pr("OPEN", true, "abc123")).as_deref(),
             Some("la PR vient d'un fork")
         );
-        assert_eq!(
-            pr_pre_merge_stop(&pr("OPEN", false, "def456"), "abc123").as_deref(),
-            Some("la tête de la PR a changé depuis la revue")
-        );
+        assert_eq!(pr_pre_merge_stop(&pr("OPEN", false, "def456")), None);
+    }
+
+    #[test]
+    fn head_step_keeps_a_matching_head_and_rebases_a_moved_one_once() {
+        assert_eq!(head_step("ABC123", "abc123", false), HeadStep::Keep);
+        assert_eq!(head_step("abc123", "abc123", true), HeadStep::Keep);
+        assert_eq!(head_step("def456", "abc123", false), HeadStep::Rebase);
+        assert_eq!(head_step("ghi789", "abc123", true), HeadStep::MovedAgain);
     }
 
     #[test]
@@ -4400,7 +4561,8 @@ mod tests {
                 head_ref_name: "feat".into(),
                 base_ref_name: "main".into(),
             },
-            reviewed: "abc123".into(),
+            target: "abc123".into(),
+            rebased: false,
             correction_head: "def456".into(),
         };
 
@@ -4438,7 +4600,8 @@ mod tests {
                 head_ref_name: "feat".into(),
                 base_ref_name: "main".into(),
             },
-            reviewed: "abc123".into(),
+            target: "abc123".into(),
+            rebased: false,
             correction_head: "def456".into(),
         };
 
@@ -4590,10 +4753,13 @@ mod tests {
             dispatched.borrow_mut().push(plan.clone());
             Ok(())
         };
+        let emit_control = |_: &ControlReviewEvent| -> Result<(), String> { Ok(()) };
         let emitters = CorrectionEmitters {
             updated: &emit_updated,
             alert: &emit_alert,
+            control: &emit_control,
             dispatch: &emit_dispatch,
+            retry_delay_ms: 0,
         };
 
         let relaunched = apply_control_gate_decision(
@@ -4602,7 +4768,7 @@ mod tests {
             "rev-1",
             &CorrectionLocks::default(),
             &outcome,
-            Ok((MergeDecision::Stop(StopReason::BlockingRemaining(2)), "head".into())),
+            Ok(GateStep::Decide(MergeDecision::Stop(StopReason::BlockingRemaining(2)), "head".into())),
             &emitters,
         )
         .unwrap();
@@ -4654,10 +4820,13 @@ mod tests {
             dispatched.set(dispatched.get() + 1);
             Ok(())
         };
+        let emit_control = |_: &ControlReviewEvent| -> Result<(), String> { Ok(()) };
         let emitters = CorrectionEmitters {
             updated: &emit_updated,
             alert: &emit_alert,
+            control: &emit_control,
             dispatch: &emit_dispatch,
+            retry_delay_ms: 0,
         };
 
         let stopped = apply_control_gate_decision(
@@ -4666,7 +4835,7 @@ mod tests {
             "rev-1",
             &CorrectionLocks::default(),
             &outcome,
-            Ok((MergeDecision::Stop(StopReason::BlockingRemaining(1)), "head".into())),
+            Ok(GateStep::Decide(MergeDecision::Stop(StopReason::BlockingRemaining(1)), "head".into())),
             &emitters,
         )
         .unwrap();
@@ -4722,15 +4891,11 @@ mod tests {
     }
 
     #[test]
-    fn each_control_cycle_gets_its_own_review_id_and_folder() {
+    fn each_control_launch_gets_its_own_review_id_and_folder() {
         let dir = TempDir::new("control-per-cycle");
         let review = review_in(&dir);
-        let mut record = running_with_task();
-        record.tasks.last_mut().unwrap().commit_sha = Some("abc123".into());
-        record.cycles = 1;
-        let first = control_review_event(&review, "ws-1", "rev-1", &record, 0).unwrap();
-        record.cycles = 2;
-        let second = control_review_event(&review, "ws-1", "rev-1", &record, 0).unwrap();
+        let first = control_review_event(&review, "ws-1", "rev-1", 1, "abc123", 0);
+        let second = control_review_event(&review, "ws-1", "rev-1", 2, "abc123", 0);
 
         assert_eq!(first.control_review_id, "rev-1-control-1");
         assert_eq!(second.control_review_id, "rev-1-control-2");

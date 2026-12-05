@@ -38,6 +38,8 @@ pub enum StopReason {
     TestsNotGreen,
     SensitiveZone(Vec<String>),
     BlockingRemaining(usize),
+    /// La rebase sur la nouvelle tête de la PR entre en conflit ; le texte porte cette tête.
+    RebaseConflict(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -539,11 +541,36 @@ pub fn sensitive_files(worktree: &Path, reviewed_commit: &str) -> Result<Vec<Str
     Ok(sensitive_zones(&changed_files(worktree, reviewed_commit)?))
 }
 
+/// Rejoue `cible..HEAD` de la correction sur `new_head` (U18). Ne pousse jamais, sans `-X`.
+/// `Err` externe : échec d'infrastructure. `Err` interne : conflit ; la rebase est annulée et le worktree reste à son HEAD (FR-016).
+pub fn rebase_onto(
+    worktree: &Path,
+    cible: &str,
+    new_head: &str,
+) -> Result<Result<(), StopReason>, String> {
+    let head_before = git_stdout(worktree, &["rev-parse", "HEAD"])?;
+    let Err(rebase_err) = git_stdout(worktree, &["rebase", "--onto", new_head, cible]) else {
+        return Ok(Ok(()));
+    };
+    // Sans rebase en cours, `--abort` échoue : la rebase n'a donc jamais démarré, ce n'est pas un conflit.
+    if git_stdout(worktree, &["rebase", "--abort"]).is_err() {
+        return Err(rebase_err);
+    }
+    let head_after = git_stdout(worktree, &["rev-parse", "HEAD"])?;
+    let tracked = git_stdout(worktree, &["status", "--porcelain", "--untracked-files=no"])?;
+    if head_after != head_before || !tracked.trim().is_empty() {
+        return Err("rebase annulée sans retour à l'état initial du worktree".to_string());
+    }
+    Ok(Err(StopReason::RebaseConflict(new_head.to_string())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::VecDeque;
+    use std::fs;
+    use std::path::PathBuf;
 
     fn green_gate() -> MergeGate {
         MergeGate {
@@ -1073,5 +1100,59 @@ deleted file mode 100644\n\
             *shell.calls.borrow(),
             vec!["npm run build", "npm run build"]
         );
+    }
+
+    /// Dépôt jetable : `cible` porte `a.txt`, la correction ajoute `b.txt` ; la nouvelle tête part de `cible`.
+    fn rebase_fixture(name: &str, head_body: &str, head_file: &str) -> (PathBuf, String, String, String) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("rebase-tests")
+            .join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        git_stdout(&dir, &["init", "-q"]).unwrap();
+        git_stdout(&dir, &["config", "user.name", "Test"]).unwrap();
+        git_stdout(&dir, &["config", "user.email", "test@example.com"]).unwrap();
+        let cible = commit_file(&dir, "a.txt", "one", "base");
+        let correction = commit_file(&dir, "b.txt", "mine", "correction");
+        git_stdout(&dir, &["checkout", "-q", "-b", "pr-head", &cible]).unwrap();
+        let new_head = commit_file(&dir, head_file, head_body, "pr head");
+        git_stdout(&dir, &["checkout", "-q", "--detach", &correction]).unwrap();
+        (dir, cible, correction, new_head)
+    }
+
+    fn commit_file(dir: &Path, path: &str, body: &str, message: &str) -> String {
+        fs::write(dir.join(path), body).unwrap();
+        git_stdout(dir, &["add", path]).unwrap();
+        git_stdout(dir, &["commit", "-q", "-m", message]).unwrap();
+        git_line(dir, &["rev-parse", "HEAD"])
+    }
+
+    fn git_line(dir: &Path, args: &[&str]) -> String {
+        git_stdout(dir, args).unwrap().trim().to_string()
+    }
+
+    #[test]
+    fn rebase_conflict_aborts_and_leaves_the_worktree_untouched() {
+        let (dir, cible, correction, new_head) =
+            rebase_fixture("rebase-conflict", "theirs", "b.txt");
+        let outcome = rebase_onto(&dir, &cible, &new_head).unwrap();
+        assert!(matches!(outcome, Err(StopReason::RebaseConflict(ref sha)) if *sha == new_head));
+        assert_eq!(git_line(&dir, &["rev-parse", "HEAD"]), correction);
+        assert_eq!(
+            git_stdout(&dir, &["status", "--porcelain", "--untracked-files=no"]).unwrap(),
+            ""
+        );
+        assert!(!dir.join(".git").join("rebase-merge").exists());
+        assert!(!dir.join(".git").join("rebase-apply").exists());
+    }
+
+    #[test]
+    fn rebase_onto_new_head_keeps_the_correction_commit() {
+        let (dir, cible, _correction, new_head) =
+            rebase_fixture("rebase-clean", "two", "a.txt");
+        assert!(matches!(rebase_onto(&dir, &cible, &new_head), Ok(Ok(()))));
+        assert_eq!(git_line(&dir, &["rev-parse", "HEAD^"]), new_head);
+        assert_eq!(git_line(&dir, &["log", "-1", "--format=%s"]), "correction");
     }
 }
