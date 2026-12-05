@@ -147,11 +147,13 @@ pub(crate) fn prepare_worktree(
     let cache_str = path_str(&cache)?;
     let _guard = CACHE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     sync_bare_cache(&origin, &cache, &head.ref_name)?;
-    run_git_bare(
-        cache_str,
-        &["worktree", "add", "--detach", worktree, &head.oid],
-    )?;
+    add_detached_worktree(cache_str, Path::new(worktree), &head.oid)?;
     Ok(worktree.to_string())
+}
+
+// Le verrou `CACHE_LOCK` doit être tenu par l'appelant : le cache bare est partagé entre les reviews d'un même dépôt.
+pub(crate) fn add_detached_worktree(git_dir: &str, worktree: &Path, sha: &str) -> Result<(), String> {
+    run_git_bare(git_dir, &["worktree", "add", "--detach", path_str(worktree)?, sha])
 }
 
 // Le reviewer n'a pas de shell : le contexte de la PR est posé à côté du worktree, hors du dépôt.
