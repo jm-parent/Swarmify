@@ -14,7 +14,10 @@ use tauri::{AppHandle, Manager};
 
 use crate::github::CREATE_NO_WINDOW;
 use crate::hooks::{now_ms, write_atomic};
-use crate::reviews::{PrRef, Severity, review_dir};
+use crate::reviews::{
+    PrRef, ReviewLocks, ReviewRecord, Severity, is_valid_review_id, review_dir,
+    update_review_checked,
+};
 
 const CORRECTION_FILE: &str = "correction.json";
 const CORRECTION_CONFIG_PATH: &str = ".swarmify/correction.json";
@@ -210,6 +213,19 @@ pub(crate) fn read_correction_record(dir: &Path) -> Result<CorrectionRecord, Str
 pub(crate) fn write_correction_record(dir: &Path, record: &CorrectionRecord) -> Result<(), String> {
     let body = serde_json::to_string_pretty(record).map_err(|err| err.to_string())?;
     write_atomic(&dir.join(CORRECTION_FILE), &body)
+}
+
+/// Seul point d'écriture de review.json par la correction : sous le verrou de review (FR-030), pas celui de la PR.
+pub(crate) fn update_review_json_locked(
+    locks: &ReviewLocks,
+    review_id: &str,
+    dir: &Path,
+    f: impl FnOnce(&mut ReviewRecord) -> Result<(), String>,
+) -> Result<ReviewRecord, String> {
+    if !is_valid_review_id(review_id) {
+        return Err("Identifiant de review invalide".to_string());
+    }
+    update_review_checked(locks, review_id, dir, f)
 }
 
 /// Relance une fois après un échec (`is_failure`), après `delay_ms`. Au second échec, le résultat est renvoyé tel quel.
@@ -503,7 +519,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use serde_json::Value;
 
@@ -512,9 +528,9 @@ mod tests {
         CorrectionLocks, CorrectionRecord, CorrectionSettings, CorrectionState, RETRY_DELAY_MS,
         Tache, TaskState, check_resume, correction_lock_key, parse_correction_config,
         read_base_correction_config, read_correction_record, resolve_correction_settings,
-        with_pr_lock, with_single_retry, write_correction_record,
+        update_review_json_locked, with_pr_lock, with_single_retry, write_correction_record,
     };
-    use crate::reviews::Severity;
+    use crate::reviews::{ReviewLocks, Severity, read_review_record, with_review_lock};
 
     struct TempDir(PathBuf);
 
@@ -536,6 +552,83 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    const REVIEW_JSON: &str = r#"{
+  "version": 1,
+  "reviewId": "rev-1",
+  "groupId": "node-42",
+  "prRef": { "owner": "jm-parent", "repo": "Swarmify", "number": 123 },
+  "state": "done",
+  "startedAt": 1785715200000,
+  "endedAt": 1785715300000,
+  "errorReason": null,
+  "failedReviewers": [],
+  "dismissed": false
+}"#;
+
+    #[test]
+    fn review_json_update_applies_closure_and_persists_it() {
+        let dir = TempDir::new("review-update");
+        fs::write(dir.0.join("review.json"), REVIEW_JSON).unwrap();
+        let locks = ReviewLocks::default();
+
+        let record = update_review_json_locked(&locks, "rev-1", &dir.0, |record| {
+            record.reviewed_commit = Some("abc123".into());
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(record.reviewed_commit.as_deref(), Some("abc123"));
+        let persisted = read_review_record(&dir.0).unwrap();
+        assert_eq!(persisted.reviewed_commit.as_deref(), Some("abc123"));
+    }
+
+    #[test]
+    fn review_json_update_waits_for_the_review_lock_holder() {
+        let hold = Duration::from_millis(100);
+        let dir = TempDir::new("review-update-lock");
+        fs::write(dir.0.join("review.json"), REVIEW_JSON).unwrap();
+        let locks = ReviewLocks::default();
+        let (held_tx, held_rx) = mpsc::channel();
+
+        thread::scope(|scope| {
+            let holder = scope.spawn(|| {
+                with_review_lock(&locks, "rev-1", || {
+                    held_tx.send(()).unwrap();
+                    thread::sleep(hold);
+                    Instant::now()
+                })
+            });
+            held_rx.recv().unwrap();
+            let started = Instant::now();
+            update_review_json_locked(&locks, "rev-1", &dir.0, |record| {
+                record.dismissed = true;
+                Ok(())
+            })
+            .unwrap();
+            let finished = Instant::now();
+            let released = holder.join().unwrap();
+
+            assert!(finished >= released);
+            assert!(started.elapsed() >= hold - Duration::from_millis(20));
+        });
+    }
+
+    #[test]
+    fn review_json_update_refuses_invalid_id_before_locking() {
+        let dir = TempDir::new("review-update-invalid");
+        let locks = ReviewLocks::default();
+        let called = Cell::new(false);
+
+        let result = update_review_json_locked(&locks, "../escape", &dir.0, |_| {
+            called.set(true);
+            Ok(())
+        });
+
+        assert!(result.is_err());
+        assert!(!called.get());
+        assert!(!dir.0.join("review.json").exists());
     }
 
     #[test]

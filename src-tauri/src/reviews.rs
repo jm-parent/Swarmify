@@ -226,16 +226,29 @@ fn update_review_in(
     dir: &Path,
     mutate: impl FnOnce(&mut ReviewRecord),
 ) -> Result<(), String> {
+    update_review_checked(locks, review_id, dir, |record| {
+        mutate(record);
+        Ok(())
+    })
+    .map(|_| ())
+}
+
+/// Read-modify-write de review.json sous `with_review_lock` ; une erreur de `mutate` n'écrit rien.
+pub(crate) fn update_review_checked(
+    locks: &ReviewLocks,
+    review_id: &str,
+    dir: &Path,
+    mutate: impl FnOnce(&mut ReviewRecord) -> Result<(), String>,
+) -> Result<ReviewRecord, String> {
     with_review_lock(locks, review_id, || {
         let mut record = read_review_record(dir)?;
         let before = record.clone();
-        mutate(&mut record);
-        if record == before {
-            return Ok(());
+        mutate(&mut record)?;
+        if record != before {
+            persist_review(&dir.join("review.json"), &record)?;
+            mark_review_active(review_id, record.state == ReviewState::Running);
         }
-        persist_review(&dir.join("review.json"), &record)?;
-        mark_review_active(review_id, record.state == ReviewState::Running);
-        Ok(())
+        Ok(record)
     })
 }
 
