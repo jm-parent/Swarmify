@@ -57,8 +57,31 @@ export interface CorrectionRecord {
   rejected: ConstatEcarte[];
   // Absent quand il n'y a aucune alerte ouverte ou répondue (data-model.md).
   alertes?: Alerte[];
+  controlReview?: ControlReview;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface ControlReviewPayload {
+  workspaceId: string;
+  reviewId: string;
+  branch: string;
+  worktree: string;
+  controlFolder: string;
+  headSha: string;
+}
+
+export type ControlVerdict = "green" | "red";
+
+export interface ControlReviewOutcome {
+  verdict: ControlVerdict;
+  blockingFindings: number;
+  reviewFolder: string;
+}
+
+export interface ControlReview {
+  status: "pending" | "done";
+  outcome?: ControlReviewOutcome;
 }
 
 export interface CorrectionAlertPayload extends Omit<Alerte, "reponse"> {
@@ -91,3 +114,4 @@ export type ReportDispatchInput = {
 export const CORRECTION_UPDATED_EVENT = "correction://updated";
 export const CORRECTION_ALERT_EVENT = "correction://alert";
 export const CORRECTION_DISPATCH_EVENT = "correction://dispatch";
+export const CORRECTION_CONTROL_REVIEW_EVENT = "correction://control-review";

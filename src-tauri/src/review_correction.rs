@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::thread;
@@ -30,6 +30,9 @@ const TRIAGE_FILE: &str = "triage.json";
 const CORRECTION_DISPATCH_EVENT: &str = "correction://dispatch";
 const CORRECTION_UPDATED_EVENT: &str = "correction://updated";
 const CORRECTION_ALERT_EVENT: &str = "correction://alert";
+const CORRECTION_CONTROL_REVIEW_EVENT: &str = "correction://control-review";
+/// Suffixe du dossier de la revue de contrôle, frère de la review source.
+const CONTROL_REVIEW_SUFFIX: &str = "-control";
 /// Plafonds de FR-005, hors orchestrateur.
 const MAX_DEV_AGENTS: usize = 3;
 const MAX_ARCHITECT_AGENTS: usize = 1;
@@ -190,8 +193,62 @@ pub struct CorrectionRecord {
     /// Alertes de supervision ouvertes (`blocage` jusqu'à une relance humaine, `decision` jusqu'à réponse).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alertes: Vec<Alerte>,
+    /// Revue de contrôle de la branche corrigée, présente une fois le cycle fini (FR-011).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_review: Option<ControlReview>,
     pub created_at: u64,
     pub updated_at: u64,
+}
+
+/// Revue de contrôle de la branche corrigée : lancée par le front avec l'équipe de revue 009.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlReview {
+    pub status: ControlReviewStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<ControlReviewOutcome>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ControlReviewStatus {
+    Pending,
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ControlVerdict {
+    Green,
+    Red,
+}
+
+/// Issue de la revue de contrôle, rapportée par le front. `red` exactement quand un constat est bloquant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlReviewOutcome {
+    pub verdict: ControlVerdict,
+    pub blocking_findings: u32,
+    pub review_folder: String,
+}
+
+/// Charge utile de `correction://control-review`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ControlReviewEvent {
+    pub workspace_id: String,
+    pub review_id: String,
+    pub branch: String,
+    pub worktree: String,
+    pub control_folder: String,
+    pub head_sha: String,
+}
+
+/// Émetteurs et délai de relance de la revue de contrôle (FR-035), passés à part pour les tests.
+pub(crate) struct ControlReviewHooks<'a> {
+    pub retry_delay_ms: u64,
+    pub emit_control: &'a dyn Fn(&ControlReviewEvent) -> Result<(), String>,
+    pub emit_alert: &'a dyn Fn(&Alerte) -> Result<(), String>,
 }
 
 impl CorrectionRecord {
@@ -206,6 +263,7 @@ impl CorrectionRecord {
             tasks: Vec::new(),
             rejected: Vec::new(),
             alertes: Vec::new(),
+            control_review: None,
             created_at: now,
             updated_at: now,
         }
@@ -887,6 +945,12 @@ fn emit_correction_alert(app: &AppHandle, review_id: &str, alerte: &Alerte) -> R
     .map_err(|err| err.to_string())
 }
 
+/// Émetteur unique de `correction://control-review` (FR-011).
+fn emit_control_review(app: &AppHandle, event: &ControlReviewEvent) -> Result<(), String> {
+    app.emit(CORRECTION_CONTROL_REVIEW_EVENT, event)
+        .map_err(|err| err.to_string())
+}
+
 /// Arrête la correction sur une alerte `blocage` persistée puis émise (FR-025, FR-034).
 /// L'écriture précède les émissions : une alerte émise est toujours présente dans `correction.json`.
 fn stop_with_blocage(
@@ -977,16 +1041,21 @@ fn report_dispatch_with(
                     .unwrap_or(DISPATCH_REFUSED_MESSAGE)
                     .to_string();
                 // Le plan émis est toujours le plan initial, dont l'orchestrateur porte le dispatch.
-                let lead = initial_dispatch_plan(workspace_id, review_id, dir)
-                    .agents
-                    .into_iter()
-                    .find(|agent| agent.role == AgentRole::Orchestrateur)
-                    .map(|agent| agent.name);
+                let lead = orchestrator_name(workspace_id, review_id, dir);
                 stop_with_blocage(dir, &mut record, motif, lead, emit_updated, emit_alert)?;
                 Ok(record)
             }
         }
     })?
+}
+
+/// Nom de l'orchestrateur du plan initial : l'agent qui porte une alerte `blocage` levée par la correction (U10).
+fn orchestrator_name(workspace_id: &str, review_id: &str, dir: &Path) -> Option<String> {
+    initial_dispatch_plan(workspace_id, review_id, dir)
+        .agents
+        .into_iter()
+        .find(|agent| agent.role == AgentRole::Orchestrateur)
+        .map(|agent| agent.name)
 }
 
 /// Émet un événement après l'écriture durable : un échec d'émission ne doit pas faire échouer l'opération.
@@ -1105,23 +1174,201 @@ pub(crate) fn apply_task_result(
 }
 
 /// Enregistre le résultat d'une tâche sous le verrou de la PR, puis émet le record une seule fois.
+/// Quand le cycle est fini, la correction passe à `terminée` et la revue de contrôle est lancée (FR-011).
 fn record_task_result_with(
     dir: &Path,
     workspace_id: &str,
     review_id: &str,
     locks: &CorrectionLocks,
     result: &TaskResult,
-    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    hooks: &ControlReviewHooks,
+    mut emit_updated: impl FnMut(&CorrectionRecord) -> Result<(), String>,
 ) -> Result<CorrectionRecord, String> {
     let key = correction_lock_key(dir, workspace_id, review_id);
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
         apply_task_result(&mut record, result, now_ms())?;
+        if cycle_finished(&record) {
+            finish_cycle(dir, workspace_id, review_id, &mut record, hooks, &mut emit_updated)?;
+        } else {
+            write_correction_record(dir, &record)?;
+            log_emit_failure("correction", emit_updated(&record));
+        }
+        Ok(record)
+    })?
+}
+
+/// Un cycle est fini quand toutes ses tâches sont terminées ; une tâche en échec ne le termine pas.
+fn cycle_finished(record: &CorrectionRecord) -> bool {
+    !record.tasks.is_empty() && record.tasks.iter().all(|task| task.state == TaskState::Done)
+}
+
+/// Dossier de la revue de contrôle, frère de la review source (`<id>-control`).
+fn control_folder(dir: &Path, review_id: &str) -> PathBuf {
+    dir.with_file_name(format!("{review_id}{CONTROL_REVIEW_SUFFIX}"))
+}
+
+/// Charge de la revue de contrôle : le commit de la branche corrigée est celui de la dernière tâche terminée.
+fn control_review_event(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    record: &CorrectionRecord,
+) -> Result<ControlReviewEvent, String> {
+    let head_sha = record
+        .tasks
+        .iter()
+        .rev()
+        .find_map(|task| task.commit_sha.clone())
+        .ok_or_else(|| "commit de la branche corrigée introuvable".to_string())?;
+    Ok(ControlReviewEvent {
+        workspace_id: workspace_id.into(),
+        review_id: review_id.into(),
+        branch: correction_branch(review_id),
+        worktree: dir.join(CORRECTION_WORKTREE).to_string_lossy().into_owned(),
+        control_folder: control_folder(dir, review_id).to_string_lossy().into_owned(),
+        head_sha,
+    })
+}
+
+/// Crée le dossier de la revue de contrôle (`briefs/`, `findings/`) puis émet l'événement.
+fn launch_control_review(event: &ControlReviewEvent, hooks: &ControlReviewHooks) -> Result<(), String> {
+    let folder = Path::new(&event.control_folder);
+    fs::create_dir_all(folder.join("briefs")).map_err(|err| err.to_string())?;
+    fs::create_dir_all(folder.join("findings")).map_err(|err| err.to_string())?;
+    (hooks.emit_control)(event)
+}
+
+/// Clôt le cycle : la correction passe à `terminée`, la revue de contrôle est persistée `en attente`
+/// puis émise. Une émission en échec est relancée une fois ; un second échec arrête la correction (FR-035).
+fn finish_cycle(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    record: &mut CorrectionRecord,
+    hooks: &ControlReviewHooks,
+    emit_updated: &mut impl FnMut(&CorrectionRecord) -> Result<(), String>,
+) -> Result<(), String> {
+    record.state = CorrectionState::Done;
+    record.updated_at = now_ms();
+    let review = match read_review_record(dir) {
+        Ok(review) => review,
+        Err(err) => {
+            return stop_control_review(
+                dir,
+                workspace_id,
+                review_id,
+                record,
+                format!("revue de contrôle impossible : {err}"),
+                hooks,
+                emit_updated,
+            );
+        }
+    };
+    if review.dismissed {
+        write_correction_record(dir, record)?;
+        log_emit_failure("correction", emit_updated(record));
+        return Ok(());
+    }
+    let event = match control_review_event(dir, workspace_id, review_id, record) {
+        Ok(event) => event,
+        Err(err) => {
+            return stop_control_review(
+                dir,
+                workspace_id,
+                review_id,
+                record,
+                format!("revue de contrôle non lancée : {err}"),
+                hooks,
+                emit_updated,
+            );
+        }
+    };
+    record.control_review = Some(ControlReview {
+        status: ControlReviewStatus::Pending,
+        outcome: None,
+    });
+    record.updated_at = now_ms();
+    write_correction_record(dir, record)?;
+    log_emit_failure("correction", emit_updated(record));
+    let launched = retry_failed_step(
+        hooks.retry_delay_ms,
+        || launch_control_review(&event, hooks),
+        |result: &Result<(), String>| result.is_err(),
+    );
+    if let Err(err) = launched {
+        return stop_control_review(
+            dir,
+            workspace_id,
+            review_id,
+            record,
+            format!("revue de contrôle non lancée : {err}"),
+            hooks,
+            emit_updated,
+        );
+    }
+    Ok(())
+}
+
+/// Arrête la correction sur un échec de la revue de contrôle, en nommant l'orchestrateur (FR-035).
+fn stop_control_review(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    record: &mut CorrectionRecord,
+    motif: String,
+    hooks: &ControlReviewHooks,
+    emit_updated: &mut impl FnMut(&CorrectionRecord) -> Result<(), String>,
+) -> Result<(), String> {
+    let lead = orchestrator_name(workspace_id, review_id, dir);
+    stop_with_blocage(
+        dir,
+        record,
+        motif,
+        lead,
+        |updated| emit_updated(updated),
+        hooks.emit_alert,
+    )
+}
+
+/// Enregistre l'issue de la revue de contrôle rapportée par le front. L'état de la correction ne change pas.
+/// Le verdict doit correspondre au nombre de constats bloquants (`red` exactement quand il y en a).
+fn record_control_review_outcome_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    outcome: ControlReviewOutcome,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    if outcome.review_folder.trim().is_empty() {
+        return Err("dossier de la revue de contrôle absent".to_string());
+    }
+    if (outcome.verdict == ControlVerdict::Green) != (outcome.blocking_findings == 0) {
+        return Err("verdict incohérent avec le nombre de constats bloquants".to_string());
+    }
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        let control = record
+            .control_review
+            .as_mut()
+            .filter(|control| control.status == ControlReviewStatus::Pending)
+            .ok_or_else(|| "Aucune revue de contrôle en attente".to_string())?;
+        control.status = ControlReviewStatus::Done;
+        control.outcome = Some(outcome);
+        record.updated_at = now_ms();
         write_correction_record(dir, &record)?;
         log_emit_failure("correction", emit_updated(&record));
         Ok(record)
     })?
+}
+
+/// Nombre de constats bloquants de la revue de contrôle (`<id>-control`), lu depuis ses commentaires.
+fn control_blocking_count(dir: &Path, review_id: &str) -> Result<u32, String> {
+    crate::review_comments::blocking_comment_count(&control_folder(dir, review_id))
 }
 
 const DECISION_OPEN: &str = "[[swarmify:decision]]";
@@ -1476,6 +1723,38 @@ pub async fn report_correction_dispatch(
 }
 
 #[tauri::command]
+pub async fn record_control_review_outcome(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    outcome: ControlReviewOutcome,
+) -> Result<CorrectionRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let locks = app.state::<CorrectionLocks>();
+        record_control_review_outcome_with(
+            &dir,
+            &workspace_id,
+            &review_id,
+            &locks,
+            outcome,
+            |record| emit_correction_updated(&app, record),
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub fn read_review_blocking_count(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<u32, String> {
+    control_blocking_count(&review_dir(&app, &workspace_id, &review_id)?, &review_id)
+}
+
+#[tauri::command]
 pub async fn answer_decision(
     app: AppHandle,
     workspace_id: String,
@@ -1510,11 +1789,15 @@ mod tests {
         Alerte, AlerteKind, AlerteOption, AgentRole, CORRECTION_FILE, CORRECTION_WORKTREE,
         CYCLE_LIMIT, Constat,
         ConstatEcarte, ConstatStatus, CorrectionLocks, CorrectionRecord, CorrectionSettings,
-        CorrectionState, DispatchAgent, DispatchOutcome, RETRY_DELAY_MS, Tache, TaskState,
+        CorrectionState, ControlReview, ControlReviewEvent, ControlReviewHooks,
+        ControlReviewOutcome, ControlReviewStatus, ControlVerdict, DispatchAgent, DispatchOutcome,
+        RETRY_DELAY_MS, Tache, TaskState,
         TaskResult, apply_task_result, check_resume, commit_dev_task, correction_lock_key,
-        create_correction_worktree, dev_commit_message, git_stdout, initial_dispatch_plan,
+        create_correction_worktree, control_blocking_count, correction_branch, dev_commit_message,
+        git_stdout, initial_dispatch_plan,
         interrupt_running_corrections, order_tasks, parse_correction_config, parse_triage,
-        read_base_correction_config, read_correction_record, read_triage, record_task_result_with,
+        read_base_correction_config, read_correction_record, read_triage, record_control_review_outcome_with,
+        record_task_result_with,
         report_dispatch_with, answer_decision_with, parse_decision_block, raise_decision,
         resolve_correction_settings, resume_correction_with, retry_with_pause,
         start_correction_with, start_task, start_task_with, triage_constats,
@@ -1542,6 +1825,37 @@ mod tests {
     impl Drop for TempDir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn review_in(root: &TempDir) -> PathBuf {
+        let review = root.0.join("rev-1");
+        fs::create_dir_all(&review).unwrap();
+        review
+    }
+
+    fn no_emit_control(_: &ControlReviewEvent) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn no_emit_alert(_: &Alerte) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn quiet_hooks() -> ControlReviewHooks<'static> {
+        ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &no_emit_control,
+            emit_alert: &no_emit_alert,
+        }
+    }
+
+    fn dev_done() -> TaskResult {
+        TaskResult {
+            task_id: "t1".into(),
+            agent: "dev-1".into(),
+            state: TaskState::Done,
+            commit_sha: Some("def456".into()),
         }
     }
 
@@ -2405,7 +2719,9 @@ mod tests {
     #[test]
     fn finished_task_adds_no_alert() {
         let dir = TempDir::new("alerts-success");
-        write_correction_record(&dir.0, &running_with_task()).unwrap();
+        let review = review_in(&dir);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        write_correction_record(&review, &running_with_task()).unwrap();
         let locks = CorrectionLocks::default();
         let result = TaskResult {
             task_id: "t1".into(),
@@ -2414,11 +2730,19 @@ mod tests {
             commit_sha: Some("def456".into()),
         };
 
-        let record = record_task_result_with(&dir.0, "ws-1", "rev-1", &locks, &result, |_| Ok(()))
-            .unwrap();
+        let record = record_task_result_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &locks,
+            &result,
+            &quiet_hooks(),
+            |_| Ok(()),
+        )
+        .unwrap();
 
         assert!(record.alertes.is_empty());
-        let body = fs::read_to_string(dir.0.join(CORRECTION_FILE)).unwrap();
+        let body = fs::read_to_string(review.join(CORRECTION_FILE)).unwrap();
         assert!(!body.contains("alertes"));
     }
 
@@ -2807,9 +3131,11 @@ mod tests {
     #[test]
     fn a_task_started_through_the_real_path_takes_its_result() {
         let dir = TempDir::new("task-start-result");
-        write_correction_record(&dir.0, &pending_task_in_running_correction()).unwrap();
+        let review = review_in(&dir);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        write_correction_record(&review, &pending_task_in_running_correction()).unwrap();
         let locks = CorrectionLocks::default();
-        start_task_with(&dir.0, "ws-1", "rev-1", &locks, "t1", |_| Ok(())).unwrap();
+        start_task_with(&review, "ws-1", "rev-1", &locks, "t1", |_| Ok(())).unwrap();
         let result = TaskResult {
             task_id: "t1".into(),
             agent: "dev-1".into(),
@@ -2817,9 +3143,10 @@ mod tests {
             commit_sha: Some("def456".into()),
         };
 
-        record_task_result_with(&dir.0, "ws-1", "rev-1", &locks, &result, |_| Ok(())).unwrap();
+        record_task_result_with(&review, "ws-1", "rev-1", &locks, &result, &quiet_hooks(), |_| Ok(()))
+            .unwrap();
 
-        let record = read_correction_record(&dir.0).unwrap();
+        let record = read_correction_record(&review).unwrap();
         assert_eq!(record.tasks[0].state, TaskState::Done);
         assert_eq!(record.triage[0].status, ConstatStatus::Fixed);
     }
@@ -2918,7 +3245,9 @@ mod tests {
     #[test]
     fn record_task_result_persists_under_the_lock_and_emits_once() {
         let dir = TempDir::new("task-result");
-        write_correction_record(&dir.0, &running_with_task()).unwrap();
+        let review = review_in(&dir);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        write_correction_record(&review, &running_with_task()).unwrap();
         let locks = CorrectionLocks::default();
         let result = TaskResult {
             task_id: "t1".into(),
@@ -2928,21 +3257,31 @@ mod tests {
         };
 
         let mut emitted = Vec::new();
-        let record = record_task_result_with(&dir.0, "ws-1", "rev-1", &locks, &result, |record| {
-            emitted.push(record.tasks[0].state);
-            Ok(())
-        })
+        let record = record_task_result_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &locks,
+            &result,
+            &quiet_hooks(),
+            |record| {
+                emitted.push(record.tasks[0].state);
+                Ok(())
+            },
+        )
         .unwrap();
 
         assert_eq!(record.tasks[0].state, TaskState::Done);
-        assert_eq!(read_correction_record(&dir.0).unwrap(), record);
+        assert_eq!(read_correction_record(&review).unwrap(), record);
         assert_eq!(emitted, [TaskState::Done]);
     }
 
     #[test]
     fn task_result_stays_durable_when_the_emit_fails() {
         let dir = TempDir::new("task-result-emit");
-        write_correction_record(&dir.0, &running_with_task()).unwrap();
+        let review = review_in(&dir);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        write_correction_record(&review, &running_with_task()).unwrap();
         let locks = CorrectionLocks::default();
         let result = TaskResult {
             task_id: "t1".into(),
@@ -2951,13 +3290,266 @@ mod tests {
             commit_sha: Some("def456".into()),
         };
 
-        let record = record_task_result_with(&dir.0, "ws-1", "rev-1", &locks, &result, |_| {
-            Err("événement perdu".to_string())
-        })
+        let record = record_task_result_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &locks,
+            &result,
+            &quiet_hooks(),
+            |_| Err("événement perdu".to_string()),
+        )
         .unwrap();
 
         assert_eq!(record.tasks[0].state, TaskState::Done);
-        assert_eq!(read_correction_record(&dir.0).unwrap().tasks[0].state, TaskState::Done);
+        assert_eq!(read_correction_record(&review).unwrap().tasks[0].state, TaskState::Done);
+    }
+
+    #[test]
+    fn finished_cycle_persists_a_pending_control_review_before_emitting() {
+        let dir = TempDir::new("control-launch");
+        let review = review_in(&dir);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        write_correction_record(&review, &running_with_task()).unwrap();
+        let events = RefCell::new(Vec::new());
+        let pending_at_emit = RefCell::new(None);
+        let emit_control = |event: &ControlReviewEvent| {
+            pending_at_emit
+                .replace(read_correction_record(&review).ok().and_then(|r| r.control_review));
+            events.borrow_mut().push(event.clone());
+            Ok(())
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &emit_control,
+            emit_alert: &no_emit_alert,
+        };
+
+        let record = record_task_result_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            &dev_done(),
+            &hooks,
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(record.state, CorrectionState::Done);
+        assert_eq!(
+            record.control_review,
+            Some(ControlReview {
+                status: ControlReviewStatus::Pending,
+                outcome: None,
+            })
+        );
+        assert!(matches!(
+            pending_at_emit.borrow().as_ref(),
+            Some(ControlReview {
+                status: ControlReviewStatus::Pending,
+                outcome: None,
+            })
+        ));
+        let events = events.into_inner();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].workspace_id, "ws-1");
+        assert_eq!(events[0].review_id, "rev-1");
+        assert_eq!(events[0].branch, correction_branch("rev-1"));
+        assert_eq!(events[0].head_sha, "def456");
+        assert!(events[0].control_folder.ends_with("rev-1-control"));
+        assert!(dir.0.join("rev-1-control").join("briefs").is_dir());
+        assert!(dir.0.join("rev-1-control").join("findings").is_dir());
+    }
+
+    #[test]
+    fn control_review_that_never_launches_stops_the_correction_as_a_blocage() {
+        let dir = TempDir::new("control-stop");
+        let review = review_in(&dir);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        write_correction_record(&review, &running_with_task()).unwrap();
+        let attempts = Cell::new(0);
+        let alerts = RefCell::new(Vec::new());
+        let emit_control = |_: &ControlReviewEvent| {
+            attempts.set(attempts.get() + 1);
+            Err("émission refusée".to_string())
+        };
+        let emit_alert = |alert: &Alerte| {
+            alerts.borrow_mut().push(alert.message.clone());
+            Ok(())
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &emit_control,
+            emit_alert: &emit_alert,
+        };
+
+        let record = record_task_result_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            &dev_done(),
+            &hooks,
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(record.state, CorrectionState::Stopped);
+        let blocages: Vec<&Alerte> = record
+            .alertes
+            .iter()
+            .filter(|alert| alert.kind == AlerteKind::Blocage)
+            .collect();
+        assert_eq!(blocages.len(), 1);
+        assert_eq!(blocages[0].agent.as_deref(), Some("orchestrateur"));
+        assert!(blocages[0].message.contains("émission refusée"));
+        assert_eq!(alerts.borrow().len(), 1);
+        assert_eq!(read_correction_record(&review).unwrap(), record);
+    }
+
+    #[test]
+    fn dismissed_review_finishes_the_cycle_without_a_control_review() {
+        let dir = TempDir::new("control-dismissed");
+        let review = review_in(&dir);
+        let dismissed = review_json_with_commit().replace("\"dismissed\": false", "\"dismissed\": true");
+        fs::write(review.join("review.json"), dismissed).unwrap();
+        write_correction_record(&review, &running_with_task()).unwrap();
+        let launched = Cell::new(0);
+        let emit_control = |_: &ControlReviewEvent| {
+            launched.set(launched.get() + 1);
+            Ok(())
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &emit_control,
+            emit_alert: &no_emit_alert,
+        };
+
+        let record = record_task_result_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            &dev_done(),
+            &hooks,
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(record.state, CorrectionState::Done);
+        assert!(record.control_review.is_none());
+        assert_eq!(launched.get(), 0);
+    }
+
+    #[test]
+    fn control_review_outcome_is_recorded_and_leaves_the_correction_done() {
+        let dir = TempDir::new("control-outcome");
+        let review = review_in(&dir);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Done;
+        record.control_review = Some(ControlReview {
+            status: ControlReviewStatus::Pending,
+            outcome: None,
+        });
+        write_correction_record(&review, &record).unwrap();
+        let outcome = ControlReviewOutcome {
+            verdict: ControlVerdict::Red,
+            blocking_findings: 2,
+            review_folder: "rev-1-control".into(),
+        };
+        let emitted = Cell::new(0);
+
+        let updated = record_control_review_outcome_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            outcome.clone(),
+            |_| {
+                emitted.set(emitted.get() + 1);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(updated.state, CorrectionState::Done);
+        let control = updated.control_review.clone().unwrap();
+        assert_eq!(control.status, ControlReviewStatus::Done);
+        assert_eq!(control.outcome, Some(outcome));
+        assert_eq!(read_correction_record(&review).unwrap(), updated);
+        assert_eq!(emitted.get(), 1);
+    }
+
+    #[test]
+    fn control_review_outcome_is_refused_when_inconsistent_or_not_pending() {
+        let dir = TempDir::new("control-refusals");
+        let review = review_in(&dir);
+        let locks = CorrectionLocks::default();
+        let outcome = |verdict: ControlVerdict, blocking_findings: u32| ControlReviewOutcome {
+            verdict,
+            blocking_findings,
+            review_folder: "rev-1-control".into(),
+        };
+        let mut pending = CorrectionRecord::new("rev-1", "abc123", 1);
+        pending.state = CorrectionState::Done;
+        pending.control_review = Some(ControlReview {
+            status: ControlReviewStatus::Pending,
+            outcome: None,
+        });
+        write_correction_record(&review, &pending).unwrap();
+
+        for refused in [
+            outcome(ControlVerdict::Green, 1),
+            outcome(ControlVerdict::Red, 0),
+        ] {
+            assert!(
+                record_control_review_outcome_with(&review, "ws-1", "rev-1", &locks, refused, |_| Ok(()))
+                    .is_err()
+            );
+        }
+        let blank = ControlReviewOutcome {
+            verdict: ControlVerdict::Green,
+            blocking_findings: 0,
+            review_folder: " ".into(),
+        };
+        assert!(
+            record_control_review_outcome_with(&review, "ws-1", "rev-1", &locks, blank, |_| Ok(()))
+                .is_err()
+        );
+        let stored = read_correction_record(&review).unwrap();
+        assert_eq!(stored.control_review.unwrap().status, ControlReviewStatus::Pending);
+
+        let mut none = CorrectionRecord::new("rev-1", "abc123", 1);
+        none.state = CorrectionState::Done;
+        write_correction_record(&review, &none).unwrap();
+        let err = record_control_review_outcome_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &locks,
+            outcome(ControlVerdict::Green, 0),
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err.contains("en attente"));
+    }
+
+    #[test]
+    fn control_blocking_count_reads_the_bloquant_comments_of_the_control_folder() {
+        let dir = TempDir::new("control-count");
+        let review = review_in(&dir);
+        let control = dir.0.join("rev-1-control");
+        fs::create_dir_all(&control).unwrap();
+        assert!(control_blocking_count(&review, "rev-1").is_err());
+
+        fs::write(
+            control.join("commentaires.json"),
+            r#"{"version":1,"comments":[{"severity":"bloquant"},{"severity":"mineur"},{"severity":"bloquant"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(control_blocking_count(&review, "rev-1").unwrap(), 2);
     }
 
     #[test]

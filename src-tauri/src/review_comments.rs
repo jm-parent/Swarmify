@@ -267,6 +267,21 @@ fn read_comments_file(dir: &Path) -> CommentsFile {
     }
 }
 
+/// Nombre de commentaires `bloquant` de `commentaires.json`, lus tels quels (FR-002). Un fichier absent ou illisible est une erreur.
+pub(crate) fn blocking_comment_count(dir: &Path) -> Result<u32, String> {
+    match read_comments_file(dir) {
+        CommentsFile::Readable(comments) => {
+            let count = comments
+                .iter()
+                .filter(|entry| entry.get("severity").and_then(Value::as_str) == Some("bloquant"))
+                .count();
+            u32::try_from(count).map_err(|err| err.to_string())
+        }
+        CommentsFile::Absent => Err("commentaires.json absent".to_string()),
+        CommentsFile::Unreadable(err) => Err(err),
+    }
+}
+
 struct CheckedComment {
     reviewer: String,
     path: String,

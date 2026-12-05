@@ -85,6 +85,8 @@ pub fn run() {
             review_correction::start_correction,
             review_correction::read_correction,
             review_correction::resume_correction,
+            review_correction::record_control_review_outcome,
+            review_correction::read_review_blocking_count,
             review_correction::answer_decision,
             review_correction::report_correction_dispatch,
         ])

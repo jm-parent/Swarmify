@@ -657,6 +657,46 @@ async function finishReviewers(store: ReturnType<typeof setup>["store"], reviewI
   await poll();
 }
 
+describe("startReviewDispatch : revue de contrôle (T029)", () => {
+  const target = { workspaceId: WS, worktree: "C:\\wt\\correction", branch: "swarmify/correction-c1" };
+
+  it.each([
+    [0, "green"],
+    [2, "red"],
+  ])("une revue de contrôle avec %i commentaire(s) bloquant(s) rapporte %s à la correction", async (blocking, verdict) => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    const controlId = `${reviewId}-control`;
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "read_review_blocking_count" ? blocking : base?.(command, args),
+    );
+
+    await startReviewDispatch(reviewId, ORCH_CARD, target);
+    await finishReviewers(store, controlId, ["securite"]);
+    await poll();
+
+    expect(calls("create_review")[0][1]).toEqual(expect.objectContaining({ reviewId: controlId }));
+    expect(calls("prepare_review_worktree")).toHaveLength(0);
+    expect(calls("record_control_review_outcome")).toEqual([
+      [
+        "record_control_review_outcome",
+        {
+          workspaceId: WS,
+          reviewId,
+          outcome: { verdict, blockingFindings: blocking, reviewFolder: reviewFolder(controlId) },
+        },
+      ],
+    ]);
+    expect(calls("record_review_outcome").slice(-1)[0][1]).toEqual({
+      workspaceId: WS,
+      reviewId: controlId,
+      outcome: { state: "done" },
+    });
+  });
+});
+
 describe("startReviewDispatch : rapport et fin de review (US4)", () => {
   it("un rapport vide laisse la review en running et continue de le sonder", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
