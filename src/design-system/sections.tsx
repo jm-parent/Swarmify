@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { THEMES, type ThemeId } from "./themes";
 
 export type StateName = "repos" | "survol" | "focus" | "actif" | "désactivé" | "erreur";
@@ -303,6 +303,56 @@ const OVERLAY_KINDS: Array<{ id: "dialog" | "popover"; label: string; trigger: s
   { id: "popover", label: "Popover", trigger: "Trier" },
 ];
 
+// Garde le focus clavier à l'intérieur du dialogue : Tab boucle du dernier bouton au premier, et inversement.
+function trapTab(e: ReactKeyboardEvent<HTMLElement>) {
+  const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLElement>("button"));
+  const first = buttons[0];
+  const last = buttons[buttons.length - 1];
+  if (!first || !last) return;
+  const active = document.activeElement;
+  if (e.shiftKey && (active === first || active === e.currentTarget)) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && active === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
+// Échap sur le déclencheur masque l'infobulle (WCAG 1.4.13) ; le survol ou le focus suivant la rétablit.
+function TooltipDemo({ tooltipId, stateId, label }: { tooltipId: string; stateId: string; label: string }) {
+  const [dismissed, setDismissed] = useState(false);
+  const className = ["ds-tooltip", stateId === "visible" && "is-visible", dismissed && "is-dismissed"]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <div className="ds-tooltip-demo" data-state={label}>
+      <button
+        type="button"
+        className={[
+          "ds-btn ds-btn-ghost ds-tooltip-trigger",
+          stateId === "hover" && "is-hover",
+          stateId === "focus" && "is-focus",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        aria-describedby={tooltipId}
+        disabled={stateId === "disabled"}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") setDismissed(true);
+        }}
+        onBlur={() => setDismissed(false)}
+        onPointerEnter={() => setDismissed(false)}
+      >
+        Exporter
+      </button>
+      <span id={tooltipId} role="tooltip" className={className}>
+        Exporter le journal de l'agent
+      </span>
+    </div>
+  );
+}
+
 function OverlayPanel({
   kind,
   id,
@@ -317,8 +367,12 @@ function OverlayPanel({
   const className = focused ? "is-focus" : undefined;
   const dialogRef = useRef<HTMLDivElement>(null);
   // Le dialogue vivant prend le focus à l'ouverture : Escape le ferme sans fermer la page.
+  // Le focus revient au déclencheur à la fermeture.
   useEffect(() => {
-    if (kind === "dialog" && onClose) dialogRef.current?.focus();
+    if (kind !== "dialog" || !onClose) return;
+    const previous = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    return () => previous?.focus();
   }, []);
   if (kind === "popover") {
     return (
@@ -339,6 +393,10 @@ function OverlayPanel({
       onKeyDown={
         onClose
           ? (e) => {
+              if (e.key === "Tab") {
+                trapTab(e);
+                return;
+              }
               if (e.key !== "Escape") return;
               e.stopPropagation();
               onClose();
@@ -755,33 +813,9 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
               <tr data-family="tooltip">
                 <th scope="row">Infobulle</th>
                 {TOOLTIP_STATES.map((state) => {
-                  const visible = state.id === "visible";
-                  const tooltipId = `ds-tooltip-demo-${state.id}`;
                   return (
                     <td key={state.id}>
-                      <div className="ds-tooltip-demo" data-state={state.label}>
-                        <button
-                          type="button"
-                          className={[
-                            "ds-btn ds-btn-ghost ds-tooltip-trigger",
-                            state.id === "hover" && "is-hover",
-                            state.id === "focus" && "is-focus",
-                          ]
-                            .filter(Boolean)
-                            .join(" ")}
-                          aria-describedby={tooltipId}
-                          disabled={state.id === "disabled"}
-                        >
-                          Exporter
-                        </button>
-                        <span
-                          id={tooltipId}
-                          role="tooltip"
-                          className={["ds-tooltip", visible && "is-visible"].filter(Boolean).join(" ")}
-                        >
-                          Exporter le journal de l'agent
-                        </span>
-                      </div>
+                      <TooltipDemo tooltipId={`ds-tooltip-demo-${state.id}`} stateId={state.id} label={state.label} />
                     </td>
                   );
                 })}

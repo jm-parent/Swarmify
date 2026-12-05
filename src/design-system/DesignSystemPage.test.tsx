@@ -198,6 +198,51 @@ describe("DesignSystemPage", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("Échap ferme le dialogue et rend le focus au déclencheur (F10)", async () => {
+    const container = await render();
+    const liveTrigger = () => container.querySelector<HTMLButtonElement>(".ds-overlay-live > button");
+
+    await act(async () => {
+      liveTrigger()?.focus();
+      liveTrigger()?.click();
+    });
+    act(() => {
+      container.querySelector<HTMLElement>('.ds-overlay-live [role="dialog"]')?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+
+    expect(document.activeElement).toBe(liveTrigger());
+  });
+
+  it("Échap sur un déclencheur d'infobulle masque l'infobulle sans fermer la page (F16)", async () => {
+    const onClose = vi.fn();
+    const container = await render(onClose);
+    const trigger = container.querySelector<HTMLButtonElement>(".ds-tooltip-trigger:not(:disabled)");
+    const tooltip = trigger?.nextElementSibling;
+
+    act(() => {
+      trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+
+    expect(tooltip?.classList.contains("is-dismissed")).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("les outils de la barre latérale ne portent pas aria-pressed (F7)", async () => {
+    const container = await render();
+
+    expect(container.querySelectorAll(".ds-tool-rail .ds-tool-button").length).toBeGreaterThan(0);
+    expect(container.querySelectorAll(".ds-tool-rail [aria-pressed]")).toHaveLength(0);
+  });
+
+  it("la carte agent en erreur est rendue avec sa classe dédiée (F9)", async () => {
+    const container = await render();
+
+    expect(container.querySelector(".ds-agent-card.is-error")).not.toBeNull();
+    expect(container.querySelector(".ds-agent-empty")).not.toBeNull();
+  });
+
   it("changer de thème pendant une animation Néon ne démonte pas la page", async () => {
     const container = await render();
     const root = pageRoot(container);
@@ -671,10 +716,11 @@ describe("DesignSystemPage", () => {
       const rows = Array.from(pageRoot(container).querySelectorAll<HTMLElement>(`${SWARMIFY_SECTION} .ds-swarmify-states`));
       expect(rows).toHaveLength(7);
 
-      // La barre de commande, première ligne, est le seul champ Swarmify : elle porte aussi l'état erreur.
+      // La barre de commande (première ligne) et la rangée des cartes agent portent l'état erreur ; les autres n'ont que FR008_STATES.
       rows.forEach((row, index) => {
         const cells = Array.from(row.querySelectorAll<HTMLElement>(".ds-swarmify-cell"));
-        expect(cells.map((cell) => cell.dataset.state)).toEqual(index === 0 ? SWARMIFY.states : FR008_STATES);
+        const hasErrorState = index === 0 || row.querySelector(".ds-agent-card") !== null;
+        expect(cells.map((cell) => cell.dataset.state)).toEqual(hasErrorState ? SWARMIFY.states : FR008_STATES);
 
         for (const cell of cells) {
           const state = cell.dataset.state as StateName;
@@ -699,7 +745,9 @@ describe("DesignSystemPage", () => {
       const container = await render();
       await chooseTheme(container, theme);
       const page = pageRoot(container);
-      const cells = Array.from(page.querySelectorAll<HTMLElement>(`${SWARMIFY_SECTION} .ds-swarmify-cell[data-state="erreur"]`));
+      const cells = Array.from(page.querySelectorAll<HTMLElement>(`${SWARMIFY_SECTION} .ds-swarmify-cell[data-state="erreur"]`)).filter(
+        (cell) => cell.querySelector(".ds-command-bar"),
+      );
       expect(cells, "cellules erreur").toHaveLength(1);
 
       const bar = cells[0].querySelector<HTMLElement>(".ds-command-bar.is-error");

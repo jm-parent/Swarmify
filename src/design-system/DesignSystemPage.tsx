@@ -19,10 +19,10 @@ export function DesignSystemPage({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     // Phase de capture : Escape ferme seulement la page, sans atteindre le Board (qui vide la sélection).
-    // Escape pressé dans un dialogue le ferme lui-même (sections.tsx) : la page le laisse passer.
+    // Escape pressé dans un dialogue le ferme lui-même (sections.tsx), et dans un déclencheur d'infobulle il masque l'infobulle : la page les laisse passer.
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return;
+      if (e.target instanceof Element && e.target.closest('[role="dialog"], .ds-tooltip-trigger')) return;
       e.stopPropagation();
       onClose();
     };

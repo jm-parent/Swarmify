@@ -27,7 +27,14 @@ const INTERACTION_CLASS: Partial<Record<StateName, string>> = {
   erreur: "is-error",
 };
 const COMMAND_ERROR_ID = "ds-command-error";
-const TOOLS = ["+ Note", "+ Kanban", "+ Agent", "+ Groupe", "Exporter", "Importer"];
+// Les outils sont rangés par fonction : notes et tableau, agents et groupes, export et import.
+const TOOL_GROUPS: string[][] = [
+  ["+ Note", "+ Kanban"],
+  ["+ Agent", "+ Groupe"],
+  ["Exporter", "Importer"],
+];
+// Les cartes agent peuvent aussi tomber en erreur, comme la barre de commande.
+const AGENT_STATES: StateName[] = [...STATES, "erreur"];
 
 interface AgentProps {
   provider: Provider;
@@ -89,6 +96,9 @@ function CommandBar({ state, animated }: StateProps) {
           <span aria-hidden="true">{state === "actif" ? "●" : "○"}</span>
           {stateText(state)}
         </span>
+        <span className="ds-command-label" aria-hidden="true">
+          Commande
+        </span>
         <input
           className="ds-command-input"
           aria-label="Commande"
@@ -122,16 +132,16 @@ function ToolRail({ state }: StateProps) {
       aria-label="Outils"
       aria-disabled={disabled || undefined}
     >
-      {TOOLS.map((tool) => (
-        <button
-          key={tool}
-          type="button"
-          className="ds-tool-button"
-          disabled={disabled}
-          aria-pressed={tool === "+ Agent" ? state === "actif" : undefined}
-        >
-          {tool}
-        </button>
+      <span className="ds-tool-state">{stateText(state)}</span>
+      {TOOL_GROUPS.map((group, index) => (
+        <div key={group[0]} className="ds-tool-group">
+          {index > 0 ? <span className="ds-tool-divider" aria-hidden="true" /> : null}
+          {group.map((tool) => (
+            <button key={tool} type="button" className="ds-tool-button" disabled={disabled}>
+              {tool}
+            </button>
+          ))}
+        </div>
       ))}
     </div>
   );
@@ -144,7 +154,7 @@ function ZoomControl({ state }: StateProps) {
       <button type="button" className="ds-zoom-step" aria-label="Zoom arrière" disabled={disabled}>
         −
       </button>
-      <output className="ds-zoom-value">{state === "actif" ? "64 %" : "100 %"}</output>
+      <output className="ds-zoom-value">100 %</output>
       <button type="button" className="ds-zoom-step" aria-label="Zoom avant" disabled={disabled}>
         +
       </button>
@@ -253,7 +263,7 @@ export const SWARMIFY: ControlSection = {
   id: "swarmify",
   title: "Swarmify",
   role: "Éléments de pilotage des agents : barre de commande, rail d'outils, zoom, cadre de groupe, cartes agent et carte de module.",
-  usage: "Envoyer une commande à un agent, lancer un outil, zoomer, regrouper des agents et lire leur état. L'état actif ou repos se lit d'abord par la couleur ; la barre de commande, le cadre de groupe, les cartes agent et la carte de module l'écrivent aussi en texte. Le rail d'outils ne le montre que par la couleur, et les liens visuels par la couleur ou le tracé. L'erreur de la barre de commande porte un message écrit, pas la couleur seule.",
+  usage: "Envoyer une commande, lancer un outil, zoomer, regrouper des agents. L'état se lit par la couleur et par un libellé écrit ; les liens visuels se lisent par la couleur ou le tracé. L'erreur de la barre de commande porte un message écrit.",
   states: COMMAND_STATES,
   themeNote: {
     atelier: "Pas de boucle ni de lueur dans cette section : l'état actif se lit par la couleur, et par son libellé là où il est écrit.",
@@ -282,7 +292,14 @@ export function SwarmifyElements({ themeId }: { themeId: ThemeId }) {
       <ElementRow
         title="Carte agent"
         animated={false}
-        render={({ state }) => <AgentCard {...SAMPLE_AGENT} state={state} />}
+        states={AGENT_STATES}
+        render={({ state }) => (
+          <AgentCard
+            {...SAMPLE_AGENT}
+            state={state}
+            output={state === "erreur" ? "Erreur : connexion perdue, relancez l'agent." : SAMPLE_AGENT.output}
+          />
+        )}
       />
       <div className="ds-swarmify-element">
         <h3 className="ds-swarmify-name">Cartes agent (neuf agents)</h3>
@@ -291,6 +308,10 @@ export function SwarmifyElements({ themeId }: { themeId: ThemeId }) {
             <AgentCard key={agent.name} {...agent} />
           ))}
         </div>
+      </div>
+      <div className="ds-swarmify-element">
+        <h3 className="ds-swarmify-name">Grille sans agent</h3>
+        <p className="ds-agent-empty">Aucun agent pour l'instant. Utilisez « + Agent » pour en créer un.</p>
       </div>
       <ElementRow
         title="Liens visuels"

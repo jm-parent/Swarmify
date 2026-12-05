@@ -92,6 +92,23 @@ describe("thèmes du design system", () => {
           ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_CONTRAST);
         });
       }
+
+      for (const background of BACKGROUND_TOKENS) {
+        it(`focus atteint ${WCAG_NON_TEXT_CONTRAST}:1 sur ${background} (F15)`, () => {
+          expect(
+            contrastRatio(theme.palette.focus, theme.palette[background]),
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_CONTRAST);
+        });
+      }
+
+      it(`texte inversé bg atteint ${WCAG_AA_NORMAL_TEXT}:1 sur text et accentText (F15)`, () => {
+        for (const background of ["text", "accentText"] as const) {
+          expect(
+            contrastRatio(theme.palette.bg, theme.palette[background]),
+            background,
+          ).toBeGreaterThanOrEqual(WCAG_AA_NORMAL_TEXT);
+        }
+      });
     },
   );
 });

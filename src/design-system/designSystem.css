@@ -83,9 +83,14 @@
 }
 
 .ds-page .ds-theme-switch {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  padding: 8px 0;
+  background: var(--ds-bg);
 }
 
 .ds-page .ds-theme-option {
@@ -110,9 +115,9 @@
 }
 
 .ds-page .ds-section-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
-  color: var(--ds-text-muted);
+  color: var(--ds-text);
 }
 
 .ds-page .ds-section-body {
@@ -187,8 +192,13 @@
 }
 
 .ds-page .ds-anim-demo:hover .ds-anim-dot {
-  transform: scale(1.5);
   opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-anim-demo:hover .ds-anim-dot {
+    transform: scale(1.5);
+  }
 }
 
 .ds-page .ds-table-scroll {
@@ -221,6 +231,12 @@
   color: var(--ds-text-muted);
   font-size: 12px;
   font-weight: 600;
+}
+
+/* Les libellés de la matrice peuvent passer à la ligne : toutes les colonnes d'états restent visibles sans défilement horizontal (F12). */
+.ds-page .ds-button-matrix .ds-btn {
+  white-space: normal;
+  text-align: center;
 }
 
 .ds-page .ds-button-matrix tbody th,
@@ -922,9 +938,9 @@
   transform: translateY(-2px);
 }
 
-.ds-page .ds-tooltip-trigger:not(:disabled):hover + .ds-tooltip,
-.ds-page .ds-tooltip-trigger:focus-visible + .ds-tooltip,
-.ds-page .ds-tooltip.is-visible {
+.ds-page .ds-tooltip-trigger:not(:disabled):hover + .ds-tooltip:not(.is-dismissed),
+.ds-page .ds-tooltip-trigger:focus-visible + .ds-tooltip:not(.is-dismissed),
+.ds-page .ds-tooltip.is-visible:not(.is-dismissed) {
   opacity: 1;
   visibility: visible;
   transform: none;
@@ -1083,6 +1099,14 @@
   white-space: nowrap;
 }
 
+.ds-page .ds-command-label {
+  flex: 0 0 auto;
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
 .ds-page .ds-command-bar.is-active .ds-command-state {
   color: var(--ds-text);
 }
@@ -1145,13 +1169,30 @@
   cursor: pointer;
 }
 
-.ds-page .ds-tool-rail.is-active .ds-tool-button {
+.ds-page .ds-tool-state {
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-tool-rail.is-active .ds-tool-state {
   color: var(--ds-text);
 }
 
-.ds-page .ds-tool-button[aria-pressed="true"] {
-  border-color: var(--ds-accent-text);
-  color: var(--ds-accent-text);
+.ds-page .ds-tool-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ds-page .ds-tool-divider {
+  height: 1px;
+  margin: 2px 6px;
+  background: var(--ds-border);
+}
+
+.ds-page .ds-tool-rail.is-active .ds-tool-button {
+  color: var(--ds-text);
 }
 
 .ds-page .ds-zoom {
@@ -1301,6 +1342,18 @@
 
 .ds-page .ds-agent-codex .ds-agent-provider {
   color: var(--ds-codex-text);
+}
+
+.ds-page .ds-agent-card.is-error {
+  border-color: var(--ds-accent-text);
+}
+
+.ds-page .ds-agent-empty {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--ds-border);
+  border-radius: 6px;
+  color: var(--ds-text-muted);
 }
 
 .ds-page .ds-agent-state {
