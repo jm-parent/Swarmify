@@ -362,7 +362,7 @@ fn side_path(rest: &str) -> Option<String> {
 }
 
 /// New path from a `diff --git` line (`a/<old> b/<new>`, or quoted sides). For an unquoted path that contains
-/// ` b/` this is only a placeholder: a `+++` or `rename to` line, or `header_candidates`, replaces it.
+/// ` b/` this is only a placeholder: a `+++` or `rename to` line, or the candidate split points in `parse_changed_files`, replaces it.
 fn path_from_git_header(header: &str) -> String {
     let new_side = if header.starts_with('"') {
         let (_, rest) = quoted_prefix(header);
