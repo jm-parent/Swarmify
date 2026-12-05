@@ -171,4 +171,23 @@ describe("DesignSystemPage", () => {
       expect(row.querySelectorAll(":disabled"), `${family} désactivé`).toHaveLength(1);
     }
   });
+
+  it("rend le chip dans chaque état et chaque statut d'agent avec un libellé texte", async () => {
+    const container = await render();
+    const page = pageRoot(container);
+
+    const row = page.querySelector<HTMLElement>('tr[data-family="chip"]');
+    if (!row) throw new Error("Ligne absente : chip");
+    expect(row.querySelectorAll("td")).toHaveLength(5);
+    for (const stateClass of ["is-hover", "is-focus", "is-active"]) {
+      expect(row.querySelectorAll(`.${stateClass}`), `chip ${stateClass}`).toHaveLength(1);
+    }
+    expect(row.querySelectorAll(":disabled"), "chip désactivé").toHaveLength(1);
+
+    const statuses = Array.from(page.querySelectorAll<HTMLElement>(".ds-badge"));
+    expect(statuses, "statuts d'agent").toHaveLength(3);
+    for (const status of statuses) {
+      expect(status.querySelector(".ds-badge-label")?.textContent?.trim(), "libellé de statut").toBeTruthy();
+    }
+  });
 });

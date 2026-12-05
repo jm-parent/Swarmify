@@ -691,6 +691,84 @@
   color: var(--ds-text);
 }
 
+/* Badges et chips : chip filtre en pilule, cliquable ; l'actif (aria-pressed) se remplit. Les statuts d'agent portent un repère et un texte. */
+.ds-page .ds-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin: 0;
+  padding: 4px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.ds-page .ds-chip:hover:not(:disabled):not([aria-pressed="true"]):not(.is-active):not(.is-focus),
+.ds-page .ds-chip.is-hover {
+  border-color: var(--ds-accent-text);
+  color: var(--ds-accent-text);
+}
+
+.ds-page .ds-chip[aria-pressed="true"],
+.ds-page .ds-chip.is-active,
+.ds-page .ds-chip:active:not(:disabled) {
+  border-color: var(--ds-text);
+  background: var(--ds-text);
+  color: var(--ds-bg);
+}
+
+/* Focus clavier : contour de 2px en var(--ds-focus), comme les autres contrôles. La démo statique reprend la règle :focus-visible. */
+.ds-page .ds-chip:focus-visible,
+.ds-page .ds-chip.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+.ds-page .ds-chip:disabled {
+  opacity: 0.45;
+  border-style: dashed;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.ds-page .ds-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.ds-page .ds-badge-marker {
+  display: inline-flex;
+  justify-content: center;
+  width: 12px;
+  font-size: 11px;
+}
+
+.ds-page .ds-badge-running {
+  color: var(--ds-accent-text);
+}
+
+.ds-page .ds-badge-error {
+  border-color: var(--ds-accent-text);
+  color: var(--ds-accent-text);
+  font-weight: 700;
+}
+
 /* Seules la pastille de la bascule et le point du bouton radio sont animés, en transform, sans boucle ; absents si la réduction des animations est demandée. */
 @media (prefers-reduced-motion: no-preference) {
   .ds-page .ds-switch-thumb,

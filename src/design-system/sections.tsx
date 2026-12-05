@@ -218,6 +218,34 @@ function PlusIcon() {
   );
 }
 
+const BADGES: ControlSection = {
+  id: "badges",
+  title: "Badges et chips",
+  role: "Filtrer la liste d'agents avec des chips cliquables ; signaler le statut d'un agent avec un badge.",
+  usage: "Le survol colore le chip, l'état actif le remplit, le focus clavier trace un contour, le désactivé est estompé. Chaque statut d'agent porte un texte et un repère, jamais la couleur seule.",
+};
+
+interface ChipState {
+  label: string;
+  className?: string;
+  disabled?: boolean;
+  selected?: boolean;
+}
+
+const CHIP_STATES: ChipState[] = [
+  { label: "repos" },
+  { label: "survol", className: "is-hover" },
+  { label: "focus", className: "is-focus" },
+  { label: "actif", className: "is-active", selected: true },
+  { label: "désactivé", disabled: true },
+];
+
+const AGENT_STATUSES: Array<{ id: "running" | "done" | "error"; label: string; marker: string }> = [
+  { id: "running", label: "En cours", marker: "●" },
+  { id: "done", label: "Terminé", marker: "✓" },
+  { id: "error", label: "Erreur", marker: "!" },
+];
+
 const ANIMATIONS: ControlSection = {
   id: "animations",
   title: "Animations",
@@ -357,6 +385,57 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
             </tbody>
           </table>
         </div>
+      </section>
+      <section className="ds-section" aria-labelledby={`ds-section-${BADGES.id}`}>
+        <h2 id={`ds-section-${BADGES.id}`} className="ds-section-title">
+          {BADGES.title}
+        </h2>
+        <p className="ds-description">{BADGES.role}</p>
+        <p className="ds-description">{BADGES.usage}</p>
+        <div className="ds-table-scroll">
+          <table className="ds-button-matrix">
+            <thead>
+              <tr>
+                <th scope="col">Chip</th>
+                {CHIP_STATES.map((state) => (
+                  <th key={state.label} scope="col">
+                    {state.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-family="chip">
+                <th scope="row">Filtre</th>
+                {CHIP_STATES.map((state) => (
+                  <td key={state.label}>
+                    <button
+                      type="button"
+                      className={["ds-chip", state.className].filter(Boolean).join(" ")}
+                      aria-pressed={state.selected === true}
+                      disabled={state.disabled}
+                    >
+                      Agents actifs
+                    </button>
+                  </td>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="ds-description">Statuts d'agent</p>
+        <ul className="ds-section-body" aria-label="Statuts d'agent">
+          {AGENT_STATUSES.map((status) => (
+            <li key={status.id}>
+              <span className={`ds-badge ds-badge-${status.id}`}>
+                <span className="ds-badge-marker" aria-hidden="true">
+                  {status.marker}
+                </span>
+                <span className="ds-badge-label">{status.label}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
       </section>
       <section className="ds-section" aria-labelledby={`ds-section-${ANIMATIONS.id}`}>
         <h2 id={`ds-section-${ANIMATIONS.id}`} className="ds-section-title">
