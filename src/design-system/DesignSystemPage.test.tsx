@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { DesignSystemPage } from "./DesignSystemPage";
+import { THEMES, themeToCssVars, type ThemeDefinition, type ThemeId } from "./themes";
+
+// Hypothèse : toute animation décorative porte une classe commençant par ds-anim ou ds-neon.
+const ANIMATION_CLASS = /^ds-(anim|neon)/;
+
+let cleanups: Array<() => void> = [];
+
+function themeOf(id: ThemeId): ThemeDefinition {
+  const theme = THEMES.find((candidate) => candidate.id === id);
+  if (!theme) throw new Error(`Thème absent : ${id}`);
+  return theme;
+}
+
+async function render(onClose: () => void = () => {}): Promise<HTMLDivElement> {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root: Root = createRoot(container);
+  await act(async () => {
+    root.render(createElement(DesignSystemPage, { onClose }));
+  });
+  cleanups.push(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+  return container;
+}
+
+function pageRoot(container: HTMLElement): HTMLElement {
+  const page = container.querySelector<HTMLElement>(".ds-page");
+  if (!page) throw new Error("Racine .ds-page absente");
+  return page;
+}
+
+function themeButton(container: HTMLElement, theme: ThemeDefinition): HTMLButtonElement {
+  const button = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((candidate) =>
+    candidate.textContent?.includes(theme.label),
+  );
+  if (!button) throw new Error(`Bouton de thème absent : ${theme.label}`);
+  return button;
+}
+
+async function chooseTheme(container: HTMLElement, theme: ThemeDefinition): Promise<void> {
+  await act(async () => {
+    themeButton(container, theme).click();
+  });
+}
+
+function animatedElements(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>("*")).filter((element) =>
+    Array.from(element.classList).some((name) => ANIMATION_CLASS.test(name)),
+  );
+}
+
+describe("DesignSystemPage", () => {
+  beforeAll(() => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  });
+
+  afterEach(() => {
+    cleanups.forEach((cleanup) => cleanup());
+    cleanups = [];
+    vi.clearAllMocks();
+  });
+
+  it("s'ouvre sur le thème Atelier", async () => {
+    const container = await render();
+
+    expect(pageRoot(container).dataset.theme).toBe("atelier");
+  });
+
+  it("passe au thème Néon sans démonter la page", async () => {
+    const container = await render();
+    const root = pageRoot(container);
+    const neon = themeOf("neon");
+
+    await chooseTheme(container, neon);
+
+    expect(pageRoot(container)).toBe(root);
+    expect(root.dataset.theme).toBe("neon");
+    expect(root.style.getPropertyValue("--ds-accent")).toBe(themeToCssVars(neon)["--ds-accent"]);
+    expect(themeButton(container, neon).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("Échap appelle onClose", async () => {
+    const onClose = vi.fn();
+    const container = await render(onClose);
+
+    act(() => {
+      pageRoot(container).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("changer de thème pendant une animation Néon ne démonte pas la page", async () => {
+    const container = await render();
+    const root = pageRoot(container);
+
+    await chooseTheme(container, themeOf("neon"));
+    const animated = animatedElements(root);
+    expect(animated.length).toBeGreaterThan(0);
+
+    await chooseTheme(container, themeOf("atelier"));
+
+    expect(pageRoot(container)).toBe(root);
+    expect(root.isConnected).toBe(true);
+    const orphans = animated.filter(
+      (element) =>
+        element.isConnected && Array.from(element.classList).some((name) => ANIMATION_CLASS.test(name)),
+    );
+    expect(orphans.length).toBe(0);
+  });
+});
