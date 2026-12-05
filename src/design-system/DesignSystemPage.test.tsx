@@ -251,4 +251,34 @@ describe("DesignSystemPage", () => {
     expect(container.querySelector(".ds-overlay-live")?.getAttribute("data-state")).toBe("ouvert");
     expect(container.querySelector('.ds-overlay-live [role="dialog"]')).not.toBeNull();
   });
+
+  it("rend l'infobulle masquée puis visible, liée à son déclencheur par aria-describedby", async () => {
+    const container = await render();
+    const row = pageRoot(container).querySelector<HTMLElement>('tr[data-family="tooltip"]');
+    if (!row) throw new Error("Ligne absente : tooltip");
+
+    const demos = Array.from(row.querySelectorAll<HTMLElement>(".ds-tooltip-demo"));
+    expect(demos.map((demo) => demo.dataset.state)).toEqual(["masqué", "visible"]);
+    expect(demos.map((demo) => demo.querySelector(".ds-tooltip")?.classList.contains("is-visible")), "visible").toEqual([
+      false,
+      true,
+    ]);
+    for (const demo of demos) {
+      const trigger = demo.querySelector<HTMLElement>("button");
+      const tooltip = demo.querySelector<HTMLElement>('[role="tooltip"]');
+      expect(tooltip?.id, "id de l'infobulle").toBeTruthy();
+      expect(trigger?.getAttribute("aria-describedby"), "aria-describedby").toBe(tooltip?.id);
+      expect(tooltip?.textContent?.trim(), "texte de l'infobulle").toBeTruthy();
+    }
+  });
+
+  it("rend chaque toast avec son libellé d'état et le rôle ARIA adapté", async () => {
+    const container = await render();
+    const row = pageRoot(container).querySelector<HTMLElement>('tr[data-family="toast"]');
+    if (!row) throw new Error("Ligne absente : toast");
+
+    const toasts = Array.from(row.querySelectorAll<HTMLElement>(".ds-toast"));
+    expect(toasts.map((toast) => toast.querySelector(".ds-toast-label")?.textContent)).toEqual(["Info", "Succès", "Erreur"]);
+    expect(toasts.map((toast) => toast.getAttribute("role"))).toEqual(["status", "status", "alert"]);
+  });
 });

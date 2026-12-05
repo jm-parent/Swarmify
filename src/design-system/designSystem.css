@@ -890,3 +890,131 @@
     transition: transform 150ms ease;
   }
 }
+
+/* Infobulles : masquée, l'infobulle garde sa place sans s'afficher ; elle devient visible au survol ou au focus clavier du déclencheur, ou quand la démo la marque is-visible. */
+.ds-page .ds-tooltip-demo {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ds-page .ds-tooltip {
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--ds-border);
+  border-radius: 6px;
+  background: var(--ds-text);
+  color: var(--ds-bg);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-2px);
+}
+
+.ds-page .ds-tooltip-trigger:not(:disabled):hover + .ds-tooltip,
+.ds-page .ds-tooltip-trigger:focus-visible + .ds-tooltip,
+.ds-page .ds-tooltip.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+
+.ds-page .ds-tooltip-trigger:focus-visible,
+.ds-page .ds-tooltip-trigger.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+.ds-page[data-theme="neon"] .ds-tooltip {
+  box-shadow: 0 0 12px var(--ds-glow);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-tooltip {
+    transition:
+      opacity 150ms ease,
+      transform 150ms ease;
+  }
+}
+
+/* Toasts : inline, dans le flux de la page, jamais en position fixe. Le statut est écrit et repéré par une marque ; la bordure gauche ne renforce que la couleur. */
+.ds-page .ds-toast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  box-sizing: border-box;
+  width: 240px;
+  max-width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border);
+  border-left: 4px solid var(--ds-border);
+  border-radius: 10px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.ds-page .ds-toast-marker {
+  display: inline-flex;
+  justify-content: center;
+  width: 12px;
+  font-weight: 700;
+}
+
+.ds-page .ds-toast-label {
+  font-weight: 600;
+}
+
+.ds-page .ds-toast-message {
+  flex: 1 0 100%;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+}
+
+.ds-page .ds-toast-info {
+  border-left-color: var(--ds-codex-text);
+}
+
+.ds-page .ds-toast-info .ds-toast-marker {
+  color: var(--ds-codex-text);
+}
+
+.ds-page .ds-toast-success {
+  border-left-color: var(--ds-text);
+}
+
+.ds-page .ds-toast-error {
+  border-color: var(--ds-accent-text);
+  color: var(--ds-accent-text);
+}
+
+.ds-page .ds-toast-error .ds-toast-message {
+  color: var(--ds-text);
+}
+
+.ds-page[data-theme="neon"] .ds-toast {
+  box-shadow: 0 0 14px var(--ds-glow);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-toast {
+    animation: ds-toast-enter 150ms ease-out both;
+  }
+}
+
+@keyframes ds-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

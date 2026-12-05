@@ -329,6 +329,31 @@ function OverlayPanel({
   );
 }
 
+const TOOLTIPS: ControlSection = {
+  id: "tooltips",
+  title: "Tooltips",
+  role: "Préciser le rôle d'un contrôle sans quitter la page : l'infobulle apparaît au survol de son déclencheur ou à son focus clavier.",
+  usage: "Le déclencheur porte aria-describedby vers l'infobulle, qui a le rôle tooltip et un texte lisible. Masquée, elle garde sa place sans s'afficher ; visible, elle se place sous le déclencheur.",
+};
+
+const TOOLTIP_STATES: Array<{ id: "hidden" | "visible"; label: string }> = [
+  { id: "hidden", label: "masqué" },
+  { id: "visible", label: "visible" },
+];
+
+const TOASTS: ControlSection = {
+  id: "toasts",
+  title: "Toasts",
+  role: "Signaler le résultat d'une action sans interrompre la tâche : une information, un succès ou une erreur, annoncés aux lecteurs d'écran.",
+  usage: "Chaque toast écrit son statut et porte un repère : la couleur seule ne le distingue pas. Une erreur est annoncée avec role alert, les autres avec role status.",
+};
+
+const TOAST_KINDS: Array<{ id: "info" | "success" | "error"; label: string; marker: string; message: string; role: "status" | "alert" }> = [
+  { id: "info", label: "Info", marker: "i", message: "Agent relancé sur la branche principale.", role: "status" },
+  { id: "success", label: "Succès", marker: "✓", message: "Revue terminée sans erreur.", role: "status" },
+  { id: "error", label: "Erreur", marker: "!", message: "Lancement impossible : quota atteint.", role: "alert" },
+];
+
 const ANIMATIONS: ControlSection = {
   id: "animations",
   title: "Animations",
@@ -621,6 +646,93 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
           {liveDialogOpen && (
             <OverlayPanel kind="dialog" id="ds-live-dialog" focused={false} onClose={() => setLiveDialogOpen(false)} />
           )}
+        </div>
+      </section>
+      <section className="ds-section" aria-labelledby={`ds-section-${TOOLTIPS.id}`}>
+        <h2 id={`ds-section-${TOOLTIPS.id}`} className="ds-section-title">
+          {TOOLTIPS.title}
+        </h2>
+        <p className="ds-description">{TOOLTIPS.role}</p>
+        <p className="ds-description">{TOOLTIPS.usage}</p>
+        <div className="ds-table-scroll">
+          <table className="ds-button-matrix">
+            <thead>
+              <tr>
+                <th scope="col">Élément</th>
+                {TOOLTIP_STATES.map((state) => (
+                  <th key={state.id} scope="col">
+                    {state.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-family="tooltip">
+                <th scope="row">Infobulle</th>
+                {TOOLTIP_STATES.map((state) => {
+                  const visible = state.id === "visible";
+                  const tooltipId = `ds-tooltip-demo-${state.id}`;
+                  return (
+                    <td key={state.id}>
+                      <div className="ds-tooltip-demo" data-state={state.label}>
+                        <button
+                          type="button"
+                          className={["ds-btn ds-btn-ghost ds-tooltip-trigger", visible && "is-focus"].filter(Boolean).join(" ")}
+                          aria-describedby={tooltipId}
+                        >
+                          Exporter
+                        </button>
+                        <span
+                          id={tooltipId}
+                          role="tooltip"
+                          className={["ds-tooltip", visible && "is-visible"].filter(Boolean).join(" ")}
+                        >
+                          Exporter le journal de l'agent
+                        </span>
+                      </div>
+                    </td>
+                  );
+                })}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section className="ds-section" aria-labelledby={`ds-section-${TOASTS.id}`}>
+        <h2 id={`ds-section-${TOASTS.id}`} className="ds-section-title">
+          {TOASTS.title}
+        </h2>
+        <p className="ds-description">{TOASTS.role}</p>
+        <p className="ds-description">{TOASTS.usage}</p>
+        <div className="ds-table-scroll">
+          <table className="ds-button-matrix">
+            <thead>
+              <tr>
+                <th scope="col">Élément</th>
+                {TOAST_KINDS.map((kind) => (
+                  <th key={kind.id} scope="col">
+                    {kind.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-family="toast">
+                <th scope="row">Toast</th>
+                {TOAST_KINDS.map((kind) => (
+                  <td key={kind.id}>
+                    <div role={kind.role} className={`ds-toast ds-toast-${kind.id}`}>
+                      <span className="ds-toast-marker" aria-hidden="true">
+                        {kind.marker}
+                      </span>
+                      <span className="ds-toast-label">{kind.label}</span>
+                      <span className="ds-toast-message">{kind.message}</span>
+                    </div>
+                  </td>
+                ))}
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
       <section className="ds-section" aria-labelledby={`ds-section-${ANIMATIONS.id}`}>
