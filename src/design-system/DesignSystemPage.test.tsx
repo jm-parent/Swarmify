@@ -403,10 +403,10 @@ describe("DesignSystemPage", () => {
     const backends = ["Claude", "Codex"];
 
     const rendered = cards.map((card) => {
-      const labels = backends.filter((backend) => card.textContent?.includes(backend));
-      expect(labels, `libellé backend : « ${card.textContent} »`).toHaveLength(1);
+      const backend = card.querySelector(".ds-agent-provider")?.textContent?.trim();
+      expect(backend, `libellé backend de « ${card.textContent} »`).toMatch(/^(Claude|Codex)$/);
       const stateText = card.querySelector(".ds-agent-state")?.textContent ?? "";
-      return { backend: labels[0], state: ["Actif", "Repos"].find((label) => stateText.includes(label)) };
+      return { backend, state: ["Actif", "Repos"].find((label) => stateText.includes(label)) };
     });
 
     for (const backend of backends) {
