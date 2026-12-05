@@ -69,6 +69,7 @@ en attente ──(rapport `started` du board)──▶ en cours
 en attente ──(rapport `refused` du board)──▶ arrêtée  (rapport + alerte blocage)
 en attente ──(cycles épuisés au lancement ou au rapport started)──▶ arrêtée  (rapport + alerte blocage)
 en cours ──(build, tests, contrôle OK)──▶ terminée
+en cours ──(constat bloquant après revue de contrôle, cycles < 2)──▶ en attente  (relance du cycle suivant, FR-032)
 en cours ──(zone sensible, conflit, cycles épuisés au lancement ou au rapport started)──▶ arrêtée  (rapport + alerte blocage)
 en cours ──(échec après délai + retry)──▶ alerte                (alerte)
 en cours ──(décision demandée, FR-026)──▶ alerte                (alerte decision)

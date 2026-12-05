@@ -81,7 +81,7 @@ impl CorrectionState {
         matches!(
             (self, next),
             (Pending, Running | Stopped)
-                | (Running, Done | Stopped | Alert | Interrupted)
+                | (Running, Done | Stopped | Alert | Interrupted | Pending)
                 | (Alert, Running)
                 | (Stopped | Alert | Interrupted, Pending)
         )
@@ -579,6 +579,34 @@ pub(crate) fn initial_dispatch_plan(
     }
 }
 
+/// Plan du cycle en cours : après une revue de contrôle rouge, le triage lit les constats de cette revue
+/// (son dossier porte les briefs de l'orchestrateur), sinon ceux de la revue source.
+fn dispatch_plan_for(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    record: &CorrectionRecord,
+) -> DispatchPlan {
+    let red_control = record
+        .control_review
+        .as_ref()
+        .and_then(|control| control.outcome.as_ref())
+        .filter(|outcome| outcome.verdict == ControlVerdict::Red);
+    match red_control {
+        Some(outcome) => {
+            initial_dispatch_plan(workspace_id, review_id, Path::new(&outcome.review_folder))
+        }
+        None => initial_dispatch_plan(workspace_id, review_id, dir),
+    }
+}
+
+/// Émetteurs de la porte de contrôle : état, alerte et plan de dispatch du cycle suivant.
+struct CorrectionEmitters<'a> {
+    updated: &'a dyn Fn(&CorrectionRecord) -> Result<(), String>,
+    alert: &'a dyn Fn(&Alerte) -> Result<(), String>,
+    dispatch: &'a dyn Fn(&DispatchPlan) -> Result<(), String>,
+}
+
 /// Plafonds de FR-005, orchestrateur exclu : 3 devs au plus, 1 architecte au plus.
 pub(crate) fn validate_dispatch_plan(agents: &[DispatchAgent]) -> Result<(), String> {
     let count = |role: AgentRole| agents.iter().filter(|agent| agent.role == role).count();
@@ -897,7 +925,7 @@ fn start_correction_with(
         if record.state != CorrectionState::Pending {
             return Ok(record);
         }
-        let plan = initial_dispatch_plan(workspace_id, review_id, dir);
+        let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
         validate_dispatch_plan(&plan.agents)?;
         let mut probe = record.clone();
         if !probe.begin_cycle(&reviewed_commit(dir)?) {
@@ -1689,7 +1717,8 @@ fn is_still_gated(record: &CorrectionRecord, outcome: &ControlReviewOutcome) -> 
 }
 
 /// Applique la décision de la porte, seulement si le record est toujours `en cours` avec cette même issue.
-/// `Merge` pousse la correction vérifiée (`gated_head`) puis passe le record à `terminée` ; un refus arrête la correction.
+/// `Merge` pousse la correction vérifiée (`gated_head`) puis passe le record à `terminée` ; un refus arrête la correction,
+/// sauf un constat bloquant au premier cycle : la correction est relancée sur le cycle suivant (FR-032).
 fn apply_control_gate_decision(
     dir: &Path,
     workspace_id: &str,
@@ -1697,8 +1726,7 @@ fn apply_control_gate_decision(
     locks: &CorrectionLocks,
     outcome: &ControlReviewOutcome,
     decision: Result<(MergeDecision, String), String>,
-    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
-    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
+    emitters: &CorrectionEmitters,
 ) -> Result<CorrectionRecord, String> {
     let key = correction_lock_key(dir, workspace_id, review_id);
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
@@ -1712,9 +1740,14 @@ fn apply_control_gate_decision(
                 match read_merge_snapshot(dir)
                     .and_then(|snapshot| finish_merge(dir, &snapshot, &gated_head))
                 {
-                    Ok(()) => return complete_record(dir, record, emit_updated),
+                    Ok(()) => return complete_record(dir, record, emitters.updated),
                     Err(motif) => motif,
                 }
+            }
+            Ok((MergeDecision::Stop(StopReason::BlockingRemaining(_)), _))
+                if record.cycles < CYCLE_LIMIT =>
+            {
+                return relaunch_correction_cycle(dir, workspace_id, review_id, record, emitters);
             }
             Ok((MergeDecision::Stop(reason), _)) => stop_phrase(&reason),
             Err(err) => err,
@@ -1724,11 +1757,34 @@ fn apply_control_gate_decision(
             &mut record,
             format!("Arrêt avant fusion : {motif}."),
             orchestrator_name(workspace_id, review_id, dir),
-            emit_updated,
-            emit_alert,
+            emitters.updated,
+            emitters.alert,
         )?;
         Ok(record)
     })?
+}
+
+/// Relance le cycle suivant après un constat bloquant restant (FR-032) : le record repasse `en attente`,
+/// le plan du triage vise la revue de contrôle, et le front le rapporte `started` comme un premier cycle.
+/// Rien n'est poussé ni alerté ici.
+fn relaunch_correction_cycle(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    mut record: CorrectionRecord,
+    emitters: &CorrectionEmitters,
+) -> Result<CorrectionRecord, String> {
+    let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
+    validate_dispatch_plan(&plan.agents)?;
+    if !record.state.can_move_to(CorrectionState::Pending) {
+        return Err("relance refusée : la correction n'est pas en cours".to_string());
+    }
+    record.state = CorrectionState::Pending;
+    record.updated_at = now_ms();
+    write_correction_record(dir, &record)?;
+    log_emit_failure("correction", (emitters.updated)(&record));
+    (emitters.dispatch)(&plan)?;
+    Ok(record)
 }
 
 /// Enregistre l'échec de la revue de contrôle relevé par le front (orchestrateur absent, relance épuisée) :
@@ -2033,7 +2089,7 @@ fn resume_correction_with(
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
         check_resume(&record, &record.alertes)?;
-        let plan = initial_dispatch_plan(workspace_id, review_id, dir);
+        let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
         validate_dispatch_plan(&plan.agents)?;
         if record.state != CorrectionState::Pending {
             record.state = CorrectionState::Pending;
@@ -2149,6 +2205,15 @@ pub async fn record_control_review_outcome(
         }
         let decision = workspace_dir(&app, &workspace_id)
             .and_then(|root| control_merge_gate(&dir, &root, &gated));
+        let emit_dispatch = |plan: &DispatchPlan| {
+            app.emit(CORRECTION_DISPATCH_EVENT, plan)
+                .map_err(|err| err.to_string())
+        };
+        let emitters = CorrectionEmitters {
+            updated: &emit_updated,
+            alert: &emit_alert,
+            dispatch: &emit_dispatch,
+        };
         apply_control_gate_decision(
             &dir,
             &workspace_id,
@@ -2156,8 +2221,7 @@ pub async fn record_control_review_outcome(
             &locks,
             &gated,
             decision,
-            &emit_updated,
-            &emit_alert,
+            &emitters,
         )
     })
     .await
@@ -2264,9 +2328,10 @@ mod tests {
     use super::{
         Alerte, AlerteKind, AlerteOption, AgentRole, CORRECTION_CONFIG_PATH, CORRECTION_FILE,
         CORRECTION_WORKTREE, CYCLE_LIMIT, Constat,
-        ConstatEcarte, ConstatStatus, CorrectionLocks, CorrectionRecord, CorrectionSettings,
-        CorrectionState, ControlReview, ControlReviewEvent, ControlReviewHooks,
+        ConstatEcarte, ConstatStatus, CorrectionEmitters, CorrectionLocks, CorrectionRecord,
+        CorrectionSettings, CorrectionState, ControlReview, ControlReviewEvent, ControlReviewHooks,
         ControlReviewOutcome, ControlReviewStatus, ControlVerdict, DispatchAgent, DispatchOutcome,
+        DispatchPlan,
         PrState, RETRY_DELAY_MS, Tache, TaskState,
         TaskResult, apply_task_result, base_correction_config, check_resume, commit_dev_task,
         correction_lock_key, create_correction_worktree, control_blocking_count, correction_branch,
@@ -2278,7 +2343,8 @@ mod tests {
         parse_triage, pr_pre_merge_stop, read_base_correction_config, read_correction_record,
         read_triage, record_control_review_outcome_with,
         record_task_result_with, report_control_review_failure_with, stop_with_blocage,
-        report_dispatch_with, answer_decision_with, parse_decision_block, raise_decision,
+        report_dispatch_with, answer_decision_with, apply_control_gate_decision, parse_decision_block,
+        raise_decision,
         resolve_correction_settings, resume_correction_with, retry_with_pause,
         start_correction_with, start_task, start_task_with, triage_constats,
         update_review_json_locked, validate_dispatch_plan, with_pr_lock,
@@ -4475,6 +4541,133 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn blocking_remaining_after_cycle_one_relaunches_the_dispatch_without_push_or_alert() {
+        let dir = TempDir::new("gate-relaunch");
+        let review = review_in(&dir);
+        let outcome = ControlReviewOutcome {
+            verdict: ControlVerdict::Red,
+            blocking_findings: 2,
+            review_folder: "rev-1-control".into(),
+        };
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.cycles = 1;
+        record.control_review = Some(ControlReview {
+            status: ControlReviewStatus::Done,
+            outcome: Some(outcome.clone()),
+        });
+        write_correction_record(&review, &record).unwrap();
+        let updates = Cell::new(0);
+        let alerts = Cell::new(0);
+        let dispatched = RefCell::new(Vec::<DispatchPlan>::new());
+        let emit_updated = |_: &CorrectionRecord| -> Result<(), String> {
+            updates.set(updates.get() + 1);
+            Ok(())
+        };
+        let emit_alert = |_: &Alerte| -> Result<(), String> {
+            alerts.set(alerts.get() + 1);
+            Ok(())
+        };
+        let emit_dispatch = |plan: &DispatchPlan| -> Result<(), String> {
+            dispatched.borrow_mut().push(plan.clone());
+            Ok(())
+        };
+        let emitters = CorrectionEmitters {
+            updated: &emit_updated,
+            alert: &emit_alert,
+            dispatch: &emit_dispatch,
+        };
+
+        let relaunched = apply_control_gate_decision(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            &outcome,
+            Ok((MergeDecision::Stop(StopReason::BlockingRemaining(2)), "head".into())),
+            &emitters,
+        )
+        .unwrap();
+
+        assert_eq!(relaunched.state, CorrectionState::Pending);
+        assert_eq!(relaunched.cycles, 1);
+        assert!(relaunched.alertes.is_empty());
+        assert_eq!(read_correction_record(&review).unwrap(), relaunched);
+        assert_eq!(updates.get(), 1);
+        assert_eq!(alerts.get(), 0);
+        let plans = dispatched.borrow();
+        assert_eq!(plans.len(), 1);
+        let control_briefs = Path::new("rev-1-control").join("briefs");
+        let briefs: Vec<String> = plans[0].agents.iter().map(|agent| agent.brief.clone()).collect();
+        assert_eq!(
+            briefs,
+            vec![
+                control_briefs.join("orchestrateur.md").to_string_lossy().into_owned(),
+                control_briefs.join("architecte.md").to_string_lossy().into_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn blocking_remaining_after_cycle_two_stops_with_a_blocage() {
+        let dir = TempDir::new("gate-stop");
+        let review = review_in(&dir);
+        let outcome = ControlReviewOutcome {
+            verdict: ControlVerdict::Red,
+            blocking_findings: 1,
+            review_folder: "rev-1-control".into(),
+        };
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.cycles = CYCLE_LIMIT;
+        record.control_review = Some(ControlReview {
+            status: ControlReviewStatus::Done,
+            outcome: Some(outcome.clone()),
+        });
+        write_correction_record(&review, &record).unwrap();
+        let dispatched = Cell::new(0);
+        let emit_updated = |_: &CorrectionRecord| -> Result<(), String> { Ok(()) };
+        let alerts = RefCell::new(Vec::<Alerte>::new());
+        let emit_alert = |alerte: &Alerte| -> Result<(), String> {
+            alerts.borrow_mut().push(alerte.clone());
+            Ok(())
+        };
+        let emit_dispatch = |_: &DispatchPlan| -> Result<(), String> {
+            dispatched.set(dispatched.get() + 1);
+            Ok(())
+        };
+        let emitters = CorrectionEmitters {
+            updated: &emit_updated,
+            alert: &emit_alert,
+            dispatch: &emit_dispatch,
+        };
+
+        let stopped = apply_control_gate_decision(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            &outcome,
+            Ok((MergeDecision::Stop(StopReason::BlockingRemaining(1)), "head".into())),
+            &emitters,
+        )
+        .unwrap();
+
+        assert_eq!(stopped.state, CorrectionState::Stopped);
+        assert_eq!(dispatched.get(), 0);
+        let alerts = alerts.borrow();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].kind, AlerteKind::Blocage);
+        assert_eq!(alerts[0].agent.as_deref(), Some("orchestrateur"));
+    }
+
+    #[test]
+    fn running_can_relaunch_to_pending_but_a_finished_correction_cannot() {
+        assert!(CorrectionState::Running.can_move_to(CorrectionState::Pending));
+        assert!(!CorrectionState::Done.can_move_to(CorrectionState::Pending));
     }
 
     #[test]
