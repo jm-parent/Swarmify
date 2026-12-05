@@ -57,6 +57,8 @@
     "allow-read-correction",
     "allow-resume-correction",
     "allow-record-control-review-outcome",
+    "allow-report-control-review-failure",
+    "allow-record-task-result",
     "allow-read-review-blocking-count",
     "allow-answer-decision",
     "allow-report-correction-dispatch"

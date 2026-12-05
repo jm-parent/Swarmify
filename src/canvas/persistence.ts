@@ -141,13 +141,17 @@ function reviewIdsOnBoard(nodes: BoardNode[]): Set<string> {
 }
 
 // Reviews sans carte sur le canvas dont le groupe existe, dans l'ordre de création.
+// Une revue de contrôle (`<source>-control`) vit sur la carte de la PR source : elle n'est jamais une carte à part.
 function missingReviews(nodes: BoardNode[], listed: ReviewRecord[]): ReviewRecord[] {
   const onBoard = reviewIdsOnBoard(nodes);
   const groupIds = new Set(nodes.filter((n) => n.type === "group").map((n) => n.id));
   return listed
     .filter(
       (record) =>
-        !onBoard.has(record.reviewId) && !dismissedReviewIds.has(record.reviewId) && groupIds.has(record.groupId),
+        !onBoard.has(record.reviewId) &&
+        !record.reviewId.endsWith("-control") &&
+        !dismissedReviewIds.has(record.reviewId) &&
+        groupIds.has(record.groupId),
     )
     .sort((a, b) => a.startedAt - b.startedAt);
 }

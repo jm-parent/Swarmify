@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { startControlReviewDispatch } from "./controlReview";
@@ -6,6 +7,7 @@ import { CORRECTION_CONTROL_REVIEW_EVENT, type ControlReviewPayload } from "./ty
 
 const h = vi.hoisted(() => ({ open: {} as Record<string, unknown>, show: vi.fn() }));
 
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("../reviewDispatch", () => ({ startReviewDispatch: vi.fn(async () => {}) }));
 vi.mock("../../../workspaces/workspaceStore", () => ({ useWorkspaceStore: { getState: () => ({ open: h.open }) } }));
@@ -16,8 +18,8 @@ const payload: ControlReviewPayload = {
   reviewId: "r1",
   branch: "swarmify/correction-c1",
   worktree: "C:/wt/correction",
-  controlFolder: "C:/reviews/r1-control",
   headSha: "abc123",
+  retryDelayMs: 2000,
 };
 
 async function emit(event: ControlReviewPayload) {
@@ -32,6 +34,7 @@ describe("startControlReviewDispatch", () => {
   beforeEach(() => {
     vi.mocked(listen).mockClear();
     vi.mocked(startReviewDispatch).mockClear();
+    vi.mocked(invoke).mockClear();
     h.show.mockClear();
   });
 
@@ -43,6 +46,7 @@ describe("startControlReviewDispatch", () => {
         workspaceId: "ws1",
         worktree: payload.worktree,
         branch: payload.branch,
+        retryDelayMs: 2000,
       }),
     );
   });
@@ -53,5 +57,17 @@ describe("startControlReviewDispatch", () => {
     await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce());
     expect(h.show.mock.calls[0][0][0]).toContain("orchestrateur introuvable");
     expect(startReviewDispatch).not.toHaveBeenCalled();
+  });
+
+  it("records the blocage on the source review when no orchestrator card owns it (R3)", async () => {
+    h.open = { ws1: { store: { getState: () => ({ nodes: [] }) } } };
+    await emit(payload);
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("report_control_review_failure", {
+        workspaceId: "ws1",
+        reviewId: "r1",
+        motif: expect.stringContaining("orchestrateur introuvable"),
+      }),
+    );
   });
 });

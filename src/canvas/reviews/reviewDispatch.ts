@@ -9,6 +9,8 @@ import { sessionForCard } from "../terminal/ptyBridge";
 import { awaitPtyQuiet, ptySubmitConfirmed } from "../terminal/submit";
 import type { FailedReviewer, ReviewData } from "../types";
 import { publishReviewCommentsAuto } from "./commentsApi";
+import { readCorrection } from "./correction/correctionApi";
+import type { ControlReviewOutcome } from "./correction/types";
 import { validatePlan } from "./planValidation";
 import { reviewerStatus, type ReviewerStatus } from "./reviewerTracking";
 
@@ -37,6 +39,7 @@ export interface ControlTarget {
   workspaceId: string;
   worktree: string;
   branch: string;
+  retryDelayMs: number;
 }
 
 interface Dispatch {
@@ -46,6 +49,7 @@ interface Dispatch {
   reviewId: string;
   sourceReviewId: string;
   control?: ControlTarget;
+  retryDelayMs: number;
   orchestratorCardId: string;
   groupId: string;
   prRef: ReviewData["prRef"];
@@ -85,14 +89,15 @@ function reportRequest(d: Dispatch): string {
   return `Tu es autonome : ne pose aucune question. Lis OBLIGATOIREMENT chaque fichier ${d.folder}${d.sep}findings${d.sep}*.md (un par reviewer) et ${d.folder}${d.sep}memory.md s'il existe. Écris seul ${d.folder}${d.sep}rapport.md en Markdown : un titre #, une synthèse, puis les constats de tous les reviewers sans en omettre aucun. En plus de rapport.md, écris ${d.folder}${d.sep}commentaires.json dans le dossier de la revue, au format {"version":1,"comments":[{"reviewer":"<nom présent dans plan.json>","path":"<chemin relatif au dépôt, sans .. ni chemin absolu>","line":<entier au moins égal à 1>,"body":"<texte Markdown non vide>","severity":"<bloquant|majeur|mineur|information>"}]} : une entrée par point à commenter sur une ligne précise de la PR. Chaque reviewer doit correspondre à un reviewer de plan.json. N'écris pas de commentaire pour un point général : il reste dans le rapport. Si aucun point ne mérite un commentaire, écris "comments": []. Ne demande rien à l'utilisateur. Ne réponds qu'une fois le fichier écrit.`;
 }
 
-// Reprise des erreurs transitoires : deux nouvelles tentatives espacées de RETRY_DELAY_MS, puis l'erreur remonte.
-async function withRetry<T>(action: () => Promise<T>): Promise<T> {
+// Reprise des erreurs transitoires : deux nouvelles tentatives espacées de delayMs, puis l'erreur remonte.
+// Une revue de contrôle passe son délai configuré (retryDelayMs) ; les autres gardent RETRY_DELAY_MS.
+async function withRetry<T>(action: () => Promise<T>, delayMs = RETRY_DELAY_MS): Promise<T> {
   for (let retry = 0; ; retry += 1) {
     try {
       return await action();
     } catch (err) {
       if (retry >= RETRY_ATTEMPTS) throw err;
-      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
 }
@@ -280,7 +285,7 @@ async function requestReport(d: Dispatch) {
   }
   if (!reviewRunning(d)) return;
   try {
-    await withRetry(() => sendLine(d, d.orchestratorCardId, cleanLine(reportRequest(d))));
+    await withRetry(() => sendLine(d, d.orchestratorCardId, cleanLine(reportRequest(d))), d.retryDelayMs);
   } catch (err) {
     markError(d, `Demande de rapport non envoyée : ${errorMessage(err)}`);
     return;
@@ -326,36 +331,60 @@ async function pollReport(d: Dispatch) {
 async function finishControlReview(d: Dispatch) {
   let blockingFindings: number;
   try {
-    blockingFindings = await withRetry(() =>
-      invoke<number>("read_review_blocking_count", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId }),
+    blockingFindings = await withRetry(
+      () => invoke<number>("read_review_blocking_count", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId }),
+      d.retryDelayMs,
     );
   } catch (err) {
-    markError(d, `Lecture des constats de la revue de contrôle impossible : ${errorMessage(err)}`);
+    await failControlReview(d, `Lecture des constats de la revue de contrôle impossible : ${errorMessage(err)}`);
     return;
   }
   try {
-    await withRetry(() =>
-      invoke("record_control_review_outcome", {
-        workspaceId: d.workspaceId,
-        reviewId: d.sourceReviewId,
-        outcome: {
-          verdict: blockingFindings === 0 ? "green" : "red",
-          blockingFindings,
-          reviewFolder: d.folder,
-        },
-      }),
-    );
+    await recordControlOutcome(d, {
+      verdict: blockingFindings === 0 ? "green" : "red",
+      blockingFindings,
+      reviewFolder: d.folder,
+    });
   } catch (err) {
-    markError(d, `Enregistrement de la revue de contrôle impossible : ${errorMessage(err)}`);
+    await failControlReview(d, `Enregistrement de la revue de contrôle impossible : ${errorMessage(err)}`);
     return;
   }
   try {
-    await withRetry(() =>
-      invoke("record_review_outcome", { workspaceId: d.workspaceId, reviewId: d.reviewId, outcome: { state: "done" } }),
+    await withRetry(
+      () => invoke("record_review_outcome", { workspaceId: d.workspaceId, reviewId: d.reviewId, outcome: { state: "done" } }),
+      d.retryDelayMs,
     );
   } catch (err) {
     markError(d, `Clôture de la revue de contrôle impossible : ${errorMessage(err)}`);
   }
+}
+
+const NO_PENDING_CONTROL = "Aucune revue de contrôle en attente";
+
+// Un appel relancé après une réponse perdue : « aucune revue en attente » n'est un succès que si le verdict est déjà enregistré.
+async function recordControlOutcome(d: Dispatch, outcome: ControlReviewOutcome): Promise<void> {
+  try {
+    await withRetry(
+      () => invoke("record_control_review_outcome", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId, outcome }),
+      d.retryDelayMs,
+    );
+  } catch (err) {
+    if (!errorMessage(err).includes(NO_PENDING_CONTROL)) throw err;
+    const stored = await readCorrection(d.workspaceId, d.sourceReviewId);
+    if (stored?.controlReview?.status === "done" && stored.controlReview.outcome?.verdict === outcome.verdict) return;
+    throw err;
+  }
+}
+
+// La correction s'arrête sur un blocage nommant l'orchestrateur (FR-025) ; si le blocage ne s'enregistre pas, le motif le dit.
+async function failControlReview(d: Dispatch, reason: string) {
+  let message = reason;
+  try {
+    await invoke("report_control_review_failure", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId, motif: reason });
+  } catch (err) {
+    message = `${reason} (blocage non enregistré : ${errorMessage(err)})`;
+  }
+  markError(d, message);
 }
 
 function invalidRead(d: Dispatch) {
@@ -435,6 +464,7 @@ async function handlePlan(d: Dispatch, raw: string) {
         reviewId: d.reviewId,
         paths: briefs,
       }),
+      d.retryDelayMs,
     );
     if (missing.length > 0) {
       fail(d, `Plan refusé : brief absent (${missing.join(", ")}).`);
@@ -508,8 +538,9 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
   }
   // L'orchestrateur de la PR reçoit l'affectation de la revue de contrôle : son terminal est relancé avant le message 1.
   if (control) {
+    // reviewId reste celui de la revue source : les recherches par orchestrateur la suivent (FR-032).
     store.getState().updateCard(orchestratorCardId, {
-      orchestrator: { reviewId: dispatchId, reviewFolder: folder, assignedAt: Date.now() },
+      orchestrator: { reviewId, reviewFolder: folder, assignedAt: Date.now(), controlReviewId: dispatchId },
       pendingLaunch: true,
     });
   }
@@ -519,6 +550,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     reviewId: dispatchId,
     sourceReviewId: reviewId,
     control,
+    retryDelayMs: control?.retryDelayMs ?? RETRY_DELAY_MS,
     orchestratorCardId,
     groupId: review.groupId,
     prRef: review.prRef,
@@ -549,7 +581,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
   }
   try {
     await awaitOrchestratorReady(store, orchestratorCardId);
-    await withRetry(() => sendLine(d, orchestratorCardId, planRequest(d)));
+    await withRetry(() => sendLine(d, orchestratorCardId, planRequest(d)), d.retryDelayMs);
   } catch (err) {
     fail(d, `Demande de plan non envoyée : ${errorMessage(err)}`);
     return;

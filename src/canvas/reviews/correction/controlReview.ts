@@ -1,11 +1,10 @@
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useWorkspaceStore } from "../../../workspaces/workspaceStore";
 import { errorMessage } from "../../images";
 import { useImportNotice } from "../../ImportNotice";
 import { startReviewDispatch, type ControlTarget } from "../reviewDispatch";
 import { CORRECTION_CONTROL_REVIEW_EVENT, type ControlReviewPayload } from "./types";
-
-const RETRY_DELAY_MS = 2000;
 
 function notify(message: string) {
   useImportNotice.getState().show([message]);
@@ -22,22 +21,34 @@ async function launch(payload: ControlReviewPayload) {
   const store = useWorkspaceStore.getState().open[payload.workspaceId]?.store;
   const orchestrator = store?.getState().nodes.find((n) => n.data.orchestrator?.reviewId === payload.reviewId);
   if (!orchestrator) {
-    notify(`Revue de contrôle impossible : orchestrateur introuvable pour la branche ${payload.branch}`);
+    await fail(payload, `orchestrateur introuvable pour la branche ${payload.branch}`);
     return;
   }
   const control: ControlTarget = {
     workspaceId: payload.workspaceId,
     worktree: payload.worktree,
     branch: payload.branch,
+    retryDelayMs: payload.retryDelayMs,
   };
   try {
     await startReviewDispatch(payload.reviewId, orchestrator.id, control);
   } catch {
-    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    await new Promise((resolve) => setTimeout(resolve, payload.retryDelayMs));
     try {
       await startReviewDispatch(payload.reviewId, orchestrator.id, control);
     } catch (err) {
-      notify(`Revue de contrôle impossible : ${errorMessage(err)}`);
+      await fail(payload, errorMessage(err));
     }
   }
+}
+
+// La correction s'arrête sur un blocage nommant l'orchestrateur (FR-025) ; si le blocage ne s'enregistre pas, le message le dit.
+async function fail(payload: ControlReviewPayload, reason: string) {
+  let message = `Revue de contrôle impossible : ${reason}`;
+  try {
+    await invoke("report_control_review_failure", { workspaceId: payload.workspaceId, reviewId: payload.reviewId, motif: reason });
+  } catch (err) {
+    message += ` (blocage non enregistré : ${errorMessage(err)})`;
+  }
+  notify(message);
 }

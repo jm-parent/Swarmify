@@ -50,6 +50,8 @@ fn main() {
             "read_correction",
             "resume_correction",
             "record_control_review_outcome",
+            "report_control_review_failure",
+            "record_task_result",
             "read_review_blocking_count",
             "answer_decision",
             "report_correction_dispatch",

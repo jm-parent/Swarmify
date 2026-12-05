@@ -123,6 +123,8 @@ export interface OrchestratorRole {
   reviewFolder: string;
   // Instant (ms) de l'affectation : une session lancée avant ne compte pas comme prête.
   assignedAt: number;
+  // Revue de contrôle en cours sur cette carte (`<reviewId>-control`) ; reviewId reste celui de la revue source.
+  controlReviewId?: string;
 }
 
 export type BoardNode = Node<CardData, CardType>;

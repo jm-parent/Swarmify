@@ -67,8 +67,8 @@ export interface ControlReviewPayload {
   reviewId: string;
   branch: string;
   worktree: string;
-  controlFolder: string;
   headSha: string;
+  retryDelayMs: number;
 }
 
 export type ControlVerdict = "green" | "red";

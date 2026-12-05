@@ -658,7 +658,7 @@ async function finishReviewers(store: ReturnType<typeof setup>["store"], reviewI
 }
 
 describe("startReviewDispatch : revue de contrôle (T029)", () => {
-  const target = { workspaceId: WS, worktree: "C:\\wt\\correction", branch: "swarmify/correction-c1" };
+  const target = { workspaceId: WS, worktree: "C:\\wt\\correction", branch: "swarmify/correction-c1", retryDelayMs: RETRY_DELAY_MS };
 
   it.each([
     [0, "green"],
@@ -695,6 +695,72 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
       outcome: { state: "done" },
     });
   });
+
+  it("la carte orchestrateur garde l'id de la revue source et porte la revue de contrôle (R5)", async () => {
+    const orchestrator = (reviewId: string) =>
+      [
+        { id: ORCH_CARD, type: "agent", position: { x: 0, y: 0 }, data: { orchestrator: { reviewId, reviewFolder: reviewFolder(reviewId), assignedAt: 0 } } },
+      ] as unknown as BoardNode[];
+    const { reviewId, store } = setup([planOf(reviewer("securite"))], orchestrator);
+    const controlId = `${reviewId}-control`;
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(controlId, [{ report: { kind: "text", raw: EMPTY_REPORT } }]);
+
+    const started = startReviewDispatch(reviewId, ORCH_CARD, target);
+    started.catch(() => {});
+    await vi.waitFor(() =>
+      expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.orchestrator?.controlReviewId).toBe(controlId),
+    );
+    store.getState().updateCard(ORCH_CARD, { spawnedAt: Date.now() });
+    await poll();
+
+    const card = store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.orchestrator;
+    expect(card).toEqual(expect.objectContaining({ reviewId, controlReviewId: controlId }));
+  });
+
+  it("un échec de lecture du décompte signale le blocage sur la revue source (R3)", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    const controlId = `${reviewId}-control`;
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "read_review_blocking_count" ? Promise.reject(new Error("décompte illisible")) : base?.(command, args),
+    );
+
+    await startReviewDispatch(reviewId, ORCH_CARD, target);
+    await finishReviewers(store, controlId, ["securite"]);
+    await vi.waitFor(() => expect(calls("report_control_review_failure")).toHaveLength(1), { timeout: 15000 });
+
+    expect(calls("report_control_review_failure")[0][1]).toEqual({
+      workspaceId: WS,
+      reviewId,
+      motif: expect.stringContaining("décompte illisible"),
+    });
+  }, 20000);
+
+  it("un résultat déjà enregistré avec le même verdict n'est pas un échec (R7)", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    const controlId = `${reviewId}-control`;
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    const recorded = {
+      controlReview: { status: "done", outcome: { verdict: "green", blockingFindings: 0, reviewFolder: reviewFolder(controlId) } },
+    };
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "read_review_blocking_count") return 0;
+      if (command === "record_control_review_outcome") throw new Error("Aucune revue de contrôle en attente");
+      if (command === "read_correction") return recorded;
+      return base?.(command, args);
+    });
+
+    await startReviewDispatch(reviewId, ORCH_CARD, target);
+    await finishReviewers(store, controlId, ["securite"]);
+    await vi.waitFor(() => expect(outcomes().slice(-1)).toEqual([{ state: "done" }]), { timeout: 15000 });
+
+    expect(calls("report_control_review_failure")).toHaveLength(0);
+  }, 20000);
 });
 
 describe("startReviewDispatch : rapport et fin de review (US4)", () => {
