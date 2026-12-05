@@ -39,7 +39,7 @@
 
 - [ ] T003 [P] Étendre le contrat de constat avec la gravité (`bloquant`, `majeur`, `mineur`, `information`, FR-002) et l'identifiant optionnel `commentId` du commentaire publié, dans `src-tauri/src/reviews.rs` et `src-tauri/src/review_comments.rs`. Les rapports existants restent lisibles.
 - [ ] T004 Définir `CorrectionRecord`, `Tache`, `ConstatEcarte`, `Alerte` et la machine d'états dans `src-tauri/src/review_correction.rs`, d'après `specs/012-correction-merge-pr/data-model.md`
-- [ ] T005 Lire et écrire `correction.json` (`version: 1`, camelCase, états en français) avec `write_atomic` de `src-tauri/src/hooks.rs`, dans `src-tauri/src/review_correction.rs`. Refuser une autre version à la lecture, comme `review.json` (`src-tauri/src/reviews.rs:440`). Dépend de T004
+- [ ] T005 Lire et écrire `correction.json` (`version: 1`, camelCase, états en français) avec `write_atomic` de `src-tauri/src/hooks.rs`, dans `src-tauri/src/review_correction.rs`. Refuser une autre version à la lecture, comme `review.json` (`src-tauri/src/reviews.rs:440`) (FR-029). Dépend de T004
 - [ ] T006 Verrou par PR sur le modèle de `ReviewLocks` (`src-tauri/src/reviews.rs:199-201`), dans `src-tauri/src/review_correction.rs` : une seule correction par PR, la suivante attend (FR-033). Dépend de T004
 - [ ] T007 Faire passer toutes les écritures de `review.json` faites par la correction par le verrou existant de `src-tauri/src/reviews.rs` (FR-030, 009 FR-018). Dépend de T006
 - [ ] T008 [P] Lire `.swarmify/correction.json` depuis la branche de base avec `git show <base>:.swarmify/correction.json`, et détecter les commandes build et tests par défaut, dans `src-tauri/src/review_correction.rs` (FR-008, research.md section 1). Fichier absent = détection seule
