@@ -52,6 +52,10 @@ export interface CorrectionRecord {
   headSha: string;
   state: CorrectionState;
   cycles: number;
+  // Tête sur laquelle la correction a été rebasée (absente tant qu'il n'y a pas eu de rebase).
+  targetHead?: string;
+  // Nombre de revues de contrôle lancées ; absent des enregistrements antérieurs à U18.
+  controlRuns?: number;
   triage: Constat[];
   tasks: Tache[];
   rejected: ConstatEcarte[];

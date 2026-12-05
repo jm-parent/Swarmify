@@ -141,7 +141,7 @@ function reviewIdsOnBoard(nodes: BoardNode[]): Set<string> {
 }
 
 // Reviews sans carte sur le canvas dont le groupe existe, dans l'ordre de création.
-// Une revue de contrôle (`<source>-control-<cycle>`) vit sur la carte de la PR source : elle n'est jamais une carte à part.
+// Une revue de contrôle (`<source>-control-<n>`, n = nombre de lancements) vit sur la carte de la PR source : elle n'est jamais une carte à part.
 const CONTROL_REVIEW_ID = /-control-\d+$/;
 
 function missingReviews(nodes: BoardNode[], listed: ReviewRecord[]): ReviewRecord[] {
