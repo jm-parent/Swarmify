@@ -66,9 +66,11 @@ function stateClass(state: StateName): string {
   return interaction ? `${base} ${interaction}` : base;
 }
 
-// Survol, focus et désactivé sont des interactions : le libellé d'agent reste Actif ou Repos.
+// Survol, focus et désactivé sont des interactions : le libellé reste Actif, Repos ou Erreur.
 function stateText(state: StateName): string {
-  return state === "actif" ? "Actif" : "Repos";
+  if (state === "actif") return "Actif";
+  if (state === "erreur") return "Erreur";
+  return "Repos";
 }
 
 function CommandBar({ state, animated }: StateProps) {

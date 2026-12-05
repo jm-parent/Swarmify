@@ -666,6 +666,7 @@ describe("DesignSystemPage", () => {
       const bar = cells[0].querySelector<HTMLElement>(".ds-command-bar.is-error");
       const input = bar?.querySelector<HTMLInputElement>('input[aria-label="Commande"]');
       expect(bar, "barre en erreur").not.toBeNull();
+      expect(bar?.querySelector(".ds-command-state")?.textContent, "libellé erreur").toContain("Erreur");
       expect(input?.getAttribute("aria-invalid"), "aria-invalid").toBe("true");
 
       const messageId = input?.getAttribute("aria-describedby");
