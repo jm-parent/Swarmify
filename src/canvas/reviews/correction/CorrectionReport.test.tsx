@@ -159,6 +159,28 @@ describe("CorrectionReport", () => {
     expect(container.textContent).not.toContain("En attente de réponse");
   });
 
+  it("affiche le libellé de l'option choisie et non son identifiant", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      record({
+        state: "en cours",
+        alertes: [
+          {
+            kind: "decision",
+            message: "Choix",
+            question: "Migrer ?",
+            options: [{ id: "oui-migrer", libelle: "Oui, migrer" }],
+            reponse: "oui-migrer",
+          },
+        ],
+      }),
+    );
+
+    await render();
+
+    expect(container.textContent).toContain("Réponse : Oui, migrer");
+    expect(container.textContent).not.toContain("oui-migrer");
+  });
+
   it("affiche un message de lecture illisible en role alert", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(readCorrection).mockRejectedValue(new Error("json invalide"));

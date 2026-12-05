@@ -156,7 +156,7 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
             </ul>
           )}
           {alerte.reponse ? (
-            <p>Réponse : {alerte.reponse}</p>
+            <p>Réponse : {alerte.options?.find((option) => option.id === alerte.reponse)?.libelle ?? alerte.reponse}</p>
           ) : (
             alerte.kind === "decision" && <p>En attente de réponse : voir la bannière de supervision</p>
           )}
