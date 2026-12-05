@@ -100,7 +100,7 @@ pub async fn prepare_review_worktree(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prepare_worktree(
+pub(crate) fn prepare_worktree(
     folder: &str,
     workspace_root: &Path,
     worktree: &Path,
