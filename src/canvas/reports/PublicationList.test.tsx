@@ -161,7 +161,8 @@ describe("PublicationList", () => {
     );
     expect(container.querySelector(".report-error-reason")).toBeNull();
     expect(container.querySelector(".publication-button")).toBeNull();
-    expect(container.querySelector(".publication-title")).toBeNull();
+    expect(container.querySelector(".publication-title")?.textContent).toBe("Avertissements");
+    expect(warning?.classList.contains("state-color-warn")).toBe(true);
   });
 
   it("affiche l'erreur quand GitHub refuse la nouvelle tentative", async () => {

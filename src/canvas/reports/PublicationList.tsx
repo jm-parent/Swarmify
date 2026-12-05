@@ -131,7 +131,7 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
     canPublish && target === undefined && targetRefusal === undefined && shownProposals.some(isRetryable);
 
   return (
-    <section className="publication-list" aria-label="Commentaires non publiés">
+    <section className="publication-list" aria-label="Publications">
       {actionError && <p role="alert" className="report-error-reason">{actionError}</p>}
       {shownProposals.length > 0 && (
         <>
@@ -192,13 +192,16 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
         </>
       )}
       {warnedProposals.length > 0 && (
-        <ul className="publication-warnings">
-          {warnedProposals.map((proposal) => (
-            <li key={proposal.id} className="report-message">
-              Avertissement : {proposal.reviewer} sur {proposal.path}:{proposal.line} : {proposal.reason}
-            </li>
-          ))}
-        </ul>
+        <>
+          <p className="publication-title">Avertissements</p>
+          <ul className="publication-warnings">
+            {warnedProposals.map((proposal) => (
+              <li key={proposal.id} className="state-color-warn">
+                Avertissement : {proposal.reviewer} sur {proposal.path}:{proposal.line} : {proposal.reason}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       {view.rejected.length > 0 && (
         <>

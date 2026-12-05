@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listenCorrectionUpdated, readCorrection } from "./correctionApi";
-import { type Alerte, type ConstatStatus, type CorrectionRecord } from "./types";
+import { type Alerte, type ConstatStatus, type ControlVerdict, type CorrectionRecord } from "./types";
 
 const STATUS_LABEL: Record<ConstatStatus, string> = {
   a_traiter: "à traiter",
@@ -11,6 +11,11 @@ const STATUS_LABEL: Record<ConstatStatus, string> = {
 };
 
 const STATUS_ORDER: ConstatStatus[] = ["a_traiter", "corrige", "ecarte", "echec"];
+
+const VERDICT_LABEL: Record<ControlVerdict, string> = {
+  green: "vert",
+  red: "rouge",
+};
 
 const ALERTE_LABEL: Record<Alerte["kind"], string> = {
   decision: "Décision",
@@ -24,6 +29,7 @@ type CorrectionReportProps = {
 
 export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProps) {
   const [record, setRecord] = useState<CorrectionRecord | null>(null);
+  const [readFailed, setReadFailed] = useState(false);
 
   useEffect(() => {
     let stopped = false;
@@ -31,6 +37,7 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
     let received = false;
     let unlisten: UnlistenFn | undefined;
     setRecord(null);
+    setReadFailed(false);
     listenCorrectionUpdated((next) => {
       if (stopped || next.reviewId !== reviewId) return;
       received = true;
@@ -46,7 +53,10 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
       (next) => {
         if (!stopped && !received) setRecord(next);
       },
-      (err: unknown) => console.error("Lecture du rapport de correction impossible :", err),
+      (err: unknown) => {
+        console.error("Lecture du rapport de correction impossible :", err);
+        if (!stopped && !received) setReadFailed(true);
+      },
     );
     return () => {
       stopped = true;
@@ -54,7 +64,16 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
     };
   }, [workspaceId, reviewId]);
 
-  if (record === null) return null;
+  if (record === null) {
+    if (!readFailed) return null;
+    return (
+      <section className="correction-report" aria-label="Rapport de correction">
+        <div role="alert" className="report-message report-error">
+          Correction illisible
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="correction-report" aria-label="Rapport de correction">
@@ -113,20 +132,35 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
           </p>
           {record.controlReview.outcome && (
             <p className="report-message">
-              Verdict : {record.controlReview.outcome.verdict} · points bloquants :{" "}
+              Verdict : {VERDICT_LABEL[record.controlReview.outcome.verdict]} · points bloquants :{" "}
               {record.controlReview.outcome.blockingFindings}
             </p>
           )}
         </>
       )}
       {(record.alertes ?? []).map((alerte, index) => (
-        <p
+        <div
           key={index}
           role={alerte.kind === "blocage" ? "alert" : undefined}
           className={alerte.kind === "blocage" ? "report-message report-error" : "report-message"}
         >
-          {ALERTE_LABEL[alerte.kind]} : {alerte.message}
-        </p>
+          <p>
+            {ALERTE_LABEL[alerte.kind]} : {alerte.message}
+          </p>
+          {alerte.question && <p>{alerte.question}</p>}
+          {alerte.options && alerte.options.length > 0 && (
+            <ul>
+              {alerte.options.map((option) => (
+                <li key={option.id}>{option.libelle}</li>
+              ))}
+            </ul>
+          )}
+          {alerte.reponse ? (
+            <p>Réponse : {alerte.reponse}</p>
+          ) : (
+            alerte.kind === "decision" && <p>En attente de réponse : voir la bannière de supervision</p>
+          )}
+        </div>
       ))}
     </section>
   );

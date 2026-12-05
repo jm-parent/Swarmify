@@ -118,6 +118,77 @@ describe("CorrectionReport", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("affiche la question, les options et l'attente d'une décision sans réponse", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      record({
+        state: "alerte",
+        alertes: [
+          {
+            kind: "decision",
+            message: "Choix de l'approche",
+            question: "Faut-il migrer la base ?",
+            options: [
+              { id: "oui", libelle: "Oui, migrer" },
+              { id: "non", libelle: "Non, garder" },
+            ],
+          },
+        ],
+      }),
+    );
+
+    await render();
+
+    expect(container.textContent).toContain("Faut-il migrer la base ?");
+    expect(container.textContent).toContain("Oui, migrer");
+    expect(container.textContent).toContain("Non, garder");
+    expect(container.textContent).toContain("En attente de réponse : voir la bannière de supervision");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("affiche la réponse d'une décision", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      record({
+        state: "en cours",
+        alertes: [{ kind: "decision", message: "Choix", question: "Migrer ?", reponse: "Oui" }],
+      }),
+    );
+
+    await render();
+
+    expect(container.textContent).toContain("Réponse : Oui");
+    expect(container.textContent).not.toContain("En attente de réponse");
+  });
+
+  it("affiche un message de lecture illisible en role alert", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(readCorrection).mockRejectedValue(new Error("json invalide"));
+
+    await render();
+
+    const alerts = container.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toBe("Correction illisible");
+    expect(consoleError).toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
+  it("affiche le verdict de contrôle en français", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      record({
+        state: "alerte",
+        controlReview: {
+          status: "done",
+          outcome: { verdict: "red", blockingFindings: 2, reviewFolder: "reviews/controle-1" },
+        },
+      }),
+    );
+
+    await render();
+
+    expect(container.textContent).toContain("Verdict : rouge · points bloquants : 2");
+    expect(container.textContent).not.toContain("red");
+  });
+
   it("ignore les mises à jour d'une autre review et se désabonne au démontage", async () => {
     vi.mocked(readCorrection).mockResolvedValue(record({ state: "en cours" }));
     await render();
