@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DesignSystemPage } from "./DesignSystemPage";
 import { CONTROL_SECTIONS, SectionIntro, TOASTS, type ControlSection, type StateName } from "./sections";
+import { SWARMIFY } from "./swarmifyElements";
 import { THEMES, themeToCssVars, type ThemeDefinition, type ThemeId } from "./themes";
 
 // Hypothèse : toute animation décorative porte une classe commençant par ds-anim ou ds-neon.
@@ -550,6 +551,7 @@ describe("DesignSystemPage", () => {
     expect(pageRoot(container).querySelector(".ds-neon-halo")).not.toBeNull();
     for (const id of HALO_SECTION_IDS) {
       const note = CONTROL_SECTIONS.find((candidate) => candidate.id === id)?.themeNote?.neon;
+      expect(note, id).toBeTruthy();
       expect(sectionOf(id).textContent, id).toContain(note);
     }
 
@@ -557,6 +559,7 @@ describe("DesignSystemPage", () => {
     expect(pageRoot(container).querySelector(".ds-neon-halo, .ds-anim-pulse")).toBeNull();
     for (const id of HALO_SECTION_IDS) {
       const section = CONTROL_SECTIONS.find((candidate) => candidate.id === id);
+      expect(section?.themeNote?.sobre, id).toBeTruthy();
       expect(sectionOf(id).textContent, id).toContain(section?.themeNote?.sobre);
       expect(sectionOf(id).textContent, id).not.toContain(section?.themeNote?.neon);
     }
@@ -602,6 +605,30 @@ describe("DesignSystemPage", () => {
       expect(page.querySelector(`${selector}.is-active`), `${selector} actif`).not.toBeNull();
       expect(page.querySelector(`${selector}.is-repos`), `${selector} repos`).not.toBeNull();
     }
+  });
+
+  it("documente la section Swarmify par son rôle, son usage et sa note de thème, avec les boucles de Néon seulement", async () => {
+    const container = await render();
+    const swarmifySection = () => {
+      const element = pageRoot(container).querySelector<HTMLElement>('section[aria-labelledby="ds-section-swarmify"]');
+      if (!element) throw new Error("Section absente : swarmify");
+      return element;
+    };
+
+    expect(swarmifySection().querySelector("h2.ds-section-title")?.textContent).toBe("Swarmify");
+
+    await chooseTheme(container, themeOf("neon"));
+    expect(swarmifySection().textContent).toContain(SWARMIFY.role);
+    expect(swarmifySection().textContent).toContain(SWARMIFY.usage);
+    expect(SWARMIFY.themeNote?.neon).toMatch(/boucle/i);
+    expect(swarmifySection().textContent).toContain(SWARMIFY.themeNote?.neon);
+    expect(swarmifySection().querySelector(".ds-anim-orb")).not.toBeNull();
+    expect(swarmifySection().querySelector(".ds-anim-beam")).not.toBeNull();
+
+    await chooseTheme(container, themeOf("sobre"));
+    expect(SWARMIFY.themeNote?.sobre).toBeTruthy();
+    expect(swarmifySection().textContent).toContain(SWARMIFY.themeNote?.sobre);
+    expect(swarmifySection().querySelector(".ds-anim-orb, .ds-anim-beam")).toBeNull();
   });
 
   it("écrit l'état de la barre de commande en texte, en plus de sa bordure", async () => {

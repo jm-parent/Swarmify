@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { SectionIntro, type ControlSection } from "./sections";
 import type { ThemeId } from "./themes";
 
 type ElementState = "actif" | "repos";
@@ -169,15 +170,25 @@ function ElementRow({
   );
 }
 
+export const SWARMIFY: ControlSection = {
+  id: "swarmify",
+  title: "Swarmify",
+  role: "Éléments de pilotage des agents : barre de commande, rail d'outils, zoom, cadre de groupe, cartes agent et carte de module.",
+  usage: "Envoyer une commande à un agent, lancer un outil, zoomer, regrouper des agents et lire leur état. L'état actif ou repos s'écrit en texte, pas seulement par la couleur.",
+  states: ["repos", "actif"],
+  themeNote: {
+    atelier: "Pas de boucle ni de lueur dans cette section : l'état actif se lit par son libellé.",
+    neon: "Boucles et lueurs propres à Néon : un orbe pulse dans la barre de commande active, un faisceau tourne autour du cadre de groupe actif, et les éléments actifs ont une lueur.",
+    sobre: "Pas de boucle ni de lueur dans Sobre clair : l'état actif se lit par son libellé.",
+  },
+};
+
 export function SwarmifyElements({ themeId }: { themeId: ThemeId }) {
   // Les décorations animées n'existent que dans le thème Néon : elles se démontent au changement de thème.
   const animated = themeId === "neon";
   return (
-    <section className="ds-section" aria-labelledby="ds-section-swarmify">
-      <h2 id="ds-section-swarmify" className="ds-section-title">
-        Swarmify
-      </h2>
-      <p className="ds-description">Barre de commande, rail d'outils, zoom, cadre de groupe, cartes agent et carte de module.</p>
+    <section className="ds-section" aria-labelledby={`ds-section-${SWARMIFY.id}`}>
+      <SectionIntro section={SWARMIFY} themeId={themeId} />
       <ElementRow title="Barre de commande" animated={animated} render={(props) => <CommandBar {...props} />} />
       <ElementRow title="Rail d'outils" animated={animated} render={(props) => <ToolRail {...props} />} />
       <ElementRow title="Zoom" animated={animated} render={(props) => <ZoomControl {...props} />} />
