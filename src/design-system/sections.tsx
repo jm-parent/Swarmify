@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { THEMES, type ThemeId } from "./themes";
 
 interface ControlSection {
@@ -246,6 +247,88 @@ const AGENT_STATUSES: Array<{ id: "running" | "done" | "error"; label: string; m
   { id: "error", label: "Erreur", marker: "!" },
 ];
 
+const CARDS: ControlSection = {
+  id: "cards",
+  title: "Cartes",
+  role: "Présenter un élément qu'on peut choisir : une carte agent ou un module se survole, se sélectionne au clavier et se désactive quand elle n'est pas disponible.",
+  usage: "Le survol soulève la carte et colore sa bordure, l'état actif l'enfonce et marque sa bordure, le focus clavier trace un contour, le désactivé est estompé et son contour pointillé.",
+};
+
+interface CardState {
+  label: string;
+  className?: string;
+  disabled?: boolean;
+}
+
+const CARD_STATES: CardState[] = [
+  { label: "repos" },
+  { label: "survol", className: "is-hover" },
+  { label: "focus", className: "is-focus" },
+  { label: "actif", className: "is-active" },
+  { label: "désactivé", disabled: true },
+];
+
+const OVERLAYS: ControlSection = {
+  id: "overlays",
+  title: "Dialogues et popovers",
+  role: "Afficher une décision ou une aide contextuelle au-dessus de la page : le dialogue demande une confirmation, le popover donne une précision attachée à son déclencheur.",
+  usage: "Le déclencheur porte aria-expanded. Ouvert, le panneau apparaît à côté du contrôle ; le focus clavier trace un contour sur le panneau. Les démos restent dans la page, qui reste utilisable.",
+};
+
+interface OverlayState {
+  id: "closed" | "open" | "focus";
+  label: string;
+}
+
+const OVERLAY_STATES: OverlayState[] = [
+  { id: "closed", label: "fermé" },
+  { id: "open", label: "ouvert" },
+  { id: "focus", label: "focus" },
+];
+
+const OVERLAY_KINDS: Array<{ id: "dialog" | "popover"; label: string; trigger: string }> = [
+  { id: "dialog", label: "Dialogue", trigger: "Supprimer" },
+  { id: "popover", label: "Popover", trigger: "Trier" },
+];
+
+function OverlayPanel({
+  kind,
+  id,
+  focused,
+  onClose,
+}: {
+  kind: (typeof OVERLAY_KINDS)[number]["id"];
+  id: string;
+  focused: boolean;
+  onClose?: () => void;
+}) {
+  const className = focused ? "is-focus" : undefined;
+  if (kind === "popover") {
+    return (
+      <div id={id} className={["ds-popover", className].filter(Boolean).join(" ")}>
+        <p>Trier par date de lancement.</p>
+      </div>
+    );
+  }
+  const titleId = `${id}-title`;
+  return (
+    <div id={id} role="dialog" aria-labelledby={titleId} tabIndex={-1} className={["ds-dialog", className].filter(Boolean).join(" ")}>
+      <h3 id={titleId} className="ds-dialog-title">
+        Supprimer l'agent ?
+      </h3>
+      <p className="ds-dialog-body">Le journal de l'agent sera effacé.</p>
+      <div className="ds-dialog-actions">
+        <button type="button" className="ds-btn ds-btn-ghost" onClick={onClose}>
+          Annuler
+        </button>
+        <button type="button" className="ds-btn ds-btn-primary" onClick={onClose}>
+          Supprimer
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const ANIMATIONS: ControlSection = {
   id: "animations",
   title: "Animations",
@@ -255,6 +338,8 @@ const ANIMATIONS: ControlSection = {
 
 export function ControlSections({ themeId }: { themeId: ThemeId }) {
   const expressive = THEMES.find((theme) => theme.id === themeId)?.motion === "expressif";
+  // Tenu par la page, hors de tout élément keyé sur le thème : le dialogue reste ouvert au changement de thème.
+  const [liveDialogOpen, setLiveDialogOpen] = useState(false);
 
   return (
     <>
@@ -436,6 +521,107 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
             </li>
           ))}
         </ul>
+      </section>
+      <section className="ds-section" aria-labelledby={`ds-section-${CARDS.id}`}>
+        <h2 id={`ds-section-${CARDS.id}`} className="ds-section-title">
+          {CARDS.title}
+        </h2>
+        <p className="ds-description">{CARDS.role}</p>
+        <p className="ds-description">{CARDS.usage}</p>
+        <div className="ds-table-scroll">
+          <table className="ds-button-matrix">
+            <thead>
+              <tr>
+                <th scope="col">Carte</th>
+                {CARD_STATES.map((state) => (
+                  <th key={state.label} scope="col">
+                    {state.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-family="card">
+                <th scope="row">Carte agent</th>
+                {CARD_STATES.map((state) => (
+                  <td key={state.label}>
+                    <button
+                      type="button"
+                      className={["ds-card", state.className].filter(Boolean).join(" ")}
+                      aria-label={`Carte agent, état ${state.label}`}
+                      disabled={state.disabled}
+                    >
+                      <span className="ds-card-title">Agent de revue</span>
+                      <span className="ds-card-body">Prêt à lancer</span>
+                    </button>
+                  </td>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section className="ds-section" aria-labelledby={`ds-section-${OVERLAYS.id}`}>
+        <h2 id={`ds-section-${OVERLAYS.id}`} className="ds-section-title">
+          {OVERLAYS.title}
+        </h2>
+        <p className="ds-description">{OVERLAYS.role}</p>
+        <p className="ds-description">{OVERLAYS.usage}</p>
+        <div className="ds-table-scroll">
+          <table className="ds-button-matrix ds-overlay-matrix">
+            <thead>
+              <tr>
+                <th scope="col">Élément</th>
+                {OVERLAY_STATES.map((state) => (
+                  <th key={state.id} scope="col">
+                    {state.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {OVERLAY_KINDS.map((kind) => (
+                <tr key={kind.id} data-family={kind.id}>
+                  <th scope="row">{kind.label}</th>
+                  {OVERLAY_STATES.map((state) => {
+                    const open = state.id !== "closed";
+                    const panelId = `ds-${kind.id}-demo-${state.id}`;
+                    return (
+                      <td key={state.id}>
+                        <div className="ds-overlay-demo" data-state={state.label}>
+                          <button
+                            type="button"
+                            className="ds-btn ds-btn-ghost"
+                            aria-expanded={open}
+                            aria-controls={open ? panelId : undefined}
+                            aria-label={`${kind.label}, état ${state.label}`}
+                          >
+                            {kind.trigger}
+                          </button>
+                          {open && <OverlayPanel kind={kind.id} id={panelId} focused={state.id === "focus"} />}
+                        </div>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="ds-overlay-live" data-state={liveDialogOpen ? "ouvert" : "fermé"}>
+          <button
+            type="button"
+            className="ds-btn ds-btn-pill"
+            aria-expanded={liveDialogOpen}
+            aria-controls={liveDialogOpen ? "ds-live-dialog" : undefined}
+            onClick={() => setLiveDialogOpen((open) => !open)}
+          >
+            {liveDialogOpen ? "Fermer le dialogue" : "Ouvrir le dialogue"}
+          </button>
+          {liveDialogOpen && (
+            <OverlayPanel kind="dialog" id="ds-live-dialog" focused={false} onClose={() => setLiveDialogOpen(false)} />
+          )}
+        </div>
       </section>
       <section className="ds-section" aria-labelledby={`ds-section-${ANIMATIONS.id}`}>
         <h2 id={`ds-section-${ANIMATIONS.id}`} className="ds-section-title">

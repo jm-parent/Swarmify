@@ -118,7 +118,9 @@ describe("DesignSystemPage", () => {
 
   it("rend chaque variante de bouton dans chaque état", async () => {
     const container = await render();
-    const buttons = Array.from(pageRoot(container).querySelectorAll<HTMLButtonElement>(".ds-btn"));
+    const buttonsSection = pageRoot(container).querySelector<HTMLElement>('section[aria-labelledby="ds-section-buttons"]');
+    if (!buttonsSection) throw new Error("Section Boutons absente");
+    const buttons = Array.from(buttonsSection.querySelectorAll<HTMLButtonElement>(".ds-btn"));
 
     for (const variant of ["primary", "ghost", "pill", "icon"]) {
       const ofVariant = buttons.filter((button) => button.classList.contains(`ds-btn-${variant}`));
@@ -189,5 +191,64 @@ describe("DesignSystemPage", () => {
     for (const status of statuses) {
       expect(status.querySelector(".ds-badge-label")?.textContent?.trim(), "libellé de statut").toBeTruthy();
     }
+  });
+
+  it("rend la carte dans chaque état, avec son libellé d'état", async () => {
+    const container = await render();
+    const row = pageRoot(container).querySelector<HTMLElement>('tr[data-family="card"]');
+    if (!row) throw new Error("Ligne absente : card");
+
+    const cards = Array.from(row.querySelectorAll<HTMLButtonElement>(".ds-card"));
+    expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual([
+      "Carte agent, état repos",
+      "Carte agent, état survol",
+      "Carte agent, état focus",
+      "Carte agent, état actif",
+      "Carte agent, état désactivé",
+    ]);
+    expect(cards.map((card) => card.classList.contains("is-hover")), "survol").toEqual([false, true, false, false, false]);
+    expect(cards.map((card) => card.classList.contains("is-focus")), "focus").toEqual([false, false, true, false, false]);
+    expect(cards.map((card) => card.classList.contains("is-active")), "actif").toEqual([false, false, false, true, false]);
+    expect(cards.map((card) => card.disabled), "désactivé").toEqual([false, false, false, false, true]);
+  });
+
+  it("rend le dialogue et le popover dans les états fermé, ouvert et focus", async () => {
+    const container = await render();
+    const page = pageRoot(container);
+
+    for (const kind of ["dialog", "popover"]) {
+      const row = page.querySelector<HTMLElement>(`tr[data-family="${kind}"]`);
+      if (!row) throw new Error(`Ligne absente : ${kind}`);
+      const demos = Array.from(row.querySelectorAll<HTMLElement>(".ds-overlay-demo"));
+      expect(demos.map((demo) => demo.dataset.state), kind).toEqual(["fermé", "ouvert", "focus"]);
+      expect(demos.map((demo) => demo.querySelector("button")?.getAttribute("aria-expanded")), `${kind} aria-expanded`).toEqual([
+        "false",
+        "true",
+        "true",
+      ]);
+      expect(demos.map((demo) => demo.querySelector('[role="dialog"], .ds-popover') !== null), `${kind} panneau`).toEqual([
+        false,
+        true,
+        true,
+      ]);
+      expect(demos.map((demo) => demo.querySelector(".is-focus") !== null), `${kind} focus`).toEqual([false, false, true]);
+    }
+  });
+
+  it("un dialogue ouvert reste ouvert après un changement de thème", async () => {
+    const container = await render();
+    const liveTrigger = () => container.querySelector<HTMLButtonElement>(".ds-overlay-live > button");
+
+    await act(async () => {
+      liveTrigger()?.click();
+    });
+    expect(liveTrigger()?.getAttribute("aria-expanded")).toBe("true");
+
+    await chooseTheme(container, themeOf("neon"));
+
+    expect(pageRoot(container).dataset.theme).toBe("neon");
+    expect(liveTrigger()?.getAttribute("aria-expanded"), "après changement de thème").toBe("true");
+    expect(container.querySelector(".ds-overlay-live")?.getAttribute("data-state")).toBe("ouvert");
+    expect(container.querySelector('.ds-overlay-live [role="dialog"]')).not.toBeNull();
   });
 });

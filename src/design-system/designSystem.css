@@ -769,6 +769,120 @@
   font-weight: 700;
 }
 
+/* Cartes : survol soulève et colore la bordure ; actif enfonce ; focus trace un contour ; désactivé est estompé. Les démos is-hover, is-active et is-focus gardent leur rendu. */
+.ds-page .ds-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 180px;
+  max-width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 10px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ds-page .ds-card-title {
+  font-weight: 600;
+}
+
+.ds-page .ds-card-body {
+  color: var(--ds-text-muted);
+  font-size: 12px;
+}
+
+.ds-page .ds-card:hover:not(:disabled):not(:active):not(.is-active):not(.is-focus),
+.ds-page .ds-card.is-hover {
+  border-color: var(--ds-accent-text);
+  transform: translateY(-1px);
+}
+
+.ds-page .ds-card:active:not(:disabled),
+.ds-page .ds-card.is-active {
+  border-color: var(--ds-text);
+  box-shadow: inset 0 0 0 1px var(--ds-text);
+  transform: translateY(1px);
+}
+
+.ds-page .ds-card:focus-visible,
+.ds-page .ds-card.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+.ds-page .ds-card:disabled {
+  opacity: 0.45;
+  border-style: dashed;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-card {
+    transition:
+      transform 150ms ease,
+      opacity 150ms ease;
+  }
+}
+
+/* Dialogues et popovers : panneaux dans le flux de la page (jamais en position fixe), fermés ou ouverts selon l'état testé. */
+.ds-page .ds-overlay-demo,
+.ds-page .ds-overlay-live {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ds-page .ds-dialog,
+.ds-page .ds-popover {
+  box-sizing: border-box;
+  width: 240px;
+  max-width: 100%;
+  padding: 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 10px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 13px;
+}
+
+.ds-page .ds-dialog-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ds-text);
+}
+
+.ds-page .ds-dialog-body {
+  margin-top: 4px;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+}
+
+.ds-page .ds-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.ds-page .ds-dialog:focus-visible,
+.ds-page .ds-dialog.is-focus,
+.ds-page .ds-popover.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
 /* Seules la pastille de la bascule et le point du bouton radio sont animés, en transform, sans boucle ; absents si la réduction des animations est demandée. */
 @media (prefers-reduced-motion: no-preference) {
   .ds-page .ds-switch-thumb,
