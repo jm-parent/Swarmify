@@ -397,6 +397,28 @@ describe("DesignSystemPage", () => {
     }
   });
 
+  it("écrit le libellé Claude ou Codex en texte dans chaque carte agent, dans les états actif et repos", async () => {
+    const container = await render();
+    const cards = Array.from(pageRoot(container).querySelectorAll<HTMLElement>(".ds-agent-card"));
+    const backends = ["Claude", "Codex"];
+
+    const rendered = cards.map((card) => {
+      const labels = backends.filter((backend) => card.textContent?.includes(backend));
+      expect(labels, `libellé backend : « ${card.textContent} »`).toHaveLength(1);
+      const stateText = card.querySelector(".ds-agent-state")?.textContent ?? "";
+      return { backend: labels[0], state: ["Actif", "Repos"].find((label) => stateText.includes(label)) };
+    });
+
+    for (const backend of backends) {
+      for (const state of ["Actif", "Repos"]) {
+        expect(
+          rendered.some((card) => card.backend === backend && card.state === state),
+          `carte ${backend} dans l'état ${state}`,
+        ).toBe(true);
+      }
+    }
+  });
+
   it("présente les états actif et repos des éléments Swarmify", async () => {
     const container = await render();
     const page = pageRoot(container);
