@@ -548,6 +548,10 @@ pub fn rebase_onto(
     cible: &str,
     new_head: &str,
 ) -> Result<Result<(), StopReason>, String> {
+    // Déjà rebasée sur `new_head` (rejeu après une écriture perdue) : rejouer `cible..HEAD` dupliquerait les commits.
+    if git_stdout(worktree, &["merge-base", "--is-ancestor", new_head, "HEAD"]).is_ok() {
+        return Ok(Ok(()));
+    }
     let head_before = git_stdout(worktree, &["rev-parse", "HEAD"])?;
     let Err(rebase_err) = git_stdout(worktree, &["rebase", "--onto", new_head, cible]) else {
         return Ok(Ok(()));
@@ -1154,5 +1158,17 @@ deleted file mode 100644\n\
         assert!(matches!(rebase_onto(&dir, &cible, &new_head), Ok(Ok(()))));
         assert_eq!(git_line(&dir, &["rev-parse", "HEAD^"]), new_head);
         assert_eq!(git_line(&dir, &["log", "-1", "--format=%s"]), "correction");
+    }
+
+    #[test]
+    fn rebase_onto_is_a_no_op_once_the_correction_sits_on_new_head() {
+        let (dir, cible, _correction, new_head) =
+            rebase_fixture("rebase-replay", "two", "a.txt");
+        assert!(matches!(rebase_onto(&dir, &cible, &new_head), Ok(Ok(()))));
+        let rebased = git_line(&dir, &["rev-parse", "HEAD"]);
+        assert!(matches!(rebase_onto(&dir, &cible, &new_head), Ok(Ok(()))));
+        assert_eq!(git_line(&dir, &["rev-parse", "HEAD"]), rebased);
+        assert_eq!(git_line(&dir, &["rev-list", "--count", &format!("{new_head}..HEAD")]), "1");
+        assert_eq!(git_line(&dir, &["show", "HEAD:b.txt"]), "mine");
     }
 }
