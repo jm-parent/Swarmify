@@ -1,0 +1,65 @@
+export type CorrectionState = "en attente" | "en cours" | "terminée" | "arrêtée" | "interrompue" | "alerte";
+
+export type ConstatSeverity = "bloquant" | "majeur" | "mineur" | "information";
+
+export type ConstatStatus = "a_traiter" | "corrige" | "ecarte" | "echec";
+
+export interface Constat {
+  id: string;
+  severity: ConstatSeverity;
+  path: string;
+  line: number;
+  commentId?: string;
+  status: ConstatStatus;
+}
+
+export type TacheState = "en attente" | "en cours" | "terminée" | "échec";
+
+export interface Tache {
+  id: string;
+  constatIds: string[];
+  agent: string;
+  state: TacheState;
+  commitSha?: string;
+}
+
+export interface ConstatEcarte {
+  constatId: string;
+  justification: string;
+}
+
+export interface AlerteOption {
+  id: string;
+  libelle: string;
+}
+
+export type AlerteKind = "decision" | "blocage";
+
+export interface Alerte {
+  kind: AlerteKind;
+  message: string;
+  agent?: string;
+  question?: string;
+  options?: AlerteOption[];
+  reponse?: string;
+}
+
+export interface CorrectionRecord {
+  version: 1;
+  reviewId: string;
+  headSha: string;
+  state: CorrectionState;
+  cycles: number;
+  triage: Constat[];
+  tasks: Tache[];
+  rejected: ConstatEcarte[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CorrectionAlertPayload extends Omit<Alerte, "reponse"> {
+  reviewId: string;
+}
+
+export const CORRECTION_UPDATED_EVENT = "correction://updated";
+export const CORRECTION_ALERT_EVENT = "correction://alert";
