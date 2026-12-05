@@ -372,4 +372,24 @@ describe("DesignSystemPage", () => {
 
     expect(focusRules.length).toBeGreaterThan(0);
   });
+
+  it("rend neuf cartes agent, chacune avec un libellé Claude ou Codex", async () => {
+    const container = await render();
+    const cards = Array.from(pageRoot(container).querySelectorAll<HTMLElement>(".ds-agent-card"));
+
+    expect(cards).toHaveLength(9);
+    for (const card of cards) {
+      expect(card.querySelector(".ds-agent-provider")?.textContent?.trim()).toMatch(/^(Claude|Codex)$/);
+    }
+  });
+
+  it("présente les états actif et repos des éléments Swarmify", async () => {
+    const container = await render();
+    const page = pageRoot(container);
+
+    for (const selector of [".ds-agent-card", ".ds-group-frame", ".ds-command-bar", ".ds-tool-rail", ".ds-zoom", ".ds-module-card"]) {
+      expect(page.querySelector(`${selector}.is-active`), `${selector} actif`).not.toBeNull();
+      expect(page.querySelector(`${selector}.is-repos`), `${selector} repos`).not.toBeNull();
+    }
+  });
 });

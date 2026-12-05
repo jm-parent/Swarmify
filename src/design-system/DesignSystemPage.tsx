@@ -40,7 +40,7 @@ export function DesignSystemPage({ onClose }: { onClose: () => void }) {
         ))}
       </div>
       <ControlSections themeId={themeId} />
-      <SwarmifyElements />
+      <SwarmifyElements themeId={themeId} />
     </div>
   );
 }
