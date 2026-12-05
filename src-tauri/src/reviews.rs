@@ -441,7 +441,7 @@ fn record_review_outcome_in(
     update_review_in(locks, review_id, dir, |record| {
         let before = record.state;
         apply_outcome(record, outcome, now_ms());
-        reached_done = starts_correction(before, record.state);
+        reached_done = starts_correction(before, record.state) && !record.dismissed;
     })?;
     Ok(reached_done)
 }
@@ -1025,6 +1025,24 @@ mod tests {
         );
         assert!(
             !record_review_outcome_in(&locks, "rev-1", &dir, outcome(ReviewState::Done)).unwrap()
+        );
+    }
+
+    #[test]
+    fn outcome_does_not_start_correction_for_dismissed_review() {
+        let tmp = TempReviews::new("outcome-dismissed-transition");
+        tmp.write_review("rev-1", &review_json("rev-1", "running", 1, true));
+        let dir = tmp.0.join("rev-1");
+        let locks = ReviewLocks::default();
+        assert!(
+            !record_review_outcome_in(&locks, "rev-1", &dir, outcome(ReviewState::Done)).unwrap()
+        );
+        assert_eq!(read_review_record(&dir).unwrap().state, ReviewState::Done);
+
+        tmp.write_review("rev-2", &review_json("rev-2", "running", 1, false));
+        let dir = tmp.0.join("rev-2");
+        assert!(
+            record_review_outcome_in(&locks, "rev-2", &dir, outcome(ReviewState::Done)).unwrap()
         );
     }
 
