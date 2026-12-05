@@ -49,6 +49,7 @@ fn main() {
             "start_correction",
             "read_correction",
             "resume_correction",
+            "answer_decision",
             "report_correction_dispatch",
         ])),
     )

@@ -56,6 +56,7 @@
     "allow-start-correction",
     "allow-read-correction",
     "allow-resume-correction",
+    "allow-answer-decision",
     "allow-report-correction-dispatch"
   ]
 }

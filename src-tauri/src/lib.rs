@@ -83,6 +83,7 @@ pub fn run() {
             review_correction::start_correction,
             review_correction::read_correction,
             review_correction::resume_correction,
+            review_correction::answer_decision,
             review_correction::report_correction_dispatch,
         ])
         .run(tauri::generate_context!())

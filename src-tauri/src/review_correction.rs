@@ -271,6 +271,26 @@ pub(crate) fn with_single_retry<T>(
     attempt()
 }
 
+/// Relance une fois une étape en échec après `delay_ms` (FR-035). Les alertes `decision` n'y passent jamais.
+pub(crate) fn retry_failed_step<T>(
+    delay_ms: u64,
+    attempt: impl Fn() -> T,
+    is_failure: impl Fn(&T) -> bool,
+) -> T {
+    retry_with_pause(delay_ms, attempt, is_failure, |ms| {
+        thread::sleep(Duration::from_millis(ms))
+    })
+}
+
+fn retry_with_pause<T>(
+    delay_ms: u64,
+    attempt: impl Fn() -> T,
+    is_failure: impl Fn(&T) -> bool,
+    pause: impl Fn(u64),
+) -> T {
+    with_single_retry(delay_ms, attempt, is_failure, pause)
+}
+
 /// Verrou par PR, sur le modèle de `ReviewLocks` : une seule correction à la fois (FR-033).
 #[derive(Default)]
 pub struct CorrectionLocks(Mutex<HashMap<String, Arc<Mutex<()>>>>);
@@ -1102,6 +1122,209 @@ fn record_task_result_with(
     })?
 }
 
+const DECISION_OPEN: &str = "[[swarmify:decision]]";
+const DECISION_CLOSE: &str = "[[/swarmify:decision]]";
+
+/// Demande de décision lue dans la sortie d'un agent (research.md section 8).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct DecisionRequest {
+    pub question: String,
+    pub explication: String,
+    pub options: Vec<AlerteOption>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DecisionBlock {
+    question: String,
+    explication: String,
+    options: Vec<DecisionOptionBlock>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DecisionOptionBlock {
+    id: String,
+    libelle: String,
+}
+
+/// Lit l'unique bloc de décision d'une sortie d'agent. Sans bloc, il n'y a pas de décision (`None`).
+pub(crate) fn parse_decision_block(body: &str) -> Result<Option<DecisionRequest>, String> {
+    let mut blocks: Vec<String> = Vec::new();
+    let mut open: Option<String> = None;
+    for line in body.lines() {
+        match line.trim() {
+            DECISION_OPEN => {
+                if open.is_some() {
+                    return Err("bloc de décision imbriqué".to_string());
+                }
+                open = Some(String::new());
+            }
+            DECISION_CLOSE => {
+                let content = open
+                    .take()
+                    .ok_or_else(|| "fin de bloc de décision sans début".to_string())?;
+                blocks.push(content);
+            }
+            _ => {
+                if let Some(content) = open.as_mut() {
+                    content.push_str(line);
+                    content.push('\n');
+                }
+            }
+        }
+    }
+    if open.is_some() {
+        return Err("bloc de décision non fermé".to_string());
+    }
+    match blocks.as_slice() {
+        [] => Ok(None),
+        [content] => parse_decision_json(content).map(Some),
+        _ => Err(format!("{} blocs de décision, un seul attendu", blocks.len())),
+    }
+}
+
+fn parse_decision_json(body: &str) -> Result<DecisionRequest, String> {
+    let block: DecisionBlock = serde_json::from_str(body)
+        .map_err(|err| format!("bloc de décision invalide : {err}"))?;
+    let question = block.question.trim();
+    if question.is_empty() {
+        return Err("bloc de décision invalide : question vide".to_string());
+    }
+    if block.options.len() < 2 {
+        return Err("bloc de décision invalide : au moins deux options attendues".to_string());
+    }
+    let mut ids = HashSet::new();
+    let mut options = Vec::new();
+    for option in block.options {
+        let id = option.id.trim();
+        let libelle = option.libelle.trim();
+        if id.is_empty() || libelle.is_empty() {
+            return Err("bloc de décision invalide : option sans id ou sans libellé".to_string());
+        }
+        if !ids.insert(id.to_string()) {
+            return Err(format!(
+                "bloc de décision invalide : id d'option en double : {id}"
+            ));
+        }
+        options.push(AlerteOption {
+            id: id.into(),
+            libelle: libelle.into(),
+        });
+    }
+    Ok(DecisionRequest {
+        question: question.into(),
+        explication: block.explication.trim().into(),
+        options,
+    })
+}
+
+/// Ouvre une alerte `decision` sur une correction `en cours` ; la tâche reste `en cours` (FR-026).
+pub(crate) fn raise_decision(
+    record: &mut CorrectionRecord,
+    request: DecisionRequest,
+    agent: &str,
+    now: u64,
+) -> Result<Alerte, String> {
+    if record.state != CorrectionState::Running {
+        return Err("décision refusée : la correction n'est pas en cours".to_string());
+    }
+    if !is_valid_reviewer_name(agent) {
+        return Err(format!("nom d'agent invalide : {agent}"));
+    }
+    if record
+        .alertes
+        .iter()
+        .any(|alerte| alerte.kind == AlerteKind::Decision && alerte.reponse.is_none())
+    {
+        return Err("décision refusée : une décision attend déjà une réponse".to_string());
+    }
+    let message = if request.explication.is_empty() {
+        request.question.clone()
+    } else {
+        request.explication.clone()
+    };
+    let alerte = Alerte {
+        kind: AlerteKind::Decision,
+        message,
+        agent: Some(agent.into()),
+        question: Some(request.question),
+        options: request.options,
+        reponse: None,
+    };
+    record.state = CorrectionState::Alert;
+    record.updated_at = now;
+    record.alertes.push(alerte.clone());
+    Ok(alerte)
+}
+
+/// Persiste l'alerte `decision` sous le verrou de la PR, puis émet le record et l'alerte.
+fn raise_decision_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    request: DecisionRequest,
+    agent: &str,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        let alerte = raise_decision(&mut record, request, agent, now_ms())?;
+        write_correction_record(dir, &record)?;
+        log_emit_failure("correction", emit_updated(&record));
+        log_emit_failure("alerte de décision", emit_alert(&alerte));
+        Ok(record)
+    })?
+}
+
+/// Enregistre le choix sur l'alerte `decision` ouverte et repasse la correction `en cours` (T057).
+/// La relance de l'agent avec ce choix revient au pipeline.
+pub(crate) fn apply_decision_answer(
+    record: &mut CorrectionRecord,
+    option_id: &str,
+    now: u64,
+) -> Result<(), String> {
+    if record.state != CorrectionState::Alert {
+        return Err("réponse refusée : la correction n'est pas en alerte".to_string());
+    }
+    let alerte = record
+        .alertes
+        .iter_mut()
+        .find(|alerte| alerte.kind == AlerteKind::Decision && alerte.reponse.is_none())
+        .ok_or_else(|| "réponse refusée : aucune décision ouverte".to_string())?;
+    if !alerte.options.iter().any(|option| option.id == option_id) {
+        return Err(format!("option inconnue : {option_id}"));
+    }
+    alerte.reponse = Some(option_id.into());
+    record.state = CorrectionState::Running;
+    record.updated_at = now;
+    Ok(())
+}
+
+/// Enregistre la réponse sous le verrou de la PR, puis émet le record.
+pub(crate) fn answer_decision_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    option_id: &str,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        apply_decision_answer(&mut record, option_id, now_ms())?;
+        write_correction_record(dir, &record)?;
+        log_emit_failure("correction", emit_updated(&record));
+        Ok(record)
+    })?
+}
+
 fn read_correction_in(dir: &Path) -> Result<Option<CorrectionRecord>, String> {
     if !dir.join(CORRECTION_FILE).is_file() {
         return Ok(None);
@@ -1212,6 +1435,24 @@ pub async fn report_correction_dispatch(
     .map_err(|err| err.to_string())?
 }
 
+#[tauri::command]
+pub async fn answer_decision(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    option_id: String,
+) -> Result<CorrectionRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let locks = app.state::<CorrectionLocks>();
+        answer_decision_with(&dir, &workspace_id, &review_id, &locks, &option_id, |record| {
+            emit_correction_updated(&app, record)
+        })
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
@@ -1234,7 +1475,8 @@ mod tests {
         create_correction_worktree, dev_commit_message, git_stdout, initial_dispatch_plan,
         order_tasks, parse_correction_config, parse_triage, read_base_correction_config,
         read_correction_record, read_triage, record_task_result_with, report_dispatch_with,
-        resolve_correction_settings, resume_correction_with, start_correction_with, start_task,
+        answer_decision_with, parse_decision_block, raise_decision, resolve_correction_settings,
+        resume_correction_with, retry_with_pause, start_correction_with, start_task,
         start_task_with, triage_constats, update_review_json_locked, validate_dispatch_plan,
         with_pr_lock,
         with_single_retry, write_correction_record,
@@ -2202,6 +2444,164 @@ mod tests {
             read_correction_record(&dir.0).unwrap().alertes,
             record.alertes
         );
+    }
+
+    const DECISION_BODY: &str = r#"{
+  "question": "Quelle option ?",
+  "explication": "Deux correctifs possibles.",
+  "options": [
+    { "id": "a", "libelle": "Option A" },
+    { "id": "b", "libelle": "Option B" }
+  ]
+}"#;
+
+    fn decision_output(body: &str) -> String {
+        format!("sortie de l'agent\n[[swarmify:decision]]\n{body}\n[[/swarmify:decision]]\nfin\n")
+    }
+
+    fn decision_request() -> super::DecisionRequest {
+        parse_decision_block(&decision_output(DECISION_BODY))
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn decision_block_parses_one_block_and_reads_none_without_it() {
+        let request = decision_request();
+        assert_eq!(request.question, "Quelle option ?");
+        assert_eq!(request.explication, "Deux correctifs possibles.");
+        assert_eq!(request.options.len(), 2);
+        assert_eq!(parse_decision_block("aucun bloc").unwrap(), None);
+    }
+
+    #[test]
+    fn malformed_decision_blocks_are_refused() {
+        let one_option = r#"{"question":"Q","explication":"","options":[{"id":"a","libelle":"A"}]}"#;
+        assert!(parse_decision_block(&decision_output(one_option)).is_err());
+        let duplicate = r#"{"question":"Q","explication":"","options":[{"id":"a","libelle":"A"},{"id":" a ","libelle":"B"}]}"#;
+        assert!(parse_decision_block(&decision_output(duplicate)).is_err());
+        let unknown_key = r#"{"question":"Q","explication":"","options":[{"id":"a","libelle":"A"},{"id":"b","libelle":"B"}],"extra":1}"#;
+        assert!(parse_decision_block(&decision_output(unknown_key)).is_err());
+        let two_blocks = format!(
+            "{}{}",
+            decision_output(DECISION_BODY),
+            decision_output(DECISION_BODY)
+        );
+        assert!(parse_decision_block(&two_blocks).is_err());
+    }
+
+    #[test]
+    fn raise_decision_opens_one_alert_and_keeps_the_task_running() {
+        let mut record = running_with_task();
+        let alerte = raise_decision(&mut record, decision_request(), "orchestrateur", 5).unwrap();
+
+        assert_eq!(record.state, CorrectionState::Alert);
+        assert_eq!(record.tasks[0].state, TaskState::Running);
+        assert_eq!(record.updated_at, 5);
+        assert_eq!(alerte.kind, AlerteKind::Decision);
+        assert_eq!(alerte.message, "Deux correctifs possibles.");
+        assert_eq!(alerte.question.as_deref(), Some("Quelle option ?"));
+        assert_eq!(alerte.options.len(), 2);
+        assert_eq!(alerte.agent.as_deref(), Some("orchestrateur"));
+        assert_eq!(alerte.reponse, None);
+        assert_eq!(record.alertes, vec![alerte]);
+
+        record.state = CorrectionState::Running;
+        let second = raise_decision(&mut record, decision_request(), "orchestrateur", 6);
+        assert!(second.unwrap_err().contains("attend"));
+        assert_eq!(record.alertes.len(), 1);
+    }
+
+    #[test]
+    fn raise_decision_is_refused_outside_a_running_correction() {
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Stopped;
+        assert!(raise_decision(&mut record, decision_request(), "orchestrateur", 5).is_err());
+        assert!(record.alertes.is_empty());
+    }
+
+    fn alert_waiting_for_answer() -> CorrectionRecord {
+        let mut record = running_with_task();
+        raise_decision(&mut record, decision_request(), "orchestrateur", 2).unwrap();
+        record
+    }
+
+    #[test]
+    fn answer_refuses_an_unknown_option_then_records_one_answer() {
+        let dir = TempDir::new("decision-answer");
+        let locks = CorrectionLocks::default();
+        write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
+
+        let unknown = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "z", |_| Ok(()));
+        assert!(unknown.unwrap_err().contains("option inconnue"));
+        assert_eq!(
+            read_correction_record(&dir.0).unwrap().state,
+            CorrectionState::Alert
+        );
+
+        let emitted = Cell::new(0);
+        let answered = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| {
+            emitted.set(emitted.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(emitted.get(), 1);
+        assert_eq!(answered.state, CorrectionState::Running);
+        assert_eq!(answered.alertes[0].reponse.as_deref(), Some("b"));
+        assert_eq!(read_correction_record(&dir.0).unwrap(), answered);
+
+        let second = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "a", |_| Ok(()));
+        assert!(second.is_err());
+        assert_eq!(
+            read_correction_record(&dir.0).unwrap().alertes[0].reponse.as_deref(),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn answer_is_refused_without_an_open_decision() {
+        let dir = TempDir::new("decision-none");
+        let locks = CorrectionLocks::default();
+        write_correction_record(&dir.0, &running_with_task()).unwrap();
+
+        let refused = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "a", |_| Ok(()));
+        assert!(refused.is_err());
+        assert!(read_correction_record(&dir.0).unwrap().alertes.is_empty());
+    }
+
+    #[test]
+    fn retry_step_runs_once_more_after_a_failure_and_keeps_the_second_result() {
+        let calls = Cell::new(0);
+        let pauses = RefCell::new(Vec::new());
+        let result = retry_with_pause(
+            RETRY_DELAY_MS,
+            || {
+                calls.set(calls.get() + 1);
+                if calls.get() == 1 {
+                    TaskState::Failed
+                } else {
+                    TaskState::Done
+                }
+            },
+            |state| *state == TaskState::Failed,
+            |ms| pauses.borrow_mut().push(ms),
+        );
+        assert_eq!(result, TaskState::Done);
+        assert_eq!(calls.get(), 2);
+        assert_eq!(*pauses.borrow(), vec![RETRY_DELAY_MS]);
+
+        calls.set(0);
+        let result = retry_with_pause(
+            RETRY_DELAY_MS,
+            || {
+                calls.set(calls.get() + 1);
+                TaskState::Failed
+            },
+            |state| *state == TaskState::Failed,
+            |_| {},
+        );
+        assert_eq!(result, TaskState::Failed);
+        assert_eq!(calls.get(), 2);
     }
 
     fn blocage(message: &str) -> Alerte {
