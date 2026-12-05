@@ -42,7 +42,7 @@ pub enum ProposalState {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Placement {
     Inline,
@@ -109,6 +109,9 @@ pub struct PublicationEntry {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment_id: Option<String>,
+    /// Placement effectivement publié ; absent tant que la publication n'a pas réussi.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
     pub updated_at: u64,
 }
 
@@ -491,15 +494,20 @@ fn to_proposal(
         comment.line,
         &comment.body,
     );
-    let placement = if side_lines
-        .get(&comment.path)
-        .is_some_and(|lines| lines.contains(&comment.line))
-    {
-        Placement::Inline
-    } else {
-        Placement::General
-    };
     let publication = publications.publications.get(&id);
+    // Un placement publié prime : une revue de contrôle n'a pas de diff à relire.
+    let placement = publication
+        .and_then(|entry| entry.placement)
+        .unwrap_or_else(|| {
+            if side_lines
+                .get(&comment.path)
+                .is_some_and(|lines| lines.contains(&comment.line))
+            {
+                Placement::Inline
+            } else {
+                Placement::General
+            }
+        });
     Proposal {
         state: publication.map_or(ProposalState::Pending, |entry| entry.state),
         reason: publication.and_then(|entry| entry.reason.clone()),
@@ -789,7 +797,8 @@ fn control_placement(
         return (Placement::General, None);
     }
     let number = pr.number.to_string();
-    match view(&["pr", "diff", &number]) {
+    let repo = format!("{}/{}", pr.owner, pr.repo);
+    match view(&["pr", "diff", &number, "--repo", &repo]) {
         Ok(diff) => {
             let in_diff = new_side_lines(&diff)
                 .get(&proposal.path)
@@ -872,6 +881,7 @@ fn publish_in(
                 link: None,
                 reason: None,
                 comment_id: None,
+                placement: None,
                 updated_at: now_ms(),
             },
         );
@@ -895,9 +905,10 @@ fn publish_in(
 
     // Un refus de la PR (fermée, fusionnée, fork) reste une échec enregistrée : rien n'est envoyé.
     let mut warning = None;
+    let mut placement = proposal.placement;
     let outcome = match check_target_in(&source.pr_ref, &proposal.reviewed_commit, &view) {
         Ok(target) => {
-            let placement = match source.kind {
+            placement = match source.kind {
                 SourceKind::Review => proposal.placement,
                 SourceKind::Control => {
                     let (placement, lookup_warning) =
@@ -918,6 +929,7 @@ fn publish_in(
             link: html_url(stdout),
             reason: warning,
             comment_id: comment_id(stdout),
+            placement: Some(placement),
             updated_at: now_ms(),
         },
         Err(reason) => PublicationEntry {
@@ -926,6 +938,7 @@ fn publish_in(
             link: None,
             reason: Some(reason.clone()),
             comment_id: None,
+            placement: None,
             updated_at: now_ms(),
         },
     };
@@ -946,6 +959,7 @@ fn publish_in(
     proposal.link = entry.link;
     proposal.reason = entry.reason;
     proposal.comment_id = entry.comment_id;
+    proposal.placement = entry.placement.unwrap_or(proposal.placement);
     Ok(proposal)
 }
 
@@ -1093,6 +1107,7 @@ fn reject_in(
                 link: None,
                 reason: None,
                 comment_id: None,
+                placement: None,
                 updated_at: now_ms(),
             },
         );
@@ -1226,6 +1241,7 @@ diff --git "a/x y.rs" "b/x y.rs"
                     link: Some("https://example.test/1".into()),
                     reason: None,
                     comment_id: None,
+                    placement: None,
                     updated_at: 1,
                 },
             );
@@ -1422,6 +1438,7 @@ diff --git "a/x y.rs" "b/x y.rs"
                 link: Some("https://example.test/1".into()),
                 reason: None,
                 comment_id: None,
+                placement: None,
                 updated_at: 1,
             },
         );
@@ -1660,6 +1677,7 @@ diff --git "a/x y.rs" "b/x y.rs"
                 link: None,
                 reason: None,
                 comment_id: None,
+                placement: None,
                 updated_at: 1,
             },
         );
@@ -2059,16 +2077,14 @@ diff --git "a/x y.rs" "b/x y.rs"
     fn control_comment_is_published_as_a_general_comment_naming_its_commit() {
         let dir = control_fixture("control-publish");
         let id = proposal_id("security", "src/a.ts", 2, "Contrôle");
-        let pr_view = format!(
-            r#"{{"state": "OPEN", "headRefOid": "{CONTROL_SHA}", "isCrossRepository": false}}"#
-        );
+        let diff_calls = Cell::new(0);
         let published = publish_in(
             &ReviewLocks::default(),
             "rev-control",
             &dir.0,
             &known(),
             &id,
-            |_| Ok(pr_view.clone()),
+            control_view(CONTROL_SHA, Ok(CONTROL_DIFF_WITHOUT_LINE_2), &diff_calls),
             |endpoint, body| {
                 assert_eq!(endpoint, "repos/jm-parent/Swarmify/issues/123/comments");
                 let sent: Value = serde_json::from_str(body).unwrap();
@@ -2080,6 +2096,7 @@ diff --git "a/x y.rs" "b/x y.rs"
             },
         )
         .unwrap();
+        assert_eq!(diff_calls.get(), 1);
         assert_eq!(published.placement, Placement::General);
         assert_eq!(published.state, ProposalState::Published);
     }
@@ -2206,6 +2223,61 @@ diff --git "a/x y.rs" "b/x y.rs"
             published.reason
         );
         assert_eq!(diff_calls.get(), 1);
+    }
+
+    #[test]
+    fn control_diff_is_read_from_the_pr_repository() {
+        let dir = control_fixture("control-diff-repo");
+        let id = proposal_id("security", "src/a.ts", 2, "Contrôle");
+        let diff_args = RefCell::new(Vec::new());
+        publish_in(
+            &ReviewLocks::default(),
+            "rev-control-diff-repo",
+            &dir.0,
+            &known(),
+            &id,
+            |args| {
+                if args.starts_with(&["pr", "diff"]) {
+                    diff_args
+                        .borrow_mut()
+                        .extend(args.iter().map(|arg| arg.to_string()));
+                    return Ok(CONTROL_DIFF.into());
+                }
+                Ok(format!(
+                    r#"{{"state": "OPEN", "headRefOid": "{CONTROL_SHA}", "isCrossRepository": false}}"#
+                ))
+            },
+            |_, _| Ok(GH_OK.into()),
+        )
+        .unwrap();
+        assert_eq!(
+            diff_args.into_inner(),
+            ["pr", "diff", "123", "--repo", "jm-parent/Swarmify"]
+        );
+    }
+
+    #[test]
+    fn inline_control_placement_is_kept_after_reload() {
+        let dir = control_fixture("control-inline-reload");
+        let id = proposal_id("security", "src/a.ts", 2, "Contrôle");
+        let diff_calls = Cell::new(0);
+        let published = publish_in(
+            &ReviewLocks::default(),
+            "rev-control-reload",
+            &dir.0,
+            &known(),
+            &id,
+            control_view(CONTROL_SHA, Ok(CONTROL_DIFF), &diff_calls),
+            |_, _| Ok(GH_OK.into()),
+        )
+        .unwrap();
+        assert_eq!(published.placement, Placement::Inline);
+
+        let publications = read_publications(&dir.0).unwrap();
+        let view = comments_view(&dir.0, &known(), &publications, Vec::new());
+        assert_eq!(view.proposals.len(), 1);
+        assert_eq!(view.proposals[0].state, ProposalState::Published);
+        assert_eq!(view.proposals[0].placement, Placement::Inline);
     }
 
     #[test]
