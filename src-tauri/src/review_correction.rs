@@ -1550,17 +1550,17 @@ fn finish_merge(dir: &Path, snapshot: &MergeSnapshot, gated_head: &str) -> Resul
         }
         MergeTarget::AlreadyMerged => Err("la PR n'est plus ouverte".to_string()),
         MergeTarget::Moved => Err("la tête de la PR a changé pendant la correction".to_string()),
-        MergeTarget::Push => push_to_pr(dir, snapshot),
+        MergeTarget::Push => push_to_pr(dir, snapshot, gated_head),
     }
 }
 
-fn push_to_pr(dir: &Path, snapshot: &MergeSnapshot) -> Result<(), String> {
+fn push_to_pr(dir: &Path, snapshot: &MergeSnapshot, verified_sha: &str) -> Result<(), String> {
     if let Some(reason) = pr_pre_merge_stop(&snapshot.state, &snapshot.reviewed) {
         return Err(reason);
     }
     let worktree = dir.join(CORRECTION_WORKTREE);
     validate_head_ref_name(&worktree, &snapshot.state.head_ref_name)?;
-    push_fast_forward(&worktree, "origin", &snapshot.state.head_ref_name)
+    push_fast_forward(&worktree, "origin", &snapshot.state.head_ref_name, verified_sha)
 }
 
 fn validate_head_ref_name(worktree: &Path, name: &str) -> Result<(), String> {
@@ -1588,15 +1588,25 @@ fn ref_format_verdict(spawned: std::io::Result<bool>, name: &str) -> Result<(), 
 }
 
 /// Arguments du fast-forward : jamais de `--force`, `-f` ni de refspec `+` (FR-018).
-fn fast_forward_args(remote: &str, branch: &str) -> [String; 3] {
-    ["push".into(), remote.into(), format!("HEAD:refs/heads/{branch}")]
+/// Le refspec pousse le SHA vérifié par la porte, pas `HEAD`, qui peut bouger avant le push.
+fn fast_forward_args(remote: &str, branch: &str, verified_sha: &str) -> [String; 3] {
+    [
+        "push".into(),
+        remote.into(),
+        format!("{verified_sha}:refs/heads/{branch}"),
+    ]
 }
 
-fn push_fast_forward(worktree: &Path, remote: &str, branch: &str) -> Result<(), String> {
+fn push_fast_forward(
+    worktree: &Path,
+    remote: &str,
+    branch: &str,
+    verified_sha: &str,
+) -> Result<(), String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(worktree)
-        .args(fast_forward_args(remote, branch))
+        .args(fast_forward_args(remote, branch, verified_sha))
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
@@ -4241,13 +4251,33 @@ mod tests {
         let (remote, work) = pr_branch_fixture(&dir.0);
         fs::write(work.join("a.txt"), "v2\n").unwrap();
         git_stdout(&work, &["commit", "-q", "-am", "correction"]).unwrap();
-        let head = git_stdout(&work, &["rev-parse", "HEAD"]).unwrap();
+        let head = git_stdout(&work, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
 
-        push_fast_forward(&work, "origin", "feat").unwrap();
+        push_fast_forward(&work, "origin", "feat", &head).unwrap();
 
         assert_eq!(
-            git_in_cache(&remote, &["rev-parse", "refs/heads/feat"]),
+            git_in_cache(&remote, &["rev-parse", "refs/heads/feat"]).trim(),
             head
+        );
+    }
+
+    #[test]
+    fn push_fast_forward_pushes_the_verified_sha_even_if_head_moved_after_the_gate() {
+        let dir = TempDir::new("merge-verified-sha");
+        let (remote, work) = pr_branch_fixture(&dir.0);
+        fs::write(work.join("a.txt"), "v2\n").unwrap();
+        git_stdout(&work, &["commit", "-q", "-am", "verified"]).unwrap();
+        let verified = git_stdout(&work, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
+        fs::write(work.join("a.txt"), "v3\n").unwrap();
+        git_stdout(&work, &["commit", "-q", "-am", "unverified"]).unwrap();
+        let moved_head = git_stdout(&work, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
+        assert_ne!(verified, moved_head);
+
+        push_fast_forward(&work, "origin", "feat", &verified).unwrap();
+
+        assert_eq!(
+            git_in_cache(&remote, &["rev-parse", "refs/heads/feat"]).trim(),
+            verified
         );
     }
 
@@ -4264,7 +4294,8 @@ mod tests {
         fs::write(work.join("a.txt"), "v2\n").unwrap();
         git_stdout(&work, &["commit", "-q", "-am", "correction"]).unwrap();
 
-        let err = push_fast_forward(&work, "origin", "feat").unwrap_err();
+        let verified = git_stdout(&work, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
+        let err = push_fast_forward(&work, "origin", "feat", &verified).unwrap_err();
 
         assert!(err.starts_with("Git a refusé le fast-forward ("));
         assert_eq!(
