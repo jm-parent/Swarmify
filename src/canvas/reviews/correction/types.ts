@@ -55,6 +55,8 @@ export interface CorrectionRecord {
   triage: Constat[];
   tasks: Tache[];
   rejected: ConstatEcarte[];
+  // Absent quand il n'y a aucune alerte ouverte ou répondue (data-model.md).
+  alertes?: Alerte[];
   createdAt: number;
   updatedAt: number;
 }

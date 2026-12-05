@@ -1,15 +1,19 @@
 import type { CardSignal } from "../boardStore";
+import type { AlerteKind, CorrectionRecord } from "../reviews/correction/types";
 import type { BoardNode } from "../types";
 
 export type SupervisionGroup = "waiting" | "active" | "error";
 
 export interface SupervisionEntry {
-  cardId: string;
+  // `null` pour une alerte de correction, qui n'est pas une carte.
+  cardId: string | null;
   title: string;
   group: SupervisionGroup;
   // Groupe de canevas dont l'agent est membre ; `null` s'il n'appartient à aucun groupe.
   groupId: string | null;
   groupTitle: string | null;
+  // Présent seulement pour une alerte de correction (FR-025, FR-026).
+  alerte?: { reviewId: string; kind: AlerteKind; agent?: string };
 }
 
 export interface SupervisionResult {
@@ -25,11 +29,13 @@ const GROUP_ORDER: Record<SupervisionGroup, number> = {
 
 // `launchedAt` is optional: when a card has no entry, no launch filter applies.
 // Sans hooks installés (`hooksEnabled` faux), aucune carte n'est en attente, même avec un état « waiting » résiduel.
+// Les alertes de correction ouvertes sont en attente quel que soit l'état des hooks : elles ne viennent pas des hooks.
 export function deriveSupervision(
   cards: BoardNode[],
   signals: Record<string, CardSignal>,
   launchedAt?: Record<string, number>,
   hooksEnabled = true,
+  corrections: CorrectionRecord[] = [],
 ): SupervisionResult {
   const counts = { active: 0, waiting: 0, error: 0 };
   const entries: SupervisionEntry[] = [];
@@ -51,6 +57,22 @@ export function deriveSupervision(
       groupId,
       groupTitle: groupId === null ? null : (groupTitles.get(groupId) ?? null),
     });
+  }
+
+  for (const correction of corrections) {
+    for (const alerte of correction.alertes ?? []) {
+      // Une décision répondue reste persistée jusqu'à la relance : elle n'attend plus rien.
+      if (alerte.kind === "decision" && alerte.reponse !== undefined) continue;
+      counts.waiting += 1;
+      entries.push({
+        cardId: null,
+        title: alerte.message,
+        group: "waiting",
+        groupId: null,
+        groupTitle: null,
+        alerte: { reviewId: correction.reviewId, kind: alerte.kind, agent: alerte.agent },
+      });
+    }
   }
 
   entries.sort(

@@ -1,0 +1,20 @@
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  CORRECTION_ALERT_EVENT,
+  CORRECTION_UPDATED_EVENT,
+  type CorrectionAlertPayload,
+  type CorrectionRecord,
+} from "./types";
+
+export function readCorrection(workspaceId: string, reviewId: string): Promise<CorrectionRecord | null> {
+  return invoke<CorrectionRecord | null>("read_correction", { workspaceId, reviewId });
+}
+
+export function listenCorrectionUpdated(handler: (record: CorrectionRecord) => void): Promise<UnlistenFn> {
+  return listen<CorrectionRecord>(CORRECTION_UPDATED_EVENT, (event) => handler(event.payload));
+}
+
+export function listenCorrectionAlerts(handler: (alerte: CorrectionAlertPayload) => void): Promise<UnlistenFn> {
+  return listen<CorrectionAlertPayload>(CORRECTION_ALERT_EVENT, (event) => handler(event.payload));
+}
