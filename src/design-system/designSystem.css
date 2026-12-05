@@ -122,3 +122,27 @@
   gap: 12px;
   min-width: 0;
 }
+
+.ds-page[data-theme="neon"] .ds-neon-halo {
+  box-shadow: 0 0 18px var(--ds-glow);
+}
+
+/* Sans préférence de mouvement, la pulsation n'est pas déclarée : le halo reste fixe et visible. */
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page[data-theme="neon"] .ds-anim-pulse {
+    animation: ds-anim-pulse 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes ds-anim-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.85;
+    transform: scale(1.01);
+  }
+}
