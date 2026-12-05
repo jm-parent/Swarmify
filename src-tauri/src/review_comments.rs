@@ -414,6 +414,7 @@ struct PublicationSource {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PublicationSourceFile {
     version: u32,
     pr_ref: PrRef,
@@ -461,10 +462,9 @@ pub(crate) fn write_control_publication_source(
 ) -> Result<(), String> {
     let body = json!({
         "version": PUBLICATION_SOURCE_VERSION,
-        "kind": "control",
-        "pr_ref": pr_ref,
-        "reviewed_commit": reviewed_commit,
-        "source_review_id": source_review_id,
+        "prRef": pr_ref,
+        "reviewedCommit": reviewed_commit,
+        "sourceReviewId": source_review_id,
     });
     write_atomic(&dir.join(PUBLICATION_SOURCE_FILE), &body.to_string())
 }
@@ -628,10 +628,8 @@ enum Claim {
     // Déjà en cours ou publiée : la proposition courante est renvoyée, aucun appel GitHub.
     Current(Proposal),
     Started {
-        endpoint: String,
-        body: String,
         proposal: Proposal,
-        pr: PrRef,
+        source: PublicationSource,
     },
 }
 
@@ -738,13 +736,17 @@ fn comment_id(stdout: &str) -> Option<String> {
 
 /// Endpoint et corps JSON d'une publication. Hors diff, la proposition devient un commentaire
 /// général de la PR, avec le fichier et la ligne en tête du texte (FR-003, R2).
-fn publication_request(source: &PublicationSource, proposal: &Proposal) -> (String, String) {
+fn publication_request(
+    source: &PublicationSource,
+    proposal: &Proposal,
+    placement: Placement,
+) -> (String, String) {
     let PrRef {
         owner,
         repo,
         number,
     } = &source.pr_ref;
-    match proposal.placement {
+    match placement {
         Placement::Inline => (
             format!("repos/{owner}/{repo}/pulls/{number}/comments"),
             json!({
@@ -774,7 +776,40 @@ fn publication_request(source: &PublicationSource, proposal: &Proposal) -> (Stri
     }
 }
 
-/// Publie une proposition, inline ou en commentaire général. `view` lit la PR avant tout POST
+/// Placement d'une proposition de contrôle au moment de la publication (FR-013) : inline seulement si
+/// la PR est toujours sur le commit relu et si la ligne est dans son diff. Un diff illisible donne un
+/// commentaire général et un avertissement ; il ne refuse jamais la publication.
+fn control_placement(
+    pr: &PrRef,
+    proposal: &Proposal,
+    head_ref_oid: &str,
+    view: impl FnOnce(&[&str]) -> Result<String, String>,
+) -> (Placement, Option<String>) {
+    if head_ref_oid != proposal.reviewed_commit {
+        return (Placement::General, None);
+    }
+    let number = pr.number.to_string();
+    match view(&["pr", "diff", &number]) {
+        Ok(diff) => {
+            let in_diff = new_side_lines(&diff)
+                .get(&proposal.path)
+                .is_some_and(|lines| lines.contains(&proposal.line));
+            let placement = if in_diff {
+                Placement::Inline
+            } else {
+                Placement::General
+            };
+            (placement, None)
+        }
+        Err(err) => (
+            Placement::General,
+            Some(format!(
+                "diff de la PR illisible, commentaire général : {err}"
+            )),
+        ),
+    }
+}
+
 /// (R8) ; `gh` reçoit l'endpoint et le corps JSON. Ni l'un ni l'autre n'est appelé sous le verrou.
 fn publish_in(
     locks: &ReviewLocks,
@@ -840,15 +875,9 @@ fn publish_in(
                 updated_at: now_ms(),
             },
         );
-        let (endpoint, body) = publication_request(&source, &proposal);
         in_flight().insert(key.clone());
         claimed = true;
-        Ok(Claim::Started {
-            endpoint,
-            body,
-            proposal,
-            pr: source.pr_ref,
-        })
+        Ok(Claim::Started { proposal, source })
     });
     let claim = match claim {
         Ok(claim) => claim,
@@ -859,19 +888,27 @@ fn publish_in(
             return Err(err);
         }
     };
-    let (endpoint, body, proposal, pr) = match claim {
+    let (proposal, source) = match claim {
         Claim::Current(proposal) => return Ok(proposal),
-        Claim::Started {
-            endpoint,
-            body,
-            proposal,
-            pr,
-        } => (endpoint, body, proposal, pr),
+        Claim::Started { proposal, source } => (proposal, source),
     };
 
     // Un refus de la PR (fermée, fusionnée, fork) reste une échec enregistrée : rien n'est envoyé.
-    let outcome = match check_target_in(&pr, &proposal.reviewed_commit, &view) {
-        Ok(_) => gh(&endpoint, &body),
+    let mut warning = None;
+    let outcome = match check_target_in(&source.pr_ref, &proposal.reviewed_commit, &view) {
+        Ok(target) => {
+            let placement = match source.kind {
+                SourceKind::Review => proposal.placement,
+                SourceKind::Control => {
+                    let (placement, lookup_warning) =
+                        control_placement(&source.pr_ref, &proposal, &target.head_ref_oid, &view);
+                    warning = lookup_warning;
+                    placement
+                }
+            };
+            let (endpoint, body) = publication_request(&source, &proposal, placement);
+            gh(&endpoint, &body)
+        }
         Err(reason) => Err(reason),
     };
     let entry = match &outcome {
@@ -879,7 +916,7 @@ fn publish_in(
             state: ProposalState::Published,
             reviewed_commit: proposal.reviewed_commit.clone(),
             link: html_url(stdout),
-            reason: None,
+            reason: warning,
             comment_id: comment_id(stdout),
             updated_at: now_ms(),
         },
@@ -1090,10 +1127,10 @@ mod tests {
     use super::{
         COMMENTS_FILE, CommentsStatus, MAX_BODY_CHARS, PR_DIFF_FILE, PUBLICATION_SOURCE_FILE,
         PUBLICATIONS_FILE, Placement, Proposal, ProposalState, PublicationEntry, PublicationsFile,
-        ReviewCommentsView, Severity, check_comment, check_target_in, comments_view, fnv1a_64,
-        in_flight, new_side_lines, pending_ids, proposal_id, publish_in, publish_with_retry,
-        read_publications, read_review_comments_in, reject_in, update_publications,
-        write_publications,
+        ReviewCommentsView, Severity, SourceKind, check_comment, check_target_in, comments_view,
+        fnv1a_64, in_flight, new_side_lines, pending_ids, proposal_id, publication_source,
+        publish_in, publish_with_retry, read_publications, read_review_comments_in, reject_in,
+        update_publications, write_control_publication_source, write_publications,
     };
     use crate::reviews::{PrRef, ReviewLocks};
 
@@ -1995,7 +2032,7 @@ diff --git "a/x y.rs" "b/x y.rs"
         fs::write(
             dir.0.join(PUBLICATION_SOURCE_FILE),
             format!(
-                r#"{{"version": 1, "kind": "control", "pr_ref": {{"owner": "jm-parent", "repo": "Swarmify", "number": 123}}, "reviewed_commit": "{CONTROL_SHA}", "source_review_id": "rev-1"}}"#
+                r#"{{"version": 1, "prRef": {{"owner": "jm-parent", "repo": "Swarmify", "number": 123}}, "reviewedCommit": "{CONTROL_SHA}", "sourceReviewId": "rev-1"}}"#
             ),
         )
         .unwrap();
@@ -2045,6 +2082,148 @@ diff --git "a/x y.rs" "b/x y.rs"
         .unwrap();
         assert_eq!(published.placement, Placement::General);
         assert_eq!(published.state, ProposalState::Published);
+    }
+
+    /// Diff de la PR corrigée : `src/a.ts` ligne 2 est ajoutée, donc dans le côté droit.
+    const CONTROL_DIFF: &str = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,1 +1,2 @@\n keep\n+added\n";
+    /// Même fichier, sans la ligne 2 : le commentaire de contrôle n'est pas dans le diff.
+    const CONTROL_DIFF_WITHOUT_LINE_2: &str = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,1 +1,1 @@\n keep\n";
+
+    /// Double de `gh` pour une revue de contrôle : `pr diff` répond `diff` et compte ses appels,
+    /// tout autre appel (`pr view`) répond une PR ouverte dont le head est `head`.
+    fn control_view<'a>(
+        head: &'a str,
+        diff: Result<&'static str, &'static str>,
+        diff_calls: &'a Cell<u32>,
+    ) -> impl Fn(&[&str]) -> Result<String, String> + 'a {
+        move |args: &[&str]| {
+            if args.starts_with(&["pr", "diff"]) {
+                diff_calls.set(diff_calls.get() + 1);
+                return diff.map(str::to_owned).map_err(str::to_owned);
+            }
+            Ok(format!(
+                r#"{{"state": "OPEN", "headRefOid": "{head}", "isCrossRepository": false}}"#
+            ))
+        }
+    }
+
+    #[test]
+    fn control_comment_is_inline_when_head_is_the_reviewed_commit_and_the_line_is_in_the_diff() {
+        let dir = control_fixture("control-inline");
+        let id = proposal_id("security", "src/a.ts", 2, "Contrôle");
+        let diff_calls = Cell::new(0);
+        publish_in(
+            &ReviewLocks::default(),
+            "rev-control-inline",
+            &dir.0,
+            &known(),
+            &id,
+            control_view(CONTROL_SHA, Ok(CONTROL_DIFF), &diff_calls),
+            |endpoint, body| {
+                assert_eq!(endpoint, "repos/jm-parent/Swarmify/pulls/123/comments");
+                let sent: Value = serde_json::from_str(body).unwrap();
+                assert_eq!(sent["commit_id"], CONTROL_SHA);
+                assert_eq!(sent["side"], "RIGHT");
+                assert_eq!(sent["path"], "src/a.ts");
+                assert_eq!(sent["line"], 2);
+                Ok(GH_OK.into())
+            },
+        )
+        .unwrap();
+        assert_eq!(diff_calls.get(), 1);
+    }
+
+    #[test]
+    fn control_comment_is_general_without_reading_the_diff_when_the_head_moved() {
+        let dir = control_fixture("control-head-moved");
+        let id = proposal_id("security", "src/a.ts", 2, "Contrôle");
+        let diff_calls = Cell::new(0);
+        let published = publish_in(
+            &ReviewLocks::default(),
+            "rev-control-head-moved",
+            &dir.0,
+            &known(),
+            &id,
+            control_view("f00d", Ok(CONTROL_DIFF), &diff_calls),
+            |endpoint, _| {
+                assert_eq!(endpoint, "repos/jm-parent/Swarmify/issues/123/comments");
+                Ok(GH_OK.into())
+            },
+        )
+        .unwrap();
+        assert_eq!(published.state, ProposalState::Published);
+        assert_eq!(diff_calls.get(), 0);
+    }
+
+    #[test]
+    fn control_comment_is_general_when_its_line_is_not_in_the_diff() {
+        let dir = control_fixture("control-outside-diff");
+        let id = proposal_id("security", "src/a.ts", 2, "Contrôle");
+        let diff_calls = Cell::new(0);
+        publish_in(
+            &ReviewLocks::default(),
+            "rev-control-outside",
+            &dir.0,
+            &known(),
+            &id,
+            control_view(CONTROL_SHA, Ok(CONTROL_DIFF_WITHOUT_LINE_2), &diff_calls),
+            |endpoint, body| {
+                assert_eq!(endpoint, "repos/jm-parent/Swarmify/issues/123/comments");
+                let sent: Value = serde_json::from_str(body).unwrap();
+                assert!(sent.get("commit_id").is_none());
+                Ok(GH_OK.into())
+            },
+        )
+        .unwrap();
+        assert_eq!(diff_calls.get(), 1);
+    }
+
+    #[test]
+    fn control_comment_is_general_with_a_warning_when_the_diff_cannot_be_read() {
+        let dir = control_fixture("control-diff-error");
+        let id = proposal_id("security", "src/a.ts", 2, "Contrôle");
+        let diff_calls = Cell::new(0);
+        let published = publish_in(
+            &ReviewLocks::default(),
+            "rev-control-diff-error",
+            &dir.0,
+            &known(),
+            &id,
+            control_view(CONTROL_SHA, Err("gh indisponible"), &diff_calls),
+            |endpoint, _| {
+                assert_eq!(endpoint, "repos/jm-parent/Swarmify/issues/123/comments");
+                Ok(GH_OK.into())
+            },
+        )
+        .unwrap();
+        assert_eq!(published.state, ProposalState::Published);
+        assert!(
+            published
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("illisible")),
+            "{:?}",
+            published.reason
+        );
+        assert_eq!(diff_calls.get(), 1);
+    }
+
+    #[test]
+    fn control_source_file_is_written_in_camel_case_without_kind_and_read_back() {
+        let dir = TempDir::new("control-source-file");
+        write_control_publication_source(&dir.0, &pr_ref(), CONTROL_SHA, "rev-1").unwrap();
+        let text = fs::read_to_string(dir.0.join(PUBLICATION_SOURCE_FILE)).unwrap();
+        let written: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(written["prRef"]["number"], 123);
+        assert_eq!(written["reviewedCommit"], CONTROL_SHA);
+        assert_eq!(written["sourceReviewId"], "rev-1");
+        for key in ["kind", "pr_ref", "reviewed_commit", "source_review_id"] {
+            assert!(written.get(key).is_none(), "{key} ne doit pas être écrit");
+        }
+        let source = publication_source(&dir.0).unwrap();
+        assert_eq!(source.kind, SourceKind::Control);
+        assert_eq!(source.reviewed_commit, CONTROL_SHA);
+        assert_eq!(source.pr_ref.number, 123);
     }
 
     #[test]

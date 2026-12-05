@@ -327,7 +327,7 @@ async function pollReport(d: Dispatch) {
   }
 }
 
-// Issue de la revue de contrôle : le verdict vient des constats bloquants, et rien n'est publié ni fusionné.
+// Issue de la revue de contrôle : le verdict vient des constats bloquants ; ses commentaires sont publiés une fois l'issue enregistrée.
 async function finishControlReview(d: Dispatch) {
   let blockingFindings: number;
   try {
