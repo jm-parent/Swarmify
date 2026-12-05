@@ -124,12 +124,24 @@
 }
 
 .ds-page[data-theme="neon"] .ds-neon-halo {
-  box-shadow: 0 0 18px var(--ds-glow);
+  position: relative;
+  isolation: isolate;
 }
 
+.ds-page[data-theme="neon"] .ds-neon-halo::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow: 0 0 18px var(--ds-glow);
+  pointer-events: none;
+}
+
+/* La pulsation vise le pseudo-élément et non le contenu : le texte garde son opacité pleine, donc son contraste. */
 /* Sans préférence de mouvement, la pulsation n'est pas déclarée : le halo reste fixe et visible. */
 @media (prefers-reduced-motion: no-preference) {
-  .ds-page[data-theme="neon"] .ds-anim-pulse {
+  .ds-page[data-theme="neon"] .ds-anim-pulse::before {
     animation: ds-anim-pulse 2.4s ease-in-out infinite;
   }
 }
