@@ -133,6 +133,18 @@ function ModuleCard({ state }: StateProps) {
   );
 }
 
+function VisualLinks({ state }: StateProps) {
+  return (
+    <div className={`ds-link-diagram ${stateClass(state)}`}>
+      <span className="ds-link-card">Claude · Frontend</span>
+      <svg className="ds-link-svg" viewBox="0 0 64 40" aria-hidden="true" focusable="false">
+        <path className="ds-link-path" d="M0 20 Q32 4 64 20" />
+      </svg>
+      <span className="ds-link-card">Codex · Backend</span>
+    </div>
+  );
+}
+
 function ElementRow({
   title,
   animated,
@@ -179,6 +191,7 @@ export function SwarmifyElements({ themeId }: { themeId: ThemeId }) {
           ))}
         </div>
       </div>
+      <ElementRow title="Liens visuels" animated={false} render={(props) => <VisualLinks {...props} />} />
     </section>
   );
 }

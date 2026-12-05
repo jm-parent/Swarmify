@@ -1343,6 +1343,52 @@
   color: var(--ds-text-muted);
 }
 
+.ds-page .ds-link-diagram {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+
+.ds-page .ds-link-card {
+  padding: 6px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 6px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ds-page .ds-link-svg {
+  flex: 0 0 auto;
+  width: 64px;
+  height: 40px;
+  overflow: visible;
+}
+
+/* Repos : tracé fin et pointillé. Actif : tracé plus épais et plein, couleur d'accent. */
+.ds-page .ds-link-path {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.ds-page .ds-link-diagram.is-repos .ds-link-path {
+  stroke: var(--ds-text-muted);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 4;
+}
+
+.ds-page .ds-link-diagram.is-active .ds-link-path {
+  stroke: var(--ds-accent-text);
+  stroke-width: 2.5px;
+  stroke-dasharray: none;
+}
+
+.ds-page[data-theme="neon"] .ds-link-diagram.is-active .ds-link-path {
+  filter: drop-shadow(0 0 4px var(--ds-glow));
+}
+
 .ds-page .ds-anim-beam {
   position: absolute;
   inset: -1.5px;

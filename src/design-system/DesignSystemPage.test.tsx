@@ -96,6 +96,13 @@ function contrastRatio(a: string, b: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+// Vite réécrit `new URL("./…", import.meta.url)` en chemin d'asset : on part de la chaîne brute.
+function readSource(name: string): string {
+  const url = import.meta.url.replace(/[^/]*$/, name);
+  const path = decodeURIComponent(url.replace(/^file:\/\/\/(?=[A-Za-z]:)/, "").replace(/^file:\/\//, ""));
+  return readFileSync(path, "utf8") as string;
+}
+
 describe("DesignSystemPage", () => {
   beforeAll(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -361,10 +368,7 @@ describe("DesignSystemPage", () => {
   );
 
   it("designSystem.css trace le focus clavier en var(--ds-focus) via :focus-visible", () => {
-    // Vite réécrit `new URL("./…", import.meta.url)` en chemin d'asset : on part de la chaîne brute.
-    const cssUrl = import.meta.url.replace(/[^/]*$/, "designSystem.css");
-    const cssPath = decodeURIComponent(cssUrl.replace(/^file:\/\/\/(?=[A-Za-z]:)/, "").replace(/^file:\/\//, ""));
-    const css = readFileSync(cssPath, "utf8") as string;
+    const css = readSource("designSystem.css");
     const rules = Array.from(css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g));
     const focusRules = rules.filter(
       ([, selector, body]) => selector.includes(":focus-visible") && /outline\s*:[^;]*var\(--ds-focus\)/.test(body),
@@ -400,5 +404,29 @@ describe("DesignSystemPage", () => {
     const section = 'section[aria-labelledby="ds-section-swarmify"]';
     expect(page.querySelector(`${section} .ds-command-bar.is-active`)?.textContent).toContain("Actif");
     expect(page.querySelector(`${section} .ds-command-bar.is-repos`)?.textContent).toContain("Repos");
+  });
+
+  it("rend les liens visuels Swarmify en chemins SVG inline, dans les états actif et repos", async () => {
+    const container = await render();
+    const section = 'section[aria-labelledby="ds-section-swarmify"]';
+
+    for (const state of ["is-active", "is-repos"]) {
+      const path = pageRoot(container).querySelector(`${section} .ds-link-diagram.${state} svg > path`);
+      expect(path, `lien ${state}`).not.toBeNull();
+      expect(path?.namespaceURI).toBe("http://www.w3.org/2000/svg");
+    }
+  });
+
+  it("n'importe ni le canvas ni @xyflow/react dans les éléments Swarmify", () => {
+    expect(readSource("swarmifyElements.tsx")).not.toMatch(/from\s+["'][^"']*(xyflow|canvas)/i);
+  });
+
+  it("designSystem.css distingue le lien repos par un tracé pointillé, pas seulement par la couleur", () => {
+    const css = readSource("designSystem.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    const reposRules = Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g)).filter(([, selector]) =>
+      selector.includes(".ds-link-diagram.is-repos .ds-link-path"),
+    );
+
+    expect(reposRules.some(([, , body]) => /stroke-dasharray\s*:\s*(?!none)/.test(body))).toBe(true);
   });
 });
