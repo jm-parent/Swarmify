@@ -26,6 +26,16 @@ pub enum ReviewState {
     Error,
 }
 
+/// Gravité d'un constat (FR-002).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Bloquant,
+    Majeur,
+    Mineur,
+    Information,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrRef {

@@ -14,7 +14,8 @@ use crate::github::{is_valid_name, run_gh, run_gh_stdin};
 use crate::hooks::{now_ms, write_atomic};
 use crate::review_dispatch::{gh_failure, is_confined_relative, validate_pr_ref};
 use crate::reviews::{
-    PrRef, ReviewLocks, ReviewRecord, ReviewState, read_review_record, review_dir, with_review_lock,
+    PrRef, ReviewLocks, ReviewRecord, ReviewState, Severity, read_review_record, review_dir,
+    with_review_lock,
 };
 
 const COMMENTS_FILE: &str = "commentaires.json";
@@ -62,6 +63,10 @@ pub struct Proposal {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
     pub reviewed_commit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -101,6 +106,8 @@ pub struct PublicationEntry {
     pub link: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment_id: Option<String>,
     pub updated_at: u64,
 }
 
@@ -265,6 +272,7 @@ struct CheckedComment {
     path: String,
     line: u64,
     body: String,
+    severity: Option<Severity>,
 }
 
 /// Règles de `contracts/commentaires-json.md`. Une ligne hors diff n'est pas refusée : elle
@@ -304,11 +312,20 @@ fn check_comment(entry: &Value, known: &[String]) -> Result<CheckedComment, Stri
             "body trop long (maximum {MAX_BODY_CHARS} caractères)"
         ));
     }
+    // Absente dans les constats écrits avant la spec 012 : elle reste optionnelle à la lecture.
+    let severity = entry
+        .get("severity")
+        .map(|value| {
+            serde_json::from_value::<Severity>(value.clone())
+                .map_err(|_| format!("gravité inconnue : {value}"))
+        })
+        .transpose()?;
     Ok(CheckedComment {
         reviewer: reviewer.to_string(),
         path: path.to_string(),
         line,
         body: body.to_string(),
+        severity,
     })
 }
 
@@ -403,6 +420,8 @@ fn to_proposal(
         state: publication.map_or(ProposalState::Pending, |entry| entry.state),
         reason: publication.and_then(|entry| entry.reason.clone()),
         link: publication.and_then(|entry| entry.link.clone()),
+        comment_id: publication.and_then(|entry| entry.comment_id.clone()),
+        severity: comment.severity,
         reviewed_commit: reviewed_commit.to_string(),
         id,
         reviewer: comment.reviewer,
@@ -614,6 +633,15 @@ fn html_url(stdout: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Identifiant du commentaire créé par GitHub, renvoyé en nombre par l'API REST.
+fn comment_id(stdout: &str) -> Option<String> {
+    serde_json::from_str::<Value>(stdout)
+        .ok()?
+        .get("id")?
+        .as_u64()
+        .map(|id| id.to_string())
+}
+
 /// Endpoint et corps JSON d'une publication. Hors diff, la proposition devient un commentaire
 /// général de la PR, avec le fichier et la ligne en tête du texte (FR-003, R2).
 fn publication_request(record: &ReviewRecord, proposal: &Proposal) -> (String, String) {
@@ -703,6 +731,7 @@ fn publish_in(
                 reviewed_commit: proposal.reviewed_commit.clone(),
                 link: None,
                 reason: None,
+                comment_id: None,
                 updated_at: now_ms(),
             },
         );
@@ -746,6 +775,7 @@ fn publish_in(
             reviewed_commit: proposal.reviewed_commit.clone(),
             link: html_url(stdout),
             reason: None,
+            comment_id: comment_id(stdout),
             updated_at: now_ms(),
         },
         Err(reason) => PublicationEntry {
@@ -753,6 +783,7 @@ fn publish_in(
             reviewed_commit: proposal.reviewed_commit.clone(),
             link: None,
             reason: Some(reason.clone()),
+            comment_id: None,
             updated_at: now_ms(),
         },
     };
@@ -772,6 +803,7 @@ fn publish_in(
     proposal.state = entry.state;
     proposal.link = entry.link;
     proposal.reason = entry.reason;
+    proposal.comment_id = entry.comment_id;
     Ok(proposal)
 }
 
@@ -918,6 +950,7 @@ fn reject_in(
                 reviewed_commit: proposal.reviewed_commit.clone(),
                 link: None,
                 reason: None,
+                comment_id: None,
                 updated_at: now_ms(),
             },
         );
@@ -951,7 +984,7 @@ mod tests {
 
     use super::{
         COMMENTS_FILE, CommentsStatus, MAX_BODY_CHARS, PR_DIFF_FILE, PUBLICATIONS_FILE, Placement,
-        Proposal, ProposalState, PublicationEntry, PublicationsFile, ReviewCommentsView,
+        Proposal, ProposalState, PublicationEntry, PublicationsFile, ReviewCommentsView, Severity,
         check_comment, check_target_in, fnv1a_64, in_flight, new_side_lines, pending_ids,
         proposal_id, publish_in, publish_with_retry, read_publications, read_review_comments_in,
         reject_in, update_publications, write_publications,
@@ -1049,6 +1082,7 @@ diff --git "a/x y.rs" "b/x y.rs"
                     reviewed_commit: "c0ffee".into(),
                     link: Some("https://example.test/1".into()),
                     reason: None,
+                    comment_id: None,
                     updated_at: 1,
                 },
             );
@@ -1126,6 +1160,55 @@ diff --git "a/x y.rs" "b/x y.rs"
     }
 
     #[test]
+    fn check_comment_reads_each_severity_value() {
+        for (raw, expected) in [
+            ("bloquant", Severity::Bloquant),
+            ("majeur", Severity::Majeur),
+            ("mineur", Severity::Mineur),
+            ("information", Severity::Information),
+        ] {
+            let mut with_severity = entry("perf", "src/a.ts", json!(1), "Corps");
+            with_severity["severity"] = json!(raw);
+            let comment = check_comment(&with_severity, &known()).unwrap();
+            assert_eq!(comment.severity, Some(expected));
+        }
+    }
+
+    #[test]
+    fn check_comment_rejects_an_unknown_or_non_textual_severity() {
+        for severity in [json!("critique"), json!("Majeur"), json!(2)] {
+            let mut unknown = entry("perf", "src/a.ts", json!(1), "Corps");
+            unknown["severity"] = severity.clone();
+            assert!(
+                check_comment(&unknown, &known()).is_err(),
+                "{severity} doit être refusée"
+            );
+        }
+    }
+
+    #[test]
+    fn old_constat_without_severity_is_still_read() {
+        let comment =
+            check_comment(&entry("perf", "src/a.ts", json!(1), "Corps"), &known()).unwrap();
+        assert_eq!(comment.severity, None);
+    }
+
+    #[test]
+    fn publication_without_comment_id_is_read_and_a_comment_id_is_kept() {
+        let old: PublicationsFile = serde_json::from_str(
+            r#"{"version": 1, "publications": {"abc": {"state": "publiée", "reviewedCommit": "c0ffee", "updatedAt": 1}}}"#,
+        )
+        .unwrap();
+        assert_eq!(old.publications["abc"].comment_id, None);
+
+        let mut file = old;
+        file.publications.get_mut("abc").unwrap().comment_id = Some("42".into());
+        let body = serde_json::to_string(&file).unwrap();
+        let reread: PublicationsFile = serde_json::from_str(&body).unwrap();
+        assert_eq!(reread.publications["abc"].comment_id.as_deref(), Some("42"));
+    }
+
+    #[test]
     fn absent_comments_file_means_no_proposal_and_no_error() {
         let dir = TempDir::new("absent");
         let view = read_review_comments_in(&ReviewLocks::default(), "rev-absent", &dir.0, &known())
@@ -1187,6 +1270,7 @@ diff --git "a/x y.rs" "b/x y.rs"
                 reviewed_commit: "c0ffee".into(),
                 link: Some("https://example.test/1".into()),
                 reason: None,
+                comment_id: None,
                 updated_at: 1,
             },
         );
@@ -1215,7 +1299,8 @@ diff --git "a/x y.rs" "b/x y.rs"
         assert_eq!(general.state, ProposalState::Pending);
     }
 
-    const GH_OK: &str = r#"{"html_url": "https://github.test/pull/123#discussion_r1"}"#;
+    const GH_OK: &str =
+        r#"{"id": 987654, "html_url": "https://github.test/pull/123#discussion_r1"}"#;
     const VIEW_OPEN: &str =
         r#"{"state": "OPEN", "headRefOid": "c0ffee", "isCrossRepository": false}"#;
 
@@ -1323,6 +1408,7 @@ diff --git "a/x y.rs" "b/x y.rs"
             first.link.as_deref(),
             Some("https://github.test/pull/123#discussion_r1")
         );
+        assert_eq!(first.comment_id.as_deref(), Some("987654"));
 
         let second = publish_in(
             &locks,
@@ -1416,6 +1502,7 @@ diff --git "a/x y.rs" "b/x y.rs"
                 reviewed_commit: "c0ffee".into(),
                 link: None,
                 reason: None,
+                comment_id: None,
                 updated_at: 1,
             },
         );
@@ -1648,6 +1735,8 @@ diff --git "a/x y.rs" "b/x y.rs"
             reason: Some("réseau".into()),
             link: None,
             reviewed_commit: "c0ffee".into(),
+            severity: None,
+            comment_id: None,
         }
     }
 
