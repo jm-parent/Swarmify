@@ -13,6 +13,7 @@
   color-scheme: dark;
   font-family: var(--font-ui);
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 .ds-page[data-theme="sobre"] {
@@ -55,7 +56,6 @@
 
 .ds-page :is(button, label, .ds-label) {
   min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .ds-page :focus-visible {
@@ -63,7 +63,7 @@
   outline-offset: 2px;
 }
 
-.ds-page-header {
+.ds-page .ds-page-header {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -72,23 +72,23 @@
   min-width: 0;
 }
 
-.ds-title {
+.ds-page .ds-title {
   font-size: 20px;
   font-weight: 600;
   color: var(--ds-text);
 }
 
-.ds-description {
+.ds-page .ds-description {
   color: var(--ds-text-muted);
 }
 
-.ds-theme-switch {
+.ds-page .ds-theme-switch {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.ds-theme-option {
+.ds-page .ds-theme-option {
   padding: 6px 12px;
   border: 1px solid var(--ds-border);
   border-radius: 999px;
@@ -97,25 +97,25 @@
   cursor: pointer;
 }
 
-.ds-theme-option[aria-pressed="true"] {
+.ds-page .ds-theme-option[aria-pressed="true"] {
   border-color: var(--ds-accent-text);
   color: var(--ds-accent-text);
 }
 
-.ds-section {
+.ds-page .ds-section {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
 }
 
-.ds-section-title {
+.ds-page .ds-section-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--ds-text-muted);
 }
 
-.ds-section-body {
+.ds-page .ds-section-body {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
