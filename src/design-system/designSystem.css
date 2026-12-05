@@ -255,6 +255,13 @@
   color: var(--ds-bg);
 }
 
+/* Action destructive : même poids que la primaire, teinte d'accent texte. Contraste texte/fond ≥ 5:1 sur les quatre thèmes. */
+.ds-page .ds-btn-danger {
+  background: var(--ds-accent-text);
+  border-color: var(--ds-accent-text);
+  color: var(--ds-bg);
+}
+
 .ds-page .ds-btn-ghost {
   border-color: var(--ds-border);
   color: var(--ds-text);
@@ -1093,6 +1100,8 @@
 }
 
 .ds-page .ds-command-button {
+  flex: 0 0 auto;
+  white-space: nowrap;
   padding: 6px 12px;
   border: 1px solid var(--ds-border);
   border-radius: 999px;
@@ -1514,6 +1523,91 @@
   50% {
     opacity: 0.4;
     transform: scale(0.85);
+  }
+}
+
+/* Symvibe : effets futuristes sur les boutons, les cartes et le lien actif. DESIGN.md ne s'applique pas à ce thème ; la garde prefers-reduced-motion reste en place. */
+.ds-page .ds-link-signal {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step) {
+    position: relative;
+    overflow: hidden;
+    transition:
+      translate 220ms ease-out,
+      scale 220ms ease-out,
+      box-shadow 220ms ease-out;
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, transparent 30%, var(--ds-glow) 50%, transparent 70%);
+    transform: translateX(-120%);
+    transition: transform 600ms ease-out;
+    pointer-events: none;
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step):hover:not(:disabled)::after,
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step).is-hover::after {
+    transform: translateX(120%);
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step):hover:not(:disabled),
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step).is-hover {
+    translate: 0 -2px;
+    box-shadow: 0 0 18px var(--ds-glow);
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step):active:not(:disabled),
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step).is-active {
+    scale: 0.97;
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-agent-card, .ds-module-card) {
+    position: relative;
+    overflow: hidden;
+    transition:
+      translate 260ms ease-out,
+      box-shadow 260ms ease-out,
+      border-color 260ms ease-out;
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-agent-card, .ds-module-card)::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 35%;
+    background: linear-gradient(180deg, transparent, var(--ds-glow), transparent);
+    opacity: 0.3;
+    pointer-events: none;
+    animation: ds-symvibe-scan 4.5s linear infinite;
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-agent-card, .ds-module-card):hover,
+  .ds-page[data-theme="symvibe"] :is(.ds-agent-card, .ds-module-card).is-hover {
+    translate: 0 -3px;
+    box-shadow: 0 0 22px var(--ds-glow);
+    border-color: var(--ds-accent-text);
+  }
+
+  .ds-page[data-theme="symvibe"] .ds-link-signal {
+    display: block;
+    fill: var(--ds-accent-text);
+    filter: drop-shadow(0 0 3px var(--ds-glow));
+  }
+
+  @keyframes ds-symvibe-scan {
+    from {
+      transform: translateY(-100%);
+    }
+
+    to {
+      transform: translateY(300%);
+    }
   }
 }
 

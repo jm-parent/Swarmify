@@ -28,6 +28,20 @@ function contrastRatio(a: string, b: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+function blendOver(rgba: string, background: string): string {
+  const match = rgba.match(/rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/);
+  if (!match) throw new Error(`rgba attendu : ${rgba}`);
+  const [r, g, b] = match.slice(1, 4).map(Number);
+  const alpha = Number(match[4]);
+  const digits = background.slice(1);
+  const full = digits.length === 3 ? [...digits].map((c) => c + c).join("") : digits;
+  const bg = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+  const hex = [r, g, b].map((c, i) =>
+    Math.round(c * alpha + bg[i] * (1 - alpha)).toString(16).padStart(2, "0"),
+  );
+  return `#${hex.join("")}`;
+}
+
 describe("thèmes du design system", () => {
   it("tous les thèmes déclarent exactement les mêmes clés de palette", () => {
     const [reference, ...others] = THEMES;
@@ -65,6 +79,16 @@ describe("thèmes du design system", () => {
           expect(backgroundColor).toMatch(HEX_COLOR);
           expect(
             contrastRatio(roleColor, backgroundColor),
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_CONTRAST);
+        });
+      }
+
+      for (const background of BACKGROUND_TOKENS) {
+        it(`border atteint ${WCAG_NON_TEXT_CONTRAST}:1 sur ${background} (F3)`, () => {
+          const borderColor = blendOver(theme.palette.border, theme.palette[background]);
+
+          expect(
+            contrastRatio(borderColor, theme.palette[background]),
           ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_CONTRAST);
         });
       }

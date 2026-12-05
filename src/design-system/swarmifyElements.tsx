@@ -205,7 +205,7 @@ function ModuleCard({ state }: StateProps) {
   );
 }
 
-function VisualLinks({ state }: StateProps) {
+function VisualLinks({ state, signal }: StateProps & { signal: boolean }) {
   return (
     <div
       className={`ds-link-diagram ${stateClass(state)}`}
@@ -216,6 +216,7 @@ function VisualLinks({ state }: StateProps) {
       <span className="ds-link-card">Claude · Frontend</span>
       <svg className="ds-link-svg" viewBox="0 0 64 40" aria-hidden="true" focusable="false">
         <path className="ds-link-path" d="M0 20 Q32 4 64 20" />
+        {signal && state === "actif" ? <circle className="ds-link-signal ds-anim-flow" r="1.6" /> : null}
       </svg>
       <span className="ds-link-card">Codex · Backend</span>
     </div>
@@ -257,7 +258,7 @@ export const SWARMIFY: ControlSection = {
   themeNote: {
     atelier: "Pas de boucle ni de lueur dans cette section : l'état actif se lit par la couleur, et par son libellé là où il est écrit.",
     neon: "Boucles et lueurs propres à Néon : un orbe pulse dans la barre de commande active, un faisceau tourne autour du cadre de groupe actif, et la barre de commande, le cadre de groupe, la carte de module et le tracé du lien actif ont une lueur.",
-    symvibe: "Boucles et lueurs comme dans Néon, sur fond chaud : un orbe pulse dans la barre de commande active, un faisceau tourne autour du cadre de groupe actif, et la barre de commande, le cadre de groupe, la carte de module et le tracé du lien actif ont une lueur.",
+    symvibe: "Boucles et lueurs comme dans Néon, sur fond chaud : un orbe pulse dans la barre de commande active, un faisceau tourne autour du cadre de groupe actif, et la barre de commande, le cadre de groupe, la carte de module et le tracé du lien actif ont une lueur. Symvibe ajoute un balayage sur les cartes, un signal qui parcourt le lien actif et une entrée animée des cellules.",
     sobre: "Pas de boucle ni de lueur dans Sobre clair : l'état actif se lit par la couleur, et par son libellé là où il est écrit.",
   },
 };
@@ -291,7 +292,11 @@ export function SwarmifyElements({ themeId }: { themeId: ThemeId }) {
           ))}
         </div>
       </div>
-      <ElementRow title="Liens visuels" animated={false} render={(props) => <VisualLinks {...props} />} />
+      <ElementRow
+        title="Liens visuels"
+        animated={false}
+        render={(props) => <VisualLinks {...props} signal={themeId === "symvibe"} />}
+      />
     </section>
   );
 }

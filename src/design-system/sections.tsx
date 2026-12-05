@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { THEMES, type ThemeId } from "./themes";
 
 export type StateName = "repos" | "survol" | "focus" | "actif" | "désactivé" | "erreur";
@@ -315,6 +315,11 @@ function OverlayPanel({
   onClose?: () => void;
 }) {
   const className = focused ? "is-focus" : undefined;
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Le dialogue vivant prend le focus à l'ouverture : Escape le ferme sans fermer la page.
+  useEffect(() => {
+    if (kind === "dialog" && onClose) dialogRef.current?.focus();
+  }, []);
   if (kind === "popover") {
     return (
       <div id={id} className={["ds-popover", className].filter(Boolean).join(" ")}>
@@ -324,7 +329,23 @@ function OverlayPanel({
   }
   const titleId = `${id}-title`;
   return (
-    <div id={id} role="dialog" aria-labelledby={titleId} tabIndex={-1} className={["ds-dialog", className].filter(Boolean).join(" ")}>
+    <div
+      id={id}
+      ref={dialogRef}
+      role="dialog"
+      aria-labelledby={titleId}
+      tabIndex={-1}
+      className={["ds-dialog", className].filter(Boolean).join(" ")}
+      onKeyDown={
+        onClose
+          ? (e) => {
+              if (e.key !== "Escape") return;
+              e.stopPropagation();
+              onClose();
+            }
+          : undefined
+      }
+    >
       <h3 id={titleId} className="ds-dialog-title">
         Supprimer l'agent ?
       </h3>
@@ -333,7 +354,7 @@ function OverlayPanel({
         <button type="button" className="ds-btn ds-btn-ghost" onClick={onClose}>
           Annuler
         </button>
-        <button type="button" className="ds-btn ds-btn-primary" onClick={onClose}>
+        <button type="button" className="ds-btn ds-btn-danger" onClick={onClose}>
           Supprimer
         </button>
       </div>

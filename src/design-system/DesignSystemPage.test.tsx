@@ -13,6 +13,14 @@ const ANIMATION_CLASS = /^ds-(anim|neon)/;
 const WCAG_NON_TEXT_CONTRAST = 3;
 const HEX_COLOR = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
+// jsdom n'implémente pas la géométrie SVG qu'anime.js lit pour faire suivre le signal au tracé du lien.
+beforeAll(() => {
+  const svg = SVGElement.prototype as unknown as Record<string, unknown>;
+  svg.getTotalLength ??= () => 100;
+  svg.getPointAtLength ??= (length: number) => ({ x: length, y: 0 });
+  svg.getCTM ??= () => null;
+});
+
 // Titre rendu par famille FR-005 : sélecteur des titres et textes attendus, exacts et dans l'ordre.
 const FAMILY_TITLES: Array<{ family: string; selector: string; titles: string[] }> = [
   { family: "boutons", selector: "#ds-section-buttons", titles: ["Boutons"] },
@@ -169,6 +177,25 @@ describe("DesignSystemPage", () => {
     });
 
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("Échap dans un dialogue ouvert le ferme sans fermer la page", async () => {
+    const onClose = vi.fn();
+    const container = await render(onClose);
+    const liveTrigger = () => container.querySelector<HTMLButtonElement>(".ds-overlay-live > button");
+
+    await act(async () => {
+      liveTrigger()?.click();
+    });
+    const dialog = container.querySelector<HTMLElement>('.ds-overlay-live [role="dialog"]');
+    expect(dialog).not.toBeNull();
+
+    act(() => {
+      dialog?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+
+    expect(liveTrigger()?.getAttribute("aria-expanded")).toBe("false");
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("changer de thème pendant une animation Néon ne démonte pas la page", async () => {
