@@ -387,7 +387,7 @@ describe("DesignSystemPage", () => {
     expect(liveTrigger()?.getAttribute("aria-expanded")).toBe("true");
     expect(dialog).not.toBeNull();
 
-    for (const theme of [themeOf("neon"), themeOf("sobre"), themeOf("atelier")]) {
+    for (const theme of [themeOf("neon"), themeOf("symvibe"), themeOf("sobre"), themeOf("atelier")]) {
       await chooseTheme(container, theme);
 
       expect(pageRoot(container).dataset.theme).toBe(theme.id);
@@ -573,6 +573,18 @@ describe("DesignSystemPage", () => {
       expect(section?.themeNote?.sobre, id).toBeTruthy();
       expect(sectionOf(id).textContent, id).toContain(section?.themeNote?.sobre);
       expect(sectionOf(id).textContent, id).not.toContain(section?.themeNote?.neon);
+    }
+  });
+
+  it("anime Symvibe comme Néon : halo et pulsation, avec une note par section à halo", async () => {
+    const container = await render();
+
+    await chooseTheme(container, themeOf("symvibe"));
+    expect(pageRoot(container).querySelector(".ds-neon-halo")).not.toBeNull();
+    expect(pageRoot(container).querySelector(".ds-anim-pulse")).not.toBeNull();
+    for (const id of HALO_SECTION_IDS) {
+      const note = CONTROL_SECTIONS.find((candidate) => candidate.id === id)?.themeNote?.symvibe;
+      expect(note, id).toBeTruthy();
     }
   });
 

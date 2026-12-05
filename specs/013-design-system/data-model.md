@@ -8,11 +8,11 @@ Défini dans `src/design-system/themes.ts`.
 
 | Champ | Type | Règle |
 |-------|------|-------|
-| `id` | `"atelier" \| "neon" \| "sobre"` | Unique. Valeur de `data-theme` |
+| `id` | `"atelier" \| "neon" \| "sobre" \| "symvibe"` | Unique. Valeur de `data-theme` |
 | `label` | string | Libellé affiché dans le sélecteur (« Atelier », « Néon », « Sobre clair ») |
 | `description` | string | Ton du thème, affiché dans l'en-tête de la page |
 | `palette` | `Record<PaletteToken, string>` | Toutes les clés présentes dans chaque thème |
-| `motion` | `"discret" \| "expressif"` | Politique d'animation (FR-009). `expressif` active les effets Néon, sous réserve de `no-preference` |
+| `motion` | `"discret" \| "expressif"` | Politique d'animation (FR-009). `expressif` active les effets Néon et Symvibe, sous réserve de `no-preference` |
 
 Validation :
 - Chaque thème déclare exactement les mêmes `PaletteToken` (un token absent casse le rendu d'un contrôle).

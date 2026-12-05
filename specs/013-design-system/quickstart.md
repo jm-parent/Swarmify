@@ -37,7 +37,7 @@ Lancer l'app (`npm run tauri dev`, ou `npm run dev` pour un aperçu navigateur s
 
 1. Cliquer sur « Réglages ». Le bouton « Design system » est présent (SC-001 : deux actions).
 2. Ouvrir la page. Elle s'affiche sur le thème Atelier.
-3. Passer sur Néon, puis Sobre clair. Chaque contrôle change immédiatement. Un dialogue ouvert reste ouvert et change de thème (US2).
+3. Passer sur Néon, Sobre clair, puis Symvibe. Chaque contrôle change immédiatement. Un dialogue ouvert reste ouvert et change de thème (US2).
 4. Parcourir Boutons, Champs, Swarmify et Liens visuels. Chaque élément affiche ses états (US3, US4).
 5. Appuyer sur Escape. La page se ferme et Réglages revient. Un nouvel Escape ferme Réglages.
 6. Fermer Réglages et vérifier que le board n'a pas changé (SC-004).

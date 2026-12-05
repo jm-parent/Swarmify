@@ -6,7 +6,7 @@
 
 **Status**: Draft
 
-**Input**: User description: "Mettre en place un design system : une page indépendante qui présente les contrôles, montre leur rendu, et s'adapte à plusieurs thèmes (un thème néon avec lumières et animations, un thème sobre). Ne pas toucher à l'écran principal de Swarmify. Les contrôles serviront plus tard à la refonte de l'application."
+**Input**: User description: "Mettre en place un design system : une page indépendante qui présente les contrôles, montre leur rendu, et s'adapte à plusieurs thèmes (un thème néon avec lumières et animations, un thème sobre, et un thème Symvibe chaud et animé comme Néon). Ne pas toucher à l'écran principal de Swarmify. Les contrôles serviront plus tard à la refonte de l'application."
 
 ## Contexte
 
@@ -41,7 +41,7 @@ Un utilisateur ouvre l'écran Réglages et trouve un bouton qui ouvre la page de
 
 ### User Story 2 - Changer de thème et voir tous les contrôles s'adapter (Priority: P1)
 
-Sur la page, l'utilisateur choisit un thème parmi Atelier (sombre et sobre, le thème actuel), Néon (lumières, halos, animations) et Sobre clair. Tous les contrôles présentés changent d'apparence immédiatement, sans recharger la page.
+Sur la page, l'utilisateur choisit un thème parmi Atelier (sombre et sobre, le thème actuel), Néon (lumières, halos, animations), Sobre clair et Symvibe (fond brun chaud, accents orange, animations comme Néon). Tous les contrôles présentés changent d'apparence immédiatement, sans recharger la page.
 
 **Why this priority**: le besoin central est de comparer des directions visuelles sur les mêmes contrôles.
 
@@ -67,7 +67,7 @@ Pour chaque contrôle, l'utilisateur voit ses variantes et ses états : repos, s
 
 1. **Given** la page est ouverte, **When** l'utilisateur parcourt la section Boutons, **Then** il voit les variantes primaire, fantôme, pilule et icône, chacune dans ses états.
 2. **Given** la page est ouverte, **When** l'utilisateur parcourt la section Champs, **Then** il voit au moins un champ à l'état repos, focus, désactivé et erreur.
-3. **Given** un contrôle est au focus clavier, **When** l'utilisateur navigue au clavier, **Then** l'indicateur de focus est visible dans les trois thèmes.
+3. **Given** un contrôle est au focus clavier, **When** l'utilisateur navigue au clavier, **Then** l'indicateur de focus est visible dans les quatre thèmes.
 
 ---
 
@@ -77,7 +77,7 @@ L'utilisateur retrouve, sur la page, les éléments spécifiques à Swarmify : b
 
 **Why this priority**: ce sont les composants les plus spécifiques de l'application, donc les plus coûteux à refondre.
 
-**Independent Test**: vérifier que chaque élément Swarmify listé est présent sur la page, avec au moins un état actif et un état repos, dans les trois thèmes.
+**Independent Test**: vérifier que chaque élément Swarmify listé est présent sur la page, avec au moins un état actif et un état repos, dans les quatre thèmes.
 
 **Acceptance Scenarios**:
 
@@ -115,24 +115,24 @@ Chaque contrôle présenté indique son rôle, son usage prévu et son comportem
 
 - **FR-001**: L'écran Réglages DOIT contenir un bouton qui ouvre la page design system.
 - **FR-002**: La page design system DOIT être indépendante de l'écran principal. Ouvrir, utiliser ou fermer la page NE DOIT PAS modifier l'écran principal.
-- **FR-003**: La page DOIT proposer trois thèmes : Atelier (sombre et sobre, reprenant les valeurs actuelles de `DESIGN.md`), Néon (lumières, halos et animations) et Sobre clair.
+- **FR-003**: La page DOIT proposer quatre thèmes : Atelier (sombre et sobre, reprenant les valeurs actuelles de `DESIGN.md`), Néon (lumières, halos et animations), Sobre clair et Symvibe (fond brun chaud et accents orange inspirés de symvibe.com, animations expressives comme Néon ; aucun logo, police ni image du site n'est copié).
 - **FR-004**: Le changement de thème DOIT mettre à jour tous les contrôles de la page immédiatement, sans rechargement.
 - **FR-005**: La page DOIT présenter les contrôles suivants : boutons (primaire, fantôme, pilule, icône), champs de saisie et zone de texte, toggle, case à cocher et radio, select et menu, onglets, badges et chips (dont le statut d'agent), cartes, dialogues et popovers, tooltips et toasts.
 - **FR-006**: La page DOIT présenter les éléments Swarmify : barre de commande, rail d'outils, contrôle de zoom, cadre de groupe, carte agent et carte de module.
 - **FR-007**: La page DOIT présenter les liens visuels entre cartes, dans chaque thème, sans les brancher sur le canvas réel.
 - **FR-008**: Pour chaque contrôle, la page DOIT montrer ses états : repos, survol, focus clavier, actif et désactivé. Les champs DOIVENT aussi montrer l'état erreur.
-- **FR-009**: Les animations DOIVENT suivre le thème : discrètes dans Atelier et Sobre clair, expressives dans Néon.
+- **FR-009**: Les animations DOIVENT suivre le thème : discrètes dans Atelier et Sobre clair, expressives dans Néon et Symvibe.
 - **FR-010**: Toutes les animations en boucle DOIVENT s'arrêter lorsque l'utilisateur a demandé la réduction des animations dans son système.
-- **FR-011**: Les significations de couleur de `DESIGN.md` DOIVENT être conservées dans les trois thèmes : distinction Claude et Codex, couleur de rôle de groupe, état des agents. Un thème ne peut pas supprimer une information portée par la couleur.
-- **FR-012**: Le texte DOIT respecter un contraste suffisant dans les trois thèmes.
-- **FR-013**: L'indicateur de focus clavier DOIT être visible dans les trois thèmes.
+- **FR-011**: Les significations de couleur de `DESIGN.md` DOIVENT être conservées dans les quatre thèmes : distinction Claude et Codex, couleur de rôle de groupe, état des agents. Un thème ne peut pas supprimer une information portée par la couleur.
+- **FR-012**: Le texte DOIT respecter un contraste suffisant dans les quatre thèmes.
+- **FR-013**: L'indicateur de focus clavier DOIT être visible dans les quatre thèmes.
 - **FR-014**: Le thème Néon DOIT rester confiné à la page design system. Il n'est pas proposé au reste de l'application par cette feature.
 - **FR-015**: `DESIGN.md` NE DOIT PAS être modifié par cette feature.
 - **FR-016**: Chaque section de contrôle DOIT indiquer son rôle, son usage prévu et, si le comportement varie selon le thème, la variation.
 
 ### Key Entities
 
-- **Thème**: un ensemble nommé de valeurs visuelles (couleurs, lumières, rythme des animations) appliqué à toute la page. Trois thèmes : Atelier, Néon, Sobre clair.
+- **Thème**: un ensemble nommé de valeurs visuelles (couleurs, lumières, rythme des animations) appliqué à toute la page. Quatre thèmes : Atelier, Néon, Sobre clair, Symvibe.
 - **Contrôle**: un élément d'interface réutilisable (bouton, champ, badge, carte, dialogue, etc.) présenté avec ses variantes et ses états.
 - **Élément Swarmify**: un contrôle propre à l'application (barre de commande, rail d'outils, zoom, cadre de groupe, carte agent, carte de module).
 - **Lien visuel**: une liaison dessinée entre deux cartes, présentée comme modèle de design.
@@ -142,10 +142,10 @@ Chaque contrôle présenté indique son rôle, son usage prévu et son comportem
 ### Measurable Outcomes
 
 - **SC-001**: L'utilisateur atteint la page design system en deux actions depuis l'écran Réglages.
-- **SC-002**: 100 % des contrôles listés en FR-005 et FR-006 sont visibles dans chacun des trois thèmes.
+- **SC-002**: 100 % des contrôles listés en FR-005 et FR-006 sont visibles dans chacun des quatre thèmes.
 - **SC-003**: Un changement de thème met à jour l'ensemble de la page en moins d'une seconde, sans rechargement.
 - **SC-004**: L'écran principal de Swarmify ne présente aucune différence visuelle ni comportementale avant et après cette feature, dans les parcours existants.
-- **SC-005**: Le texte de la page respecte un contraste d'au moins 4,5:1 pour le texte courant dans les trois thèmes.
+- **SC-005**: Le texte de la page respecte un contraste d'au moins 4,5:1 pour le texte courant dans les quatre thèmes.
 - **SC-006**: Avec la réduction des animations activée, aucune animation en boucle n'est active sur la page, quel que soit le thème.
 - **SC-007**: Dans le thème Néon, avec neuf cartes agent affichées, la page maintient au moins 60 images par seconde pendant la saisie et le défilement.
 

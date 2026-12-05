@@ -1,4 +1,4 @@
-export type ThemeId = "atelier" | "neon" | "sobre";
+export type ThemeId = "atelier" | "neon" | "sobre" | "symvibe";
 
 export type Motion = "discret" | "expressif";
 
@@ -84,6 +84,26 @@ export const THEMES: ThemeDefinition[] = [
       focus: "#2B59D6",
       border: "rgba(28, 29, 25, 0.16)",
       glow: "transparent",
+    },
+  },
+  {
+    id: "symvibe",
+    label: "Symvibe",
+    description: "Un fond chaud et brun, avec des accents orange et des contours doux, inspiré de symvibe.com.",
+    motion: "expressif",
+    palette: {
+      bg: "#14110E",
+      surface: "#1F1A16",
+      text: "#F1E9DD",
+      textMuted: "#9A8D80",
+      accent: "#FF6B3D",
+      accentText: "#FF8038",
+      codex: "#5C79B8",
+      codexText: "#8DA3D6",
+      role: "#B08BD0",
+      focus: "#E8B04B",
+      border: "rgba(241, 233, 221, 0.16)",
+      glow: "rgba(255, 107, 61, 0.55)",
     },
   },
 ];

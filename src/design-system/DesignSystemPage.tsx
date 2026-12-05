@@ -21,7 +21,7 @@ export function DesignSystemPage({ onClose }: { onClose: () => void }) {
   }, [onClose]);
 
   return (
-    <div className="ds-page" data-theme={themeId} style={themeToCssVars(theme)}>
+    <div className="ds-page" data-theme={themeId} data-motion={theme.motion} style={themeToCssVars(theme)}>
       <header className="ds-page-header">
         <h1 className="ds-title">Design system</h1>
         <p className="ds-description">{theme.description}</p>

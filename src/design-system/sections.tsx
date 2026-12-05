@@ -350,6 +350,7 @@ const TOOLTIPS: ControlSection = {
   themeNote: {
     atelier: "Sans halo : l'infobulle n'a pas de lueur.",
     neon: "Halo lumineux autour de l'infobulle, propre à Néon.",
+    symvibe: "Halo lumineux autour de l'infobulle, comme dans Néon.",
     sobre: "Sans halo dans Sobre clair : l'infobulle n'a pas de lueur.",
   },
 };
@@ -371,6 +372,7 @@ export const TOASTS: ControlSection = {
   themeNote: {
     atelier: "Sans halo : le toast n'a pas de lueur.",
     neon: "Halo lumineux autour du toast, propre à Néon.",
+    symvibe: "Halo lumineux autour du toast, comme dans Néon.",
     sobre: "Sans halo dans Sobre clair : le toast n'a pas de lueur.",
   },
 };
@@ -412,12 +414,13 @@ const TOAST_STATES: Array<{ label: string; kind: keyof typeof TOAST_KINDS; focus
 export const ANIMATIONS: ControlSection = {
   id: "animations",
   title: "Animations",
-  role: "Rythme de mouvement propre à chaque thème : discret dans Atelier et Sobre clair, expressif dans Néon.",
+  role: "Rythme de mouvement propre à chaque thème : discret dans Atelier et Sobre clair, expressif dans Néon et Symvibe.",
   usage: "Signaler un agent en cours ou un état actif. Les boucles s'arrêtent si la réduction des animations est activée.",
   states: ["repos", "actif"],
   themeNote: {
     atelier: "Pas de halo ni de boucle : seules des transitions au survol de la démo.",
-    neon: "Halo et pulsation en boucle, propres à Néon : les autres thèmes n'ont ni halo ni boucle.",
+    neon: "Halo et pulsation en boucle, propres à Néon et Symvibe : Atelier et Sobre clair n'ont ni halo ni boucle.",
+    symvibe: "Halo et pulsation en boucle, comme dans Néon, sur fond chaud : Atelier et Sobre clair n'ont ni halo ni boucle.",
     sobre: "Pas de halo ni de boucle dans Sobre clair : seules des transitions au survol de la démo.",
   },
 };

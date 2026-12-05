@@ -41,7 +41,7 @@ Chaque décision répond à une exigence de [spec.md](./spec.md). Aucun point «
 
 ## 5. Contraste (SC-005)
 
-- **Decision** : `themes.test.ts` calcule le ratio WCAG entre les couleurs de texte et de fond déclarées dans `themes.ts`, et vérifie au moins 4,5:1 pour le texte courant dans les trois thèmes.
+- **Decision** : `themes.test.ts` calcule le ratio WCAG entre les couleurs de texte et de fond déclarées dans `themes.ts`, et vérifie au moins 4,5:1 pour le texte courant dans les quatre thèmes.
 - **Rationale** : le test porte sur un comportement mesurable (le ratio), pas sur une constante. Il casse si quelqu'un modifie une palette.
 - **Alternatives considérées** : contrôle visuel seul, rejeté, non reproductible.
 
@@ -53,7 +53,7 @@ Chaque décision répond à une exigence de [spec.md](./spec.md). Aucun point «
 ## 7. Focus clavier (FR-013)
 
 - **Decision** : `:focus-visible` utilise un token `--ds-focus` par thème. Le contour n'est jamais supprimé.
-- **Rationale** : le focus doit rester visible dans les trois thèmes, y compris Néon où les halos peuvent le masquer.
+- **Rationale** : le focus doit rester visible dans les quatre thèmes, y compris Néon où les halos peuvent le masquer.
 
 ## 8. Liens visuels (FR-007)
 
@@ -69,4 +69,4 @@ Chaque décision répond à une exigence de [spec.md](./spec.md). Aucun point «
 
 - **Decision** : les valeurs viennent de `DESIGN.md` et de `src/App.css` `:root` (`--bg-canvas #0E0E09`, `--accent #FA6232`, `--codex #5B63E6`, etc.).
 - **Rationale** : FR-003 demande que Atelier reprenne les valeurs actuelles.
-- **Palettes Néon et Sobre clair** : nouvelles, définies dans `themes.ts`. Elles ne sont pas exportées vers le reste de l'app (FR-014).
+- **Palettes Néon, Sobre clair et Symvibe** : nouvelles, définies dans `themes.ts`. Symvibe reprend les couleurs relevées sur symvibe.com (fond brun chaud, accent orange, focus ambre) ; aucun logo, police ni image du site n'est copié. Elles ne sont pas exportées vers le reste de l'app (FR-014).

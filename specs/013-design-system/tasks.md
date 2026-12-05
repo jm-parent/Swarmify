@@ -35,7 +35,7 @@ Note : la plupart des tâches d'interface modifient `sections.tsx` ou `designSys
 
 **⚠️ CRITIQUE** : aucune user story ne commence avant la fin de cette phase
 
-- [ ] T003 Dépend de T004 (test écrit et en échec d'abord). Créer `src/design-system/themes.ts` : `ThemeId` (`"atelier" | "neon" | "sobre"`), `PaletteToken` (`bg`, `surface`, `text`, `textMuted`, `accent`, `accentText`, `codex`, `codexText`, `focus`, `border`, `glow`), `ThemeDefinition` (`id`, `label`, `description`, `motion`, `palette`), tableau `THEMES` (Atelier `discret`, Néon `expressif`, Sobre clair `discret`) et `themeToCssVars(theme)` qui retourne les `--ds-<token>`. Palette Atelier : valeurs de `DESIGN.md` et de `:root` dans `src/App.css` (par exemple `--bg-canvas #0E0E09`, `--accent #FA6232`, `--codex #5B63E6`). Contraintes : `id` ∈ {"atelier", "neon", "sobre"} ; `motion` ∈ {"discret", "expressif"} ; chaque thème déclare exactement les mêmes clés `PaletteToken` ; `codexText` est une teinte Codex plus claire que `codex`, qui atteint 4,5:1 sur `bg` et `surface` (T004 le vérifie) ; `glow` vaut `transparent` hors Néon
+- [ ] T003 Dépend de T004 (test écrit et en échec d'abord). Créer `src/design-system/themes.ts` : `ThemeId` (`"atelier" | "neon" | "sobre" | "symvibe"`), `PaletteToken` (`bg`, `surface`, `text`, `textMuted`, `accent`, `accentText`, `codex`, `codexText`, `focus`, `border`, `glow`), `ThemeDefinition` (`id`, `label`, `description`, `motion`, `palette`), tableau `THEMES` (Atelier `discret`, Néon `expressif`, Sobre clair `discret`, Symvibe `expressif`) et `themeToCssVars(theme)` qui retourne les `--ds-<token>`. Palette Atelier : valeurs de `DESIGN.md` et de `:root` dans `src/App.css` (par exemple `--bg-canvas #0E0E09`, `--accent #FA6232`, `--codex #5B63E6`). Contraintes : `id` ∈ {"atelier", "neon", "sobre", "symvibe"} ; `motion` ∈ {"discret", "expressif"} ; chaque thème déclare exactement les mêmes clés `PaletteToken` ; `codexText` est une teinte Codex plus claire que `codex`, qui atteint 4,5:1 sur `bg` et `surface` (T004 le vérifie) ; `glow` vaut `transparent` hors Néon
 - [ ] T004 Écrire en premier, avant T003 (TDD). Créer `src/design-system/themes.test.ts` : (a) tous les thèmes ont les mêmes clés de palette ; (b) `text`, `textMuted`, `accentText` et `codexText` atteignent un ratio WCAG d'au moins 4,5:1 sur `bg` et `surface` dans chaque thème (SC-005, FR-012)
 - [ ] T005 Créer `src/design-system/designSystem.css` : toutes les règles sous `.ds-page`, mise en page de base, consommation des seules variables `var(--ds-*)`, et réinitialisation sous `.ds-page` des règles d'éléments nus listées par T002 pour qu'elles n'atteignent pas les contrôles de la page. Règle de retour à la ligne : les libellés longs se retournent (`overflow-wrap: anywhere`) sans déborder de leur conteneur. Dépend de T002 et T003
 - [ ] T006 [P] Créer deux placeholders : `src/design-system/sections.tsx` exporte `ControlSections` (retourne `null`), et `src/design-system/swarmifyElements.tsx` exporte `SwarmifyElements` (retourne `null`). Remplis en US3 et US4
@@ -61,12 +61,12 @@ Note : la plupart des tâches d'interface modifient `sections.tsx` ou `designSys
 
 ## Phase 4 : User Story 2 - Changer de thème (Priority: P1)
 
-**Goal** : le choix d'un thème met à jour toute la page immédiatement ; Néon affiche lumières et animations, les autres thèmes restent sobres
+**Goal** : le choix d'un thème met à jour toute la page immédiatement ; Néon et Symvibe affichent lumières et animations, les autres thèmes restent sobres
 
 **Independent Test** : ouvrir la page, passer d'un thème à l'autre, vérifier que chaque contrôle reflète le thème
 
 - [ ] T011 [US2] Créer `src/design-system/DesignSystemPage.test.tsx` (jsdom, même rendu que `SettingsScreen.test.tsx`), écrit avant T007 (TDD) : (a) la page s'ouvre sur `data-theme="atelier"` ; (b) cliquer sur Néon passe `data-theme="neon"` et `--ds-accent` prend la valeur de Néon, sans démontage ; (c) Escape appelle `onClose` ; (d) changer de thème pendant une animation Néon ne démonte pas la page (même nœud DOM, aucune classe d'animation orpheline). Doit échouer avant T007, passe après T007
-- [ ] T012 [US2] Modifier `src/design-system/designSystem.css` : sous `.ds-page[data-theme="neon"]`, halos statiques en `box-shadow` avec `var(--ds-glow)`. Les animations en boucle n'animent que `transform` et `opacity`, et sont enveloppées dans `@media (prefers-reduced-motion: no-preference)` (research §3 et §4). Atelier et Sobre clair : aucun halo ni animation décorative (FR-009, FR-010). Dépend de T003 et T005
+- [ ] T012 [US2] Modifier `src/design-system/designSystem.css` : sous `.ds-page[data-motion="expressif"]` (Néon et Symvibe), halos statiques en `box-shadow` avec `var(--ds-glow)`. Les animations en boucle n'animent que `transform` et `opacity`, et sont enveloppées dans `@media (prefers-reduced-motion: no-preference)` (research §3 et §4). Atelier et Sobre clair : aucun halo ni animation décorative (FR-009, FR-010). Dépend de T003 et T005
 - [ ] T013 [US2] Modifier `src/design-system/sections.tsx` : ajouter une section « Animations » qui montre le rythme de chaque thème (discret ou expressif), chaque boucle étant sous la garde reduced-motion de T012. Dépend de T006 et T012
 
 **Checkpoint** : US2 testable seule : changement de thème, Néon animé, autres thèmes sobres, boucles arrêtées sous réduction des animations.
@@ -85,7 +85,7 @@ Note : la plupart des tâches d'interface modifient `sections.tsx` ou `designSys
 - [ ] T017 [US3] Modifier `src/design-system/sections.tsx` : section Badges et chips en états `repos`, `survol` (chips cliquables), `focus`, `actif` (chip sélectionné) et `désactivé`, plus les statuts d'agent (en cours, terminé, erreur). Chaque statut porte un texte, jamais la couleur seule (FR-011). Écrit les règles de ces états dans `designSystem.css`. Dépend de T016
 - [ ] T018 [US3] Modifier `src/design-system/sections.tsx` : sections Cartes (états `repos`, `survol`, `focus`, `actif`, `désactivé`) et Dialogues / popovers (états `fermé`, `ouvert`, `focus`). Le dialogue est contrôlé par l'état React de la page, pour rester ouvert au changement de thème (US2, scénario 3). Écrit les règles de ces états dans `designSystem.css`. Dépend de T017
 - [ ] T019 [US3] Modifier `src/design-system/sections.tsx` : sections Tooltips (états `masqué`, `visible` au survol ou au focus) et Toasts (états `info`, `succès`, `erreur`). Écrit les règles de ces états dans `designSystem.css`. Dépend de T018
-- [ ] T020 [US3] Modifier `src/design-system/DesignSystemPage.test.tsx` : (a) pour chacun des trois thèmes (SC-002), chaque famille de FR-005 a un titre rendu (boutons, champs, toggle, case à cocher, radio, select, menu, onglets, badges, chips, cartes, dialogues, popovers, tooltips, toasts) ; (b) un dialogue ouvert reste ouvert après changement de thème ; (c) vérification automatisée du focus (FR-013) : pour chacun des trois thèmes, `--ds-focus` atteint 3:1 sur `bg` (contraste non textuel WCAG), et `designSystem.css` contient une règle `:focus-visible` qui utilise `var(--ds-focus)` (lecture du fichier avec `?raw`). Dépend de T019 et T011
+- [ ] T020 [US3] Modifier `src/design-system/DesignSystemPage.test.tsx` : (a) pour chacun des quatre thèmes (SC-002), chaque famille de FR-005 a un titre rendu (boutons, champs, toggle, case à cocher, radio, select, menu, onglets, badges, chips, cartes, dialogues, popovers, tooltips, toasts) ; (b) un dialogue ouvert reste ouvert après changement de thème ; (c) vérification automatisée du focus (FR-013) : pour chacun des quatre thèmes, `--ds-focus` atteint 3:1 sur `bg` (contraste non textuel WCAG), et `designSystem.css` contient une règle `:focus-visible` qui utilise `var(--ds-focus)` (lecture du fichier avec `?raw`). Dépend de T019 et T011
 
 **Checkpoint** : US3 testable seule : tous les contrôles présents avec leurs états.
 
@@ -95,13 +95,13 @@ Note : la plupart des tâches d'interface modifient `sections.tsx` ou `designSys
 
 **Goal** : barre de commande, rail, zoom, cadre de groupe, carte agent et carte de module, avec leurs états et liens visuels, dans chaque thème
 
-**Independent Test** : chaque élément de FR-006 est présent, avec un état actif et un état repos, dans les trois thèmes
+**Independent Test** : chaque élément de FR-006 est présent, avec un état actif et un état repos, dans les quatre thèmes
 
 - [ ] T021 [US4] Modifier `src/design-system/swarmifyElements.tsx` : barre de commande, rail d'outils, contrôle de zoom, cadre de groupe (couleur de rôle plus libellé texte, forme `.group-frame.active` de `DESIGN.md`), carte agent (Claude et Codex, chacune avec un libellé texte, états `actif` et `repos`), carte de module. Afficher neuf cartes agent pour le test de performance SC-007. Écrit les règles d'état `repos` et `actif` de ces éléments dans `designSystem.css`. Dépend de T006 et T012
 - [ ] T022 [US4] Modifier `src/design-system/swarmifyElements.tsx` : liens visuels entre cartes d'exemple, en chemins SVG statiques inline, états `actif` et `repos`, couleurs issues des tokens du thème ; règles d'état `actif` et `repos` dans `designSystem.css`. Aucun import du canvas ni de `@xyflow/react` (FR-007, hors périmètre). Dépend de T021
 - [ ] T023 [US4] Modifier `src/design-system/DesignSystemPage.test.tsx` : les cartes agent Claude et Codex affichent un libellé texte (FR-011, US4 scénario 3). Dépend de T022 et T020
 
-**Checkpoint** : US4 testable seule : éléments Swarmify présents dans les trois thèmes.
+**Checkpoint** : US4 testable seule : éléments Swarmify présents dans les quatre thèmes.
 
 ---
 
@@ -112,7 +112,7 @@ Note : la plupart des tâches d'interface modifient `sections.tsx` ou `designSys
 **Independent Test** : chaque section affiche titre, usage et, si le comportement varie, une note par thème
 
 - [ ] T024 [US5] Modifier `src/design-system/sections.tsx` : ajouter à chaque section `title`, `role`, `usage` et `themeNote` optionnel (`Partial<Record<ThemeId, string>>`), puis les afficher au-dessus des contrôles (FR-016, data-model `ControlSection`). Contrainte : `states` ∈ {`repos`, `survol`, `focus`, `actif`, `désactivé`, `erreur`}. Dépend de T013 à T019
-- [ ] T025 [US5] Modifier `src/design-system/sections.tsx` : renseigner `themeNote` pour les sections dont le comportement varie (halos et animations de Néon, absence de halo dans Sobre clair). Dépend de T024
+- [ ] T025 [US5] Modifier `src/design-system/sections.tsx` : renseigner `themeNote` pour les sections dont le comportement varie (halos et animations de Néon et Symvibe, absence de halo dans Atelier et Sobre clair). Dépend de T024
 
 **Checkpoint** : US5 terminée, chaque section est documentée.
 
@@ -128,6 +128,19 @@ Note : la plupart des tâches d'interface modifient `sections.tsx` ou `designSys
 - [ ] T029 Mesurer Néon avec neuf cartes agent : trace de performance pendant saisie et défilement, au moins 60 images par seconde (SC-007, quickstart §6)
 - [ ] T030 Parcourir le scénario manuel de quickstart §4 : ouverture, changement de thème, Escape, retour à Réglages (SC-001) ; mesurer le délai de changement de thème, qui doit rester sous 1 seconde (SC-003)
 - [ ] T031 Lancer la passe `impeccable` sur `src/design-system/` et `src/settings/SettingsScreen.tsx` avant la revue de code (constitution, Constitution Check du plan)
+
+---
+
+## Phase 9 : Ajout du thème Symvibe (itération post-livraison)
+
+**Goal** : quatrième thème Symvibe, fond brun chaud et accents orange inspirés de symvibe.com, avec les animations de Néon. Aucun logo, police ni image du site n'est copié ; aucune dépendance ajoutée.
+
+- [ ] T032 Écrire d'abord les tests en échec : `themes.test.ts` (Symvibe présent dans `THEMES`, `motion` = `expressif`, mêmes clés de palette, contrastes WCAG) ; `DesignSystemPage.test.tsx` (Symvibe anime halo et pulsation comme Néon, un dialogue ouvert persiste au changement vers Symvibe). Doivent échouer avant T033
+- [ ] T033 [P] Ajouter `"symvibe"` à `ThemeId` et l'entrée Symvibe à `THEMES` dans `src/design-system/themes.ts` (palette : fond `#14110E`, surface `#1F1A16`, texte `#F1E9DD`, accent `#FF6B3D`, accent texte `#FF8038`, focus `#E8B04B`, Codex `#5C79B8`). Passe T032 sur ce fichier
+- [ ] T034 Remplacer les sélecteurs `[data-theme="neon"]` par `[data-motion="expressif"]` dans `src/design-system/designSystem.css`, ajouter `data-motion` à la racine de `DesignSystemPage.tsx`, adapter `swarmifyElements.tsx` (`animated` piloté par le motion) et les notes de `sections.tsx`. Dépend de T033
+- [ ] T035 Validation : `npx vitest run src/design-system`, `npx tsc --noEmit`, `npm test` complet et `npm run build`. Dépend de T034
+
+**Checkpoint** : Symvibe disponible comme quatrième thème, animé comme Néon, sans modification de l'écran principal.
 
 ---
 

@@ -6,7 +6,7 @@
 
 ## Summary
 
-Ajouter une page design system indépendante, ouverte depuis l'écran Réglages, qui présente les contrôles de Swarmify dans trois thèmes (Atelier, Néon, Sobre clair) sans toucher à l'écran principal. Approche : une page React isolée dans `src/design-system/`. Les palettes vivent dans un module TypeScript unique (`themes.ts`) et sont appliquées comme variables CSS sur la racine de la page, jamais sur `:root`. Les animations en boucle sont gardées par `prefers-reduced-motion: no-preference`. Aucune dépendance ajoutée. Décisions détaillées dans [research.md](./research.md).
+Ajouter une page design system indépendante, ouverte depuis l'écran Réglages, qui présente les contrôles de Swarmify dans quatre thèmes (Atelier, Néon, Sobre clair, Symvibe) sans toucher à l'écran principal. Approche : une page React isolée dans `src/design-system/`. Les palettes vivent dans un module TypeScript unique (`themes.ts`) et sont appliquées comme variables CSS sur la racine de la page, jamais sur `:root`. Les animations en boucle sont gardées par `prefers-reduced-motion: no-preference`. Aucune dépendance ajoutée. Décisions détaillées dans [research.md](./research.md).
 
 ## Technical Context
 

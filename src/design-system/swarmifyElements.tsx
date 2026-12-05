@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { SectionIntro, type ControlSection, type StateName } from "./sections";
-import type { ThemeId } from "./themes";
+import { THEMES, type ThemeId } from "./themes";
 
 type Provider = "Claude" | "Codex";
 
@@ -257,13 +257,14 @@ export const SWARMIFY: ControlSection = {
   themeNote: {
     atelier: "Pas de boucle ni de lueur dans cette section : l'état actif se lit par la couleur, et par son libellé là où il est écrit.",
     neon: "Boucles et lueurs propres à Néon : un orbe pulse dans la barre de commande active, un faisceau tourne autour du cadre de groupe actif, et la barre de commande, le cadre de groupe, la carte de module et le tracé du lien actif ont une lueur.",
+    symvibe: "Boucles et lueurs comme dans Néon, sur fond chaud : un orbe pulse dans la barre de commande active, un faisceau tourne autour du cadre de groupe actif, et la barre de commande, le cadre de groupe, la carte de module et le tracé du lien actif ont une lueur.",
     sobre: "Pas de boucle ni de lueur dans Sobre clair : l'état actif se lit par la couleur, et par son libellé là où il est écrit.",
   },
 };
 
 export function SwarmifyElements({ themeId }: { themeId: ThemeId }) {
-  // Les décorations animées n'existent que dans le thème Néon : elles se démontent au changement de thème.
-  const animated = themeId === "neon";
+  // Les décorations animées suivent le mouvement expressif (Néon et Symvibe) : elles se démontent au changement de thème.
+  const animated = THEMES.find((theme) => theme.id === themeId)?.motion === "expressif";
   return (
     <section className="ds-section" aria-labelledby={`ds-section-${SWARMIFY.id}`}>
       <SectionIntro section={SWARMIFY} themeId={themeId} />

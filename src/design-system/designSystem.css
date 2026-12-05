@@ -123,12 +123,12 @@
   min-width: 0;
 }
 
-.ds-page[data-theme="neon"] .ds-neon-halo {
+.ds-page[data-motion="expressif"] .ds-neon-halo {
   position: relative;
   isolation: isolate;
 }
 
-.ds-page[data-theme="neon"] .ds-neon-halo::before {
+.ds-page[data-motion="expressif"] .ds-neon-halo::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -141,7 +141,7 @@
 /* La pulsation vise le pseudo-élément et non le contenu : le texte garde son opacité pleine, donc son contraste. */
 /* Sans préférence de mouvement, la pulsation n'est pas déclarée : le halo reste fixe et visible. */
 @media (prefers-reduced-motion: no-preference) {
-  .ds-page[data-theme="neon"] .ds-anim-pulse::before {
+  .ds-page[data-motion="expressif"] .ds-anim-pulse::before {
     animation: ds-anim-pulse 2.4s ease-in-out infinite;
   }
 }
@@ -325,7 +325,7 @@
   transform: translateY(1px);
 }
 
-/* Focus clavier : le contour est visible sur les trois thèmes. La démo statique reprend la règle :focus-visible. */
+/* Focus clavier : le contour est visible sur tous les thèmes. La démo statique reprend la règle :focus-visible. */
 .ds-page .ds-btn:focus-visible,
 .ds-page .ds-btn.is-focus {
   outline: 2px solid var(--ds-focus);
@@ -929,7 +929,7 @@
   outline-offset: 2px;
 }
 
-.ds-page[data-theme="neon"] .ds-tooltip {
+.ds-page[data-motion="expressif"] .ds-tooltip {
   box-shadow: 0 0 12px var(--ds-glow);
 }
 
@@ -998,7 +998,7 @@
   color: var(--ds-text);
 }
 
-.ds-page[data-theme="neon"] .ds-toast {
+.ds-page[data-motion="expressif"] .ds-toast {
   box-shadow: 0 0 14px var(--ds-glow);
 }
 
@@ -1243,9 +1243,9 @@
   color: var(--ds-codex-text);
 }
 
-.ds-page[data-theme="neon"] .ds-group-frame.is-active,
-.ds-page[data-theme="neon"] .ds-command-bar.is-active,
-.ds-page[data-theme="neon"] .ds-module-card.is-active {
+.ds-page[data-motion="expressif"] .ds-group-frame.is-active,
+.ds-page[data-motion="expressif"] .ds-command-bar.is-active,
+.ds-page[data-motion="expressif"] .ds-module-card.is-active {
   box-shadow: 0 0 18px var(--ds-glow);
 }
 
@@ -1398,7 +1398,7 @@
   stroke-dasharray: none;
 }
 
-.ds-page[data-theme="neon"] .ds-link-diagram.is-active .ds-link-path {
+.ds-page[data-motion="expressif"] .ds-link-diagram.is-active .ds-link-path {
   filter: drop-shadow(0 0 4px var(--ds-glow));
 }
 
