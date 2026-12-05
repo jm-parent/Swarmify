@@ -115,4 +115,18 @@ describe("DesignSystemPage", () => {
     );
     expect(orphans.length).toBe(0);
   });
+
+  it("rend chaque variante de bouton dans chaque état", async () => {
+    const container = await render();
+    const buttons = Array.from(pageRoot(container).querySelectorAll<HTMLButtonElement>(".ds-btn"));
+
+    for (const variant of ["primary", "ghost", "pill", "icon"]) {
+      const ofVariant = buttons.filter((button) => button.classList.contains(`ds-btn-${variant}`));
+      expect(ofVariant, variant).toHaveLength(5);
+      for (const stateClass of ["is-hover", "is-focus", "is-active"]) {
+        expect(ofVariant.filter((button) => button.classList.contains(stateClass)), `${variant} ${stateClass}`).toHaveLength(1);
+      }
+      expect(ofVariant.filter((button) => button.disabled), `${variant} désactivé`).toHaveLength(1);
+    }
+  });
 });
