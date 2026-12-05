@@ -198,20 +198,55 @@ pub struct Verification {
 }
 
 /// Parses `git diff -U0 --no-renames` output. Paths and deletions come from the header lines of each file
-/// (before its first `@@`). Inside a hunk, a `+` line is added content even when it looks like `+++`.
+/// (before its first `@@`). A header with no `---`, `+++` or `rename to` line gets one entry per candidate path
+/// (the text between `a/` and each ` b/`). Inside a hunk, a `+` line is added content even when it looks like `+++`.
 pub fn parse_changed_files(diff: &str) -> Vec<ChangedFile> {
     let mut files: Vec<ChangedFile> = Vec::new();
     let mut current: Option<usize> = None;
     let mut in_header = false;
     let mut old_path: Option<String> = None;
+    // Entry whose header no `---`, `+++` or `rename to` line has confirmed yet.
+    let mut unconfirmed: Option<(usize, &str)> = None;
+    // Ends that header: the entry takes the first candidate path, and each further candidate becomes an entry
+    // with the same `deleted` flag. Candidates are the text between `a/` and each ` b/`, since either side can
+    // contain ` b/`.
+    let end_header = |files: &mut Vec<ChangedFile>, unconfirmed: &mut Option<(usize, &str)>| {
+        let Some((index, header)) = unconfirmed.take() else {
+            return;
+        };
+        let deleted = files[index].deleted;
+        let candidates: Vec<String> = match header.strip_prefix("a/") {
+            Some(rest) if !header.contains(" \"") => rest
+                .match_indices(" b/")
+                .map(|(split, _)| rest[..split].to_string())
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut candidates = if candidates.is_empty() {
+            vec![path_from_git_header(header)]
+        } else {
+            candidates
+        }
+        .into_iter();
+        if let Some(first) = candidates.next() {
+            files[index].path = first;
+        }
+        files.extend(candidates.map(|path| ChangedFile {
+            path,
+            deleted,
+            added_lines: Vec::new(),
+        }));
+    };
     for line in diff.lines() {
         if let Some(header) = line.strip_prefix("diff --git ") {
+            end_header(&mut files, &mut unconfirmed);
             files.push(ChangedFile {
                 path: path_from_git_header(header),
                 deleted: false,
                 added_lines: Vec::new(),
             });
             current = Some(files.len() - 1);
+            unconfirmed = Some((files.len() - 1, header));
             in_header = true;
             old_path = None;
             continue;
@@ -220,14 +255,17 @@ pub fn parse_changed_files(diff: &str) -> Vec<ChangedFile> {
             continue;
         };
         if line.starts_with("@@") {
+            end_header(&mut files, &mut unconfirmed);
             in_header = false;
         } else if !in_header {
             if let Some(added) = line.strip_prefix('+') {
                 files[index].added_lines.push(added.to_string());
             }
         } else if let Some(rest) = line.strip_prefix("--- ") {
+            unconfirmed = None;
             old_path = side_path(rest);
         } else if let Some(rest) = line.strip_prefix("+++ ") {
+            unconfirmed = None;
             match (side_path(rest), &old_path) {
                 (Some(new_path), _) => files[index].path = new_path,
                 (None, Some(old)) => files[index].path = old.clone(),
@@ -243,9 +281,11 @@ pub fn parse_changed_files(diff: &str) -> Vec<ChangedFile> {
                 added_lines: Vec::new(),
             });
         } else if let Some(to) = line.strip_prefix("rename to ") {
+            unconfirmed = None;
             files[index].path = git_name(to);
         }
     }
+    end_header(&mut files, &mut unconfirmed);
     files
 }
 
@@ -321,8 +361,8 @@ fn side_path(rest: &str) -> Option<String> {
     Some(path.to_string())
 }
 
-/// New path from a `diff --git` line (`a/<old> b/<new>`, or quoted sides). Known limit: an unquoted path that
-/// contains ` b/` is cut at the wrong place, until a `+++` or `rename to` line corrects it.
+/// New path from a `diff --git` line (`a/<old> b/<new>`, or quoted sides). For an unquoted path that contains
+/// ` b/` this is only a placeholder: a `+++` or `rename to` line, or `header_candidates`, replaces it.
 fn path_from_git_header(header: &str) -> String {
     let new_side = if header.starts_with('"') {
         let (_, rest) = quoted_prefix(header);
@@ -825,6 +865,35 @@ rename to docs/ci.yml\n";
         assert_eq!(
             sensitive_zones(&parse_changed_files(diff)),
             vec![".github/workflows/ci.yml"]
+        );
+    }
+
+    #[test]
+    fn mode_only_header_with_b_slash_path_flags_each_split_point() {
+        let diff = "diff --git a/.github/workflows/foo b/bar.yml b/.github/workflows/foo b/bar.yml\n\
+old mode 100644\n\
+new mode 100755\n";
+        let files = parse_changed_files(diff);
+        assert!(files.iter().any(|file| file.path == ".github/workflows/foo"));
+        assert!(
+            sensitive_zones(&files)
+                .iter()
+                .any(|path| path.starts_with(".github/workflows/"))
+        );
+    }
+
+    #[test]
+    fn mode_only_header_yields_its_path() {
+        let diff = "diff --git a/src/a.rs b/src/a.rs\n\
+old mode 100644\n\
+new mode 100755\n";
+        assert_eq!(
+            parse_changed_files(diff),
+            vec![ChangedFile {
+                path: "src/a.rs".to_string(),
+                deleted: false,
+                added_lines: Vec::new(),
+            }]
         );
     }
 
