@@ -25,6 +25,7 @@ pub fn run() {
             app.manage(pty::PtyState::default());
             app.manage(chat::ChatState::default());
             app.manage(reviews::ReviewLocks::default());
+            app.manage(review_correction::CorrectionLocks::default());
             let hooks_dir = app.path().app_data_dir()?.join("hooks");
             hooks::prepare_hooks_dir(&hooks_dir)?;
             app.manage(hooks::HooksState {
@@ -79,6 +80,9 @@ pub fn run() {
             review_comments::publish_review_comments_auto,
             review_comments::reject_review_comment,
             review_comments::check_review_target,
+            review_correction::start_correction,
+            review_correction::read_correction,
+            review_correction::resume_correction,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

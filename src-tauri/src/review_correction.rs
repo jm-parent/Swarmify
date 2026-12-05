@@ -1,15 +1,27 @@
 //! Correction automatique des constats de review.
 
+use std::collections::HashMap;
 use std::fs;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, TryLockError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
 
-use crate::hooks::write_atomic;
-use crate::reviews::Severity;
+use crate::github::CREATE_NO_WINDOW;
+use crate::hooks::{now_ms, write_atomic};
+use crate::reviews::{Severity, review_dir};
 
 const CORRECTION_FILE: &str = "correction.json";
+const CORRECTION_CONFIG_PATH: &str = ".swarmify/correction.json";
 const CORRECTION_VERSION: u32 = 1;
+/// Attente maximale d'une correction derrière celle qui tient le verrou de la PR (FR-033).
+const PR_LOCK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const PR_LOCK_POLL: Duration = Duration::from_millis(50);
 /// Nombre de cycles de correction par `headSha` (FR-032).
 const CYCLE_LIMIT: u32 = 2;
 /// Délai avant l'unique relance d'une tâche en échec (FR-035).
@@ -215,18 +227,257 @@ pub(crate) fn with_single_retry<T>(
     attempt()
 }
 
+/// Verrou par PR, sur le modèle de `ReviewLocks` : une seule correction à la fois (FR-033).
+#[derive(Default)]
+pub struct CorrectionLocks(Mutex<HashMap<String, Arc<Mutex<()>>>>);
+
+// ponytail: lock entries are never evicted; one small entry per PR seen by this process.
+fn with_pr_lock<T>(
+    locks: &CorrectionLocks,
+    key: &str,
+    timeout: Duration,
+    f: impl FnOnce() -> T,
+) -> Result<T, String> {
+    let lock = {
+        let mut map = locks.0.lock().unwrap_or_else(|err| err.into_inner());
+        Arc::clone(map.entry(key.to_string()).or_default())
+    };
+    let deadline = Instant::now() + timeout;
+    let _guard = loop {
+        match lock.try_lock() {
+            Ok(guard) => break guard,
+            Err(TryLockError::Poisoned(err)) => break err.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Err("verrou occupé".to_string());
+                }
+                thread::sleep(PR_LOCK_POLL);
+            }
+        }
+    };
+    Ok(f())
+}
+
+/// Contenu de `.swarmify/correction.json` ; seule `version` est obligatoire.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CorrectionConfig {
+    pub version: u32,
+    pub build: Option<String>,
+    pub test: Option<String>,
+    pub retry_delay_ms: Option<u64>,
+}
+
+/// Commandes et délai effectifs : la config l'emporte sur la détection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CorrectionSettings {
+    pub build: Option<String>,
+    pub test: Option<String>,
+    pub retry_delay_ms: u64,
+}
+
+pub(crate) fn parse_correction_config(body: &str) -> Result<CorrectionConfig, String> {
+    let config: CorrectionConfig = serde_json::from_str(body)
+        .map_err(|err| format!("{CORRECTION_CONFIG_PATH} invalide : {err}"))?;
+    if config.version != CORRECTION_VERSION {
+        return Err(format!(
+            "version de {CORRECTION_CONFIG_PATH} non prise en charge : {}",
+            config.version
+        ));
+    }
+    Ok(config)
+}
+
+fn package_has_script(root: &Path, script: &str) -> bool {
+    fs::read_to_string(root.join("package.json"))
+        .ok()
+        .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+        .is_some_and(|json| json["scripts"][script].is_string())
+}
+
+/// Détecte les commandes dans `root` ; chaque commande fournie par la config remplace la détection.
+pub(crate) fn resolve_correction_settings(
+    root: &Path,
+    config: Option<&CorrectionConfig>,
+) -> CorrectionSettings {
+    let detected_build = package_has_script(root, "build").then(|| "npm run build".to_string());
+    let mut detected_tests = Vec::new();
+    if package_has_script(root, "test") {
+        detected_tests.push("npm test");
+    }
+    if root.join("src-tauri").join("Cargo.toml").is_file() {
+        detected_tests.push("cargo test");
+    }
+    let detected_test = (!detected_tests.is_empty()).then(|| detected_tests.join(" && "));
+    CorrectionSettings {
+        build: config.and_then(|c| c.build.clone()).or(detected_build),
+        test: config.and_then(|c| c.test.clone()).or(detected_test),
+        retry_delay_ms: config
+            .and_then(|c| c.retry_delay_ms)
+            .unwrap_or(RETRY_DELAY_MS),
+    }
+}
+
+/// Lit la config dans la base avec `git show <base>:...` ; fichier absent = `Ok(None)`.
+pub(crate) fn read_base_correction_config(
+    repo: &Path,
+    base_ref: &str,
+) -> Result<Option<CorrectionConfig>, String> {
+    // ls-tree distingue l'absence sans dépendre des messages de git, traduits selon la locale.
+    if git_stdout(repo, &["ls-tree", base_ref, "--", CORRECTION_CONFIG_PATH])?
+        .trim()
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    let body = git_stdout(
+        repo,
+        &["show", &format!("{base_ref}:{CORRECTION_CONFIG_PATH}")],
+    )?;
+    parse_correction_config(&body).map(Some)
+}
+
+fn git_stdout(repo: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|err| format!("git introuvable : {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let first_line = stderr
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("git a échoué sans message.");
+        return Err(first_line.to_string());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Refus de reprise (FR-026) : état non reprenable, ou décision non tranchée.
+pub(crate) fn check_resume(
+    record: &CorrectionRecord,
+    open_alerts: &[Alerte],
+) -> Result<(), String> {
+    if !matches!(
+        record.state,
+        CorrectionState::Stopped | CorrectionState::Alert | CorrectionState::Interrupted
+    ) {
+        return Err(
+            "Reprise refusée : la correction n'est ni arrêtée, ni en alerte, ni interrompue"
+                .to_string(),
+        );
+    }
+    if open_alerts
+        .iter()
+        .any(|alerte| alerte.kind == AlerteKind::Decision && alerte.reponse.is_none())
+    {
+        return Err("Reprise refusée : une décision attend une réponse".to_string());
+    }
+    Ok(())
+}
+
+fn start_record(dir: &Path, review_id: &str) -> Result<CorrectionRecord, String> {
+    if dir.join(CORRECTION_FILE).is_file() {
+        return read_correction_record(dir);
+    }
+    if !dir.join("review.json").is_file() {
+        return Err("Review introuvable".to_string());
+    }
+    // headSha reste vide tant qu'aucun cycle n'a été ouvert (`begin_cycle`).
+    let record = CorrectionRecord::new(review_id, "", now_ms());
+    write_correction_record(dir, &record)?;
+    Ok(record)
+}
+
+fn start_correction_in(
+    app: &AppHandle,
+    locks: &CorrectionLocks,
+    workspace_id: &str,
+    review_id: &str,
+) -> Result<CorrectionRecord, String> {
+    let dir = review_dir(app, workspace_id, review_id)?;
+    with_pr_lock(
+        locks,
+        &format!("{workspace_id}/{review_id}"),
+        PR_LOCK_TIMEOUT,
+        || start_record(&dir, review_id),
+    )?
+}
+
+fn read_correction_in(dir: &Path) -> Result<Option<CorrectionRecord>, String> {
+    if !dir.join(CORRECTION_FILE).is_file() {
+        return Ok(None);
+    }
+    read_correction_record(dir).map(Some)
+}
+
+fn resume_correction_in(dir: &Path, review_id: &str) -> Result<CorrectionRecord, String> {
+    let record = read_correction_in(dir)?
+        .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+    // Les alertes ne sont pas encore persistées : aucune alerte ouverte ne peut exister à ce stade.
+    check_resume(&record, &[])?;
+    eprintln!(
+        "reprise de la correction {review_id} : le pipeline sera branché par les unités suivantes"
+    );
+    Ok(record)
+}
+
+#[tauri::command]
+pub async fn start_correction(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<CorrectionRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let locks = app.state::<CorrectionLocks>();
+        start_correction_in(&app, &locks, &workspace_id, &review_id)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub fn read_correction(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<Option<CorrectionRecord>, String> {
+    read_correction_in(&review_dir(&app, &workspace_id, &review_id)?)
+}
+
+#[tauri::command]
+pub fn resume_correction(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<CorrectionRecord, String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    resume_correction_in(&dir, &review_id)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
 
     use serde_json::Value;
 
     use super::{
-        CORRECTION_FILE, Constat, ConstatEcarte, ConstatStatus, CorrectionRecord, CorrectionState,
-        RETRY_DELAY_MS, Tache, TaskState, read_correction_record, with_single_retry,
-        write_correction_record,
+        Alerte, AlerteKind, AlerteOption, CORRECTION_FILE, Constat, ConstatEcarte, ConstatStatus,
+        CorrectionLocks, CorrectionRecord, CorrectionSettings, CorrectionState, RETRY_DELAY_MS,
+        Tache, TaskState, check_resume, parse_correction_config, read_correction_record,
+        resolve_correction_settings, with_pr_lock, with_single_retry, write_correction_record,
     };
     use crate::reviews::Severity;
 
@@ -366,5 +617,138 @@ mod tests {
         assert!(record.begin_cycle("def"));
         assert_eq!(record.cycles, 1);
         assert_eq!(record.head_sha, "def");
+    }
+
+    #[test]
+    fn pr_lock_makes_a_second_correction_wait_for_the_first() {
+        let locks = &CorrectionLocks::default();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let first_done = &AtomicBool::new(false);
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                with_pr_lock(locks, "ws/rev", Duration::from_secs(10), || {
+                    started_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    first_done.store(true, Ordering::SeqCst);
+                })
+                .unwrap();
+            });
+            started_rx.recv().unwrap();
+            scope.spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                release_tx.send(()).unwrap();
+            });
+            let first_finished_before_second =
+                with_pr_lock(locks, "ws/rev", Duration::from_secs(10), || {
+                    first_done.load(Ordering::SeqCst)
+                })
+                .unwrap();
+            assert!(first_finished_before_second);
+        });
+    }
+
+    #[test]
+    fn pr_lock_gives_up_with_occupied_message_when_the_holder_keeps_it() {
+        let locks = &CorrectionLocks::default();
+        let (held_tx, held_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                with_pr_lock(locks, "ws/rev", Duration::from_secs(10), || {
+                    held_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                })
+                .unwrap();
+            });
+            held_rx.recv().unwrap();
+            let waited = with_pr_lock(locks, "ws/rev", Duration::from_millis(100), || ());
+            release_tx.send(()).unwrap();
+            assert_eq!(waited, Err("verrou occupé".to_string()));
+        });
+    }
+
+    #[test]
+    fn config_commands_and_delay_override_the_detected_ones() {
+        let dir = TempDir::new("config-override");
+        fs::write(
+            dir.0.join("package.json"),
+            r#"{"scripts":{"build":"vite build","test":"vitest"}}"#,
+        )
+        .unwrap();
+        let config =
+            parse_correction_config(r#"{"version":1,"build":"make all","retryDelayMs":500}"#)
+                .unwrap();
+        assert_eq!(
+            resolve_correction_settings(&dir.0, Some(&config)),
+            CorrectionSettings {
+                build: Some("make all".into()),
+                test: Some("npm test".into()),
+                retry_delay_ms: 500,
+            }
+        );
+    }
+
+    #[test]
+    fn correction_config_with_another_version_is_refused() {
+        let err = parse_correction_config(r#"{"version":2}"#).unwrap_err();
+        assert!(err.contains("version"), "{err}");
+    }
+
+    #[test]
+    fn commands_are_detected_from_package_json_and_src_tauri() {
+        let dir = TempDir::new("detect");
+        assert_eq!(
+            resolve_correction_settings(&dir.0, None),
+            CorrectionSettings {
+                build: None,
+                test: None,
+                retry_delay_ms: RETRY_DELAY_MS,
+            }
+        );
+        fs::write(
+            dir.0.join("package.json"),
+            r#"{"scripts":{"build":"vite build","test":"vitest"}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.0.join("src-tauri")).unwrap();
+        fs::write(dir.0.join("src-tauri").join("Cargo.toml"), "[package]\n").unwrap();
+        let settings = resolve_correction_settings(&dir.0, None);
+        assert_eq!(settings.build.as_deref(), Some("npm run build"));
+        assert_eq!(settings.test.as_deref(), Some("npm test && cargo test"));
+    }
+
+    #[test]
+    fn resume_is_refused_unless_the_correction_is_stopped_alert_or_interrupted() {
+        let mut record = CorrectionRecord::new("rev-4", "abc", 1);
+        record.state = CorrectionState::Running;
+        assert!(check_resume(&record, &[]).is_err());
+        record.state = CorrectionState::Done;
+        assert!(check_resume(&record, &[]).is_err());
+        record.state = CorrectionState::Stopped;
+        assert!(check_resume(&record, &[]).is_ok());
+    }
+
+    #[test]
+    fn resume_is_refused_while_a_decision_has_no_answer() {
+        let mut record = CorrectionRecord::new("rev-5", "abc", 1);
+        record.state = CorrectionState::Alert;
+        let open = Alerte {
+            kind: AlerteKind::Decision,
+            message: "Choisir une option".into(),
+            agent: None,
+            question: Some("Quelle option ?".into()),
+            options: vec![AlerteOption {
+                id: "a".into(),
+                libelle: "Option A".into(),
+            }],
+            reponse: None,
+        };
+        assert!(check_resume(&record, std::slice::from_ref(&open)).is_err());
+        let answered = Alerte {
+            reponse: Some("a".into()),
+            ..open
+        };
+        assert!(check_resume(&record, &[answered]).is_ok());
     }
 }
