@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 import { ConfirmDialog } from "../canvas/ConfirmDialog";
 import { errorMessage } from "../canvas/images";
 import type { BoardStore } from "../canvas/boardStore";
+import { DesignSystemPage } from "../design-system/DesignSystemPage";
 import { SettingsScreen } from "../settings/SettingsScreen";
 import { pickWorkspaceFolder, type Workspace } from "./workspaceApi";
 import { useWorkspaceStore } from "./workspaceStore";
@@ -12,10 +13,22 @@ function plural(count: number, word: string): string {
 }
 
 // Le drapeau vit dans le store du board actif : WorkspaceSwitcher est hors de BoardContext.
+// ActiveSettings reste monté à la fermeture : designSystemOpen est donc remis à faux dans onClose.
+// La clé par workspace (voir le rendu) remet le drapeau à faux quand le store ferme les réglages au changement.
 function ActiveSettings({ store }: { store: BoardStore }) {
   const settingsOpen = useStore(store, (s) => s.settingsOpen);
+  const [designSystemOpen, setDesignSystemOpen] = useState(false);
   if (!settingsOpen) return null;
-  return <SettingsScreen onClose={() => store.getState().setSettingsOpen(false)} />;
+  if (designSystemOpen) return <DesignSystemPage onClose={() => setDesignSystemOpen(false)} />;
+  return (
+    <SettingsScreen
+      onClose={() => {
+        setDesignSystemOpen(false);
+        store.getState().setSettingsOpen(false);
+      }}
+      onOpenDesignSystem={() => setDesignSystemOpen(true)}
+    />
+  );
 }
 
 export function WorkspaceSwitcher({ onOpenHistory }: { onOpenHistory?: () => void }) {
@@ -99,7 +112,7 @@ export function WorkspaceSwitcher({ onOpenHistory }: { onOpenHistory?: () => voi
       >
         Réglages
       </button>
-      {activeStore && <ActiveSettings store={activeStore} />}
+      {activeStore && <ActiveSettings key={activeId} store={activeStore} />}
       {error && <p className="workspace-error" role="alert">{error}</p>}
       {menuOpen && (
         <div className="workspace-menu" role="menu">

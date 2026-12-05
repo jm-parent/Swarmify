@@ -13,11 +13,14 @@ vi.mock("../canvas/supervision/hookConfig", () => ({
 
 let unmounts: Array<() => void> = [];
 
-async function render(onClose: () => void = () => {}): Promise<HTMLDivElement> {
+async function render(
+  onClose: () => void = () => {},
+  onOpenDesignSystem: () => void = () => {},
+): Promise<HTMLDivElement> {
   const container = document.createElement("div");
   const root: Root = createRoot(container);
   await act(async () => {
-    root.render(createElement(SettingsScreen, { onClose }));
+    root.render(createElement(SettingsScreen, { onClose, onOpenDesignSystem }));
   });
   unmounts.push(() => act(() => root.unmount()));
   return container;
@@ -74,6 +77,23 @@ describe("SettingsScreen", () => {
 
     expect(container.querySelector(".settings-error")?.textContent).toBe("settings.json : JSON invalide");
     expect(toggle?.checked).toBe(false);
+  });
+
+  it("le bouton « Design system » appelle onOpenDesignSystem une fois, sans fermer l'écran", async () => {
+    vi.mocked(hooksStatus).mockResolvedValue({ enabled: false });
+    const onClose = vi.fn();
+    const onOpenDesignSystem = vi.fn();
+    const container = await render(onClose, onOpenDesignSystem);
+    const button = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (candidate) => candidate.textContent === "Design system",
+    );
+
+    await act(async () => {
+      button?.click();
+    });
+
+    expect(onOpenDesignSystem).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("Échap ferme l'écran sans atteindre les écouteurs de fenêtre", async () => {
