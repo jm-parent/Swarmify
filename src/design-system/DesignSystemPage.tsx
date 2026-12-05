@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import "./designSystem.css";
 import { ControlSections } from "./sections";
 import { SwarmifyElements } from "./swarmifyElements";
 import { THEMES, themeToCssVars, type ThemeId } from "./themes";
