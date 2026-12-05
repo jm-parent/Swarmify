@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import { SectionIntro, type ControlSection } from "./sections";
+import { SectionIntro, type ControlSection, type StateName } from "./sections";
 import type { ThemeId } from "./themes";
 
-type ElementState = "actif" | "repos";
+type ElementState = Exclude<StateName, "erreur">;
 type Provider = "Claude" | "Codex";
 
 interface StateProps {
@@ -10,11 +10,35 @@ interface StateProps {
   animated: boolean;
 }
 
-const STATES: ElementState[] = ["repos", "actif"];
-const STATE_LABEL: Record<ElementState, string> = { repos: "Repos", actif: "Actif" };
+const STATES: ElementState[] = ["repos", "survol", "focus", "actif", "désactivé"];
+const STATE_LABEL: Record<ElementState, string> = {
+  repos: "Repos",
+  survol: "Survol",
+  focus: "Focus",
+  actif: "Actif",
+  "désactivé": "Désactivé",
+};
+const INTERACTION_CLASS: Partial<Record<ElementState, string>> = {
+  survol: "is-hover",
+  focus: "is-focus",
+  "désactivé": "is-disabled",
+};
 const TOOLS = ["+ Note", "+ Kanban", "+ Agent", "+ Groupe", "Exporter", "Importer"];
 
-const AGENTS: Array<{ provider: Provider; name: string; state: ElementState; output: string }> = [
+interface AgentProps {
+  provider: Provider;
+  name: string;
+  output: string;
+  state: ElementState;
+}
+
+const SAMPLE_AGENT: Omit<AgentProps, "state"> = {
+  provider: "Claude",
+  name: "Frontend",
+  output: "› Refactor du tableau de bord…",
+};
+
+const AGENTS: AgentProps[] = [
   { provider: "Claude", name: "Frontend", state: "actif", output: "› Refactor du tableau de bord…" },
   { provider: "Codex", name: "Backend", state: "repos", output: "Tâche terminée, en attente" },
   { provider: "Claude", name: "Testers", state: "actif", output: "› npm test -- --watch" },
@@ -33,22 +57,40 @@ const GROUP_MEMBERS: Array<{ provider: Provider; running: boolean }> = [
 ];
 
 function stateClass(state: ElementState): string {
-  return state === "actif" ? "is-active" : "is-repos";
+  const base = state === "actif" ? "is-active" : "is-repos";
+  const interaction = INTERACTION_CLASS[state];
+  return interaction ? `${base} ${interaction}` : base;
+}
+
+// Survol, focus et désactivé sont des interactions : le libellé d'agent reste Actif ou Repos.
+function stateText(state: ElementState): string {
+  return state === "actif" ? "Actif" : "Repos";
 }
 
 function CommandBar({ state, animated }: StateProps) {
+  const disabled = state === "désactivé";
   return (
-    <div className={`ds-command-bar ${stateClass(state)}`} role="group" aria-label="Barre de commande">
+    <div
+      className={`ds-command-bar ${stateClass(state)}`}
+      role="group"
+      aria-label="Barre de commande"
+      aria-disabled={disabled || undefined}
+    >
       {animated && state === "actif" ? <span className="ds-anim-orb" aria-hidden="true" /> : null}
       <span className="ds-command-state">
         <span aria-hidden="true">{state === "actif" ? "●" : "○"}</span>
-        {STATE_LABEL[state]}
+        {stateText(state)}
       </span>
-      <input className="ds-command-input" aria-label="Commande" placeholder="Entrée pour envoyer · @ pour cibler…" />
-      <button type="button" className="ds-command-button">
+      <input
+        className="ds-command-input"
+        aria-label="Commande"
+        placeholder="Entrée pour envoyer · @ pour cibler…"
+        disabled={disabled}
+      />
+      <button type="button" className="ds-command-button" disabled={disabled}>
         Étendre
       </button>
-      <button type="button" className="ds-command-button ds-command-send">
+      <button type="button" className="ds-command-button ds-command-send" disabled={disabled}>
         Envoyer
       </button>
     </div>
@@ -56,13 +98,20 @@ function CommandBar({ state, animated }: StateProps) {
 }
 
 function ToolRail({ state }: StateProps) {
+  const disabled = state === "désactivé";
   return (
-    <div className={`ds-tool-rail ${stateClass(state)}`} role="toolbar" aria-label="Outils">
+    <div
+      className={`ds-tool-rail ${stateClass(state)}`}
+      role="toolbar"
+      aria-label="Outils"
+      aria-disabled={disabled || undefined}
+    >
       {TOOLS.map((tool) => (
         <button
           key={tool}
           type="button"
           className="ds-tool-button"
+          disabled={disabled}
           aria-pressed={tool === "+ Agent" ? state === "actif" : undefined}
         >
           {tool}
@@ -73,13 +122,14 @@ function ToolRail({ state }: StateProps) {
 }
 
 function ZoomControl({ state }: StateProps) {
+  const disabled = state === "désactivé";
   return (
-    <div className={`ds-zoom ${stateClass(state)}`} role="group" aria-label="Zoom">
-      <button type="button" className="ds-zoom-step" aria-label="Zoom arrière">
+    <div className={`ds-zoom ${stateClass(state)}`} role="group" aria-label="Zoom" aria-disabled={disabled || undefined}>
+      <button type="button" className="ds-zoom-step" aria-label="Zoom arrière" disabled={disabled}>
         −
       </button>
       <output className="ds-zoom-value">{state === "actif" ? "64 %" : "100 %"}</output>
-      <button type="button" className="ds-zoom-step" aria-label="Zoom avant">
+      <button type="button" className="ds-zoom-step" aria-label="Zoom avant" disabled={disabled}>
         +
       </button>
     </div>
@@ -89,7 +139,12 @@ function ZoomControl({ state }: StateProps) {
 function GroupFrame({ state, animated }: StateProps) {
   const running = state === "actif" ? GROUP_MEMBERS.filter((member) => member.running).length : 0;
   return (
-    <div className={`ds-group-frame ${stateClass(state)}`}>
+    <div
+      className={`ds-group-frame ${stateClass(state)}`}
+      role="group"
+      aria-label="Groupe Backend"
+      aria-disabled={state === "désactivé" || undefined}
+    >
       {animated && state === "actif" ? <span className="ds-anim-beam" aria-hidden="true" /> : null}
       <div className="ds-group-label">
         <span className="ds-group-dot" aria-hidden="true" />
@@ -107,15 +162,18 @@ function GroupFrame({ state, animated }: StateProps) {
   );
 }
 
-function AgentCard({ provider, name, state, output }: (typeof AGENTS)[number]) {
+function AgentCard({ provider, name, state, output }: AgentProps) {
   const providerClass = provider === "Claude" ? "ds-agent-claude" : "ds-agent-codex";
   return (
-    <article className={`ds-agent-card ${providerClass} ${stateClass(state)}`}>
+    <article
+      className={`ds-agent-card ${providerClass} ${stateClass(state)}`}
+      aria-disabled={state === "désactivé" || undefined}
+    >
       <header className="ds-agent-header">
         <span className="ds-agent-provider">{provider}</span>
         <span className="ds-agent-state">
           <span aria-hidden="true">{state === "actif" ? "●" : "○"}</span>
-          {STATE_LABEL[state]}
+          {stateText(state)}
         </span>
       </header>
       <p className="ds-agent-name">{name}</p>
@@ -126,7 +184,7 @@ function AgentCard({ provider, name, state, output }: (typeof AGENTS)[number]) {
 
 function ModuleCard({ state }: StateProps) {
   return (
-    <article className={`ds-module-card ${stateClass(state)}`}>
+    <article className={`ds-module-card ${stateClass(state)}`} aria-disabled={state === "désactivé" || undefined}>
       <p className="ds-module-kind">Module</p>
       <p className="ds-module-title">Journal de build</p>
       <p className="ds-module-meta">{state === "actif" ? "Exécution en cours" : "En attente"}</p>
@@ -136,7 +194,12 @@ function ModuleCard({ state }: StateProps) {
 
 function VisualLinks({ state }: StateProps) {
   return (
-    <div className={`ds-link-diagram ${stateClass(state)}`}>
+    <div
+      className={`ds-link-diagram ${stateClass(state)}`}
+      role="group"
+      aria-label="Lien visuel Claude · Frontend vers Codex · Backend"
+      aria-disabled={state === "désactivé" || undefined}
+    >
       <span className="ds-link-card">Claude · Frontend</span>
       <svg className="ds-link-svg" viewBox="0 0 64 40" aria-hidden="true" focusable="false">
         <path className="ds-link-path" d="M0 20 Q32 4 64 20" />
@@ -160,7 +223,7 @@ function ElementRow({
       <h3 className="ds-swarmify-name">{title}</h3>
       <div className="ds-swarmify-states">
         {STATES.map((state) => (
-          <div key={state} className="ds-swarmify-cell">
+          <div key={state} className="ds-swarmify-cell" data-state={state}>
             <span className="ds-swarmify-cell-label">{STATE_LABEL[state]}</span>
             {render({ state, animated })}
           </div>
@@ -174,12 +237,12 @@ export const SWARMIFY: ControlSection = {
   id: "swarmify",
   title: "Swarmify",
   role: "Éléments de pilotage des agents : barre de commande, rail d'outils, zoom, cadre de groupe, cartes agent et carte de module.",
-  usage: "Envoyer une commande à un agent, lancer un outil, zoomer, regrouper des agents et lire leur état. L'état actif ou repos s'écrit en texte, pas seulement par la couleur.",
-  states: ["repos", "actif"],
+  usage: "Envoyer une commande à un agent, lancer un outil, zoomer, regrouper des agents et lire leur état. L'état actif ou repos se lit d'abord par la couleur ; la barre de commande, le cadre de groupe, les cartes agent et la carte de module l'écrivent aussi en texte. Le rail d'outils ne le montre que par la couleur, et les liens visuels par la couleur ou le tracé.",
+  states: STATES,
   themeNote: {
-    atelier: "Pas de boucle ni de lueur dans cette section : l'état actif se lit par son libellé.",
-    neon: "Boucles et lueurs propres à Néon : un orbe pulse dans la barre de commande active, un faisceau tourne autour du cadre de groupe actif, et les éléments actifs ont une lueur.",
-    sobre: "Pas de boucle ni de lueur dans Sobre clair : l'état actif se lit par son libellé.",
+    atelier: "Pas de boucle ni de lueur dans cette section : l'état actif se lit par la couleur, et par son libellé là où il est écrit.",
+    neon: "Boucles et lueurs propres à Néon : un orbe pulse dans la barre de commande active, un faisceau tourne autour du cadre de groupe actif, et la barre de commande, le cadre de groupe, la carte de module et le tracé du lien actif ont une lueur.",
+    sobre: "Pas de boucle ni de lueur dans Sobre clair : l'état actif se lit par la couleur, et par son libellé là où il est écrit.",
   },
 };
 
@@ -194,6 +257,11 @@ export function SwarmifyElements({ themeId }: { themeId: ThemeId }) {
       <ElementRow title="Zoom" animated={animated} render={(props) => <ZoomControl {...props} />} />
       <ElementRow title="Cadre de groupe" animated={animated} render={(props) => <GroupFrame {...props} />} />
       <ElementRow title="Carte de module" animated={animated} render={(props) => <ModuleCard {...props} />} />
+      <ElementRow
+        title="Carte agent"
+        animated={false}
+        render={({ state }) => <AgentCard {...SAMPLE_AGENT} state={state} />}
+      />
       <div className="ds-swarmify-element">
         <h3 className="ds-swarmify-name">Cartes agent (neuf agents)</h3>
         <div className="ds-agent-grid">

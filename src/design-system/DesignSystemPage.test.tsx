@@ -39,6 +39,13 @@ const FAMILY_TITLES: Array<{ family: string; selector: string; titles: string[] 
 const FR008_STATES: StateName[] = ["repos", "survol", "focus", "actif", "désactivé"];
 const CONTROL_IDS = ["buttons", "fields", "selection", "badges", "cards", "overlays", "tooltips"];
 const HALO_SECTION_IDS = ["tooltips", "toasts", "animations"];
+const SWARMIFY_STATE_MARKERS: Array<[StateName, string]> = [
+  ["repos", ".is-repos"],
+  ["survol", ".is-hover"],
+  ["focus", ".is-focus"],
+  ["actif", ".is-active"],
+  ["désactivé", ".is-disabled"],
+];
 
 let cleanups: Array<() => void> = [];
 
@@ -333,6 +340,7 @@ describe("DesignSystemPage", () => {
       expect(section, id).toBeDefined();
       expect(section?.states, id).toEqual(expect.arrayContaining(FR008_STATES));
     }
+    expect(SWARMIFY.states, SWARMIFY.id).toEqual(expect.arrayContaining(FR008_STATES));
   });
 
   it("rend chaque état déclaré par la section Toasts dans sa ligne, sans état actif ni survol", async () => {
@@ -567,7 +575,7 @@ describe("DesignSystemPage", () => {
 
   it("rend neuf cartes agent, chacune avec un libellé Claude ou Codex", async () => {
     const container = await render();
-    const cards = Array.from(pageRoot(container).querySelectorAll<HTMLElement>(".ds-agent-card"));
+    const cards = Array.from(pageRoot(container).querySelectorAll<HTMLElement>(".ds-agent-grid .ds-agent-card"));
 
     expect(cards).toHaveLength(9);
     for (const card of cards) {
@@ -597,15 +605,47 @@ describe("DesignSystemPage", () => {
     }
   });
 
-  it("présente les états actif et repos des éléments Swarmify", async () => {
-    const container = await render();
-    const page = pageRoot(container);
+  it.each(THEMES.map((theme) => [theme.id, theme] as const))(
+    "présente les états actif et repos des éléments Swarmify dans le thème %s",
+    async (_id, theme) => {
+      const container = await render();
+      await chooseTheme(container, theme);
+      const page = pageRoot(container);
 
-    for (const selector of [".ds-agent-card", ".ds-group-frame", ".ds-command-bar", ".ds-tool-rail", ".ds-zoom", ".ds-module-card"]) {
-      expect(page.querySelector(`${selector}.is-active`), `${selector} actif`).not.toBeNull();
-      expect(page.querySelector(`${selector}.is-repos`), `${selector} repos`).not.toBeNull();
-    }
-  });
+      for (const selector of [".ds-agent-card", ".ds-group-frame", ".ds-command-bar", ".ds-tool-rail", ".ds-zoom", ".ds-module-card"]) {
+        expect(page.querySelector(`${selector}.is-active`), `${selector} actif`).not.toBeNull();
+        expect(page.querySelector(`${selector}.is-repos`), `${selector} repos`).not.toBeNull();
+      }
+    },
+  );
+
+  it.each(THEMES.map((theme) => [theme.id, theme] as const))(
+    "rend chaque état FR-008 dans chaque élément Swarmify, dans le thème %s",
+    async (_id, theme) => {
+      const container = await render();
+      await chooseTheme(container, theme);
+      const rows = Array.from(
+        pageRoot(container).querySelectorAll<HTMLElement>('section[aria-labelledby="ds-section-swarmify"] .ds-swarmify-states'),
+      );
+      expect(rows).toHaveLength(7);
+
+      for (const row of rows) {
+        const cells = Array.from(row.querySelectorAll<HTMLElement>(".ds-swarmify-cell"));
+        expect(cells.map((cell) => cell.dataset.state)).toEqual(FR008_STATES);
+
+        cells.forEach((cell, index) => {
+          const [state, marker] = SWARMIFY_STATE_MARKERS[index];
+          const element = cell.querySelector(marker);
+          expect(element, `${state} : ${marker}`).not.toBeNull();
+
+          const controls = Array.from(cell.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input"));
+          const disabledControls = controls.filter((control) => control.disabled).length;
+          expect(disabledControls, `${state} : contrôles désactivés`).toBe(state === "désactivé" ? controls.length : 0);
+          expect(element?.hasAttribute("aria-disabled"), `${state} : aria-disabled`).toBe(state === "désactivé");
+        });
+      }
+    },
+  );
 
   it("documente la section Swarmify par son rôle, son usage et sa note de thème, avec les boucles de Néon seulement", async () => {
     const container = await render();

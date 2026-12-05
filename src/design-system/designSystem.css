@@ -1389,6 +1389,59 @@
   filter: drop-shadow(0 0 4px var(--ds-glow));
 }
 
+/* Démos FR-008 : survol, focus clavier et désactivé, par classe (comme les autres sections de contrôle). */
+.ds-page .ds-command-bar.is-hover,
+.ds-page .ds-tool-rail.is-hover,
+.ds-page .ds-zoom.is-hover,
+.ds-page .ds-group-frame.is-hover,
+.ds-page .ds-agent-card.is-hover,
+.ds-page .ds-module-card.is-hover {
+  transform: translateY(-1px);
+}
+
+.ds-page .ds-command-bar.is-hover,
+.ds-page .ds-tool-rail.is-hover,
+.ds-page .ds-agent-card.is-hover,
+.ds-page .ds-module-card.is-hover {
+  border-color: var(--ds-text-muted);
+}
+
+.ds-page .ds-link-diagram.is-hover .ds-link-path {
+  stroke: var(--ds-text);
+}
+
+.ds-page .ds-command-bar.is-focus,
+.ds-page .ds-tool-rail.is-focus,
+.ds-page .ds-zoom.is-focus,
+.ds-page .ds-group-frame.is-focus,
+.ds-page .ds-agent-card.is-focus,
+.ds-page .ds-module-card.is-focus,
+.ds-page .ds-link-diagram.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+/* Désactivé : estompé, contour pointillé et curseur interdit. Pas de réaction au survol. */
+.ds-page .ds-command-bar.is-disabled,
+.ds-page .ds-tool-rail.is-disabled,
+.ds-page .ds-zoom.is-disabled,
+.ds-page .ds-group-frame.is-disabled,
+.ds-page .ds-agent-card.is-disabled,
+.ds-page .ds-module-card.is-disabled,
+.ds-page .ds-link-diagram.is-disabled {
+  opacity: 0.45;
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+.ds-page .ds-swarmify-cell .ds-agent-card {
+  width: min(100%, 240px);
+}
+
+.ds-page .is-disabled :disabled {
+  cursor: not-allowed;
+}
+
 .ds-page .ds-anim-beam {
   position: absolute;
   inset: -1.5px;
