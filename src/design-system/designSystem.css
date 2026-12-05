@@ -1155,14 +1155,14 @@
   width: max-content;
   padding: 8px;
   border: 1px solid var(--ds-border);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--ds-surface);
 }
 
 .ds-page .ds-tool-button {
   padding: 6px 12px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 6px;
   background: transparent;
   color: var(--ds-text-muted);
   white-space: nowrap;
