@@ -22,7 +22,6 @@
 - Q: Que fait Swarmify si le repo n'a aucun test ? → A: Il s'arrête et signale. Aucun merge sans filet de tests.
 - Q: Que fait Swarmify si une zone sensible est modifiée ? → A: Il s'arrête et signale, même si tout est vert. Aucun merge automatique.
 - Q: Comment l'humain est-il averti d'un arrêt ? → A: Par le bandeau de supervision (état « en attente ») et par le rapport de correction sur la carte de la PR. Pas de notification système en v1.
-- Q: Comment l'humain est-il averti d'un arrêt ? → A: Par le bandeau de supervision (état « en attente ») et par le rapport de correction sur la carte de la PR. Pas de notification système en v1.
 - Q: Quels cas déclenchent une alerte ? → A: Uniquement les besoins de décision et les blocages. Les succès et les constats hors périmètre n'alertent pas : ils restent dans le rapport.
 - Q: Que se passe-t-il si Swarmify redémarre pendant une correction ? → A: Le cycle est marqué interrompu, le rapport l'indique, une alerte de blocage est créée, et seul un humain peut relancer la correction. Swarmify ne relance pas seul, pour éviter un second push non voulu.
 - Q: Combien de cycles de correction avant d'arrêter ? → A: Deux cycles au maximum par tête de branche. Au-delà, arrêt, rapport et alerte de blocage. Un nouveau push remet le compteur à zéro.
@@ -30,7 +29,7 @@
 - Q: Que se passe-t-il si une correction est déjà en cours sur la PR ? → A: La seconde attend la fin de la première.
 - Q: Qui est indiqué sur les commits de correction ? → A: Le nom de l'agent de dev qui les a produits.
 - Q: Où la config build/tests est-elle lue ? → A: Depuis la branche de base, jamais depuis la branche de la PR (FR-008).
-- Q: Que devient un échec de réponse ou de résolution d'un fil après merge réussi ? → A: Le merge reste acquis, l'échec va dans le rapport et crée une alerte de décision (FR-022).
+- Q: Que devient un échec de réponse ou de résolution d'un fil après merge réussi ? → A: Le merge reste acquis, l'échec va dans le rapport et crée une alerte de blocage (FR-022).
 - Q: Que conserve-t-on après un redémarrage ? → A: Triage, tâches déjà faites et cycle en cours, pour reprise à la main (FR-031).
 - Q: Faut-il un délai avant d'alerter l'humain ? → A: Oui. Délai configurable puis un retry, et l'alerte n'est créée que si l'échec persiste (FR-035).
 
@@ -81,7 +80,7 @@ Quand Swarmify ne peut pas aller jusqu'au merge, ou quand un agent a besoin d'un
 
 1. **Given** un repo sans tests, **When** la correction atteint les contrôles, **Then** l'alerte apparaît dans le bandeau et le rapport indique « aucun test détecté ».
 2. **Given** une branche qui modifie un fichier de zone sensible, **When** les contrôles se terminent, **Then** l'alerte apparaît et le rapport liste les fichiers concernés.
-3. **Given** un agent de dev qui juge qu'un choix dépasse la correction (par exemple une décision d'architecture), **When** il le signale, **Then** une notification ouvre une popup avec la question, les options proposées par l'agent et un bouton par option, et l'agent s'arrête sur ce point jusqu'au choix de l'humain.
+3. **Given** un agent de dev qui juge qu'un choix dépasse la correction (par exemple une décision d'architecture), **When** il le signale, **Then** une alerte de décision est créée et un signal in-app ouvre une popup avec la question, les options proposées par l'agent et un bouton par option, et l'agent s'arrête sur ce point jusqu'au choix de l'humain.
 4. **Given** une correction fusionnée sans problème, **When** elle se termine, **Then** aucune alerte n'est créée, et le rapport indique le résultat.
 
 ---
@@ -121,11 +120,11 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 - L'orchestrateur ne trouve aucun constat bloquant ou majeur : aucune tâche, pas de branche, rapport « rien à corriger ».
 - Un constat n'a pas de gravité (format non respecté) : il n'entre pas dans le périmètre, il est listé dans le rapport comme « gravité absente ».
 - Deux tâches touchent les mêmes fichiers : elles s'exécutent l'une après l'autre, pas en parallèle.
-- Un agent de dev échoue : sa tâche est marquée en erreur, les autres tâches continuent, et le cycle s'arrête si une tâche bloquante reste non corrigée.
+- Un agent de dev échoue (erreur d'agent, ou tâche sans correction valide : commit absent, build ou tests rouges) : sa tâche est marquée `échec`, les autres tâches vont au bout, puis le cycle s'arrête (arrêt différé) si une tâche bloquante reste non corrigée.
 - La PR est fermée, fusionnée ou provient d'un fork pendant la correction : aucun push, arrêt signalé.
 - Le head bouge une seconde fois pendant le rebase ou les contrôles : arrêt signalé, pas de boucle de rebase.
 - Swarmify redémarre pendant la correction : la correction est traitée comme interrompue, le rapport l'indique, une alerte est créée pour l'humain, et seul un humain peut relancer la correction.
-- La publication d'un fil GitHub échoue : la réponse suit la politique de 011 (trois tentatives), et l'échec apparaît dans le rapport sans bloquer le merge déjà fait.
+- La publication d'un fil GitHub échoue : la réponse suit la politique de 011 (trois tentatives), et l'échec apparaît dans le rapport et crée une alerte de blocage, sans bloquer le merge déjà fait.
 
 ## Glossaire
 
@@ -180,16 +179,16 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 **Réponse aux fils GitHub**
 
 - **FR-021**: Après un merge réussi, Swarmify DOIT répondre dans le fil de chaque commentaire publié pour un constat corrigé, puis résoudre ce fil. Les fils des constats non corrigés NE DOIVENT pas être modifiés.
-- **FR-022**: La réponse et la résolution suivent la politique d'échec de 011 (trois tentatives). Le merge reste acquis. Si la réponse ou la résolution d'un fil échoue après trois tentatives, Swarmify DOIT écrire l'échec dans le rapport et créer une alerte de décision (FR-026) qui indique le fil concerné.
+- **FR-022**: La réponse et la résolution suivent la politique d'échec de 011 (trois tentatives). Le merge reste acquis. Si la réponse ou la résolution d'un fil échoue après trois tentatives, Swarmify DOIT écrire l'échec dans le rapport et créer une alerte de blocage qui indique le fil concerné.
 
 **Rapport et alertes**
 
 - **FR-023**: Chaque cycle DOIT produire un rapport de correction dans le dossier de review, avec le triage, les tâches et leur résultat, les contrôles, la review de contrôle et l'issue (merge ou arrêt, avec la raison).
 - **FR-024**: Le rapport de correction DOIT être visible sur la carte de la PR (008).
 - **FR-025**: Chaque arrêt signalé DOIT créer une alerte dans le bandeau de supervision (état « en attente ») avec la raison et l'action attendue.
-- **FR-026**: Un agent de dev ou l'orchestrateur DOIT pouvoir signaler lui-même un besoin de décision humaine, en fournissant la question et les options proposées. Ce signalement crée une alerte `décision` selon FR-025, ainsi qu'une notification qui ouvre une popup avec les explications et un bouton par option. L'agent concerné s'arrête sur ce point jusqu'au choix de l'humain. Le choix est renvoyé à l'orchestrateur, qui relance l'agent avec ce choix.
+- **FR-026**: Un agent de dev ou l'orchestrateur DOIT pouvoir signaler lui-même un besoin de décision humaine, en fournissant la question et les options proposées. Ce signalement crée une alerte `decision` selon FR-025, ainsi qu'un signal in-app qui ouvre une popup avec les explications et un bouton par option (pas de notification système). L'agent concerné s'arrête sur ce point jusqu'au choix de l'humain. Le choix est renvoyé à l'orchestrateur, qui relance l'agent avec ce choix. Tant qu'une alerte `decision` est ouverte, la relance d'une correction est refusée.
 - **FR-027**: Les succès NE DOIVENT créer aucune alerte. Ils n'apparaissent que dans le rapport.
-- **FR-028**: Une alerte reste active jusqu'à ce que l'utilisateur relance une correction ou ferme la review.
+- **FR-028**: Une alerte de blocage reste active jusqu'à ce que l'utilisateur relance la correction ou ferme la review. Une alerte `decision` reste active jusqu'à la réponse de l'utilisateur, donnée par la popup. Fermer la popup sans choisir ne supprime pas l'alerte.
 
 **Fiabilité**
 
@@ -199,7 +198,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 - **FR-032**: Une correction DOIT s'arrêter après deux cycles de correction au maximum pour une même tête de branche. L'arrêt produit un rapport et une alerte de blocage. Un nouveau push de la PR remet le compteur à zéro.
 - **FR-033**: Une seule correction DOIT tourner à la fois sur une PR. Si une autre correction démarre pendant une correction en cours, elle attend la fin de la première. La correction en cours n'est pas interrompue.
 - **FR-034**: Chaque commit de correction DOIT indiquer le nom de l'agent de dev qui l'a produit. Le merge reste fait avec le compte Git de l'utilisateur.
-- **FR-035**: Avant de créer une alerte pour un arrêt ou un besoin de décision, Swarmify DOIT attendre un délai configurable puis retenter l'action qui a échoué une fois. Une alerte n'est créée que si l'échec persiste. Ce délai et ce retry s'appliquent aux agents de dev, aux exécutions de build et de tests, et à la review de contrôle.
+- **FR-035**: Avant de créer une alerte de blocage pour un arrêt, Swarmify DOIT attendre un délai configurable puis retenter l'action qui a échoué une fois. L'alerte n'est créée que si l'échec persiste. Ce délai et ce retry s'appliquent aux agents de dev, aux exécutions de build et de tests, et à la review de contrôle. Une alerte `decision` (FR-026) est créée immédiatement, sans délai ni retry.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -239,7 +238,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 - Un rebase ne compte pas comme un cycle de correction : il rejoue les contrôles, sans nouvelle tâche de dev.
 - Les commandes de build et de tests sont détectées depuis les fichiers standard du projet. Un fichier de configuration du workspace permet de les surcharger.
 - L'Architecte est un agent de l'équipe de dev, et son avis n'est pas contraignant.
-- L'alerte reste active jusqu'à ce que l'utilisateur relance une correction ou ferme la review. Ce choix garde la décision humaine visible.
+- L'alerte de blocage reste active jusqu'à ce que l'utilisateur relance la correction ou ferme la review. L'alerte `decision` reste active jusqu'à la réponse de l'utilisateur. Ce choix garde la décision humaine visible.
 - La correction utilise le compte Git de l'utilisateur, comme la publication de 011.
 - Les commentaires GitHub publiés par 011 gardent un lien vers le constat, pour que FR-021 retrouve le bon fil.
 
@@ -247,6 +246,5 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 
 - **008** (carte de rapport et format de constat) : le format de constat reçoit le champ de gravité. La spec 008 est désormais sur `main` (`specs/008-pr-report-card/`), pas dans ce worktree.
 - **009** (dossier de review, dispatch des reviewers) : la review de contrôle réutilise son contrat. Cette feature introduit l'exception à FR-012 et SC-004.
-- **010** (lien PR ↔ groupe) : pas encore spécifiée. Cette feature suppose que le lien existe.
 - **011** (publication des commentaires) : fournit les commentaires à répondre, la politique de tentatives et les garde-fous de la PR (FR-013 à FR-016).
 - **007** (lecture seule) : exception FR-014 ici, comme pour 011.

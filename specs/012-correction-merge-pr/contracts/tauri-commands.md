@@ -8,8 +8,7 @@ Interface entre le backend Rust (`review_correction.rs`, `review_merge.rs`) et l
 |----------|--------|--------|--------|
 | `start_correction` | `workspaceId`, `reviewId` | `CorrectionRecord` | `"verrou occupé"` si une correction tourne déjà pour la PR (la requête est mise en file, FR-033) |
 | `read_correction` | `workspaceId`, `reviewId` | `CorrectionRecord` \| `null` | `"correction.json invalide : ..."` si le fichier est corrompu |
-| `resume_correction` | `workspaceId`, `reviewId` | `CorrectionRecord` | Refusée si l'état n'est pas `arrêtée`, `alerte` ou `interrompue` |
-| `dismiss_correction_alert` | `workspaceId`, `reviewId` | `()` | Ferme l'alerte sans relancer la correction. Refusée pour une alerte `decision` : seule une réponse la ferme |
+| `resume_correction` | `workspaceId`, `reviewId` | `CorrectionRecord` | Refusée si l'état n'est pas `arrêtée`, `alerte` ou `interrompue`, et refusée tant qu'une alerte `decision` est ouverte : seule `answer_decision` la ferme (FR-026) |
 | `answer_decision` | `workspaceId`, `reviewId`, `optionId` | `CorrectionRecord` | Refusée s'il n'y a pas d'alerte `decision` ouverte, si l'alerte a déjà une réponse, ou si `optionId` ne figure pas dans `options`. Enregistre la réponse, puis l'orchestrateur relance l'agent concerné avec ce choix (FR-026) |
 
 Toutes les commandes ont `workspaceId` et `reviewId` validés par `is_valid_workspace_id` et `is_valid_review_id` (`reviews.rs:73`, `:77`), comme les commandes existantes.

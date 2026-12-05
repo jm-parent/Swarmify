@@ -31,8 +31,9 @@
 
 ## Notes
 
-- Points à trancher en `/speckit-clarify` (non bloquants pour la validation ci-dessus) :
-  - **Zone floue à préciser** : FR-012 exige « tests verts », et l'edge case « Un agent de dev échoue » dit que le cycle s'arrête si une tâche bloquante reste non corrigée. Les deux mènent à « pas de merge », mais il faut dire ce qui compte comme échec de tâche (échec de l'agent ou tâche sans correctif valide) et si l'arrêt est immédiat ou après les autres tâches.
-  - Hypothèses à confirmer : quatre niveaux de gravité suffisants ; constat sans gravité traité comme hors périmètre ; rebase sans consommation de cycle ; parallélisme seulement si fichiers disjoints.
-  - Spec 010 supposée existante (absente de ce worktree). Spec 008 vit sur la branche `agents/pr-review-orchestrator-feature`.
-  - Le merge modifie la branche de la PR : l'exception à 009 FR-012 / SC-004 et 007 FR-014 doit être relue par `/speckit-analyze`.
+- Points tranchés depuis la clarification et l'analyse :
+  - **Échec de tâche** : une erreur d'agent ou une tâche sans correctif valide (commit absent, build ou tests rouges) passe la tâche en `échec`. Les autres tâches vont au bout, puis le cycle s'arrête (arrêt différé). Voir l'edge case de la spec.
+  - **Spec 010** : absente de `main` et de ce worktree. Sa référence est retirée de la spec.
+- Hypothèses à confirmer : quatre niveaux de gravité suffisants ; constat sans gravité traité comme hors périmètre ; rebase sans consommation de cycle ; parallélisme seulement si fichiers disjoints.
+- L'exception à 009 FR-012 / SC-004 et 007 FR-014 (le merge modifie la branche de la PR) est reprise dans la spec et relue par l'analyse.
+

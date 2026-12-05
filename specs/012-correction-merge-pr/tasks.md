@@ -44,7 +44,7 @@
 - [ ] T007 Faire passer toutes les écritures de `review.json` faites par la correction par le verrou existant de `src-tauri/src/reviews.rs` (FR-030, 009 FR-018). Dépend de T006
 - [ ] T008 [P] Lire `.swarmify/correction.json` depuis la branche de base avec `git show <base>:.swarmify/correction.json`, et détecter les commandes build et tests par défaut, dans `src-tauri/src/review_correction.rs` (FR-008, research.md section 1). Fichier absent = détection seule
 - [ ] T009 [P] Ajouter le helper de délai et de retry unique (`retryDelayMs` = 2000, un seul retry) dans `src-tauri/src/review_correction.rs`, sur le modèle de `RETRY_DELAYS_MS` et `publish_with_retry` (`src-tauri/src/review_comments.rs:779-782`) (FR-035, research.md section 2)
-- [ ] T010 Déclarer les quatre commandes `start_correction`, `read_correction`, `resume_correction`, `dismiss_correction_alert` dans `src-tauri/src/review_correction.rs`, selon `contracts/tauri-commands.md`, et les enregistrer dans `tauri::generate_handler!` de `src-tauri/src/lib.rs` (ligne 34). Dépend de T005, T006
+- [ ] T010 Déclarer les trois commandes `start_correction`, `read_correction`, `resume_correction` dans `src-tauri/src/review_correction.rs`, selon `contracts/tauri-commands.md`, et les enregistrer dans `tauri::generate_handler!` de `src-tauri/src/lib.rs` (ligne 34). Dépend de T005, T006
 - [ ] T011 [P] Ajouter les types TypeScript `CorrectionRecord`, `Alerte` (avec `question`, `options`, `reponse` pour `decision`), et les payloads de `correction://updated` et `correction://alert` dans `src/canvas/reviews/correction/types.ts`, selon `contracts/tauri-commands.md`. Dépend de T002
 
 **Checkpoint**: Fondations prêtes. Les user stories peuvent démarrer.
@@ -98,6 +98,7 @@
 - [ ] T029 [US2] Lancer la review de contrôle sur la branche corrigée via `src-tauri/src/review_dispatch.rs` (FR-011). Dépend de T026
 - [ ] T030 [US2] Appliquer `should_merge` dans `src-tauri/src/review_merge.rs` (FR-012). Dépend de T024, T026, T028, T029
 - [ ] T031 [US2] Publier les commentaires de la review de contrôle selon la règle de 011 (`src-tauri/src/review_comments.rs`), qu'il y ait merge ou arrêt (FR-013). Dépend de T029
+- [ ] T045 [US2] Vérifier avant merge que la PR est ouverte, n'est pas issue d'un fork, et que la branche de correction se fonde sur le head actuel, via `src-tauri/src/github.rs` et `src-tauri/src/review_merge.rs` (FR-015). Dépend de T030
 - [ ] T032 [US2] Fast-forward de la branche de la PR avec le compte Git de l'utilisateur, sans force-push. Si Git refuse, arrêter et signaler sans tenter une autre méthode, dans `src-tauri/src/review_merge.rs` (FR-018, FR-019). Dépend de T030, T045
 - [ ] T033 [US2] Limiter la correction à deux cycles par tête de branche, avec remise à zéro sur nouveau push. Relancer un cycle si la review de contrôle remonte un bloquant au premier cycle, et arrêter après le second, dans `src-tauri/src/review_correction.rs` (FR-014, FR-032). Dépend de T030
 
@@ -119,13 +120,13 @@
 
 - [ ] T035 [US3] Créer une alerte `blocage` et émettre `correction://alert` à chaque arrêt, avec la raison, l'action attendue et le nom de l'agent qui s'en occupe, dans `src-tauri/src/review_correction.rs` (FR-025, FR-034). Dépend de T010, T033
 - [ ] T036 [US3] Permettre à un agent de dev ou à l'orchestrateur de signaler un besoin de décision par un bloc structuré en sortie d'agent (question, explication, options `{ id, libelle }`, au moins deux, `id` uniques). Le signalement crée une alerte `decision` et l'agent s'arrête sur ce point. Test inline de la validation du bloc dans `src-tauri/src/review_correction.rs` (FR-026, research.md section 8). Dépend de T035
-- [ ] T037 [US3] Avant de créer une alerte pour un arrêt ou une décision, attendre le délai et retenter une fois via le helper de T009, pour les agents de dev, les exécutions de build et tests, et la review de contrôle, dans `src-tauri/src/review_correction.rs` (FR-035). Dépend de T009, T036
+- [ ] T037 [US3] Avant de créer une alerte de blocage pour un arrêt, attendre le délai et retenter une fois via le helper de T009, pour les agents de dev, les exécutions de build et tests, et la review de contrôle, dans `src-tauri/src/review_correction.rs` (FR-035). Une alerte `decision` est créée immédiatement, sans délai ni retry. Dépend de T009, T036
 - [ ] T038 [US3] Ne créer aucune alerte en cas de succès : le résultat reste dans le rapport, dans `src-tauri/src/review_correction.rs` (FR-027). Dépend de T035
-- [ ] T039 [US3] Garder l'alerte active jusqu'à une relance ou une fermeture de la review, avec la commande `dismiss_correction_alert`, dans `src-tauri/src/review_correction.rs` (FR-028). Dépend de T010, T035
+- [ ] T039 [US3] Garder l'alerte `blocage` active jusqu'à une relance humaine ou une fermeture de la review, sans commande dédiée à son retrait ; dans `src-tauri/src/review_correction.rs` (FR-028). Dépend de T010, T035
 - [ ] T040 [US3] Au démarrage, passer une correction `en cours` à `interrompue`, créer une alerte `blocage`, conserver l'état complet, et ne jamais relancer seul. Suivre le patron de `active_review_ids()` (`src-tauri/src/reviews.rs:139`), dans `src-tauri/src/review_correction.rs` (FR-031, research.md section 5). Dépend de T005, T035
-- [ ] T041 [US3] Implémenter `resume_correction` : relance humaine seule, refusée si l'état n'est ni `arrêtée`, ni `alerte`, ni `interrompue`, dans `src-tauri/src/review_correction.rs` (FR-031, contracts/tauri-commands.md). Dépend de T040
+- [ ] T041 [US3] Implémenter `resume_correction` : relance humaine seule, refusée si l'état n'est ni `arrêtée`, ni `alerte`, ni `interrompue`, et refusée tant qu'une alerte `decision` est ouverte (FR-026, FR-031, contracts/tauri-commands.md), dans `src-tauri/src/review_correction.rs`. Dépend de T040
 - [ ] T042 [US3] Afficher les alertes `decision` et `blocage` dans le bandeau, en étendant `src/canvas/supervision/deriveSupervision.ts` (FR-025, FR-026). Dépend de T034, T035
-- [ ] T043 [US3] Ajouter les boutons « Relancer » et « Fermer l'alerte » au rapport de correction, dans `src/canvas/reviews/correction/CorrectionReport.tsx`, qui appellent `resume_correction` et `dismiss_correction_alert`. Le bouton « Fermer l'alerte » n'apparaît pas pour une alerte `decision`. Dépend de T023, T039, T041
+- [ ] T043 [US3] Ajouter le bouton « Relancer » au rapport de correction, dans `src/canvas/reviews/correction/CorrectionReport.tsx`, qui appelle `resume_correction`. Le bouton n'apparaît pas tant qu'une alerte `decision` est ouverte (la réponse à la décision la ferme). Dépend de T023, T041
 - [ ] T056 [US3] Implémenter `answer_decision` : valider `optionId` contre les options de l'alerte ouverte, refuser une seconde réponse, enregistrer `reponse`, émettre `correction://updated`, dans `src-tauri/src/review_correction.rs` (FR-026, contracts/tauri-commands.md). Test inline : option inconnue refusée, réponse unique. Dépend de T036
 - [ ] T057 [US3] Reprise par l'orchestrateur : après une réponse, relancer l'agent concerné avec le choix et repasser la correction à `en cours`, dans `src-tauri/src/review_correction.rs` (FR-026). Dépend de T056
 - [ ] T058 [P] [US3] Composant popup `src/canvas/reviews/correction/DecisionPopup.tsx` : question, explication et un bouton par option, qui appelle `answer_decision`. Une fermeture sans choix laisse l'alerte dans le bandeau (FR-028). Dépend de T011, T056
@@ -147,7 +148,6 @@
 
 ### Implementation for User Story 4
 
-- [ ] T045 [US4] Vérifier avant merge que la PR est ouverte, n'est pas issue d'un fork, et que la branche de correction se fonde sur le head actuel, via `src-tauri/src/github.rs` et `src-tauri/src/review_merge.rs` (FR-015). Dépend de T030
 - [ ] T046 [US4] Si le head a bougé, rebaser sur le nouveau head, rejouer build, tests et review de contrôle sans consommer de cycle. Si le head bouge encore pendant cette passe, arrêter et signaler, dans `src-tauri/src/review_merge.rs` (FR-016). Dépend de T045
 - [ ] T047 [US4] En cas de conflit de rebase, lancer `git rebase --abort`, arrêter et créer une alerte `blocage`, sans résolution automatique, dans `src-tauri/src/review_merge.rs` (FR-017). Dépend de T044, T046
 
@@ -166,7 +166,7 @@
 ### Implementation for User Story 5
 
 - [ ] T049 [US5] Répondre puis résoudre le fil de chaque constat corrigé, identifié par `commentId`, via `src-tauri/src/review_comments.rs`, dans `src-tauri/src/review_merge.rs` (FR-021). Dépend de T048, T032
-- [ ] T050 [US5] Si la réponse ou la résolution échoue après trois tentatives (politique de 011), écrire l'échec dans le rapport et créer une alerte `decision` qui nomme le fil. Le merge reste acquis, dans `src-tauri/src/review_merge.rs` (FR-022). Dépend de T049, T035
+- [ ] T050 [US5] Si la réponse ou la résolution échoue après trois tentatives (politique de 011), écrire l'échec dans le rapport et créer une alerte `blocage` qui nomme le fil. Le merge reste acquis, dans `src-tauri/src/review_merge.rs` (FR-022). Dépend de T049, T035
 
 ---
 

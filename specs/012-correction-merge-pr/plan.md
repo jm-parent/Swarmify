@@ -18,7 +18,7 @@ Après la review (008, 009, 011), une équipe de dev dirigée par un orchestrate
 
 **Language/Version**: Rust édition 2024 (`src-tauri/Cargo.toml`) pour la logique ; TypeScript 6 pour l'UI
 
-**Primary Dependencies**: Tauri 2, serde (camelCase), React 19, zustand. Modules existants réutilisés : `reviews.rs` (verrous par review), `review_comments.rs` (`publish_with_retry`, `RETRY_DELAYS_MS`), `review_dispatch.rs`, `github.rs`, `hooks.rs` (`write_atomic`)
+**Primary Dependencies**: Tauri 2, serde (camelCase), React 19, zustand. Modules existants réutilisés : `reviews.rs` (verrous par review), `review_comments.rs` (modèle du retry, sans modification), `review_dispatch.rs`, `github.rs`, `hooks.rs` (`write_atomic`)
 
 **Storage**: Fichiers JSON dans le dossier de review (`review.json`, `publications.json`, et un nouveau `correction.json`), écrits de façon atomique
 

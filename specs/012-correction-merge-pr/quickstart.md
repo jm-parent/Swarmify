@@ -33,7 +33,7 @@ Vérifier le flow sur une PR de test, sans attendre la fin de l'implémentation 
 ## Scénario 5 : décision par popup
 
 1. Faire signaler une décision à un agent de dev (option de test : « garder l'API actuelle » et « changer d'API »).
-2. Vérifier : une popup s'ouvre avec la question, l'explication et un bouton par option. L'alerte `decision` apparaît aussi dans le bandeau.
+2. Vérifier : une popup s'ouvre avec la question, l'explication et un bouton par option. L'alerte `decision` apparaît aussi dans le bandeau, immédiatement, sans retry.
 3. Fermer la popup sans choisir : l'alerte reste dans le bandeau et l'agent reste arrêté.
 4. Choisir une option : l'alerte enregistre la réponse, l'orchestrateur relance l'agent avec ce choix, et la correction repasse à `en cours`.
 

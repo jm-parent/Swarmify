@@ -47,7 +47,7 @@ Un fichier par review corrigée. Il porte le compteur de cycles et l'état du ve
 
 ## Alerte
 
-Pas de fichier dédié. Une alerte est une entrée dans la supervision (`deriveSupervision.ts`) avec un `kind` de `decision` ou `blocage`. Tout arrêt crée une alerte `blocage` avec son rapport (FR-025). Un agent qui demande une décision crée une alerte `decision` (FR-026). Les succès n'alertent pas (FR-027).
+Pas de fichier dédié. Une alerte est une entrée dans la supervision (`deriveSupervision.ts`) avec un `kind` de `decision` ou `blocage`. Tout arrêt crée une alerte `blocage` avec son rapport (FR-025). Un échec de fil après merge (FR-022) crée aussi une alerte `blocage`. Un agent qui demande une décision crée une alerte `decision` immédiatement, sans délai ni retry (FR-026, FR-035). Les succès n'alertent pas (FR-027).
 
 | Champ | Type | Règle |
 |-------|------|-------|
@@ -68,10 +68,10 @@ en cours ──(échec après délai + retry)──▶ alerte                (al
 en cours ──(décision demandée, FR-026)──▶ alerte                (alerte decision)
 alerte ──(réponse à la décision, relance de l'agent)──▶ en cours (FR-026)
 en cours ──(redémarrage)──▶ interrompue                         (alerte, FR-031)
-arrêtée | alerte | interrompue ──(relance humaine)──▶ en attente
+arrêtée | alerte (échec) | interrompue ──(relance humaine)──▶ en attente
 ```
 
-Règle : `cycles` n'augmente qu'au lancement d'un cycle. Il passe de 1 à 2 au second cycle, et une alerte est créée si un troisième est demandé.
+Règle : `cycles` n'augmente qu'au lancement d'un cycle. Il passe de 1 à 2 au second cycle. Si un troisième est demandé, la correction passe à `arrêtée` avec une alerte `blocage` (FR-025).
 
 ## Config du workspace
 

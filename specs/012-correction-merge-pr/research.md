@@ -34,7 +34,7 @@ Chaque clé est optionnelle. `build` et `test` remplacent la détection automati
 
 **Pourquoi** :
 - `review_comments.rs:779` définit `RETRY_DELAYS_MS: [u64; 2] = [2000, 4000]` pour la publication GitHub. Le même `2000` sert de point de départ.
-- FR-035 demande un seul retry. Le tableau de 2 délais de la publication ne sert donc pas tel quel : on réutilise la fonction `publish_with_retry` avec un tableau d'un élément, paramétré par `retryDelayMs`.
+- FR-035 demande un seul retry. Le tableau de 2 délais de la publication ne sert donc pas tel quel : `review_correction.rs` porte un helper dédié (`retryDelayMs`, un seul retry), sur le même modèle. `publish_with_retry` n'est pas modifié, le code de la spec 011 reste intact.
 
 **Point à confirmer** : la valeur 2000 ms est un choix de conception. L'utilisateur peut la changer dans `.swarmify/correction.json`.
 
