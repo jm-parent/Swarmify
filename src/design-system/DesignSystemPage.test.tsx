@@ -103,6 +103,16 @@ function readSource(name: string): string {
   return readFileSync(path, "utf8") as string;
 }
 
+// Valeur de stroke-dasharray de la dernière règle (commentaires retirés) dont le sélecteur contient `selector`.
+function strokeDasharrayOf(css: string, selector: string): string | undefined {
+  const values = Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+    .filter(([, sel]) => sel.includes(selector))
+    .map(([, , body]) => body.match(/stroke-dasharray\s*:\s*([^;]+)/)?.[1].trim())
+    .filter((value): value is string => value !== undefined);
+
+  return values[values.length - 1];
+}
+
 describe("DesignSystemPage", () => {
   beforeAll(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -421,12 +431,10 @@ describe("DesignSystemPage", () => {
     expect(readSource("swarmifyElements.tsx")).not.toMatch(/from\s+["'][^"']*(xyflow|canvas)/i);
   });
 
-  it("designSystem.css distingue le lien repos par un tracé pointillé, pas seulement par la couleur", () => {
+  it("designSystem.css distingue le lien repos par un tracé pointillé et l'actif par un tracé plein, pas seulement par la couleur", () => {
     const css = readSource("designSystem.css").replace(/\/\*[\s\S]*?\*\//g, "");
-    const reposRules = Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g)).filter(([, selector]) =>
-      selector.includes(".ds-link-diagram.is-repos .ds-link-path"),
-    );
 
-    expect(reposRules.some(([, , body]) => /stroke-dasharray\s*:\s*(?!none)/.test(body))).toBe(true);
+    expect(strokeDasharrayOf(css, ".ds-link-diagram.is-repos .ds-link-path")).toMatch(/^\d+(px)?(\s+\d+(px)?)*$/);
+    expect(strokeDasharrayOf(css, ".ds-link-diagram.is-active .ds-link-path")).toBe("none");
   });
 });
