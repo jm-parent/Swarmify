@@ -602,6 +602,19 @@ describe("startReviewDispatch : demande de rapport", () => {
     expect(report).toMatch(/Ne réponds qu'une fois le fichier écrit\.\r?$/);
   });
 
+  it("la demande de rapport exige une gravité par commentaire parmi les quatre valeurs", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    setHook(store, cardOf(store, reviewId, "securite"), "idle");
+    await poll();
+
+    expect(sent()[1]).toContain('"severity":"<bloquant|majeur|mineur|information>"');
+  });
+
   it("ne envoie pas le message 2 quand la review a été close pendant le tour des reviewers", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
     findingsPresent(["findings/securite.md"]);

@@ -312,14 +312,14 @@ fn check_comment(entry: &Value, known: &[String]) -> Result<CheckedComment, Stri
             "body trop long (maximum {MAX_BODY_CHARS} caractères)"
         ));
     }
-    // Absente dans les constats écrits avant la spec 012 : elle reste optionnelle à la lecture.
-    let severity = entry
-        .get("severity")
-        .map(|value| {
+    // Absente dans les constats écrits avant la spec 012, ou nulle : elle reste None, jamais devinée.
+    let severity = match entry.get("severity") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
             serde_json::from_value::<Severity>(value.clone())
-                .map_err(|_| format!("gravité inconnue : {value}"))
-        })
-        .transpose()?;
+                .map_err(|_| format!("gravité inconnue : {value}"))?,
+        ),
+    };
     Ok(CheckedComment {
         reviewer: reviewer.to_string(),
         path: path.to_string(),
@@ -1194,6 +1194,14 @@ diff --git "a/x y.rs" "b/x y.rs"
     }
 
     #[test]
+    fn null_severity_is_read_as_none() {
+        let mut null_severity = entry("perf", "src/a.ts", json!(1), "Corps");
+        null_severity["severity"] = Value::Null;
+        let comment = check_comment(&null_severity, &known()).unwrap();
+        assert_eq!(comment.severity, None);
+    }
+
+    #[test]
     fn publication_without_comment_id_is_read_and_a_comment_id_is_kept() {
         let old: PublicationsFile = serde_json::from_str(
             r#"{"version": 1, "publications": {"abc": {"state": "publiée", "reviewedCommit": "c0ffee", "updatedAt": 1}}}"#,
@@ -1409,6 +1417,12 @@ diff --git "a/x y.rs" "b/x y.rs"
             Some("https://github.test/pull/123#discussion_r1")
         );
         assert_eq!(first.comment_id.as_deref(), Some("987654"));
+        assert_eq!(
+            read_publications(&dir.0).unwrap().publications[&id]
+                .comment_id
+                .as_deref(),
+            Some("987654")
+        );
 
         let second = publish_in(
             &locks,
