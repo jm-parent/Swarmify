@@ -151,4 +151,24 @@ describe("DesignSystemPage", () => {
       expect(message?.textContent, "message d'erreur").toContain("Erreur");
     }
   });
+
+  it("rend chaque famille de sélection dans chaque état, avec la bascule en role switch", async () => {
+    const container = await render();
+    const page = pageRoot(container);
+
+    const switches = Array.from(page.querySelectorAll<HTMLElement>('[role="switch"]'));
+    expect(switches, "bascules").toHaveLength(10);
+    expect(switches.every((element) => element.getAttribute("aria-checked") !== null), "aria-checked").toBe(true);
+    expect(switches.filter((element) => element.getAttribute("aria-checked") === "true"), "bascules activées").toHaveLength(5);
+
+    for (const family of ["switch", "switch-on", "check", "check-on", "radio", "select", "menu", "tabs"]) {
+      const row = page.querySelector<HTMLElement>(`tr[data-family="${family}"]`);
+      if (!row) throw new Error(`Ligne absente : ${family}`);
+      expect(row.querySelectorAll("td"), family).toHaveLength(5);
+      for (const stateClass of ["is-hover", "is-focus", "is-active"]) {
+        expect(row.querySelectorAll(`.${stateClass}`), `${family} ${stateClass}`).toHaveLength(1);
+      }
+      expect(row.querySelectorAll(":disabled"), `${family} désactivé`).toHaveLength(1);
+    }
+  });
 });

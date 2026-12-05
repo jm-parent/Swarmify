@@ -73,6 +73,143 @@ const FIELD_VARIANTS: Array<{ id: "input" | "textarea"; label: string; placehold
   },
 ];
 
+const SELECTION: ControlSection = {
+  id: "selection",
+  title: "Sélection",
+  role: "Choisir une ou plusieurs options : bascule pour un réglage on/off, case à cocher pour un choix multiple, groupe radio pour un choix unique, liste déroulante pour une liste longue, menu pour des actions, onglets pour changer de vue.",
+  usage: "La bascule se lit à la position de son curseur, la case et le bouton radio à leur coche ou leur point, pas à la couleur seule. L'état actif enfonce le contrôle ; pour les onglets et les boutons radio, il marque aussi la sélection.",
+};
+
+interface SelectionState {
+  label: string;
+  className?: string;
+  disabled?: boolean;
+  selected?: boolean;
+}
+
+const SELECTION_STATES: SelectionState[] = [
+  { label: "repos" },
+  { label: "survol", className: "is-hover" },
+  { label: "focus", className: "is-focus" },
+  { label: "actif", className: "is-active", selected: true },
+  { label: "désactivé", disabled: true },
+];
+
+type SelectionFamily = "switch" | "switch-on" | "check" | "check-on" | "radio" | "select" | "menu" | "tabs";
+
+const SELECTION_ROWS: Array<{ id: SelectionFamily; label: string }> = [
+  { id: "switch", label: "Bascule" },
+  { id: "switch-on", label: "Bascule activée" },
+  { id: "check", label: "Case à cocher" },
+  { id: "check-on", label: "Case cochée" },
+  { id: "radio", label: "Groupe radio" },
+  { id: "select", label: "Liste déroulante" },
+  { id: "menu", label: "Menu" },
+  { id: "tabs", label: "Onglets" },
+];
+
+// Dans les démos radio et onglets, seul le deuxième élément porte l'état testé ; le premier sert de sélection par défaut.
+function SelectionControl({ row, state }: { row: (typeof SELECTION_ROWS)[number]; state: SelectionState }) {
+  const label = `${row.label}, état ${state.label}`;
+  const className = (...names: Array<string | undefined>) => names.filter(Boolean).join(" ");
+
+  switch (row.id) {
+    case "switch":
+    case "switch-on":
+      return (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={row.id === "switch-on"}
+          aria-label={label}
+          className={className("ds-switch", state.className)}
+          disabled={state.disabled}
+        >
+          <span className="ds-switch-thumb" aria-hidden="true" />
+        </button>
+      );
+    case "check":
+    case "check-on":
+      return (
+        <label className="ds-choice">
+          <input
+            type="checkbox"
+            className={className("ds-check", state.className)}
+            defaultChecked={row.id === "check-on"}
+            disabled={state.disabled}
+            aria-label={`Notifier, état ${state.label}`}
+          />
+          <span>Notifier</span>
+        </label>
+      );
+    case "radio":
+      return (
+        <div role="radiogroup" aria-label={label} className="ds-radio-group">
+          {["Rapide", "Détaillé"].map((option, index) => {
+            const tested = index === 1;
+            return (
+              <label key={option} className="ds-choice">
+                <input
+                  type="radio"
+                  name={`ds-radio-${state.label}`}
+                  className={className("ds-radio", tested ? state.className : undefined)}
+                  defaultChecked={tested ? state.selected === true : state.selected !== true}
+                  disabled={tested && state.disabled}
+                />
+                <span>{option}</span>
+              </label>
+            );
+          })}
+        </div>
+      );
+    case "select":
+      return (
+        <select
+          aria-label={label}
+          className={className("ds-select", state.className)}
+          disabled={state.disabled}
+          defaultValue="tous"
+        >
+          <option value="tous">Tous les agents</option>
+          <option value="actifs">Agents actifs</option>
+        </select>
+      );
+    case "menu":
+      return (
+        <div role="menu" aria-label={label} className="ds-menu">
+          <button
+            type="button"
+            role="menuitem"
+            className={className("ds-menu-item", state.className)}
+            disabled={state.disabled}
+          >
+            Renommer
+          </button>
+          <button type="button" role="menuitem" className="ds-menu-item">
+            Dupliquer
+          </button>
+        </div>
+      );
+    case "tabs":
+      return (
+        <div role="tablist" aria-label={label} className="ds-tabs">
+          <button type="button" role="tab" aria-selected={!state.selected} className="ds-tab">
+            Agents
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={state.selected === true}
+            className={className("ds-tab", state.className)}
+            disabled={state.disabled}
+          >
+            Journal
+          </button>
+        </div>
+      );
+  }
+}
+
 function PlusIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
@@ -182,6 +319,39 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
                       </td>
                     );
                   })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section className="ds-section" aria-labelledby={`ds-section-${SELECTION.id}`}>
+        <h2 id={`ds-section-${SELECTION.id}`} className="ds-section-title">
+          {SELECTION.title}
+        </h2>
+        <p className="ds-description">{SELECTION.role}</p>
+        <p className="ds-description">{SELECTION.usage}</p>
+        <div className="ds-table-scroll">
+          <table className="ds-button-matrix ds-selection-matrix">
+            <thead>
+              <tr>
+                <th scope="col">Contrôle</th>
+                {SELECTION_STATES.map((state) => (
+                  <th key={state.label} scope="col">
+                    {state.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {SELECTION_ROWS.map((row) => (
+                <tr key={row.id} data-family={row.id}>
+                  <th scope="row">{row.label}</th>
+                  {SELECTION_STATES.map((state) => (
+                    <td key={state.label}>
+                      <SelectionControl row={row} state={state} />
+                    </td>
+                  ))}
                 </tr>
               ))}
             </tbody>

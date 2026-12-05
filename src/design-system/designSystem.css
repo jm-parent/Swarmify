@@ -197,7 +197,8 @@
 }
 
 .ds-page .ds-button-matrix,
-.ds-page .ds-field-matrix {
+.ds-page .ds-field-matrix,
+.ds-page .ds-selection-matrix {
   border-collapse: collapse;
   min-width: 100%;
 }
@@ -205,7 +206,9 @@
 .ds-page .ds-button-matrix th,
 .ds-page .ds-button-matrix td,
 .ds-page .ds-field-matrix th,
-.ds-page .ds-field-matrix td {
+.ds-page .ds-field-matrix td,
+.ds-page .ds-selection-matrix th,
+.ds-page .ds-selection-matrix td {
   padding: 6px 16px 6px 0;
   text-align: left;
   vertical-align: middle;
@@ -213,14 +216,16 @@
 }
 
 .ds-page .ds-button-matrix thead th,
-.ds-page .ds-field-matrix thead th {
+.ds-page .ds-field-matrix thead th,
+.ds-page .ds-selection-matrix thead th {
   color: var(--ds-text-muted);
   font-size: 12px;
   font-weight: 600;
 }
 
 .ds-page .ds-button-matrix tbody th,
-.ds-page .ds-field-matrix tbody th {
+.ds-page .ds-field-matrix tbody th,
+.ds-page .ds-selection-matrix tbody th {
   color: var(--ds-text);
   font-weight: 600;
   white-space: nowrap;
@@ -421,5 +426,275 @@
 @media (prefers-reduced-motion: no-preference) {
   .ds-page .ds-field-control {
     transition: opacity 150ms ease;
+  }
+}
+
+/* Sélection : bascule, case, bouton radio, liste, menu et onglets. Les démos statiques (is-hover, is-focus, is-active) gardent leur rendu : le survol exclut is-active et is-focus. */
+.ds-page .ds-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ds-text);
+  cursor: pointer;
+}
+
+.ds-page .ds-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Bascule : la position de la pastille porte l'état activé, la couleur de la piste le renforce. */
+.ds-page .ds-switch {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 40px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface);
+  cursor: pointer;
+}
+
+.ds-page .ds-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ds-text-muted);
+}
+
+.ds-page .ds-switch[aria-checked="true"] {
+  background: var(--ds-accent-text);
+  border-color: var(--ds-accent-text);
+}
+
+.ds-page .ds-switch[aria-checked="true"] .ds-switch-thumb {
+  transform: translateX(18px);
+  background: var(--ds-bg);
+}
+
+/* Case à cocher et bouton radio : aspect natif remplacé ; la coche (✓) et le point portent l'état coché. */
+.ds-page .ds-check,
+.ds-page .ds-radio {
+  appearance: none;
+  display: inline-grid;
+  flex: none;
+  place-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+  cursor: pointer;
+}
+
+.ds-page .ds-check {
+  border-radius: 4px;
+}
+
+.ds-page .ds-radio {
+  border-radius: 50%;
+}
+
+.ds-page .ds-check::after {
+  content: "✓";
+  color: var(--ds-bg);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  opacity: 0;
+}
+
+.ds-page .ds-check:checked {
+  background: var(--ds-text);
+  border-color: var(--ds-text);
+}
+
+.ds-page .ds-check:checked::after {
+  opacity: 1;
+}
+
+.ds-page .ds-radio::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ds-bg);
+  transform: scale(0);
+}
+
+.ds-page .ds-radio:checked {
+  background: var(--ds-text);
+  border-color: var(--ds-text);
+}
+
+.ds-page .ds-radio:checked::after {
+  transform: scale(1);
+}
+
+.ds-page .ds-select {
+  box-sizing: border-box;
+  width: 180px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.ds-page .ds-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  width: 180px;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background: var(--ds-surface);
+}
+
+.ds-page .ds-menu-item {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ds-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ds-page .ds-tabs {
+  display: inline-flex;
+  gap: 4px;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--ds-border);
+  border-radius: 10px;
+  background: var(--ds-surface);
+}
+
+.ds-page .ds-tab {
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+/* Survol : bordure ou texte passent à l'accent, sans toucher aux démos actif et focus ni à l'élément sélectionné. */
+.ds-page .ds-switch:hover:not(:disabled):not(.is-active):not(.is-focus),
+.ds-page .ds-switch.is-hover,
+.ds-page .ds-check:hover:not(:disabled):not(.is-active):not(.is-focus),
+.ds-page .ds-check.is-hover,
+.ds-page .ds-radio:hover:not(:disabled):not(.is-active):not(.is-focus),
+.ds-page .ds-radio.is-hover,
+.ds-page .ds-select:hover:not(:disabled):not(.is-active):not(.is-focus),
+.ds-page .ds-select.is-hover {
+  border-color: var(--ds-accent-text);
+}
+
+.ds-page .ds-menu-item:hover:not(:disabled):not(.is-active):not(.is-focus),
+.ds-page .ds-menu-item.is-hover {
+  background: var(--ds-bg);
+  color: var(--ds-accent-text);
+}
+
+.ds-page .ds-tab:hover:not(:disabled):not([aria-selected="true"]):not(.is-active):not(.is-focus),
+.ds-page .ds-tab.is-hover {
+  border-color: var(--ds-accent-text);
+  color: var(--ds-accent-text);
+}
+
+/* Actif : bordure neutre et liseré intérieur pour les contrôles ; fond inversé pour un élément de menu ou un onglet sélectionné. */
+.ds-page .ds-switch:active:not(:disabled),
+.ds-page .ds-switch.is-active,
+.ds-page .ds-check:active:not(:disabled),
+.ds-page .ds-check.is-active,
+.ds-page .ds-radio:active:not(:disabled),
+.ds-page .ds-radio.is-active,
+.ds-page .ds-select:active:not(:disabled),
+.ds-page .ds-select.is-active {
+  border-color: var(--ds-text);
+  box-shadow: inset 0 0 0 1px var(--ds-text);
+}
+
+.ds-page .ds-menu-item:active:not(:disabled),
+.ds-page .ds-menu-item.is-active {
+  background: var(--ds-text);
+  color: var(--ds-bg);
+}
+
+.ds-page .ds-tab[aria-selected="true"],
+.ds-page .ds-tab.is-active,
+.ds-page .ds-tab:active:not(:disabled) {
+  border-color: var(--ds-text);
+  background: var(--ds-text);
+  color: var(--ds-bg);
+}
+
+/* Focus clavier : contour de 2px en var(--ds-focus), comme les autres contrôles. La démo statique reprend la règle :focus-visible. */
+.ds-page .ds-switch:focus-visible,
+.ds-page .ds-switch.is-focus,
+.ds-page .ds-check:focus-visible,
+.ds-page .ds-check.is-focus,
+.ds-page .ds-radio:focus-visible,
+.ds-page .ds-radio.is-focus,
+.ds-page .ds-select:focus-visible,
+.ds-page .ds-select.is-focus,
+.ds-page .ds-menu-item:focus-visible,
+.ds-page .ds-menu-item.is-focus,
+.ds-page .ds-tab:focus-visible,
+.ds-page .ds-tab.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+/* Désactivé : estompé, contour pointillé et curseur interdit. Pas de réaction au survol ni à l'actif. */
+.ds-page .ds-switch:disabled,
+.ds-page .ds-check:disabled,
+.ds-page .ds-radio:disabled,
+.ds-page .ds-select:disabled,
+.ds-page .ds-menu-item:disabled,
+.ds-page .ds-tab:disabled {
+  opacity: 0.45;
+  border-style: dashed;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.ds-page .ds-tab:disabled {
+  border-color: var(--ds-border);
+  background: transparent;
+  color: var(--ds-text);
+}
+
+/* Seules la pastille de la bascule et le point du bouton radio sont animés, en transform, sans boucle ; absents si la réduction des animations est demandée. */
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-switch-thumb,
+  .ds-page .ds-radio::after {
+    transition: transform 150ms ease;
   }
 }
