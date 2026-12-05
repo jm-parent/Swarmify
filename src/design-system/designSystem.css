@@ -177,20 +177,16 @@
   background: var(--ds-accent-text);
 }
 
-/* Rythme discret (Atelier, Sobre clair) : seule l'opacité du point varie, lentement. */
+/* Rythme discret (Atelier, Sobre clair) : aucune boucle, seulement des transitions d'état au survol de la démo. */
 @media (prefers-reduced-motion: no-preference) {
-  .ds-page .ds-anim-dot {
-    animation: ds-anim-breathe 3.2s ease-in-out infinite;
+  .ds-page .ds-anim-demo .ds-anim-dot {
+    transition:
+      transform 150ms ease,
+      opacity 150ms ease;
   }
 }
 
-@keyframes ds-anim-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  50% {
-    opacity: 0.35;
-  }
+.ds-page .ds-anim-demo:hover .ds-anim-dot {
+  transform: scale(1.5);
+  opacity: 0.6;
 }
