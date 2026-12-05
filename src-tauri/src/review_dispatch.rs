@@ -68,7 +68,7 @@ pub(crate) fn is_confined_relative(raw: &str) -> bool {
 }
 
 // Sérialise les opérations git sur les caches bare (verrous git par dépôt).
-static CACHE_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static CACHE_LOCK: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
 pub async fn prepare_review_worktree(
@@ -154,6 +154,10 @@ pub(crate) fn prepare_worktree(
 // Le verrou `CACHE_LOCK` doit être tenu par l'appelant : le cache bare est partagé entre les reviews d'un même dépôt.
 pub(crate) fn add_detached_worktree(git_dir: &str, worktree: &Path, sha: &str) -> Result<(), String> {
     run_git_bare(git_dir, &["worktree", "add", "--detach", path_str(worktree)?, sha])
+}
+
+pub(crate) fn remove_detached_worktree(git_dir: &str, worktree: &Path) -> Result<(), String> {
+    run_git_bare(git_dir, &["worktree", "remove", "--force", path_str(worktree)?])
 }
 
 // Le reviewer n'a pas de shell : le contexte de la PR est posé à côté du worktree, hors du dépôt.
@@ -246,7 +250,7 @@ fn remote_points_to(url: &str, owner: &str, repo: &str) -> bool {
     })
 }
 
-fn bare_cache_path(workspace_root: &Path, owner: &str, repo: &str) -> PathBuf {
+pub(crate) fn bare_cache_path(workspace_root: &Path, owner: &str, repo: &str) -> PathBuf {
     workspace_root
         .join("repos")
         .join(owner)
@@ -295,7 +299,7 @@ fn remove_leftover(path: &Path) -> Result<(), String> {
     fs::remove_dir_all(path).map_err(|err| format!("Nettoyage du clone partiel impossible : {err}"))
 }
 
-fn path_str(path: &Path) -> Result<&str, String> {
+pub(crate) fn path_str(path: &Path) -> Result<&str, String> {
     path.to_str()
         .ok_or_else(|| format!("Chemin non UTF-8 : {}", path.display()))
 }

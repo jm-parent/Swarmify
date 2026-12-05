@@ -5,7 +5,7 @@ use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,10 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::github::CREATE_NO_WINDOW;
 use crate::hooks::{now_ms, write_atomic};
-use crate::review_dispatch::prepare_worktree;
+use crate::review_dispatch::{
+    CACHE_LOCK, add_detached_worktree, bare_cache_path, path_str, remove_detached_worktree,
+    validate_pr_ref,
+};
 use crate::reviews::{
     PrRef, ReviewLocks, ReviewRecord, Severity, is_valid_review_id, is_valid_reviewer_name,
     read_review_record, review_dir, update_review_checked,
@@ -708,26 +711,47 @@ fn cycle_limit_error() -> String {
     format!("limite de {CYCLE_LIMIT} cycles atteinte pour ce commit")
 }
 
-/// Worktree de correction au head de la PR au moment de la review (FR-006), dans `<review>/correction`.
+/// Nom de la branche de correction d'une review (FR-006).
+pub(crate) fn correction_branch(review_id: &str) -> String {
+    format!("swarmify/correction-{review_id}")
+}
+
+/// Worktree de correction sur la branche `swarmify/correction-<review_id>`, au commit relu (`reviewedCommit`), dans `<review>/correction`.
+/// Ne touche ni à `review.json` ni aux preuves (`pr.md`, `pr.diff`) : ce n'est pas une review. Le cache bare doit déjà contenir le commit.
 /// Ne touche pas à `correction.json` : un échec laisse le record tel quel, sans cycle `en cours` orphelin.
 pub(crate) fn create_correction_worktree(
-    folder: &str,
     workspace_root: &Path,
     dir: &Path,
     review_id: &str,
     pr: &PrRef,
-    locks: &ReviewLocks,
 ) -> Result<String, String> {
-    prepare_worktree(
-        folder,
-        workspace_root,
-        &dir.join(CORRECTION_WORKTREE),
-        &pr.owner,
-        &pr.repo,
-        pr.number,
-        review_id,
-        locks,
-    )
+    validate_pr_ref(&pr.owner, &pr.repo, pr.number)?;
+    let worktree = dir.join(CORRECTION_WORKTREE);
+    if worktree.exists() {
+        return Err(format!(
+            "Le worktree de correction existe déjà : {}",
+            worktree.display()
+        ));
+    }
+    let sha = reviewed_commit(dir)?;
+    if sha.is_empty() || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("reviewedCommit invalide : {sha}"));
+    }
+    let cache = bare_cache_path(workspace_root, &pr.owner, &pr.repo);
+    let cache = path_str(&cache)?;
+    let branch = correction_branch(review_id);
+
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    add_detached_worktree(cache, &worktree, &sha)?;
+    if let Err(err) = git_stdout(&worktree, &["switch", "-c", &branch]) {
+        return Err(match remove_detached_worktree(cache, &worktree) {
+            Ok(()) => format!("branche {branch} non créée : {err}"),
+            Err(cleanup) => format!(
+                "branche {branch} non créée : {err} ; nettoyage du worktree échoué : {cleanup}"
+            ),
+        });
+    }
+    Ok(path_str(&worktree)?.to_string())
 }
 
 /// Message de commit d'une tâche de dev (FR-034) : `[dev: <agent>] <résumé>`.
@@ -1076,6 +1100,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::thread;
@@ -1084,7 +1109,8 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        Alerte, AlerteKind, AlerteOption, AgentRole, CORRECTION_FILE, CYCLE_LIMIT, Constat,
+        Alerte, AlerteKind, AlerteOption, AgentRole, CORRECTION_FILE, CORRECTION_WORKTREE,
+        CYCLE_LIMIT, Constat,
         ConstatEcarte, ConstatStatus, CorrectionLocks, CorrectionRecord, CorrectionSettings,
         CorrectionState, DispatchAgent, DispatchOutcome, RETRY_DELAY_MS, Tache, TaskState,
         TaskResult, apply_task_result, check_resume, commit_dev_task, correction_lock_key,
@@ -1981,17 +2007,156 @@ mod tests {
     fn correction_worktree_refuses_an_existing_directory_without_touching_the_record() {
         let dir = TempDir::new("correction-worktree");
         fs::create_dir_all(dir.0.join("correction")).unwrap();
-        let pr = PrRef {
-            owner: "jm-parent".into(),
-            repo: "Swarmify".into(),
-            number: 123,
-        };
 
-        let err =
-            create_correction_worktree("", &dir.0, &dir.0, "rev-1", &pr, &ReviewLocks::default())
-                .unwrap_err();
+        let err = create_correction_worktree(&dir.0, &dir.0, "rev-1", &pr_ref()).unwrap_err();
 
         assert!(err.contains("existe déjà"));
         assert!(!dir.0.join(CORRECTION_FILE).exists());
+    }
+
+    fn pr_ref() -> PrRef {
+        PrRef {
+            owner: "jm-parent".into(),
+            repo: "Swarmify".into(),
+            number: 123,
+        }
+    }
+
+    /// Cache bare `repos/jm-parent/Swarmify.git` ; le head compte deux commits, `a.txt` vaut `v1` puis `v2`.
+    /// Renvoie le workspace et le sha du premier commit (la review).
+    fn cache_with_two_commits(root: &Path) -> (PathBuf, String) {
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        git_stdout(&source, &["init", "-q"]).unwrap();
+        git_stdout(&source, &["config", "user.email", "dev@example.com"]).unwrap();
+        git_stdout(&source, &["config", "user.name", "Dev"]).unwrap();
+        fs::write(source.join("a.txt"), "v1\n").unwrap();
+        git_stdout(&source, &["add", "-A"]).unwrap();
+        git_stdout(&source, &["commit", "-q", "-m", "premier"]).unwrap();
+        let reviewed = git_stdout(&source, &["rev-parse", "HEAD"])
+            .unwrap()
+            .trim()
+            .to_string();
+        fs::write(source.join("a.txt"), "v2\n").unwrap();
+        git_stdout(&source, &["commit", "-q", "-am", "second"]).unwrap();
+
+        let ws = root.join("ws");
+        let cache = ws.join("repos").join("jm-parent").join("Swarmify.git");
+        fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        git_stdout(
+            &source,
+            &["clone", "-q", "--bare", ".", cache.to_str().unwrap()],
+        )
+        .unwrap();
+        (ws, reviewed)
+    }
+
+    fn cache_path(ws: &Path) -> PathBuf {
+        ws.join("repos").join("jm-parent").join("Swarmify.git")
+    }
+
+    /// Commande git sur le dépôt bare désigné par `--git-dir`, comme le fait le code de production.
+    fn git_in_cache(cache: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .arg("--git-dir")
+            .arg(cache)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    fn write_review(root: &Path, reviewed: &str) -> PathBuf {
+        let review = root.join("review");
+        fs::create_dir_all(&review).unwrap();
+        fs::write(
+            review.join("review.json"),
+            review_json_with_commit().replace("abc123", reviewed),
+        )
+        .unwrap();
+        fs::write(review.join("pr.md"), "corps de PR\n").unwrap();
+        fs::write(review.join("pr.diff"), "diff relu\n").unwrap();
+        review
+    }
+
+    #[test]
+    fn correction_worktree_branches_from_the_reviewed_commit_and_keeps_the_evidence() {
+        let dir = TempDir::new("correction-branch");
+        let (ws, reviewed) = cache_with_two_commits(&dir.0);
+        let review = write_review(&dir.0, &reviewed);
+        let evidence = ["review.json", "pr.md", "pr.diff"];
+        let before: Vec<Vec<u8>> = evidence
+            .iter()
+            .map(|name| fs::read(review.join(name)).unwrap())
+            .collect();
+
+        let worktree = create_correction_worktree(&ws, &review, "rev-1", &pr_ref()).unwrap();
+
+        let worktree = Path::new(&worktree);
+        assert_eq!(
+            git_stdout(worktree, &["rev-parse", "--abbrev-ref", "HEAD"])
+                .unwrap()
+                .trim(),
+            "swarmify/correction-rev-1"
+        );
+        assert_eq!(
+            fs::read_to_string(worktree.join("a.txt")).unwrap().trim(),
+            "v1"
+        );
+        assert_eq!(
+            git_in_cache(
+                &cache_path(&ws),
+                &["rev-parse", "refs/heads/swarmify/correction-rev-1"]
+            )
+            .trim(),
+            reviewed
+        );
+        let after: Vec<Vec<u8>> = evidence
+            .iter()
+            .map(|name| fs::read(review.join(name)).unwrap())
+            .collect();
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn correction_worktree_is_removed_when_the_branch_cannot_be_created() {
+        let dir = TempDir::new("correction-branch-conflict");
+        let (ws, reviewed) = cache_with_two_commits(&dir.0);
+        let cache = cache_path(&ws);
+        git_in_cache(
+            &cache,
+            &["branch", "swarmify/correction-rev-1", &reviewed],
+        );
+        let review = write_review(&dir.0, &reviewed);
+
+        let err = create_correction_worktree(&ws, &review, "rev-1", &pr_ref()).unwrap_err();
+
+        assert!(!err.is_empty());
+        assert!(!review.join(CORRECTION_WORKTREE).exists());
+        let worktrees = git_in_cache(&cache, &["worktree", "list", "--porcelain"]);
+        assert_eq!(
+            worktrees.lines().filter(|l| l.starts_with("worktree ")).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn correction_worktree_refuses_a_review_without_reviewed_commit() {
+        let dir = TempDir::new("correction-no-commit");
+        let review = dir.0.join("review");
+        fs::create_dir_all(&review).unwrap();
+        let mut record: Value = serde_json::from_str(&review_json_with_commit()).unwrap();
+        record.as_object_mut().unwrap().remove("reviewedCommit");
+        fs::write(review.join("review.json"), record.to_string()).unwrap();
+
+        let err = create_correction_worktree(&dir.0, &review, "rev-1", &pr_ref()).unwrap_err();
+
+        assert!(err.contains("reviewedCommit absent"));
+        assert!(!review.join(CORRECTION_WORKTREE).exists());
     }
 }
