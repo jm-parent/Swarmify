@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { listenCorrectionUpdated, readCorrection } from "./correctionApi";
+import { CorrectionReport } from "./CorrectionReport";
+import type { CorrectionRecord } from "./types";
+
+vi.mock("./correctionApi", () => ({
+  readCorrection: vi.fn(),
+  listenCorrectionUpdated: vi.fn(),
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function record(overrides: Partial<CorrectionRecord> = {}): CorrectionRecord {
+  return {
+    version: 1,
+    reviewId: "rev-1",
+    headSha: "abc123",
+    state: "en cours",
+    cycles: 1,
+    triage: [],
+    tasks: [],
+    rejected: [],
+    createdAt: 1,
+    updatedAt: 2,
+    ...overrides,
+  };
+}
+
+describe("CorrectionReport", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let emit: (next: CorrectionRecord) => void;
+  const unlisten = vi.fn<() => void>();
+
+  beforeEach(() => {
+    vi.mocked(readCorrection).mockReset();
+    vi.mocked(listenCorrectionUpdated).mockReset();
+    unlisten.mockClear();
+    vi.mocked(listenCorrectionUpdated).mockImplementation(async (handler) => {
+      emit = handler;
+      return unlisten;
+    });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  async function render() {
+    await act(async () => root.render(createElement(CorrectionReport, { workspaceId: "ws-1", reviewId: "rev-1" })));
+  }
+
+  it("ne rend rien quand aucune correction n'existe pour la review", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(null);
+
+    await render();
+
+    expect(readCorrection).toHaveBeenCalledWith("ws-1", "rev-1");
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("affiche le triage par statut et une tâche avec son agent", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      record({
+        triage: [
+          { id: "c1", severity: "majeur", path: "src/a.ts", line: 3, status: "a_traiter" },
+          { id: "c2", path: "src/b.ts", line: 9, status: "corrige" },
+          { id: "c3", path: "src/c.ts", line: 1, status: "corrige" },
+        ],
+        tasks: [{ id: "t1", constatIds: ["c1"], agent: "dev-1", state: "terminée", commitSha: "deadbeef" }],
+      }),
+    );
+
+    await render();
+
+    const items = Array.from(container.querySelectorAll("li")).map((li) => li.textContent);
+    expect(items).toContain("à traiter : 1");
+    expect(items).toContain("corrigé : 2");
+    expect(items).toContain("écarté : 0");
+    expect(container.textContent).toContain("src/a.ts:3 (majeur) : à traiter");
+    expect(container.textContent).toContain("dev-1");
+    expect(container.textContent).toContain("deadbeef");
+  });
+
+  it("affiche un blocage de fil avec son message en role alert", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      record({
+        state: "alerte",
+        alertes: [{ kind: "blocage", message: "Fil 42 : échec après 3 tentatives" }],
+      }),
+    );
+
+    await render();
+
+    const alerts = container.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toContain("Fil 42 : échec après 3 tentatives");
+  });
+
+  it("n'expose aucune alerte pour une correction réussie", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      record({
+        state: "terminée",
+        tasks: [{ id: "t1", constatIds: ["c1"], agent: "dev-1", state: "terminée" }],
+      }),
+    );
+
+    await render();
+
+    expect(container.textContent).toContain("Correction : terminée");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("ignore les mises à jour d'une autre review et se désabonne au démontage", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(record({ state: "en cours" }));
+    await render();
+
+    await act(async () => emit(record({ reviewId: "autre", state: "arrêtée" })));
+    expect(container.textContent).toContain("Correction : en cours");
+
+    await act(async () => emit(record({ state: "terminée" })));
+    expect(container.textContent).toContain("Correction : terminée");
+
+    act(() => root.unmount());
+    expect(unlisten).toHaveBeenCalledTimes(1);
+    root = createRoot(container);
+  });
+});

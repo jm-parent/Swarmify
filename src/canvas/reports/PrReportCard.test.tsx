@@ -7,9 +7,15 @@ import { invoke } from "@tauri-apps/api/core";
 import type { BoardNode } from "../types";
 import { PrReportCard } from "./PrReportCard";
 import { closeReview } from "./reportOps";
+import { readCorrection } from "../reviews/correction/correctionApi";
+import type { CorrectionRecord } from "../reviews/correction/types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../cards/CardFrame", () => ({ CardFrame: ({ children }: { children: unknown }) => children }));
+vi.mock("../reviews/correction/correctionApi", () => ({
+  readCorrection: vi.fn(async () => null),
+  listenCorrectionUpdated: vi.fn(async () => () => {}),
+}));
 vi.mock("./reportOps", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./reportOps")>()),
   closeReview: vi.fn(),
@@ -119,6 +125,45 @@ describe("PrReportCard : clore une review", () => {
     act(() => root.render(createElement(PrReportCard, cardProps("done"))));
 
     expect(container.querySelector(".report-close")).toBeNull();
+  });
+});
+
+describe("PrReportCard : rapport de correction", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(readCorrection).mockResolvedValue(null);
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("monte le rapport de correction de la review terminée", async () => {
+    vi.mocked(invoke).mockResolvedValue(null);
+    vi.mocked(readCorrection).mockResolvedValue({
+      version: 1,
+      reviewId: "rev-1",
+      headSha: "abc",
+      state: "terminée",
+      cycles: 2,
+      triage: [],
+      tasks: [{ id: "t1", constatIds: [], agent: "dev-1", state: "terminée" }],
+      rejected: [],
+      createdAt: 1,
+      updatedAt: 2,
+    } satisfies CorrectionRecord);
+
+    await act(async () => root.render(createElement(PrReportCard, cardProps("done"))));
+
+    expect(readCorrection).toHaveBeenCalledWith("ws-1", "rev-1");
+    expect(container.querySelector(".correction-report")?.textContent).toContain("dev-1");
   });
 });
 

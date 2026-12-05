@@ -2469,6 +2469,22 @@ body,
   color: var(--text-secondary);
 }
 
+.publication-warnings {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.correction-report {
+  margin-top: 12px;
+  font-size: 12px;
+}
+
+.correction-report ul {
+  margin: 4px 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+}
+
 .report-caret {
   display: inline-block;
   width: 7px;
