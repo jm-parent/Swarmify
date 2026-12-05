@@ -49,6 +49,15 @@ Un fichier par review corrigée. Il porte le compteur de cycles et l'état du ve
 
 Pas de fichier dédié. Une alerte est une entrée dans la supervision (`deriveSupervision.ts`) avec un `kind` de `decision` ou `blocage`. Tout arrêt crée une alerte `blocage` avec son rapport (FR-025). Un agent qui demande une décision crée une alerte `decision` (FR-026). Les succès n'alertent pas (FR-027).
 
+| Champ | Type | Règle |
+|-------|------|-------|
+| `kind` | `decision` \| `blocage` | Obligatoire. |
+| `message` | texte | Raison de l'arrêt, ou explication de la décision. |
+| `agent` | texte, optionnel | Nom de l'agent qui s'en occupe (FR-034). |
+| `question` | texte | Pour `decision` seulement. Obligatoire. |
+| `options` | liste de `{ id, libelle }` | Pour `decision` seulement. Au moins deux, `id` unique. |
+| `reponse` | `id` d'une option, vide tant que non choisi | Pour `decision` seulement. Ne peut être renseigné qu'une fois, et doit figurer dans `options`. |
+
 ## Machine d'états de la correction
 
 ```text
@@ -56,6 +65,8 @@ en attente ──(lancement, verrou libre)──▶ en cours
 en cours ──(build, tests, contrôle OK)──▶ terminée
 en cours ──(zone sensible, conflit, cycles épuisés)──▶ arrêtée  (rapport + alerte blocage)
 en cours ──(échec après délai + retry)──▶ alerte                (alerte)
+en cours ──(décision demandée, FR-026)──▶ alerte                (alerte decision)
+alerte ──(réponse à la décision, relance de l'agent)──▶ en cours (FR-026)
 en cours ──(redémarrage)──▶ interrompue                         (alerte, FR-031)
 arrêtée | alerte | interrompue ──(relance humaine)──▶ en attente
 ```

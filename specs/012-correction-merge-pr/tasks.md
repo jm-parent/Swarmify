@@ -45,7 +45,7 @@
 - [ ] T008 [P] Lire `.swarmify/correction.json` depuis la branche de base avec `git show <base>:.swarmify/correction.json`, et détecter les commandes build et tests par défaut, dans `src-tauri/src/review_correction.rs` (FR-008, research.md section 1). Fichier absent = détection seule
 - [ ] T009 [P] Ajouter le helper de délai et de retry unique (`retryDelayMs` = 2000, un seul retry) dans `src-tauri/src/review_correction.rs`, sur le modèle de `RETRY_DELAYS_MS` et `publish_with_retry` (`src-tauri/src/review_comments.rs:779-782`) (FR-035, research.md section 2)
 - [ ] T010 Déclarer les quatre commandes `start_correction`, `read_correction`, `resume_correction`, `dismiss_correction_alert` dans `src-tauri/src/review_correction.rs`, selon `contracts/tauri-commands.md`, et les enregistrer dans `tauri::generate_handler!` de `src-tauri/src/lib.rs` (ligne 34). Dépend de T005, T006
-- [ ] T011 [P] Ajouter les types TypeScript `CorrectionRecord`, `Alerte`, et les payloads de `correction://updated` et `correction://alert` dans `src/canvas/reviews/correction/types.ts`, selon `contracts/tauri-commands.md`. Dépend de T002
+- [ ] T011 [P] Ajouter les types TypeScript `CorrectionRecord`, `Alerte` (avec `question`, `options`, `reponse` pour `decision`), et les payloads de `correction://updated` et `correction://alert` dans `src/canvas/reviews/correction/types.ts`, selon `contracts/tauri-commands.md`. Dépend de T002
 
 **Checkpoint**: Fondations prêtes. Les user stories peuvent démarrer.
 
@@ -118,14 +118,18 @@
 ### Implementation for User Story 3
 
 - [ ] T035 [US3] Créer une alerte `blocage` et émettre `correction://alert` à chaque arrêt, avec la raison, l'action attendue et le nom de l'agent qui s'en occupe, dans `src-tauri/src/review_correction.rs` (FR-025, FR-034). Dépend de T010, T033
-- [ ] T036 [US3] Permettre à un agent de dev ou à l'orchestrateur de signaler un besoin de décision par un signalement structuré en sortie d'agent. Le signalement crée une alerte `decision` et l'agent s'arrête sur ce point, dans `src-tauri/src/review_correction.rs` (FR-026). Dépend de T035
+- [ ] T036 [US3] Permettre à un agent de dev ou à l'orchestrateur de signaler un besoin de décision par un bloc structuré en sortie d'agent (question, explication, options `{ id, libelle }`, au moins deux, `id` uniques). Le signalement crée une alerte `decision` et l'agent s'arrête sur ce point. Test inline de la validation du bloc dans `src-tauri/src/review_correction.rs` (FR-026, research.md section 8). Dépend de T035
 - [ ] T037 [US3] Avant de créer une alerte pour un arrêt ou une décision, attendre le délai et retenter une fois via le helper de T009, pour les agents de dev, les exécutions de build et tests, et la review de contrôle, dans `src-tauri/src/review_correction.rs` (FR-035). Dépend de T009, T036
 - [ ] T038 [US3] Ne créer aucune alerte en cas de succès : le résultat reste dans le rapport, dans `src-tauri/src/review_correction.rs` (FR-027). Dépend de T035
 - [ ] T039 [US3] Garder l'alerte active jusqu'à une relance ou une fermeture de la review, avec la commande `dismiss_correction_alert`, dans `src-tauri/src/review_correction.rs` (FR-028). Dépend de T010, T035
 - [ ] T040 [US3] Au démarrage, passer une correction `en cours` à `interrompue`, créer une alerte `blocage`, conserver l'état complet, et ne jamais relancer seul. Suivre le patron de `active_review_ids()` (`src-tauri/src/reviews.rs:139`), dans `src-tauri/src/review_correction.rs` (FR-031, research.md section 5). Dépend de T005, T035
 - [ ] T041 [US3] Implémenter `resume_correction` : relance humaine seule, refusée si l'état n'est ni `arrêtée`, ni `alerte`, ni `interrompue`, dans `src-tauri/src/review_correction.rs` (FR-031, contracts/tauri-commands.md). Dépend de T040
 - [ ] T042 [US3] Afficher les alertes `decision` et `blocage` dans le bandeau, en étendant `src/canvas/supervision/deriveSupervision.ts` (FR-025, FR-026). Dépend de T034, T035
-- [ ] T043 [US3] Ajouter les boutons « Relancer » et « Fermer l'alerte » au rapport de correction, dans `src/canvas/reviews/correction/CorrectionReport.tsx`, qui appellent `resume_correction` et `dismiss_correction_alert`. Dépend de T023, T039, T041
+- [ ] T043 [US3] Ajouter les boutons « Relancer » et « Fermer l'alerte » au rapport de correction, dans `src/canvas/reviews/correction/CorrectionReport.tsx`, qui appellent `resume_correction` et `dismiss_correction_alert`. Le bouton « Fermer l'alerte » n'apparaît pas pour une alerte `decision`. Dépend de T023, T039, T041
+- [ ] T056 [US3] Implémenter `answer_decision` : valider `optionId` contre les options de l'alerte ouverte, refuser une seconde réponse, enregistrer `reponse`, émettre `correction://updated`, dans `src-tauri/src/review_correction.rs` (FR-026, contracts/tauri-commands.md). Test inline : option inconnue refusée, réponse unique. Dépend de T036
+- [ ] T057 [US3] Reprise par l'orchestrateur : après une réponse, relancer l'agent concerné avec le choix et repasser la correction à `en cours`, dans `src-tauri/src/review_correction.rs` (FR-026). Dépend de T056
+- [ ] T058 [P] [US3] Composant popup `src/canvas/reviews/correction/DecisionPopup.tsx` : question, explication et un bouton par option, qui appelle `answer_decision`. Une fermeture sans choix laisse l'alerte dans le bandeau (FR-028). Dépend de T011, T056
+- [ ] T059 [US3] Monter `DecisionPopup` dans le flux des alertes `decision` reçues via `correction://alert`, dans `src/canvas/reviews/correction/correctionApi.ts` et `src/canvas/reports/PrReportCard.tsx` (FR-026). Dépend de T022, T058
 
 **Checkpoint**: Tous les arrêts sont visibles dans Swarmify. US1 à US3 forment le MVP complet (toutes P1).
 
@@ -174,7 +178,7 @@
 - [ ] T052 [P] Mettre à jour la ligne 012 de `docs/programs/pr-review.md` avec l'état d'avancement de la feature
 - [ ] T053 Passe `impeccable` sur `src/canvas/reviews/correction/`, `src/canvas/reports/PrReportCard.tsx` et `src/canvas/supervision/`, après exécution et avant la revue de code (constitution)
 - [ ] T054 Lancer `npm run build`, `npm test` et `cargo test` dans `src-tauri/`, et corriger les échecs liés à cette feature
-- [ ] T055 Jouer les quatre scénarios de `specs/012-correction-merge-pr/quickstart.md` et consigner le résultat
+- [ ] T055 Jouer les cinq scénarios de `specs/012-correction-merge-pr/quickstart.md` et consigner le résultat
 
 ---
 

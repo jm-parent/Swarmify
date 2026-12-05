@@ -77,6 +77,7 @@ src/canvas/reviews/
 
 src/canvas/supervision/
 └── deriveSupervision.ts     # existant : alertes de décision et de blocage (FR-025, FR-026)
+# Popup de décision (FR-026) : src/canvas/reviews/correction/DecisionPopup.tsx
 ```
 
 **Structure Decision** : Logique métier en Rust, dans deux modules qui suivent le découpage de 009 et 011. L'UI ne fait que lire `correction.json` et les alertes de supervision. Les tests Rust restent inline, comme dans `reviews.rs`. Les tests front suivent le modèle `*.test.ts` existant.

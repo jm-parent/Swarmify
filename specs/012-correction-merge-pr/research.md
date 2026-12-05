@@ -70,6 +70,14 @@ Chaque clé est optionnelle. `build` et `test` remplacent la détection automati
 
 **Pourquoi** : AGENTS.md impose `jm-parent` pour toute action Git distante. Un force-push est exclu par FR-018.
 
+## 8. Signalement de décision (FR-026)
+
+**Décision** : un agent de dev ou l'orchestrateur signale un besoin de décision par un bloc structuré dans sa sortie : question, explication et options (identifiant et libellé, au moins deux). Swarmify crée une alerte `decision` avec ces champs, émet `correction://alert`, et ouvre une popup avec un bouton par option. Le bandeau garde l'alerte tant qu'elle n'a pas de réponse, donc fermer la popup sans choisir ne la fait pas disparaître (FR-028). Le choix passe par `answer_decision`, puis l'orchestrateur relance l'agent concerné avec ce choix. La correction repasse à `en cours`.
+
+**Pourquoi** : l'humain décide, mais c'est l'orchestrateur qui conduit la suite, comme pour le reste de la correction. Les options viennent de l'agent, car lui seul connaît les alternatives réelles.
+
+**Point à confirmer** : le format exact du bloc émis par l'agent. Il est défini en T036 et reste modifiable sans changer l'architecture.
+
 ## Inconnues restantes
 
 Aucune. Les deux points à confirmer (valeur de `retryDelayMs`, format du préfixe de commit) sont des choix modifiables sans changer l'architecture.

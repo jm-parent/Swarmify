@@ -81,7 +81,7 @@ Quand Swarmify ne peut pas aller jusqu'au merge, ou quand un agent a besoin d'un
 
 1. **Given** un repo sans tests, **When** la correction atteint les contrôles, **Then** l'alerte apparaît dans le bandeau et le rapport indique « aucun test détecté ».
 2. **Given** une branche qui modifie un fichier de zone sensible, **When** les contrôles se terminent, **Then** l'alerte apparaît et le rapport liste les fichiers concernés.
-3. **Given** un agent de dev qui juge qu'un choix dépasse la correction (par exemple une décision d'architecture), **When** il le signale, **Then** l'alerte apparaît dans le bandeau avec sa question, et l'agent s'arrête sur ce point.
+3. **Given** un agent de dev qui juge qu'un choix dépasse la correction (par exemple une décision d'architecture), **When** il le signale, **Then** une notification ouvre une popup avec la question, les options proposées par l'agent et un bouton par option, et l'agent s'arrête sur ce point jusqu'au choix de l'humain.
 4. **Given** une correction fusionnée sans problème, **When** elle se termine, **Then** aucune alerte n'est créée, et le rapport indique le résultat.
 
 ---
@@ -180,14 +180,14 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 **Réponse aux fils GitHub**
 
 - **FR-021**: Après un merge réussi, Swarmify DOIT répondre dans le fil de chaque commentaire publié pour un constat corrigé, puis résoudre ce fil. Les fils des constats non corrigés NE DOIVENT pas être modifiés.
-- **FR-022**: La réponse et la résolution suivent la politique d'échec de 011 (trois tentatives). Le merge reste acquis. Si la réponse ou la résolution d'un fil échoue après trois tentatives, Swarmify DOIT écrire l'échec dans le rapport et créer une alerte de décision (FR-025) qui indique le fil concerné.
+- **FR-022**: La réponse et la résolution suivent la politique d'échec de 011 (trois tentatives). Le merge reste acquis. Si la réponse ou la résolution d'un fil échoue après trois tentatives, Swarmify DOIT écrire l'échec dans le rapport et créer une alerte de décision (FR-026) qui indique le fil concerné.
 
 **Rapport et alertes**
 
 - **FR-023**: Chaque cycle DOIT produire un rapport de correction dans le dossier de review, avec le triage, les tâches et leur résultat, les contrôles, la review de contrôle et l'issue (merge ou arrêt, avec la raison).
 - **FR-024**: Le rapport de correction DOIT être visible sur la carte de la PR (008).
 - **FR-025**: Chaque arrêt signalé DOIT créer une alerte dans le bandeau de supervision (état « en attente ») avec la raison et l'action attendue.
-- **FR-026**: Un agent de dev ou l'orchestrateur DOIT pouvoir signaler lui-même un besoin de décision humaine. Ce signalement crée une alerte selon FR-025, et l'agent s'arrête sur le point concerné.
+- **FR-026**: Un agent de dev ou l'orchestrateur DOIT pouvoir signaler lui-même un besoin de décision humaine, en fournissant la question et les options proposées. Ce signalement crée une alerte `décision` selon FR-025, ainsi qu'une notification qui ouvre une popup avec les explications et un bouton par option. L'agent concerné s'arrête sur ce point jusqu'au choix de l'humain. Le choix est renvoyé à l'orchestrateur, qui relance l'agent avec ce choix.
 - **FR-027**: Les succès NE DOIVENT créer aucune alerte. Ils n'apparaissent que dans le rapport.
 - **FR-028**: Une alerte reste active jusqu'à ce que l'utilisateur relance une correction ou ferme la review.
 
@@ -207,7 +207,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 - **Tâche de correction** : un constat retenu, avec son agent de dev, son statut et son résultat.
 - **Cycle de correction** : une passe unique, avec sa branche de correction, ses contrôles, sa review de contrôle et son issue.
 - **Rapport de correction** : le document de synthèse d'un cycle, stocké dans le dossier de review.
-- **Alerte** : un besoin de décision ou un blocage, avec sa raison, son origine (agent ou arrêt système) et son état.
+- **Alerte** : un besoin de décision ou un blocage, avec sa raison, son origine (agent ou arrêt système) et son état. Pour une décision, l'alerte porte aussi la question, les options et la réponse retenue.
 
 ## Success Criteria *(mandatory)*
 
