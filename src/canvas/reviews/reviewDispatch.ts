@@ -23,8 +23,6 @@ const MAX_INVALID_READS = 5;
 const MAX_UNKNOWN_CHECKS = 3;
 const RETRY_ATTEMPTS = 2;
 const RETRY_DELAY_MS = 5000;
-// Suffixe de la revue de contrôle, frère de la review source (même convention que review_correction.rs).
-const CONTROL_SUFFIX = "-control";
 // Phase en mémoire : elle n'est pas persistée, elle repart de « awaiting_plan » au rechargement.
 const phases = new Map<string, Phase>();
 
@@ -37,6 +35,8 @@ interface Reviewer {
 // Cible d'une revue de contrôle : la branche corrigée d'une correction, et non la PR.
 export interface ControlTarget {
   workspaceId: string;
+  // Identifiant propre au cycle (`<source>-control-<cycle>`), attribué par le backend.
+  reviewId: string;
   worktree: string;
   branch: string;
   retryDelayMs: number;
@@ -45,7 +45,7 @@ export interface ControlTarget {
 interface Dispatch {
   workspaceId: string;
   store: BoardStore;
-  // Clé de la revue dispatchée : la revue source, ou `<source>-control` pour un contrôle.
+  // Clé de la revue dispatchée : la revue source, ou `<source>-control-<cycle>` pour un contrôle.
   reviewId: string;
   sourceReviewId: string;
   control?: ControlTarget;
@@ -332,7 +332,7 @@ async function finishControlReview(d: Dispatch) {
   let blockingFindings: number;
   try {
     blockingFindings = await withRetry(
-      () => invoke<number>("read_review_blocking_count", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId }),
+      () => invoke<number>("read_review_blocking_count", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId, controlReviewId: d.reviewId }),
       d.retryDelayMs,
     );
   } catch (err) {
@@ -513,7 +513,7 @@ async function handlePlan(d: Dispatch, raw: string) {
 }
 
 export async function startReviewDispatch(reviewId: string, orchestratorCardId: string, control?: ControlTarget): Promise<void> {
-  const dispatchId = control ? `${reviewId}${CONTROL_SUFFIX}` : reviewId;
+  const dispatchId = control ? control.reviewId : reviewId;
   if (phases.has(dispatchId)) return;
   const { activeId, open } = useWorkspaceStore.getState();
   const workspaceId = control?.workspaceId ?? activeId;

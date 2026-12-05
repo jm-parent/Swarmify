@@ -16,6 +16,7 @@ vi.mock("../../ImportNotice", () => ({ useImportNotice: { getState: () => ({ sho
 const payload: ControlReviewPayload = {
   workspaceId: "ws1",
   reviewId: "r1",
+  controlReviewId: "r1-control-1",
   branch: "swarmify/correction-c1",
   worktree: "C:/wt/correction",
   headSha: "abc123",
@@ -44,6 +45,7 @@ describe("startControlReviewDispatch", () => {
     await vi.waitFor(() =>
       expect(startReviewDispatch).toHaveBeenCalledWith("r1", "orch", {
         workspaceId: "ws1",
+        reviewId: "r1-control-1",
         worktree: payload.worktree,
         branch: payload.branch,
         retryDelayMs: 2000,

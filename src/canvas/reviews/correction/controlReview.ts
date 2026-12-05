@@ -26,6 +26,7 @@ async function launch(payload: ControlReviewPayload) {
   }
   const control: ControlTarget = {
     workspaceId: payload.workspaceId,
+    reviewId: payload.controlReviewId,
     worktree: payload.worktree,
     branch: payload.branch,
     retryDelayMs: payload.retryDelayMs,

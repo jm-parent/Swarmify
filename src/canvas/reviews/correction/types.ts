@@ -65,6 +65,7 @@ export interface CorrectionRecord {
 export interface ControlReviewPayload {
   workspaceId: string;
   reviewId: string;
+  controlReviewId: string;
   branch: string;
   worktree: string;
   headSha: string;

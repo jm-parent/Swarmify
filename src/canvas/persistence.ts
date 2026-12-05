@@ -141,7 +141,9 @@ function reviewIdsOnBoard(nodes: BoardNode[]): Set<string> {
 }
 
 // Reviews sans carte sur le canvas dont le groupe existe, dans l'ordre de création.
-// Une revue de contrôle (`<source>-control`) vit sur la carte de la PR source : elle n'est jamais une carte à part.
+// Une revue de contrôle (`<source>-control-<cycle>`) vit sur la carte de la PR source : elle n'est jamais une carte à part.
+const CONTROL_REVIEW_ID = /-control-\d+$/;
+
 function missingReviews(nodes: BoardNode[], listed: ReviewRecord[]): ReviewRecord[] {
   const onBoard = reviewIdsOnBoard(nodes);
   const groupIds = new Set(nodes.filter((n) => n.type === "group").map((n) => n.id));
@@ -149,7 +151,7 @@ function missingReviews(nodes: BoardNode[], listed: ReviewRecord[]): ReviewRecor
     .filter(
       (record) =>
         !onBoard.has(record.reviewId) &&
-        !record.reviewId.endsWith("-control") &&
+        !CONTROL_REVIEW_ID.test(record.reviewId) &&
         !dismissedReviewIds.has(record.reviewId) &&
         groupIds.has(record.groupId),
     )

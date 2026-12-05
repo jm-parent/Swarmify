@@ -665,7 +665,7 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
     [2, "red"],
   ])("une revue de contrôle avec %i commentaire(s) bloquant(s) rapporte %s à la correction", async (blocking, verdict) => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
-    const controlId = `${reviewId}-control`;
+    const controlId = `${reviewId}-control-1`;
     findingsPresent(["findings/securite.md"]);
     reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
     const base = vi.mocked(invoke).getMockImplementation();
@@ -673,7 +673,7 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
       command === "read_review_blocking_count" ? blocking : base?.(command, args),
     );
 
-    await startReviewDispatch(reviewId, ORCH_CARD, target);
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: controlId });
     await finishReviewers(store, controlId, ["securite"]);
     await poll();
 
@@ -702,11 +702,11 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
         { id: ORCH_CARD, type: "agent", position: { x: 0, y: 0 }, data: { orchestrator: { reviewId, reviewFolder: reviewFolder(reviewId), assignedAt: 0 } } },
       ] as unknown as BoardNode[];
     const { reviewId, store } = setup([planOf(reviewer("securite"))], orchestrator);
-    const controlId = `${reviewId}-control`;
+    const controlId = `${reviewId}-control-1`;
     findingsPresent(["findings/securite.md"]);
     reportReplies(controlId, [{ report: { kind: "text", raw: EMPTY_REPORT } }]);
 
-    const started = startReviewDispatch(reviewId, ORCH_CARD, target);
+    const started = startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: controlId });
     started.catch(() => {});
     await vi.waitFor(() =>
       expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.orchestrator?.controlReviewId).toBe(controlId),
@@ -720,7 +720,7 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
 
   it("un échec de lecture du décompte signale le blocage sur la revue source (R3)", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
-    const controlId = `${reviewId}-control`;
+    const controlId = `${reviewId}-control-1`;
     findingsPresent(["findings/securite.md"]);
     reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
     const base = vi.mocked(invoke).getMockImplementation();
@@ -728,7 +728,7 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
       command === "read_review_blocking_count" ? Promise.reject(new Error("décompte illisible")) : base?.(command, args),
     );
 
-    await startReviewDispatch(reviewId, ORCH_CARD, target);
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: controlId });
     await finishReviewers(store, controlId, ["securite"]);
     await vi.waitFor(() => expect(calls("report_control_review_failure")).toHaveLength(1), { timeout: 15000 });
 
@@ -741,7 +741,7 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
 
   it("un résultat déjà enregistré avec le même verdict n'est pas un échec (R7)", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
-    const controlId = `${reviewId}-control`;
+    const controlId = `${reviewId}-control-1`;
     findingsPresent(["findings/securite.md"]);
     reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
     const base = vi.mocked(invoke).getMockImplementation();
@@ -755,12 +755,36 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
       return base?.(command, args);
     });
 
-    await startReviewDispatch(reviewId, ORCH_CARD, target);
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: controlId });
     await finishReviewers(store, controlId, ["securite"]);
     await vi.waitFor(() => expect(outcomes().slice(-1)).toEqual([{ state: "done" }]), { timeout: 15000 });
 
     expect(calls("report_control_review_failure")).toHaveLength(0);
   }, 20000);
+
+  it("le cycle de contrôle suivant lance sa propre revue au lieu d'être écarté (fix1)", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite")), planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+    const first = `${reviewId}-control-1`;
+    const second = `${reviewId}-control-2`;
+    reportReplies(first, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    reportReplies(second, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "read_review_blocking_count" ? 2 : base?.(command, args),
+    );
+
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: first });
+    await finishReviewers(store, first, ["securite"]);
+    await poll();
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: second });
+    await finishReviewers(store, second, ["securite"]);
+    await poll();
+
+    const created = calls("create_review").map(([, args]) => (args as { reviewId: string }).reviewId);
+    expect(created).toEqual([first, second]);
+    expect(calls("record_control_review_outcome")).toHaveLength(2);
+  });
 });
 
 describe("startReviewDispatch : rapport et fin de review (US4)", () => {

@@ -243,6 +243,7 @@ pub struct ControlReviewOutcome {
 pub(crate) struct ControlReviewEvent {
     pub workspace_id: String,
     pub review_id: String,
+    pub control_review_id: String,
     pub branch: String,
     pub worktree: String,
     pub head_sha: String,
@@ -1243,9 +1244,14 @@ fn cycle_finished(record: &CorrectionRecord) -> bool {
     !record.tasks.is_empty() && record.tasks.iter().all(|task| task.state == TaskState::Done)
 }
 
-/// Dossier de la revue de contrôle, frère de la review source (`<id>-control`).
-fn control_folder(dir: &Path, review_id: &str) -> PathBuf {
-    dir.with_file_name(format!("{review_id}{CONTROL_REVIEW_SUFFIX}"))
+/// Identifiant de la revue de contrôle d'un cycle (`<source>-control-<cycle>`) : chaque cycle a le sien.
+fn control_review_id(review_id: &str, cycle: u32) -> String {
+    format!("{review_id}{CONTROL_REVIEW_SUFFIX}-{cycle}")
+}
+
+/// Dossier de la revue de contrôle, frère de la review source.
+fn control_folder(dir: &Path, control_review_id: &str) -> PathBuf {
+    dir.with_file_name(control_review_id)
 }
 
 /// Charge de la revue de contrôle : le commit de la branche corrigée est celui de la dernière tâche terminée.
@@ -1265,6 +1271,7 @@ fn control_review_event(
     Ok(ControlReviewEvent {
         workspace_id: workspace_id.into(),
         review_id: review_id.into(),
+        control_review_id: control_review_id(review_id, record.cycles),
         branch: correction_branch(review_id),
         worktree: dir.join(CORRECTION_WORKTREE).to_string_lossy().into_owned(),
         head_sha,
@@ -1278,7 +1285,7 @@ fn launch_control_review(
     event: &ControlReviewEvent,
     hooks: &ControlReviewHooks,
 ) -> Result<(), String> {
-    let folder = control_folder(dir, &event.review_id);
+    let folder = control_folder(dir, &event.control_review_id);
     fs::create_dir_all(folder.join("briefs")).map_err(|err| err.to_string())?;
     fs::create_dir_all(folder.join("findings")).map_err(|err| err.to_string())?;
     (hooks.emit_control)(event)
@@ -1823,9 +1830,9 @@ fn report_control_review_failure_with(
     })?
 }
 
-/// Nombre de constats bloquants de la revue de contrôle (`<id>-control`), lu depuis ses commentaires.
-fn control_blocking_count(dir: &Path, review_id: &str) -> Result<u32, String> {
-    crate::review_comments::blocking_comment_count(&control_folder(dir, review_id))
+/// Nombre de constats bloquants de la revue de contrôle (`<source>-control-<cycle>`), lu depuis ses commentaires.
+fn control_blocking_count(dir: &Path, control_review_id: &str) -> Result<u32, String> {
+    crate::review_comments::blocking_comment_count(&control_folder(dir, control_review_id))
 }
 
 const DECISION_OPEN: &str = "[[swarmify:decision]]";
@@ -2290,8 +2297,9 @@ pub fn read_review_blocking_count(
     app: AppHandle,
     workspace_id: String,
     review_id: String,
+    control_review_id: String,
 ) -> Result<u32, String> {
-    control_blocking_count(&review_dir(&app, &workspace_id, &review_id)?, &review_id)
+    control_blocking_count(&review_dir(&app, &workspace_id, &review_id)?, &control_review_id)
 }
 
 #[tauri::command]
@@ -2334,7 +2342,8 @@ mod tests {
         DispatchPlan,
         PrState, RETRY_DELAY_MS, Tache, TaskState,
         TaskResult, apply_task_result, base_correction_config, check_resume, commit_dev_task,
-        correction_lock_key, create_correction_worktree, control_blocking_count, correction_branch,
+        correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
+        control_review_event, correction_branch,
         complete_record, dev_commit_message, finish_merge, git_stdout,
         check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
@@ -3858,7 +3867,9 @@ mod tests {
         let dir = TempDir::new("control-launch");
         let review = review_in(&dir);
         fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
-        write_correction_record(&review, &running_with_task()).unwrap();
+        let mut running = running_with_task();
+        running.cycles = 1;
+        write_correction_record(&review, &running).unwrap();
         let events = RefCell::new(Vec::new());
         let pending_at_emit = RefCell::new(None);
         let emit_control = |event: &ControlReviewEvent| {
@@ -3903,10 +3914,11 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].workspace_id, "ws-1");
         assert_eq!(events[0].review_id, "rev-1");
+        assert_eq!(events[0].control_review_id, "rev-1-control-1");
         assert_eq!(events[0].branch, correction_branch("rev-1"));
         assert_eq!(events[0].head_sha, "def456");
-        assert!(dir.0.join("rev-1-control").join("briefs").is_dir());
-        assert!(dir.0.join("rev-1-control").join("findings").is_dir());
+        assert!(dir.0.join("rev-1-control-1").join("briefs").is_dir());
+        assert!(dir.0.join("rev-1-control-1").join("findings").is_dir());
     }
 
     #[test]
@@ -4005,7 +4017,7 @@ mod tests {
         let outcome = ControlReviewOutcome {
             verdict: ControlVerdict::Red,
             blocking_findings: 2,
-            review_folder: "rev-1-control".into(),
+            review_folder: "rev-1-control-1".into(),
         };
         let emitted = Cell::new(0);
 
@@ -4039,7 +4051,7 @@ mod tests {
         let outcome = |verdict: ControlVerdict, blocking_findings: u32| ControlReviewOutcome {
             verdict,
             blocking_findings,
-            review_folder: "rev-1-control".into(),
+            review_folder: "rev-1-control-1".into(),
         };
         let mut pending = CorrectionRecord::new("rev-1", "abc123", 1);
         pending.state = CorrectionState::Running;
@@ -4168,7 +4180,7 @@ mod tests {
         let outcome = |verdict: ControlVerdict, blocking_findings: u32| ControlReviewOutcome {
             verdict,
             blocking_findings,
-            review_folder: "rev-1-control".into(),
+            review_folder: "rev-1-control-1".into(),
         };
         let emitted = Cell::new(0);
         let count = |_: &CorrectionRecord| {
@@ -4226,7 +4238,7 @@ mod tests {
         let outcome = ControlReviewOutcome {
             verdict: ControlVerdict::Green,
             blocking_findings: 0,
-            review_folder: "rev-1-control".into(),
+            review_folder: "rev-1-control-1".into(),
         };
         let record_outcome = || {
             record_control_review_outcome_with(
@@ -4550,7 +4562,7 @@ mod tests {
         let outcome = ControlReviewOutcome {
             verdict: ControlVerdict::Red,
             blocking_findings: 2,
-            review_folder: "rev-1-control".into(),
+            review_folder: "rev-1-control-1".into(),
         };
         let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
         record.state = CorrectionState::Running;
@@ -4600,7 +4612,7 @@ mod tests {
         assert_eq!(alerts.get(), 0);
         let plans = dispatched.borrow();
         assert_eq!(plans.len(), 1);
-        let control_briefs = Path::new("rev-1-control").join("briefs");
+        let control_briefs = Path::new("rev-1-control-1").join("briefs");
         let briefs: Vec<String> = plans[0].agents.iter().map(|agent| agent.brief.clone()).collect();
         assert_eq!(
             briefs,
@@ -4618,7 +4630,7 @@ mod tests {
         let outcome = ControlReviewOutcome {
             verdict: ControlVerdict::Red,
             blocking_findings: 1,
-            review_folder: "rev-1-control".into(),
+            review_folder: "rev-1-control-2".into(),
         };
         let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
         record.state = CorrectionState::Running;
@@ -4707,19 +4719,36 @@ mod tests {
     }
 
     #[test]
+    fn each_control_cycle_gets_its_own_review_id_and_folder() {
+        let dir = TempDir::new("control-per-cycle");
+        let review = review_in(&dir);
+        let mut record = running_with_task();
+        record.tasks.last_mut().unwrap().commit_sha = Some("abc123".into());
+        record.cycles = 1;
+        let first = control_review_event(&review, "ws-1", "rev-1", &record, 0).unwrap();
+        record.cycles = 2;
+        let second = control_review_event(&review, "ws-1", "rev-1", &record, 0).unwrap();
+
+        assert_eq!(first.control_review_id, "rev-1-control-1");
+        assert_eq!(second.control_review_id, "rev-1-control-2");
+        assert_eq!(control_folder(&review, &first.control_review_id), dir.0.join("rev-1-control-1"));
+        assert_eq!(control_folder(&review, &second.control_review_id), dir.0.join("rev-1-control-2"));
+    }
+
+    #[test]
     fn control_blocking_count_reads_the_bloquant_comments_of_the_control_folder() {
         let dir = TempDir::new("control-count");
         let review = review_in(&dir);
-        let control = dir.0.join("rev-1-control");
+        let control = dir.0.join("rev-1-control-1");
         fs::create_dir_all(&control).unwrap();
-        assert!(control_blocking_count(&review, "rev-1").is_err());
+        assert!(control_blocking_count(&review, "rev-1-control-1").is_err());
 
         fs::write(
             control.join("commentaires.json"),
             r#"{"version":1,"comments":[{"severity":"bloquant"},{"severity":"mineur"},{"severity":"bloquant"}]}"#,
         )
         .unwrap();
-        assert_eq!(control_blocking_count(&review, "rev-1").unwrap(), 2);
+        assert_eq!(control_blocking_count(&review, "rev-1-control-1").unwrap(), 2);
     }
 
     #[test]

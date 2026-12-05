@@ -207,7 +207,7 @@ describe("persistence", () => {
     });
 
     it("ne crée pas de carte pour la revue de contrôle d'une PR, et ne la lit pas", async () => {
-      const CONTROL = { ...REVIEW, reviewId: "rev-1-control" };
+      const CONTROL = { ...REVIEW, reviewId: "rev-1-control-1" };
       vi.mocked(invoke).mockImplementation(async (command: string) => {
         if (command === "load_board") return serializeBoard([groupNode("g1")]);
         if (command === "list_review_reports") return [CONTROL];
