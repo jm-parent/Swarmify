@@ -325,7 +325,7 @@ fn run_git_stdout(folder: &str, args: &[&str]) -> Result<String, String> {
     run_git_scoped(&["-C", folder], args)
 }
 
-fn run_git_scoped(scope: &[&str], args: &[&str]) -> Result<String, String> {
+pub(crate) fn run_git_scoped(scope: &[&str], args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .args(scope)
         .args(args)

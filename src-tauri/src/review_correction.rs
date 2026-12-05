@@ -12,16 +12,21 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::github::CREATE_NO_WINDOW;
+use crate::github::{CREATE_NO_WINDOW, is_valid_name, run_gh};
 use crate::hooks::{now_ms, write_atomic};
 use crate::review_dispatch::{
-    CACHE_LOCK, add_detached_worktree, bare_cache_path, path_str, remove_detached_worktree,
-    validate_pr_ref,
+    CACHE_LOCK, add_detached_worktree, bare_cache_path, gh_failure, path_str,
+    remove_detached_worktree, run_git_scoped, validate_pr_ref,
+};
+use crate::review_merge::{
+    MergeDecision, MergeGate, StepOutcome, StopReason, run_step, sensitive_files, should_merge,
+    verify,
 };
 use crate::reviews::{
     PrRef, ReviewLocks, ReviewRecord, Severity, is_valid_review_id, is_valid_reviewer_name,
     read_review_record, review_dir, update_review_checked,
 };
+use crate::workspaces::workspace_dir;
 
 const CORRECTION_FILE: &str = "correction.json";
 /// Dossier du worktree de correction, à côté de `worktree` (la revue) dans le dossier de la review.
@@ -447,24 +452,26 @@ pub(crate) fn resolve_correction_settings(
     }
 }
 
-/// Lit la config dans la base avec `git show <base>:...` ; fichier absent = `Ok(None)`.
+/// Lit la config dans la base avec `git show <sha>:...` ; fichier absent = `Ok(None)`.
+/// `git_dir` est le dépôt nu du cache (`--git-dir`, pas `-C`, car git ne découvre pas un dépôt nu sous `safe.bareRepository=explicit`).
 pub(crate) fn read_base_correction_config(
-    repo: &Path,
+    git_dir: &str,
     base_ref: &str,
 ) -> Result<Option<CorrectionConfig>, String> {
     // Une référence commençant par `-` serait lue comme une option de git.
     if base_ref.starts_with('-') {
         return Err(format!("référence de base invalide : {base_ref}"));
     }
+    let scope = ["--git-dir", git_dir];
     // ls-tree distingue l'absence sans dépendre des messages de git, traduits selon la locale.
-    if git_stdout(repo, &["ls-tree", base_ref, "--", CORRECTION_CONFIG_PATH])?
+    if run_git_scoped(&scope, &["ls-tree", base_ref, "--", CORRECTION_CONFIG_PATH])?
         .trim()
         .is_empty()
     {
         return Ok(None);
     }
-    let body = git_stdout(
-        repo,
+    let body = run_git_scoped(
+        &scope,
         &["show", &format!("{base_ref}:{CORRECTION_CONFIG_PATH}")],
     )?;
     parse_correction_config(&body).map(Some)
@@ -1343,9 +1350,10 @@ fn stop_control_review(
     )
 }
 
-/// Enregistre l'issue de la revue de contrôle rapportée par le front. Seul un record `en cours` passe à `terminée`.
+/// Enregistre l'issue de la revue de contrôle rapportée par le front. Seul un record `en cours` reçoit l'issue ;
+/// il reste `en cours` jusqu'à la décision de la porte de fusion.
 /// Le verdict doit correspondre au nombre de constats bloquants (`red` exactement quand il y en a).
-/// Un rappel avec le même verdict déjà enregistré réussit sans écriture (réponse perdue, FR-035).
+/// Un rappel avec le même verdict déjà enregistré réussit sans écriture (réponse perdue, FR-035) : `false` au lieu de `true`.
 fn record_control_review_outcome_with(
     dir: &Path,
     workspace_id: &str,
@@ -1353,7 +1361,7 @@ fn record_control_review_outcome_with(
     locks: &CorrectionLocks,
     outcome: ControlReviewOutcome,
     emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
-) -> Result<CorrectionRecord, String> {
+) -> Result<(CorrectionRecord, bool), String> {
     if outcome.review_folder.trim().is_empty() {
         return Err("dossier de la revue de contrôle absent".to_string());
     }
@@ -1361,7 +1369,7 @@ fn record_control_review_outcome_with(
         return Err("verdict incohérent avec le nombre de constats bloquants".to_string());
     }
     let key = correction_lock_key(dir, workspace_id, review_id);
-    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<(CorrectionRecord, bool), String> {
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
         let control = record
@@ -1370,22 +1378,173 @@ fn record_control_review_outcome_with(
             .ok_or_else(|| "Aucune revue de contrôle en attente".to_string())?;
         if control.status == ControlReviewStatus::Done {
             return match control.outcome.as_ref() {
-                Some(done) if done.verdict == outcome.verdict => Ok(record),
+                Some(done) if done.verdict == outcome.verdict => Ok((record, false)),
                 _ => Err("un autre verdict est déjà enregistré pour cette revue de contrôle".to_string()),
             };
         }
         if control.status != ControlReviewStatus::Pending {
             return Err("Aucune revue de contrôle en attente".to_string());
         }
-        if !record.state.can_move_to(CorrectionState::Done) {
+        if record.state != CorrectionState::Running {
             return Err("la correction ne peut pas être terminée dans cet état".to_string());
         }
         control.status = ControlReviewStatus::Done;
         control.outcome = Some(outcome);
-        record.state = CorrectionState::Done;
         record.updated_at = now_ms();
         write_correction_record(dir, &record)?;
         log_emit_failure("correction", emit_updated(&record));
+        Ok((record, true))
+    })?
+}
+
+/// État de la PR tel que `gh pr view` le donne, relu avant la fusion (T045).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrState {
+    state: String,
+    is_cross_repository: bool,
+    head_ref_oid: String,
+    base_ref_name: String,
+}
+
+fn fetch_pr_state(pr: &PrRef) -> Result<PrState, String> {
+    let number = pr.number.to_string();
+    let repo = format!("{}/{}", pr.owner, pr.repo);
+    let body = run_gh(&[
+        "pr",
+        "view",
+        &number,
+        "--repo",
+        &repo,
+        "--json",
+        "state,isCrossRepository,headRefOid,baseRefName",
+    ])
+    .map_err(gh_failure)?;
+    serde_json::from_str(&body).map_err(|err| format!("réponse de gh pr view illisible : {err}"))
+}
+
+/// Motif d'arrêt si la PR n'est plus celle qui a été relue. Une tête déplacée arrête aussi (U18 rebasera).
+fn pr_pre_merge_stop(pr: &PrState, reviewed: &str) -> Option<String> {
+    if pr.state != "OPEN" {
+        return Some("la PR n'est plus ouverte".to_string());
+    }
+    if pr.is_cross_repository {
+        return Some("la PR vient d'un fork".to_string());
+    }
+    if !pr.head_ref_oid.eq_ignore_ascii_case(reviewed) {
+        return Some("la tête de la PR a changé depuis la revue".to_string());
+    }
+    None
+}
+
+/// Config de correction de la branche de base (FR-008), lue après `fetch` sous `CACHE_LOCK`.
+/// Un nom hors `is_valid_name` (dont ceux qui contiennent `/`) arrête la correction : il n'est pas lu.
+fn base_correction_config(cache: &str, base_ref: &str) -> Result<Option<CorrectionConfig>, String> {
+    if !is_valid_name(base_ref) || base_ref.starts_with('-') {
+        return Err(format!("branche de base invalide : {base_ref}"));
+    }
+    let scope = ["--git-dir", cache];
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    run_git_scoped(&scope, &["fetch", "origin", base_ref])?;
+    let fetched = run_git_scoped(&scope, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?;
+    read_base_correction_config(cache, fetched.trim())
+}
+
+/// Porte de fusion (FR-010 à FR-012, T045) : contrôle de la PR, puis build, tests, zones sensibles et constats.
+/// `Err` arrête la correction (fail closed) ; son texte nomme la cause.
+fn control_merge_gate(
+    dir: &Path,
+    workspace_root: &Path,
+    outcome: &ControlReviewOutcome,
+) -> Result<MergeDecision, String> {
+    let pr = read_pr_ref(dir).ok_or_else(|| "prRef absent de review.json".to_string())?;
+    let reviewed = reviewed_commit(dir)?;
+    let state = fetch_pr_state(&pr)?;
+    if let Some(reason) = pr_pre_merge_stop(&state, &reviewed) {
+        return Err(reason);
+    }
+    let cache = bare_cache_path(workspace_root, &pr.owner, &pr.repo);
+    let base_config = base_correction_config(path_str(&cache)?, &state.base_ref_name)?;
+    let worktree = dir.join(CORRECTION_WORKTREE);
+    let settings = resolve_correction_settings(&worktree, base_config.as_ref());
+    merge_decision_for(
+        &settings,
+        |command| run_step(&worktree, command),
+        |ms| thread::sleep(Duration::from_millis(ms)),
+        || sensitive_files(&worktree, &reviewed),
+        outcome.blocking_findings as usize,
+    )
+}
+
+/// Décision à partir des étapes injectées : `verify` (build, puis tests), zones sensibles, constats.
+fn merge_decision_for(
+    settings: &CorrectionSettings,
+    run: impl Fn(&str) -> StepOutcome,
+    pause: impl Fn(u64),
+    sensitive: impl FnOnce() -> Result<Vec<String>, String>,
+    blocking_findings: usize,
+) -> Result<MergeDecision, String> {
+    let verification = verify(settings, run, pause);
+    let sensitive_files = sensitive()?;
+    Ok(should_merge(&MergeGate {
+        build: verification.build,
+        tests: verification.tests,
+        sensitive_files,
+        blocking_findings,
+    }))
+}
+
+fn stop_phrase(reason: &StopReason) -> String {
+    match reason {
+        StopReason::BuildRed => "le build de la correction est rouge".to_string(),
+        StopReason::TestsNotGreen => {
+            "les tests de la correction ne sont pas verts ou aucune commande de test n'est détectée"
+                .to_string()
+        }
+        StopReason::SensitiveZone(files) => {
+            format!("la correction touche des fichiers sensibles ({})", files.join(", "))
+        }
+        StopReason::BlockingRemaining(count) => {
+            format!("{count} constat(s) bloquant(s) restent après la correction")
+        }
+    }
+}
+
+/// Applique la décision de la porte, seulement si le record est toujours `en cours` avec cette même issue.
+/// `Merge` n'écrit rien : la fusion (fast-forward, passage à `terminée`) relève de U17.
+fn apply_control_gate_decision(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    outcome: &ControlReviewOutcome,
+    decision: Result<MergeDecision, String>,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        let still_gated = record.state == CorrectionState::Running
+            && record.control_review.as_ref().and_then(|control| control.outcome.as_ref())
+                == Some(outcome);
+        if !still_gated {
+            return Ok(record);
+        }
+        let motif = match decision {
+            Ok(MergeDecision::Merge) => return Ok(record),
+            Ok(MergeDecision::Stop(reason)) => stop_phrase(&reason),
+            Err(err) => err,
+        };
+        stop_with_blocage(
+            dir,
+            &mut record,
+            format!("Arrêt avant fusion : {motif}."),
+            orchestrator_name(workspace_id, review_id, dir),
+            emit_updated,
+            emit_alert,
+        )?;
         Ok(record)
     })?
 }
@@ -1792,13 +1951,31 @@ pub async fn record_control_review_outcome(
     tauri::async_runtime::spawn_blocking(move || {
         let dir = review_dir(&app, &workspace_id, &review_id)?;
         let locks = app.state::<CorrectionLocks>();
-        record_control_review_outcome_with(
+        let emit_updated = |record: &CorrectionRecord| emit_correction_updated(&app, record);
+        let emit_alert = |alerte: &Alerte| emit_correction_alert(&app, &review_id, alerte);
+        let gated = outcome.clone();
+        let (record, fresh) = record_control_review_outcome_with(
             &dir,
             &workspace_id,
             &review_id,
             &locks,
             outcome,
-            |record| emit_correction_updated(&app, record),
+            &emit_updated,
+        )?;
+        if !fresh {
+            return Ok(record);
+        }
+        let decision = workspace_dir(&app, &workspace_id)
+            .and_then(|root| control_merge_gate(&dir, &root, &gated));
+        apply_control_gate_decision(
+            &dir,
+            &workspace_id,
+            &review_id,
+            &locks,
+            &gated,
+            decision,
+            &emit_updated,
+            &emit_alert,
         )
     })
     .await
@@ -1903,17 +2080,18 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        Alerte, AlerteKind, AlerteOption, AgentRole, CORRECTION_FILE, CORRECTION_WORKTREE,
-        CYCLE_LIMIT, Constat,
+        Alerte, AlerteKind, AlerteOption, AgentRole, CORRECTION_CONFIG_PATH, CORRECTION_FILE,
+        CORRECTION_WORKTREE, CYCLE_LIMIT, Constat,
         ConstatEcarte, ConstatStatus, CorrectionLocks, CorrectionRecord, CorrectionSettings,
         CorrectionState, ControlReview, ControlReviewEvent, ControlReviewHooks,
         ControlReviewOutcome, ControlReviewStatus, ControlVerdict, DispatchAgent, DispatchOutcome,
-        RETRY_DELAY_MS, Tache, TaskState,
-        TaskResult, apply_task_result, check_resume, commit_dev_task, correction_lock_key,
-        create_correction_worktree, control_blocking_count, correction_branch, dev_commit_message,
-        git_stdout, initial_dispatch_plan,
-        interrupt_running_corrections, order_tasks, parse_correction_config, parse_triage,
-        read_base_correction_config, read_correction_record, read_triage, record_control_review_outcome_with,
+        PrState, RETRY_DELAY_MS, Tache, TaskState,
+        TaskResult, apply_task_result, base_correction_config, check_resume, commit_dev_task,
+        correction_lock_key, create_correction_worktree, control_blocking_count, correction_branch,
+        dev_commit_message, git_stdout, initial_dispatch_plan,
+        interrupt_running_corrections, merge_decision_for, order_tasks, parse_correction_config,
+        parse_triage, pr_pre_merge_stop, read_base_correction_config, read_correction_record,
+        read_triage, record_control_review_outcome_with,
         record_task_result_with, report_control_review_failure_with, stop_with_blocage,
         report_dispatch_with, answer_decision_with, parse_decision_block, raise_decision,
         resolve_correction_settings, resume_correction_with, retry_with_pause,
@@ -1921,6 +2099,8 @@ mod tests {
         update_review_json_locked, validate_dispatch_plan, with_pr_lock,
         with_single_retry, write_correction_record,
     };
+    use crate::review_merge::{MergeDecision, StepOutcome, StopReason};
+
     use crate::reviews::{PrRef, ReviewLocks, Severity, read_review_record, with_review_lock};
 
     struct TempDir(PathBuf);
@@ -2366,7 +2546,7 @@ mod tests {
 
     #[test]
     fn base_ref_starting_with_a_dash_is_rejected_before_git_runs() {
-        let err = read_base_correction_config(Path::new("."), "--output=x").unwrap_err();
+        let err = read_base_correction_config(".", "--output=x").unwrap_err();
         assert_eq!(err, "référence de base invalide : --output=x");
     }
 
@@ -3561,7 +3741,7 @@ mod tests {
     }
 
     #[test]
-    fn control_review_outcome_is_recorded_and_leaves_the_correction_done() {
+    fn control_review_outcome_is_recorded_and_keeps_the_correction_running() {
         let dir = TempDir::new("control-outcome");
         let review = review_in(&dir);
         let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
@@ -3578,7 +3758,7 @@ mod tests {
         };
         let emitted = Cell::new(0);
 
-        let updated = record_control_review_outcome_with(
+        let (updated, fresh) = record_control_review_outcome_with(
             &review,
             "ws-1",
             "rev-1",
@@ -3591,7 +3771,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(updated.state, CorrectionState::Done);
+        assert!(fresh);
+        assert_eq!(updated.state, CorrectionState::Running);
         let control = updated.control_review.clone().unwrap();
         assert_eq!(control.status, ControlReviewStatus::Done);
         assert_eq!(control.outcome, Some(outcome));
@@ -3753,7 +3934,7 @@ mod tests {
             count,
         )
         .unwrap();
-        let replay = record_control_review_outcome_with(
+        let (replay, fresh) = record_control_review_outcome_with(
             &review,
             "ws-1",
             "rev-1",
@@ -3763,7 +3944,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(replay.state, CorrectionState::Done);
+        assert!(!fresh);
+        assert_eq!(replay.state, CorrectionState::Running);
         assert_eq!(emitted.get(), 1);
         assert!(
             record_control_review_outcome_with(
@@ -3776,6 +3958,145 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn outcome_of(success: bool) -> StepOutcome {
+        StepOutcome {
+            success,
+            tail: String::new(),
+        }
+    }
+
+    #[test]
+    fn pr_pre_merge_stop_only_passes_an_open_same_repo_pr_at_the_reviewed_head() {
+        let pr = |state: &str, cross: bool, head: &str| PrState {
+            state: state.into(),
+            is_cross_repository: cross,
+            head_ref_oid: head.into(),
+            base_ref_name: "main".into(),
+        };
+        assert_eq!(pr_pre_merge_stop(&pr("OPEN", false, "ABC123"), "abc123"), None);
+        assert_eq!(
+            pr_pre_merge_stop(&pr("CLOSED", false, "abc123"), "abc123").as_deref(),
+            Some("la PR n'est plus ouverte")
+        );
+        assert_eq!(
+            pr_pre_merge_stop(&pr("OPEN", true, "abc123"), "abc123").as_deref(),
+            Some("la PR vient d'un fork")
+        );
+        assert_eq!(
+            pr_pre_merge_stop(&pr("OPEN", false, "def456"), "abc123").as_deref(),
+            Some("la tête de la PR a changé depuis la revue")
+        );
+    }
+
+    #[test]
+    fn merge_gate_retries_a_red_build_once_and_stops_without_detected_tests() {
+        let settings = CorrectionSettings {
+            build: Some("build".into()),
+            test: Some("test".into()),
+            retry_delay_ms: 0,
+        };
+        let builds = Cell::new(0);
+        let decision = merge_decision_for(
+            &settings,
+            |command| {
+                if command == "build" {
+                    builds.set(builds.get() + 1);
+                }
+                outcome_of(command != "build")
+            },
+            |_| {},
+            || Ok(Vec::new()),
+            0,
+        )
+        .unwrap();
+        assert_eq!(decision, MergeDecision::Stop(StopReason::BuildRed));
+        assert_eq!(builds.get(), 2);
+
+        let no_tests = CorrectionSettings {
+            build: Some("build".into()),
+            test: None,
+            retry_delay_ms: 0,
+        };
+        let decision =
+            merge_decision_for(&no_tests, |_| outcome_of(true), |_| {}, || Ok(Vec::new()), 0)
+                .unwrap();
+        assert_eq!(decision, MergeDecision::Stop(StopReason::TestsNotGreen));
+    }
+
+    #[test]
+    fn merge_gate_stops_on_sensitive_files_and_blocking_findings_and_fails_closed_on_unreadable_diff() {
+        let settings = CorrectionSettings {
+            build: None,
+            test: Some("test".into()),
+            retry_delay_ms: 0,
+        };
+        let decide = |sensitive: Vec<String>, blocking: usize| {
+            merge_decision_for(
+                &settings,
+                |_| outcome_of(true),
+                |_| {},
+                || Ok(sensitive),
+                blocking,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            decide(vec!["package.json".into()], 0),
+            MergeDecision::Stop(StopReason::SensitiveZone(vec!["package.json".into()]))
+        );
+        assert_eq!(
+            decide(Vec::new(), 2),
+            MergeDecision::Stop(StopReason::BlockingRemaining(2))
+        );
+        assert_eq!(decide(Vec::new(), 0), MergeDecision::Merge);
+        assert!(
+            merge_decision_for(
+                &settings,
+                |_| outcome_of(true),
+                |_| {},
+                || Err("diff illisible".to_string()),
+                0,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn base_correction_config_is_read_from_the_base_branch_not_the_pr_branch() {
+        let dir = TempDir::new("base-config");
+        let source = dir.0.join("source");
+        fs::create_dir_all(source.join(".swarmify")).unwrap();
+        git_stdout(&source, &["init", "-q"]).unwrap();
+        git_stdout(&source, &["config", "user.email", "dev@example.com"]).unwrap();
+        git_stdout(&source, &["config", "user.name", "Dev"]).unwrap();
+        git_stdout(&source, &["checkout", "-q", "-b", "base"]).unwrap();
+        fs::write(
+            source.join(CORRECTION_CONFIG_PATH),
+            r#"{"version":1,"build":"base-build"}"#,
+        )
+        .unwrap();
+        git_stdout(&source, &["add", "-A"]).unwrap();
+        git_stdout(&source, &["commit", "-q", "-m", "base"]).unwrap();
+        git_stdout(&source, &["checkout", "-q", "-b", "pr"]).unwrap();
+        fs::write(
+            source.join(CORRECTION_CONFIG_PATH),
+            r#"{"version":1,"build":"pr-build"}"#,
+        )
+        .unwrap();
+        git_stdout(&source, &["commit", "-q", "-am", "pr"]).unwrap();
+        let cache = dir.0.join("cache.git");
+        git_stdout(
+            &source,
+            &["clone", "-q", "--bare", ".", cache.to_str().unwrap()],
+        )
+        .unwrap();
+        let cache = cache.to_str().unwrap();
+
+        let base = base_correction_config(cache, "base").unwrap().unwrap();
+        assert_eq!(base.build.as_deref(), Some("base-build"));
+        assert!(base_correction_config(cache, "feat/x").is_err());
     }
 
     #[test]
