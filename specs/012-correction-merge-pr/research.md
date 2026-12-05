@@ -54,7 +54,7 @@ Chaque clé est optionnelle. `build` et `test` remplacent la détection automati
 
 ## 5. Reprise après redémarrage (FR-031)
 
-**Décision** : au démarrage, une correction dont le statut est `en cours` passe à `interrompue`, une alerte de décision est créée, et la relance reste humaine. Le triage, les tâches terminées et le cycle en cours sont conservés dans `correction.json`.
+**Décision** : au démarrage, une correction dont le statut est `en cours` passe à `interrompue`, une alerte de blocage est créée, et la relance reste humaine. Le triage, les tâches terminées et le cycle en cours sont conservés dans `correction.json`.
 
 **Pourquoi** : c'est la décision de clarification déjà validée. Le même traitement suit `active_review_ids()` (`reviews.rs:139`), qui recalcule l'état des reviews au démarrage.
 
