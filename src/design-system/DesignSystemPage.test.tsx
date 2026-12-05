@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DesignSystemPage } from "./DesignSystemPage";
+import { SectionIntro, type ControlSection } from "./sections";
 import { THEMES, themeToCssVars, type ThemeDefinition, type ThemeId } from "./themes";
 
 // Hypothèse : toute animation décorative porte une classe commençant par ds-anim ou ds-neon.
@@ -385,6 +386,51 @@ describe("DesignSystemPage", () => {
     );
 
     expect(focusRules.length).toBeGreaterThan(0);
+  });
+
+  it("documente chaque section par son titre, son rôle et son usage, avant les contrôles", async () => {
+    const container = await render();
+    const sections = Array.from(
+      pageRoot(container).querySelectorAll<HTMLElement>('section.ds-section:not([aria-labelledby="ds-section-swarmify"])'),
+    );
+
+    expect(sections).toHaveLength(9);
+    for (const section of sections) {
+      const children = Array.from(section.children);
+      const header = children.slice(0, children.findIndex((child) => !child.matches("h2, p.ds-description")));
+      const [title, ...paragraphs] = header;
+
+      expect(title.matches("h2.ds-section-title")).toBe(true);
+      expect(title.textContent?.trim()).not.toBe("");
+      expect(paragraphs.filter((paragraph) => paragraph.textContent?.trim())).toHaveLength(2);
+    }
+  });
+
+  it("affiche la note de thème seulement pour le thème actif, et n'ajoute rien quand elle est absente", () => {
+    const section: ControlSection = {
+      id: "fixture",
+      title: "Titre",
+      role: "Rôle.",
+      usage: "Usage.",
+      states: ["repos"],
+      themeNote: { neon: "Halo néon visible." },
+    };
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root: Root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    act(() => root.render(createElement(SectionIntro, { section, themeId: "neon" })));
+    expect(container.textContent).toContain("Halo néon visible.");
+
+    act(() => root.render(createElement(SectionIntro, { section, themeId: "atelier" })));
+    expect(container.textContent).not.toContain("Halo néon visible.");
+
+    act(() => root.render(createElement(SectionIntro, { section: { ...section, themeNote: undefined }, themeId: "neon" })));
+    expect(container.querySelectorAll("p")).toHaveLength(2);
   });
 
   it("rend neuf cartes agent, chacune avec un libellé Claude ou Codex", async () => {

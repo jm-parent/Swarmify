@@ -1,11 +1,15 @@
 import { useState } from "react";
 import { THEMES, type ThemeId } from "./themes";
 
-interface ControlSection {
+export type StateName = "repos" | "survol" | "focus" | "actif" | "désactivé" | "erreur";
+
+export interface ControlSection {
   id: string;
   title: string;
   role: string;
   usage: string;
+  states: StateName[];
+  themeNote?: Partial<Record<ThemeId, string>>;
 }
 
 const BUTTONS: ControlSection = {
@@ -13,6 +17,7 @@ const BUTTONS: ControlSection = {
   title: "Boutons",
   role: "Déclencher une action : primaire pour l'action principale, fantôme pour l'action secondaire, pilule pour un filtre, icône pour une action compacte.",
   usage: "Chaque état se lit sans la couleur seule : le survol soulève le bouton, l'état actif l'enfonce, le focus clavier trace un contour, le désactivé est estompé et son contour pointillé.",
+  states: ["repos", "survol", "focus", "actif", "désactivé"],
 };
 
 interface ButtonState {
@@ -41,6 +46,7 @@ const FIELDS: ControlSection = {
   title: "Champs",
   role: "Saisir un texte court ou une consigne longue : saisie pour un nom, zone de texte pour une description. Une erreur s'affiche sous le champ, en texte.",
   usage: "Le survol colore la bordure, l'état actif ajoute un liseré neutre, le focus clavier trace un contour, le désactivé est estompé et son contour pointillé. L'erreur porte un message écrit, pas la couleur seule.",
+  states: ["repos", "survol", "focus", "actif", "désactivé", "erreur"],
 };
 
 interface FieldState {
@@ -79,6 +85,7 @@ const SELECTION: ControlSection = {
   title: "Sélection",
   role: "Choisir une ou plusieurs options : bascule pour un réglage on/off, case à cocher pour un choix multiple, groupe radio pour un choix unique, liste déroulante pour une liste longue, menu pour des actions, onglets pour changer de vue.",
   usage: "La bascule se lit à la position de son curseur, la case et le bouton radio à leur coche ou leur point, pas à la couleur seule. L'état actif enfonce le contrôle ; pour les onglets et les boutons radio, il marque aussi la sélection.",
+  states: ["repos", "survol", "focus", "actif", "désactivé"],
 };
 
 interface SelectionState {
@@ -224,6 +231,7 @@ const BADGES: ControlSection = {
   title: "Badges et chips",
   role: "Filtrer la liste d'agents avec des chips cliquables ; signaler le statut d'un agent avec un badge.",
   usage: "Le survol colore le chip, l'état actif le remplit, le focus clavier trace un contour, le désactivé est estompé. Chaque statut d'agent porte un texte et un repère, jamais la couleur seule.",
+  states: ["repos", "survol", "focus", "actif", "désactivé"],
 };
 
 interface ChipState {
@@ -252,6 +260,7 @@ const CARDS: ControlSection = {
   title: "Cartes",
   role: "Présenter un élément qu'on peut choisir : une carte agent ou un module se survole, se sélectionne au clavier et se désactive quand elle n'est pas disponible.",
   usage: "Le survol soulève la carte et colore sa bordure, l'état actif l'enfonce et marque sa bordure, le focus clavier trace un contour, le désactivé est estompé et son contour pointillé.",
+  states: ["repos", "survol", "focus", "actif", "désactivé"],
 };
 
 interface CardState {
@@ -273,6 +282,7 @@ const OVERLAYS: ControlSection = {
   title: "Dialogues et popovers",
   role: "Afficher une décision ou une aide contextuelle au-dessus de la page : le dialogue demande une confirmation, le popover donne une précision attachée à son déclencheur.",
   usage: "Le déclencheur porte aria-expanded. Ouvert, le panneau apparaît à côté du contrôle ; le focus clavier trace un contour sur le panneau. Les démos restent dans la page, qui reste utilisable.",
+  states: ["repos", "actif", "focus"],
 };
 
 interface OverlayState {
@@ -334,6 +344,7 @@ const TOOLTIPS: ControlSection = {
   title: "Tooltips",
   role: "Préciser le rôle d'un contrôle sans quitter la page : l'infobulle apparaît au survol de son déclencheur ou à son focus clavier.",
   usage: "Le déclencheur porte aria-describedby vers l'infobulle, qui a le rôle tooltip et un texte lisible. Masquée, elle garde sa place sans s'afficher ; visible, elle se place sous le déclencheur.",
+  states: ["repos", "focus"],
 };
 
 const TOOLTIP_STATES: Array<{ id: "hidden" | "visible"; label: string }> = [
@@ -346,6 +357,7 @@ const TOASTS: ControlSection = {
   title: "Toasts",
   role: "Signaler le résultat d'une action sans interrompre la tâche : une information, un succès ou une erreur, annoncés aux lecteurs d'écran.",
   usage: "Chaque toast écrit son statut et porte un repère : la couleur seule ne le distingue pas. Une erreur est annoncée avec role alert, les autres avec role status.",
+  states: ["erreur"],
 };
 
 const TOAST_KINDS: Array<{ id: "info" | "success" | "error"; label: string; marker: string; message: string; role: "status" | "alert" }> = [
@@ -359,7 +371,23 @@ const ANIMATIONS: ControlSection = {
   title: "Animations",
   role: "Rythme de mouvement propre à chaque thème : discret dans Atelier et Sobre clair, expressif dans Néon.",
   usage: "Signaler un agent en cours ou un état actif. Les boucles s'arrêtent si la réduction des animations est activée.",
+  states: ["actif"],
 };
+
+export function SectionIntro({ section, themeId }: { section: ControlSection; themeId: ThemeId }) {
+  const themeNote = section.themeNote?.[themeId];
+
+  return (
+    <>
+      <h2 id={`ds-section-${section.id}`} className="ds-section-title">
+        {section.title}
+      </h2>
+      <p className="ds-description">{section.role}</p>
+      <p className="ds-description">{section.usage}</p>
+      {themeNote && <p className="ds-description">{themeNote}</p>}
+    </>
+  );
+}
 
 export function ControlSections({ themeId }: { themeId: ThemeId }) {
   const expressive = THEMES.find((theme) => theme.id === themeId)?.motion === "expressif";
@@ -369,11 +397,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
   return (
     <>
       <section className="ds-section" aria-labelledby={`ds-section-${BUTTONS.id}`}>
-        <h2 id={`ds-section-${BUTTONS.id}`} className="ds-section-title">
-          {BUTTONS.title}
-        </h2>
-        <p className="ds-description">{BUTTONS.role}</p>
-        <p className="ds-description">{BUTTONS.usage}</p>
+        <SectionIntro section={BUTTONS} themeId={themeId} />
         <div className="ds-table-scroll">
           <table className="ds-button-matrix">
             <thead>
@@ -409,11 +433,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
         </div>
       </section>
       <section className="ds-section" aria-labelledby={`ds-section-${FIELDS.id}`}>
-        <h2 id={`ds-section-${FIELDS.id}`} className="ds-section-title">
-          {FIELDS.title}
-        </h2>
-        <p className="ds-description">{FIELDS.role}</p>
-        <p className="ds-description">{FIELDS.usage}</p>
+        <SectionIntro section={FIELDS} themeId={themeId} />
         <div className="ds-table-scroll">
           <table className="ds-button-matrix ds-field-matrix">
             <thead>
@@ -464,11 +484,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
         </div>
       </section>
       <section className="ds-section" aria-labelledby={`ds-section-${SELECTION.id}`}>
-        <h2 id={`ds-section-${SELECTION.id}`} className="ds-section-title">
-          {SELECTION.title}
-        </h2>
-        <p className="ds-description">{SELECTION.role}</p>
-        <p className="ds-description">{SELECTION.usage}</p>
+        <SectionIntro section={SELECTION} themeId={themeId} />
         <div className="ds-table-scroll">
           <table className="ds-button-matrix ds-selection-matrix">
             <thead>
@@ -497,11 +513,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
         </div>
       </section>
       <section className="ds-section" aria-labelledby={`ds-section-${BADGES.id}`}>
-        <h2 id={`ds-section-${BADGES.id}`} className="ds-section-title">
-          {BADGES.title}
-        </h2>
-        <p className="ds-description">{BADGES.role}</p>
-        <p className="ds-description">{BADGES.usage}</p>
+        <SectionIntro section={BADGES} themeId={themeId} />
         <div className="ds-table-scroll">
           <table className="ds-button-matrix">
             <thead>
@@ -548,11 +560,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
         </ul>
       </section>
       <section className="ds-section" aria-labelledby={`ds-section-${CARDS.id}`}>
-        <h2 id={`ds-section-${CARDS.id}`} className="ds-section-title">
-          {CARDS.title}
-        </h2>
-        <p className="ds-description">{CARDS.role}</p>
-        <p className="ds-description">{CARDS.usage}</p>
+        <SectionIntro section={CARDS} themeId={themeId} />
         <div className="ds-table-scroll">
           <table className="ds-button-matrix">
             <thead>
@@ -587,11 +595,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
         </div>
       </section>
       <section className="ds-section" aria-labelledby={`ds-section-${OVERLAYS.id}`}>
-        <h2 id={`ds-section-${OVERLAYS.id}`} className="ds-section-title">
-          {OVERLAYS.title}
-        </h2>
-        <p className="ds-description">{OVERLAYS.role}</p>
-        <p className="ds-description">{OVERLAYS.usage}</p>
+        <SectionIntro section={OVERLAYS} themeId={themeId} />
         <div className="ds-table-scroll">
           <table className="ds-button-matrix ds-overlay-matrix">
             <thead>
@@ -649,11 +653,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
         </div>
       </section>
       <section className="ds-section" aria-labelledby={`ds-section-${TOOLTIPS.id}`}>
-        <h2 id={`ds-section-${TOOLTIPS.id}`} className="ds-section-title">
-          {TOOLTIPS.title}
-        </h2>
-        <p className="ds-description">{TOOLTIPS.role}</p>
-        <p className="ds-description">{TOOLTIPS.usage}</p>
+        <SectionIntro section={TOOLTIPS} themeId={themeId} />
         <div className="ds-table-scroll">
           <table className="ds-button-matrix">
             <thead>
@@ -699,11 +699,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
         </div>
       </section>
       <section className="ds-section" aria-labelledby={`ds-section-${TOASTS.id}`}>
-        <h2 id={`ds-section-${TOASTS.id}`} className="ds-section-title">
-          {TOASTS.title}
-        </h2>
-        <p className="ds-description">{TOASTS.role}</p>
-        <p className="ds-description">{TOASTS.usage}</p>
+        <SectionIntro section={TOASTS} themeId={themeId} />
         <div className="ds-table-scroll">
           <table className="ds-button-matrix">
             <thead>
@@ -736,11 +732,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
         </div>
       </section>
       <section className="ds-section" aria-labelledby={`ds-section-${ANIMATIONS.id}`}>
-        <h2 id={`ds-section-${ANIMATIONS.id}`} className="ds-section-title">
-          {ANIMATIONS.title}
-        </h2>
-        <p className="ds-description">{ANIMATIONS.role}</p>
-        <p className="ds-description">{ANIMATIONS.usage}</p>
+        <SectionIntro section={ANIMATIONS} themeId={themeId} />
         <div className="ds-section-body">
           {expressive ? (
             // Clés distinctes : React ne recycle pas le nœud Néon pour le rythme discret, il le démonte.
