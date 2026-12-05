@@ -63,7 +63,9 @@ Pas de fichier dédié. Une alerte est une entrée dans la supervision (`deriveS
 ## Machine d'états de la correction
 
 ```text
-en attente ──(lancement, verrou libre)──▶ en cours
+en attente ──(lancement, verrou libre)──▶ en attente  (plan émis, attend le rapport du board)
+en attente ──(rapport `started` du board)──▶ en cours
+en attente ──(rapport `refused` du board)──▶ arrêtée  (rapport + alerte blocage)
 en cours ──(build, tests, contrôle OK)──▶ terminée
 en cours ──(zone sensible, conflit, cycles épuisés)──▶ arrêtée  (rapport + alerte blocage)
 en cours ──(échec après délai + retry)──▶ alerte                (alerte)
@@ -71,6 +73,7 @@ en cours ──(décision demandée, FR-026)──▶ alerte                (ale
 alerte ──(réponse à la décision, relance de l'agent)──▶ en cours (FR-026)
 en cours ──(redémarrage)──▶ interrompue                         (alerte, FR-031)
 arrêtée | alerte (échec) | interrompue ──(relance humaine)──▶ en attente
+en attente ──(relance humaine, plan réémis)──▶ en attente
 ```
 
 Règle : `cycles` n'augmente qu'au lancement d'un cycle. Il passe de 1 à 2 au second cycle. Si un troisième est demandé, la correction passe à `arrêtée` avec une alerte `blocage` (FR-025).

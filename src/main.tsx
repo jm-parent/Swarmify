@@ -5,10 +5,14 @@ import { installDevTrigger } from "./canvas/reviews/devTrigger";
 import { startCorrectionDispatch } from "./canvas/reviews/correction/correctionDispatch";
 
 if (import.meta.env.DEV) installDevTrigger();
-startCorrectionDispatch();
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+async function bootstrap() {
+  await startCorrectionDispatch();
+  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  );
+}
+
+void bootstrap();

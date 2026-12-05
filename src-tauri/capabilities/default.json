@@ -52,6 +52,7 @@
     "allow-check-review-target",
     "allow-publish-review-comment",
     "allow-publish-review-comments-auto",
-    "allow-reject-review-comment"
+    "allow-reject-review-comment",
+    "allow-report-correction-dispatch"
   ]
 }

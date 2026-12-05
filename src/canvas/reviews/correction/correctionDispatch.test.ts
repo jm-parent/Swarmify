@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../chat/commands";
 import type { ChatContext } from "../../../chat/commands";
 import { forgetChat, setChatContext } from "../../../chat/chatRegistry";
@@ -8,22 +9,36 @@ import { startCorrectionDispatch } from "./correctionDispatch";
 import { CORRECTION_DISPATCH_EVENT, type DispatchPlan } from "./types";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined) }));
 
 type Handler = (event: { payload: DispatchPlan }) => void;
 let handler: Handler;
 
-beforeAll(() => {
-  startCorrectionDispatch();
+beforeAll(async () => {
+  await startCorrectionDispatch();
   expect(listen).toHaveBeenCalledWith(CORRECTION_DISPATCH_EVENT, expect.any(Function));
   handler = vi.mocked(listen).mock.calls[0][1] as unknown as Handler;
+});
+
+beforeEach(() => {
+  vi.mocked(invoke).mockClear();
+  vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
   forgetChat("ws-correction");
 });
 
+function reviewPlan(workspaceId: string, reviewId: string, ...agents: DispatchPlan["agents"]): DispatchPlan {
+  return { workspaceId, reviewId, agents };
+}
+
 function plan(...agents: DispatchPlan["agents"]): DispatchPlan {
-  return { workspaceId: "ws-correction", reviewId: "rev-1", agents };
+  return reviewPlan("ws-correction", "rev-1", ...agents);
+}
+
+function reports() {
+  return vi.mocked(invoke).mock.calls.filter(([command]) => command === "report_correction_dispatch");
 }
 
 function context(): ChatContext {
@@ -49,14 +64,43 @@ function agentCards(ctx: ChatContext) {
 }
 
 describe("dispatch de correction", () => {
-  it("refuse un plan de 5 agents sans créer de carte", () => {
+  it("accepte un plan de 5 agents (3 dev, 1 architecte, orchestrateur exclu) et le signale démarré", () => {
     const ctx = context();
     setChatContext("ws-correction", ctx);
 
     handler({ payload: plan(ORCH, ARCHI, DEV(1), DEV(2), DEV(3)) });
 
+    expect(agentCards(ctx)).toHaveLength(5);
+    expect(ctx.reorganize).toHaveBeenCalledOnce();
+    expect(reports()).toEqual([
+      ["report_correction_dispatch", { workspaceId: "ws-correction", reviewId: "rev-1", outcome: "started" }],
+    ]);
+  });
+
+  it("refuse 4 agents dev sans créer de carte et signale le refus avec son motif", () => {
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: plan(ORCH, DEV(1), DEV(2), DEV(3), DEV(4)) });
+
     expect(agentCards(ctx)).toHaveLength(0);
     expect(ctx.reorganize).not.toHaveBeenCalled();
+    expect(reports()).toEqual([
+      [
+        "report_correction_dispatch",
+        expect.objectContaining({ reviewId: "rev-1", outcome: "refused", message: expect.stringContaining("4 agents dev") }),
+      ],
+    ]);
+  });
+
+  it("refuse 2 architectes sans créer de carte", () => {
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: plan(ORCH, ARCHI, { ...ARCHI, name: "Architecte 2" }) });
+
+    expect(agentCards(ctx)).toHaveLength(0);
+    expect(reports()[0][1]).toMatchObject({ outcome: "refused" });
   });
 
   it("crée une carte par agent d'un plan valide puis réorganise", () => {
@@ -69,22 +113,33 @@ describe("dispatch de correction", () => {
     expect(ctx.reorganize).toHaveBeenCalledOnce();
   });
 
-  it("diffère le plan tant que le board du workspace n'est pas ouvert", () => {
+  it("diffère le plan tant que le board du workspace n'est pas ouvert, sans rien signaler", () => {
     const ctx = context();
 
-    handler({ payload: plan(ORCH, ARCHI) });
-    expect(agentCards(ctx)).toHaveLength(0);
+    handler({ payload: reviewPlan("ws-closed", "rev-closed", ORCH, ARCHI) });
 
-    setChatContext("ws-correction", ctx);
-    expect(agentCards(ctx)).toHaveLength(2);
+    expect(agentCards(ctx)).toHaveLength(0);
+    expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("refuse un brief au chemin dangereux pour PowerShell, sans carte", () => {
+  it("dispatche deux reviews différées d'un même workspace sans que l'une écrase l'autre", () => {
+    const ctx = context();
+
+    handler({ payload: reviewPlan("ws-correction", "rev-1", ORCH) });
+    handler({ payload: reviewPlan("ws-correction", "rev-2", ARCHI) });
+    setChatContext("ws-correction", ctx);
+
+    expect(agentCards(ctx).map((node) => node.data.title)).toEqual(["Orchestrateur", "Architecte"]);
+    expect(reports().map(([, input]) => (input as { reviewId: string }).reviewId)).toEqual(["rev-1", "rev-2"]);
+  });
+
+  it("refuse un brief au chemin dangereux pour PowerShell, sans carte, et le signale", () => {
     const ctx = context();
     setChatContext("ws-correction", ctx);
 
     handler({ payload: plan({ ...ORCH, brief: 'C:\\rev\\"x".md' }, ARCHI) });
 
     expect(agentCards(ctx)).toHaveLength(0);
+    expect(reports()[0][1]).toMatchObject({ outcome: "refused" });
   });
 });

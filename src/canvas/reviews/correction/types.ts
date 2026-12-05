@@ -6,7 +6,7 @@ export type ConstatStatus = "a_traiter" | "corrige" | "ecarte" | "echec";
 
 export interface Constat {
   id: string;
-  severity: ConstatSeverity;
+  severity?: ConstatSeverity;
   path: string;
   line: number;
   commentId?: string;
@@ -76,6 +76,15 @@ export interface DispatchPlan {
   reviewId: string;
   agents: DispatchAgent[];
 }
+
+export type DispatchOutcome = "started" | "refused";
+
+export type ReportDispatchInput = {
+  workspaceId: string;
+  reviewId: string;
+  outcome: DispatchOutcome;
+  message?: string;
+};
 
 export const CORRECTION_UPDATED_EVENT = "correction://updated";
 export const CORRECTION_ALERT_EVENT = "correction://alert";

@@ -8,7 +8,9 @@ Interface entre le backend Rust (`review_correction.rs`, `review_merge.rs`) et l
 |----------|--------|--------|--------|
 | `start_correction` | `workspaceId`, `reviewId` | `CorrectionRecord` | `"verrou occupé"` si une correction tourne déjà pour la PR (la requête est mise en file, FR-033) |
 | `read_correction` | `workspaceId`, `reviewId` | `CorrectionRecord` \| `null` | `"correction.json invalide : ..."` si le fichier est corrompu |
-| `resume_correction` | `workspaceId`, `reviewId` | `CorrectionRecord` | Refusée si l'état n'est pas `arrêtée`, `alerte` ou `interrompue`, et refusée tant qu'une alerte `decision` est ouverte : seule `answer_decision` la ferme (FR-026) |
+| `start_correction` | `workspaceId`, `reviewId` | `CorrectionRecord` (`en attente`) | Ne passe pas en `en cours` : la correction reste `en attente` jusqu'au rapport du board (`report_correction_dispatch`). Émet `correction://dispatch`. |
+| `report_correction_dispatch` | `workspaceId`, `reviewId`, `outcome` (`started` \| `refused`), `message?` | `CorrectionRecord` | Seul `en attente` accepte un rapport. `started` passe en `en cours` et compte le cycle. `refused` passe en `arrêtée` avec une alerte `blocage` (`message` ou motif par défaut). Émet `correction://updated`, et pour `refused` aussi `correction://alert`. |
+| `resume_correction` | `workspaceId`, `reviewId` | `CorrectionRecord` | Acceptée depuis `en attente`, `arrêtée`, `alerte` ou `interrompue`. Refusée depuis `en cours` et `terminée`, et refusée tant qu'une alerte `decision` est ouverte : seule `answer_decision` la ferme (FR-026). Depuis `en attente`, réémet le plan. |
 | `answer_decision` | `workspaceId`, `reviewId`, `optionId` | `CorrectionRecord` | Refusée s'il n'y a pas d'alerte `decision` ouverte, si l'alerte a déjà une réponse, ou si `optionId` ne figure pas dans `options`. Enregistre la réponse, puis l'orchestrateur relance l'agent concerné avec ce choix (FR-026) |
 
 Toutes les commandes ont `workspaceId` et `reviewId` validés par `is_valid_workspace_id` et `is_valid_review_id` (`reviews.rs:73`, `:77`), comme les commandes existantes.
@@ -17,10 +19,10 @@ Toutes les commandes ont `workspaceId` et `reviewId` validés par `is_valid_work
 
 | Événement | Charge utile | Émis quand |
 |-----------|--------------|------------|
-| `correction://updated` | `CorrectionRecord` | À chaque changement d'état ou de tâche. Le frontend remplace sa copie. |
+| `correction://updated` | `CorrectionRecord` | À chaque changement d'état ou de tâche, y compris le rapport de dispatch (`started` ou `refused`). Le frontend remplace sa copie. |
 | `correction://alert` | `{ reviewId, kind: "decision" \| "blocage", message, agent?, question?, options? }` | Arrêt (`kind: "blocage"`), échec persistant après délai et retry (FR-035, `blocage`), ou besoin de décision (`decision`). `agent` nomme l'agent qui s'en occupe (FR-034). `question` et `options` (liste de `{ id, libelle }`) ne sont présents que pour `decision` ; ils alimentent la popup. |
 
-Un arrêt émet `correction://updated` avec `state: "arrêtée"` et `correction://alert` de type `blocage` (FR-025).
+Un arrêt émet `correction://updated` avec `state: "arrêtée"` et `correction://alert` de type `blocage` (FR-025). L'alerte porte `reviewId`, car le frontend garde ses plans en attente par review.
 
 ## Compatibilité
 

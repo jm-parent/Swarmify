@@ -22,10 +22,16 @@ use crate::reviews::{
 const CORRECTION_FILE: &str = "correction.json";
 const TRIAGE_FILE: &str = "triage.json";
 const CORRECTION_DISPATCH_EVENT: &str = "correction://dispatch";
-const MAX_ACTIVE_AGENTS: usize = 4;
+const CORRECTION_UPDATED_EVENT: &str = "correction://updated";
+const CORRECTION_ALERT_EVENT: &str = "correction://alert";
+/// Plafonds de FR-005, hors orchestrateur.
 const MAX_DEV_AGENTS: usize = 3;
-/// Motif d'un constat mineur, informatif ou sans gravité : il est hors périmètre, sans décision de l'orchestrateur.
+const MAX_ARCHITECT_AGENTS: usize = 1;
+/// Motif d'un constat mineur ou informatif : il est hors périmètre, sans décision de l'orchestrateur.
 const OUT_OF_SCOPE: &str = "hors périmètre";
+/// Motif d'un constat sans gravité valide (spec, FR-002) : il reste listé mais hors tâches.
+const SEVERITY_MISSING: &str = "gravité absente";
+const DISPATCH_REFUSED_MESSAGE: &str = "Dispatch de la correction refusé.";
 const CORRECTION_CONFIG_PATH: &str = ".swarmify/correction.json";
 const CORRECTION_VERSION: u32 = 1;
 /// Attente maximale d'une correction derrière celle qui tient le verrou de la PR (FR-033).
@@ -58,7 +64,7 @@ impl CorrectionState {
         use CorrectionState::*;
         matches!(
             (self, next),
-            (Pending, Running)
+            (Pending, Running | Stopped)
                 | (Running, Done | Stopped | Alert | Interrupted)
                 | (Alert, Running)
                 | (Stopped | Alert | Interrupted, Pending)
@@ -403,10 +409,13 @@ pub(crate) fn check_resume(
 ) -> Result<(), String> {
     if !matches!(
         record.state,
-        CorrectionState::Stopped | CorrectionState::Alert | CorrectionState::Interrupted
+        CorrectionState::Pending
+            | CorrectionState::Stopped
+            | CorrectionState::Alert
+            | CorrectionState::Interrupted
     ) {
         return Err(
-            "Reprise refusée : la correction n'est ni arrêtée, ni en alerte, ni interrompue"
+            "Reprise refusée : la correction n'est ni en attente, ni arrêtée, ni en alerte, ni interrompue"
                 .to_string(),
         );
     }
@@ -473,21 +482,19 @@ pub(crate) fn initial_dispatch_plan(
     }
 }
 
-/// Plafonds de FR-005 : 4 agents actifs au total, dont 3 devs au plus.
+/// Plafonds de FR-005, orchestrateur exclu : 3 devs au plus, 1 architecte au plus.
 pub(crate) fn validate_dispatch_plan(agents: &[DispatchAgent]) -> Result<(), String> {
-    if agents.len() > MAX_ACTIVE_AGENTS {
-        return Err(format!(
-            "plan refusé : {} agents, maximum {MAX_ACTIVE_AGENTS}",
-            agents.len()
-        ));
-    }
-    let devs = agents
-        .iter()
-        .filter(|agent| agent.role == AgentRole::Dev)
-        .count();
+    let count = |role: AgentRole| agents.iter().filter(|agent| agent.role == role).count();
+    let devs = count(AgentRole::Dev);
     if devs > MAX_DEV_AGENTS {
         return Err(format!(
             "plan refusé : {devs} agents dev, maximum {MAX_DEV_AGENTS}"
+        ));
+    }
+    let architects = count(AgentRole::Architecte);
+    if architects > MAX_ARCHITECT_AGENTS {
+        return Err(format!(
+            "plan refusé : {architects} agents architecte, maximum {MAX_ARCHITECT_AGENTS}"
         ));
     }
     Ok(())
@@ -541,7 +548,7 @@ fn is_blocking(constat: &Constat) -> bool {
 }
 
 /// Tranche les constats `a_traiter`. Bloquant et majeur exigent une décision de l'orchestrateur ;
-/// les autres sont écartés comme hors périmètre.
+/// les autres sont écartés : hors périmètre, ou gravité absente quand le constat n'en porte aucune.
 pub(crate) fn triage_constats(
     constats: &[Constat],
     triage: &TriageFile,
@@ -575,9 +582,14 @@ pub(crate) fn triage_constats(
     {
         if !is_blocking(constat) {
             constat.status = ConstatStatus::Rejected;
+            let motif = if constat.severity.is_none() {
+                SEVERITY_MISSING
+            } else {
+                OUT_OF_SCOPE
+            };
             rejected.push(ConstatEcarte {
                 constat_id: constat.id.clone(),
-                justification: OUT_OF_SCOPE.into(),
+                justification: motif.into(),
             });
             continue;
         }
@@ -683,8 +695,18 @@ fn correction_lock_key(dir: &Path, workspace_id: &str, review_id: &str) -> Strin
         .unwrap_or_else(|| format!("{workspace_id}/{review_id}"))
 }
 
-/// Ouvre la correction et émet le plan initial. `Running` n'est persisté qu'après un `emit` réussi ;
-/// sinon le record reste `en attente`.
+fn reviewed_commit(dir: &Path) -> Result<String, String> {
+    read_review_record(dir)?
+        .reviewed_commit
+        .ok_or_else(|| "reviewedCommit absent de review.json".to_string())
+}
+
+fn cycle_limit_error() -> String {
+    format!("limite de {CYCLE_LIMIT} cycles atteinte pour ce commit")
+}
+
+/// Émet le plan initial sans rien persister de plus : la correction reste `en attente` jusqu'au
+/// rapport du front. Le cycle n'est compté qu'à `started` (`report_dispatch_with`).
 fn start_correction_with(
     dir: &Path,
     workspace_id: &str,
@@ -700,25 +722,12 @@ fn start_correction_with(
         }
         let plan = initial_dispatch_plan(workspace_id, review_id, dir);
         validate_dispatch_plan(&plan.agents)?;
-        let reviewed_commit = read_review_record(dir)?
-            .reviewed_commit
-            .ok_or_else(|| "reviewedCommit absent de review.json".to_string())?;
-        let mut running = record.clone();
-        if !running.begin_cycle(&reviewed_commit) {
-            return Err(format!(
-                "limite de {CYCLE_LIMIT} cycles atteinte pour ce commit"
-            ));
+        let mut probe = record.clone();
+        if !probe.begin_cycle(&reviewed_commit(dir)?) {
+            return Err(cycle_limit_error());
         }
-        running.state = CorrectionState::Running;
-        running.updated_at = now_ms();
-        write_correction_record(dir, &running)?;
-        if let Err(err) = emit(&plan) {
-            return match write_correction_record(dir, &record) {
-                Ok(()) => Err(format!("dispatch impossible : {err}")),
-                Err(restore) => Err(format!("dispatch impossible : {err} ; {restore}")),
-            };
-        }
-        Ok(running)
+        emit(&plan)?;
+        Ok(record)
     })?
 }
 
@@ -735,6 +744,78 @@ fn start_correction_in(
     })
 }
 
+/// Charge utile de `correction://alert` : le contrat y ajoute `reviewId` à l'alerte.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CorrectionAlertEvent<'a> {
+    review_id: &'a str,
+    #[serde(flatten)]
+    alerte: &'a Alerte,
+}
+
+/// Issue du dispatch côté front : `started` une fois les cartes ouvertes, `refused` sinon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DispatchOutcome {
+    Started,
+    Refused,
+}
+
+/// Enregistre l'issue du dispatch. Seul `en attente` accepte un rapport.
+/// `started` passe à `en cours` et compte un cycle ; `refused` passe à `arrêtée` avec une alerte `blocage`.
+fn report_dispatch_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    outcome: DispatchOutcome,
+    message: Option<String>,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        if record.state != CorrectionState::Pending {
+            return Err("Dispatch non attendu : la correction n'est pas en attente".to_string());
+        }
+        match outcome {
+            DispatchOutcome::Started => {
+                if !record.begin_cycle(&reviewed_commit(dir)?) {
+                    return Err(cycle_limit_error());
+                }
+                record.state = CorrectionState::Running;
+                record.updated_at = now_ms();
+                write_correction_record(dir, &record)?;
+                emit_updated(&record)?;
+                Ok(record)
+            }
+            DispatchOutcome::Refused => {
+                let motif = message
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|motif| !motif.is_empty())
+                    .unwrap_or(DISPATCH_REFUSED_MESSAGE)
+                    .to_string();
+                record.state = CorrectionState::Stopped;
+                record.updated_at = now_ms();
+                write_correction_record(dir, &record)?;
+                emit_updated(&record)?;
+                emit_alert(&Alerte {
+                    kind: AlerteKind::Blocage,
+                    message: motif,
+                    agent: None,
+                    question: None,
+                    options: Vec::new(),
+                    reponse: None,
+                })?;
+                Ok(record)
+            }
+        }
+    })?
+}
+
 fn read_correction_in(dir: &Path) -> Result<Option<CorrectionRecord>, String> {
     if !dir.join(CORRECTION_FILE).is_file() {
         return Ok(None);
@@ -742,15 +823,30 @@ fn read_correction_in(dir: &Path) -> Result<Option<CorrectionRecord>, String> {
     read_correction_record(dir).map(Some)
 }
 
-fn resume_correction_in(dir: &Path, review_id: &str) -> Result<CorrectionRecord, String> {
-    let record = read_correction_in(dir)?
-        .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
-    // Les alertes ne sont pas encore persistées : aucune alerte ouverte ne peut exister à ce stade.
-    check_resume(&record, &[])?;
-    eprintln!(
-        "reprise de la correction {review_id} : le pipeline sera branché par les unités suivantes"
-    );
-    Ok(record)
+fn resume_correction_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    emit: impl FnOnce(&DispatchPlan) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        // Les alertes ne sont pas encore persistées : aucune alerte ouverte ne peut exister à ce stade.
+        check_resume(&record, &[])?;
+        if record.state == CorrectionState::Pending {
+            let plan = initial_dispatch_plan(workspace_id, review_id, dir);
+            validate_dispatch_plan(&plan.agents)?;
+            emit(&plan)?;
+        } else {
+            eprintln!(
+                "reprise de la correction {review_id} : le pipeline sera branché par les unités suivantes"
+            );
+        }
+        Ok(record)
+    })?
 }
 
 #[tauri::command]
@@ -777,13 +873,59 @@ pub fn read_correction(
 }
 
 #[tauri::command]
-pub fn resume_correction(
+pub async fn resume_correction(
     app: AppHandle,
     workspace_id: String,
     review_id: String,
 ) -> Result<CorrectionRecord, String> {
-    let dir = review_dir(&app, &workspace_id, &review_id)?;
-    resume_correction_in(&dir, &review_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let locks = app.state::<CorrectionLocks>();
+        resume_correction_with(&dir, &workspace_id, &review_id, &locks, |plan| {
+            app.emit(CORRECTION_DISPATCH_EVENT, plan)
+                .map_err(|err| err.to_string())
+        })
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn report_correction_dispatch(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    outcome: DispatchOutcome,
+    message: Option<String>,
+) -> Result<CorrectionRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let locks = app.state::<CorrectionLocks>();
+        report_dispatch_with(
+            &dir,
+            &workspace_id,
+            &review_id,
+            &locks,
+            outcome,
+            message,
+            |record| {
+                app.emit(CORRECTION_UPDATED_EVENT, record)
+                    .map_err(|err| err.to_string())
+            },
+            |alerte| {
+                app.emit(
+                    CORRECTION_ALERT_EVENT,
+                    CorrectionAlertEvent {
+                        review_id: &review_id,
+                        alerte,
+                    },
+                )
+                .map_err(|err| err.to_string())
+            },
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[cfg(test)]
@@ -799,12 +941,13 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        Alerte, AlerteKind, AlerteOption, AgentRole, CORRECTION_FILE, Constat, ConstatEcarte,
-        ConstatStatus, CorrectionLocks, CorrectionRecord, CorrectionSettings, CorrectionState,
-        DispatchAgent, RETRY_DELAY_MS, Tache, TaskState, check_resume, correction_lock_key,
-        initial_dispatch_plan, order_tasks, parse_correction_config, parse_triage,
-        read_base_correction_config, read_correction_record, read_triage,
-        resolve_correction_settings, start_correction_with, triage_constats,
+        Alerte, AlerteKind, AlerteOption, AgentRole, CORRECTION_FILE, CYCLE_LIMIT, Constat,
+        ConstatEcarte, ConstatStatus, CorrectionLocks, CorrectionRecord, CorrectionSettings,
+        CorrectionState, DispatchAgent, DispatchOutcome, RETRY_DELAY_MS, Tache, TaskState,
+        check_resume, correction_lock_key, initial_dispatch_plan, order_tasks,
+        parse_correction_config, parse_triage, read_base_correction_config,
+        read_correction_record, read_triage, report_dispatch_with, resolve_correction_settings,
+        resume_correction_with, start_correction_with, triage_constats,
         update_review_json_locked, validate_dispatch_plan, with_pr_lock, with_single_retry,
         write_correction_record,
     };
@@ -1012,6 +1155,7 @@ mod tests {
         assert!(CorrectionState::Pending.can_move_to(CorrectionState::Running));
         assert!(CorrectionState::Alert.can_move_to(CorrectionState::Running));
         assert!(CorrectionState::Interrupted.can_move_to(CorrectionState::Pending));
+        assert!(CorrectionState::Pending.can_move_to(CorrectionState::Stopped));
         assert!(!CorrectionState::Pending.can_move_to(CorrectionState::Done));
         assert!(!CorrectionState::Done.can_move_to(CorrectionState::Running));
     }
@@ -1147,6 +1291,7 @@ mod tests {
     fn resume_is_accepted_only_from_stopped_alert_or_interrupted() {
         let mut record = CorrectionRecord::new("rev-4", "abc", 1);
         for state in [
+            CorrectionState::Pending,
             CorrectionState::Stopped,
             CorrectionState::Alert,
             CorrectionState::Interrupted,
@@ -1154,11 +1299,7 @@ mod tests {
             record.state = state;
             assert!(check_resume(&record, &[]).is_ok(), "{state:?}");
         }
-        for state in [
-            CorrectionState::Pending,
-            CorrectionState::Running,
-            CorrectionState::Done,
-        ] {
+        for state in [CorrectionState::Running, CorrectionState::Done] {
             record.state = state;
             assert!(check_resume(&record, &[]).is_err(), "{state:?}");
         }
@@ -1278,7 +1419,11 @@ mod tests {
             .collect();
         assert_eq!(
             rejected,
-            [("c3", "hors périmètre"), ("c4", "hors périmètre"), ("c5", "hors périmètre")]
+            [
+                ("c3", "hors périmètre"),
+                ("c4", "hors périmètre"),
+                ("c5", "gravité absente")
+            ]
         );
         assert_eq!(outcome.constats[2].status, ConstatStatus::Rejected);
         assert_eq!(outcome.architecte_avis.as_deref(), Some("Traiter c1 avant c2"));
@@ -1379,32 +1524,32 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_plan_refuses_more_than_four_agents_or_three_devs() {
-        let five = [
+    fn dispatch_plan_caps_devs_at_three_and_architects_at_one() {
+        let accepted = [
             dispatch_agent(AgentRole::Orchestrateur, "orchestrateur"),
             dispatch_agent(AgentRole::Architecte, "architecte"),
             dispatch_agent(AgentRole::Dev, "dev-1"),
             dispatch_agent(AgentRole::Dev, "dev-2"),
             dispatch_agent(AgentRole::Dev, "dev-3"),
         ];
-        assert!(validate_dispatch_plan(&five).unwrap_err().contains("5 agents"));
+        assert!(validate_dispatch_plan(&accepted).is_ok());
 
         let four_devs: Vec<DispatchAgent> = (1..=4)
             .map(|n| dispatch_agent(AgentRole::Dev, &format!("dev-{n}")))
             .collect();
         assert!(validate_dispatch_plan(&four_devs).unwrap_err().contains("dev"));
 
-        let accepted = [
-            dispatch_agent(AgentRole::Orchestrateur, "orchestrateur"),
-            dispatch_agent(AgentRole::Architecte, "architecte"),
-            dispatch_agent(AgentRole::Dev, "dev-1"),
-            dispatch_agent(AgentRole::Dev, "dev-2"),
+        let two_architects = [
+            dispatch_agent(AgentRole::Architecte, "architecte-1"),
+            dispatch_agent(AgentRole::Architecte, "architecte-2"),
         ];
-        assert!(validate_dispatch_plan(&accepted).is_ok());
+        assert!(validate_dispatch_plan(&two_architects)
+            .unwrap_err()
+            .contains("architecte"));
     }
 
     #[test]
-    fn start_stays_pending_when_dispatch_fails_and_runs_once_emitted() {
+    fn start_emits_the_plan_and_stays_pending_until_the_front_reports() {
         let dir = TempDir::new("start-dispatch");
         fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
         let locks = CorrectionLocks::default();
@@ -1427,10 +1572,144 @@ mod tests {
         .unwrap();
 
         assert_eq!(emitted_agents.get(), 2);
-        assert_eq!(started.state, CorrectionState::Running);
-        assert_eq!(started.head_sha, "abc123");
-        assert_eq!(started.cycles, 1);
+        assert_eq!(started.state, CorrectionState::Pending);
+        assert_eq!(started.cycles, 0);
         assert_eq!(read_correction_record(&dir.0).unwrap(), started);
+    }
+
+    #[test]
+    fn started_report_runs_the_cycle_and_only_a_pending_correction_takes_a_report() {
+        let dir = TempDir::new("report-started");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
+
+        let running = report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Started,
+            None,
+            |_| Ok(()),
+            |_| panic!("un dispatch démarré n'émet pas d'alerte"),
+        )
+        .unwrap();
+
+        assert_eq!(running.state, CorrectionState::Running);
+        assert_eq!(running.head_sha, "abc123");
+        assert_eq!(running.cycles, 1);
+        assert_eq!(read_correction_record(&dir.0).unwrap(), running);
+        assert!(report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Started,
+            None,
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn refused_report_stops_the_correction_and_raises_a_blocage_alert() {
+        let dir = TempDir::new("report-refused");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
+        let alerts = RefCell::new(Vec::new());
+        let updates = Cell::new(0);
+
+        let stopped = report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Refused,
+            Some("  Pas de terminal disponible  ".into()),
+            |_| {
+                updates.set(updates.get() + 1);
+                Ok(())
+            },
+            |alerte| {
+                alerts
+                    .borrow_mut()
+                    .push((alerte.kind, alerte.message.clone()));
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(stopped.state, CorrectionState::Stopped);
+        assert_eq!(updates.get(), 1);
+        assert_eq!(read_correction_record(&dir.0).unwrap(), stopped);
+        let alerts = alerts.borrow();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].0, AlerteKind::Blocage);
+        assert_eq!(alerts[0].1, "Pas de terminal disponible");
+    }
+
+    #[test]
+    fn refused_report_without_message_uses_the_default_blocage_text() {
+        let dir = TempDir::new("report-refused-default");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
+        let message = RefCell::new(String::new());
+
+        report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Refused,
+            Some("   ".into()),
+            |_| Ok(()),
+            |alerte| {
+                *message.borrow_mut() = alerte.message.clone();
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(message.borrow().as_str(), "Dispatch de la correction refusé.");
+    }
+
+    #[test]
+    fn resume_from_pending_emits_the_plan_again() {
+        let dir = TempDir::new("resume-pending");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
+        let emitted = Cell::new(0);
+
+        let resumed = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |plan| {
+            emitted.set(plan.agents.len());
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(resumed.state, CorrectionState::Pending);
+        assert_eq!(emitted.get(), 2);
+    }
+
+    #[test]
+    fn start_is_refused_when_the_cycle_limit_is_reached_on_this_commit() {
+        let dir = TempDir::new("start-cycle-limit");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Pending;
+        record.cycles = CYCLE_LIMIT;
+        write_correction_record(&dir.0, &record).unwrap();
+        let locks = CorrectionLocks::default();
+
+        let refused = start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
+            panic!("un plan ne doit pas partir au-delà de la limite de cycles")
+        });
+
+        assert!(refused.unwrap_err().contains("limite"));
     }
 
     #[test]
