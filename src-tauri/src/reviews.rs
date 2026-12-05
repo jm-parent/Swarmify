@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::github::is_valid_name;
 use crate::hooks::{now_ms, write_atomic};
+use crate::review_correction::{start_correction_in, CorrectionLocks};
 use crate::workspaces::workspace_dir;
 
 const REVIEW_VERSION: u32 = 1;
@@ -422,18 +423,37 @@ pub fn record_review_outcome(
 ) -> Result<(), String> {
     let dir = review_dir(&app, &workspace_id, &review_id)?;
     let locks = app.state::<ReviewLocks>();
-    record_review_outcome_in(&locks, &review_id, &dir, outcome)
+    let started = record_review_outcome_in(&locks, &review_id, &dir, outcome)?;
+    if started {
+        start_correction_after_done(app.clone(), workspace_id, review_id);
+    }
+    Ok(())
 }
 
+/// Returns true when this call moved the review from running to done.
 fn record_review_outcome_in(
     locks: &ReviewLocks,
     review_id: &str,
     dir: &Path,
     outcome: ReviewOutcome,
-) -> Result<(), String> {
+) -> Result<bool, String> {
+    let mut reached_done = false;
     update_review_in(locks, review_id, dir, |record| {
-        apply_outcome(record, outcome, now_ms())
-    })
+        let before = record.state;
+        apply_outcome(record, outcome, now_ms());
+        reached_done = starts_correction(before, record.state);
+    })?;
+    Ok(reached_done)
+}
+
+/// Runs the correction start off the caller's thread, once the review outcome is durable.
+fn start_correction_after_done(app: AppHandle, workspace_id: String, review_id: String) {
+    tauri::async_runtime::spawn_blocking(move || {
+        let locks = app.state::<CorrectionLocks>();
+        if let Err(err) = start_correction_in(&app, &locks, &workspace_id, &review_id) {
+            eprintln!("correction impossible pour {review_id} : {err}");
+        }
+    });
 }
 
 /// A review that already ended (done or error) is left untouched.
@@ -452,6 +472,10 @@ fn apply_outcome(record: &mut ReviewRecord, outcome: ReviewOutcome, now: u64) {
     if outcome.state != ReviewState::Running {
         record.ended_at = Some(now);
     }
+}
+
+fn starts_correction(before: ReviewState, after: ReviewState) -> bool {
+    before == ReviewState::Running && after == ReviewState::Done
 }
 
 pub(crate) fn read_review_record(dir: &Path) -> Result<ReviewRecord, String> {
@@ -490,11 +514,11 @@ mod tests {
 
     use super::{
         active_review_ids, claim_startup_sweep, close_review_in, create_review_in,
-        dismiss_review_in, is_valid_review_id,
-        is_valid_reviewer_name, is_valid_workspace_id, persist_review, read_review_record,
-        read_review_report_in, read_review_reports, reconcile_interrupted,
-        record_review_outcome_in, review_dir_in, update_review_in, FailedReviewer, ReportContent,
-        PrRef, ReviewLocks, ReviewOutcome, ReviewRecord, ReviewState,
+        dismiss_review_in, is_valid_review_id, is_valid_reviewer_name, is_valid_workspace_id,
+        persist_review, read_review_record, read_review_report_in, read_review_reports,
+        reconcile_interrupted, record_review_outcome_in, review_dir_in, starts_correction,
+        update_review_in, FailedReviewer, PrRef, ReportContent, ReviewLocks, ReviewOutcome,
+        ReviewRecord, ReviewState,
     };
 
     struct TempReviews(PathBuf);
@@ -981,6 +1005,27 @@ mod tests {
         };
         record_review_outcome_in(&ReviewLocks::default(), "rev-1", &dir, late).unwrap();
         assert_eq!(fs::read_to_string(dir.join("review.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn starts_correction_only_for_running_to_done() {
+        assert!(starts_correction(ReviewState::Running, ReviewState::Done));
+        assert!(!starts_correction(ReviewState::Running, ReviewState::Error));
+        assert!(!starts_correction(ReviewState::Done, ReviewState::Done));
+    }
+
+    #[test]
+    fn outcome_reports_done_transition_only_on_first_call() {
+        let tmp = TempReviews::new("outcome-transition");
+        tmp.write_review("rev-1", &review_json("rev-1", "running", 1, false));
+        let dir = tmp.0.join("rev-1");
+        let locks = ReviewLocks::default();
+        assert!(
+            record_review_outcome_in(&locks, "rev-1", &dir, outcome(ReviewState::Done)).unwrap()
+        );
+        assert!(
+            !record_review_outcome_in(&locks, "rev-1", &dir, outcome(ReviewState::Done)).unwrap()
+        );
     }
 
     #[test]

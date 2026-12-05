@@ -815,7 +815,7 @@ fn start_correction_with(
     })?
 }
 
-fn start_correction_in(
+pub(crate) fn start_correction_in(
     app: &AppHandle,
     locks: &CorrectionLocks,
     workspace_id: &str,
