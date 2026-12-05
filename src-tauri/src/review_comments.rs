@@ -472,6 +472,18 @@ pub(crate) fn write_control_publication_source(
     write_atomic(&dir.join(PUBLICATION_SOURCE_FILE), &body.to_string())
 }
 
+/// Commit relu par la revue de contrôle du dossier `dir` : refuse un dossier qui n'est pas une revue de contrôle.
+pub(crate) fn control_reviewed_commit(dir: &Path) -> Result<String, String> {
+    match publication_source(dir)? {
+        PublicationSource {
+            reviewed_commit,
+            kind: SourceKind::Control,
+            ..
+        } => Ok(reviewed_commit),
+        _ => Err(format!("{PUBLICATION_SOURCE_FILE} absent du dossier de la revue de contrôle")),
+    }
+}
+
 fn read_publication_source(dir: &Path, warnings: &mut Vec<String>) -> Option<PublicationSource> {
     match publication_source(dir) {
         Ok(source) => Some(source),

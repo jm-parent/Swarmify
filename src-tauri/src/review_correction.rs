@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::github::{CREATE_NO_WINDOW, is_valid_name, run_gh};
 use crate::hooks::{now_ms, write_atomic};
-use crate::review_comments::write_control_publication_source;
+use crate::review_comments::{control_reviewed_commit, write_control_publication_source};
 use crate::review_dispatch::{
     CACHE_LOCK, add_detached_worktree, bare_cache_path, gh_failure, path_str,
     remove_detached_worktree, run_git_scoped, validate_pr_ref,
@@ -1265,6 +1265,20 @@ fn control_folder(dir: &Path, control_review_id: &str) -> PathBuf {
     dir.with_file_name(control_review_id)
 }
 
+/// Un verdict ne vaut que pour la passe en cours : son dossier est celui de `control_runs`, et cette passe a relu la tête de la correction.
+fn check_control_pass(dir: &Path, review_id: &str, runs: u32, review_folder: &str) -> Result<(), String> {
+    let expected = control_review_id(review_id, runs);
+    if Path::new(review_folder).file_name().and_then(|name| name.to_str()) != Some(expected.as_str()) {
+        return Err("verdict d'une autre passe de revue de contrôle".to_string());
+    }
+    let reviewed = control_reviewed_commit(&control_folder(dir, &expected))?;
+    let head = git_stdout(&dir.join(CORRECTION_WORKTREE), &["rev-parse", "HEAD"])?;
+    if !reviewed.eq_ignore_ascii_case(head.trim()) {
+        return Err("verdict sur une tête de correction qui n'est pas celle relue".to_string());
+    }
+    Ok(())
+}
+
 /// Commit de la branche corrigée : celui de la dernière tâche terminée.
 fn last_task_commit(record: &CorrectionRecord) -> Result<String, String> {
     record
@@ -1448,6 +1462,9 @@ fn record_control_review_outcome_with(
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<(CorrectionRecord, bool), String> {
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        if record.control_review.is_some() {
+            check_control_pass(dir, review_id, record.control_runs, &outcome.review_folder)?;
+        }
         let control = record
             .control_review
             .as_mut()
@@ -2377,8 +2394,7 @@ pub async fn record_control_review_outcome(
             alert: &emit_alert,
             control: &emit_control,
             dispatch: &emit_dispatch,
-            retry_delay_ms: resolve_correction_settings(&dir.join(CORRECTION_WORKTREE), None)
-                .retry_delay_ms,
+            retry_delay_ms: RETRY_DELAY_MS,
         };
         apply_control_gate_decision(
             &dir,
@@ -2502,7 +2518,7 @@ mod tests {
         PrState, RETRY_DELAY_MS, Tache, TaskState,
         TaskResult, apply_task_result, base_correction_config, check_resume, commit_dev_task,
         correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
-        control_review_event, correction_branch,
+        control_review_event, control_review_id, correction_branch,
         complete_record, dev_commit_message, finish_merge, git_stdout, head_step, GateStep,
         HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
@@ -2514,10 +2530,11 @@ mod tests {
         report_dispatch_with, answer_decision_with, apply_control_gate_decision, parse_decision_block,
         raise_decision,
         resolve_correction_settings, resume_correction_with, retry_with_pause,
-        start_correction_with, start_task, start_task_with, triage_constats,
+        start_correction_with, start_control_review, start_task, start_task_with, triage_constats,
         update_review_json_locked, validate_dispatch_plan, with_pr_lock,
         with_single_retry, write_correction_record,
     };
+    use crate::review_comments::write_control_publication_source;
     use crate::review_merge::{MergeDecision, StepOutcome, StopReason};
 
     use crate::reviews::{PrRef, ReviewLocks, Severity, read_review_record, with_review_lock};
@@ -2548,6 +2565,22 @@ mod tests {
         let review = root.0.join("rev-1");
         fs::create_dir_all(&review).unwrap();
         review
+    }
+
+    /// Passe de contrôle `runs` : la correction a une tête réelle, et le dossier de la passe relit cette tête.
+    fn seed_control_pass(review: &Path, runs: u32) {
+        let worktree = review.join(CORRECTION_WORKTREE);
+        fs::create_dir_all(&worktree).unwrap();
+        git_stdout(&worktree, &["init", "-q"]).unwrap();
+        git_stdout(
+            &worktree,
+            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "correction"],
+        )
+        .unwrap();
+        let head = git_stdout(&worktree, &["rev-parse", "HEAD"]).unwrap();
+        let folder = control_folder(review, &control_review_id("rev-1", runs));
+        fs::create_dir_all(&folder).unwrap();
+        write_control_publication_source(&folder, &pr_ref(), head.trim(), "rev-1").unwrap();
     }
 
     fn no_emit_control(_: &ControlReviewEvent) -> Result<(), String> {
@@ -4166,7 +4199,9 @@ mod tests {
     fn control_review_outcome_is_recorded_and_keeps_the_correction_running() {
         let dir = TempDir::new("control-outcome");
         let review = review_in(&dir);
+        seed_control_pass(&review, 1);
         let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.control_runs = 1;
         record.state = CorrectionState::Running;
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
@@ -4212,7 +4247,9 @@ mod tests {
             blocking_findings,
             review_folder: "rev-1-control-1".into(),
         };
+        seed_control_pass(&review, 1);
         let mut pending = CorrectionRecord::new("rev-1", "abc123", 1);
+        pending.control_runs = 1;
         pending.state = CorrectionState::Running;
         pending.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
@@ -4328,8 +4365,10 @@ mod tests {
     fn repeated_control_review_outcome_with_the_same_verdict_writes_nothing() {
         let dir = TempDir::new("control-outcome-repeat");
         let review = review_in(&dir);
+        seed_control_pass(&review, 1);
         let locks = CorrectionLocks::default();
         let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.control_runs = 1;
         record.state = CorrectionState::Running;
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
@@ -4386,8 +4425,10 @@ mod tests {
     fn replay_regates_only_while_the_same_outcome_is_still_running() {
         let dir = TempDir::new("control-replay-gate");
         let review = review_in(&dir);
+        seed_control_pass(&review, 1);
         let locks = CorrectionLocks::default();
         let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.control_runs = 1;
         record.state = CorrectionState::Running;
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
@@ -4894,13 +4935,105 @@ mod tests {
     fn each_control_launch_gets_its_own_review_id_and_folder() {
         let dir = TempDir::new("control-per-cycle");
         let review = review_in(&dir);
-        let first = control_review_event(&review, "ws-1", "rev-1", 1, "abc123", 0);
-        let second = control_review_event(&review, "ws-1", "rev-1", 2, "abc123", 0);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        let mut record = running_with_task();
+        record.cycles = 1;
+        write_correction_record(&review, &record).unwrap();
+        let hooks = quiet_hooks();
+        let mut emit = |_: &CorrectionRecord| -> Result<(), String> { Ok(()) };
 
-        assert_eq!(first.control_review_id, "rev-1-control-1");
-        assert_eq!(second.control_review_id, "rev-1-control-2");
-        assert_eq!(control_folder(&review, &first.control_review_id), dir.0.join("rev-1-control-1"));
-        assert_eq!(control_folder(&review, &second.control_review_id), dir.0.join("rev-1-control-2"));
+        start_control_review(&review, "ws-1", "rev-1", &mut record, "abc123", &hooks, &mut emit).unwrap();
+        assert_eq!(record.control_runs, 1);
+        assert!(dir.0.join("rev-1-control-1").join("briefs").is_dir());
+
+        start_control_review(&review, "ws-1", "rev-1", &mut record, "abc123", &hooks, &mut emit).unwrap();
+        assert_eq!(record.control_runs, 2);
+        assert_eq!(record.cycles, 1);
+        assert!(dir.0.join("rev-1-control-1").is_dir());
+        assert!(dir.0.join("rev-1-control-2").join("briefs").is_dir());
+    }
+
+    #[test]
+    fn control_verdict_of_an_earlier_pass_is_refused_after_a_relaunch() {
+        let dir = TempDir::new("control-stale-pass");
+        let review = review_in(&dir);
+        seed_control_pass(&review, 1);
+        seed_control_pass(&review, 2);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.control_runs = 2;
+        record.control_review = Some(ControlReview {
+            status: ControlReviewStatus::Pending,
+            outcome: None,
+        });
+        write_correction_record(&review, &record).unwrap();
+        let verdict = |folder: &str| ControlReviewOutcome {
+            verdict: ControlVerdict::Green,
+            blocking_findings: 0,
+            review_folder: folder.into(),
+        };
+
+        let err = record_control_review_outcome_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            verdict("rev-1-control-1"),
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err.contains("autre passe"));
+        let kept = read_correction_record(&review).unwrap();
+        assert_eq!(kept.control_review.unwrap().status, ControlReviewStatus::Pending);
+
+        let (_, fresh) = record_control_review_outcome_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            verdict("rev-1-control-2"),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(fresh);
+    }
+
+    #[test]
+    fn control_verdict_on_a_head_other_than_the_reviewed_one_is_refused() {
+        let dir = TempDir::new("control-moved-head");
+        let review = review_in(&dir);
+        seed_control_pass(&review, 1);
+        let worktree = review.join(CORRECTION_WORKTREE);
+        git_stdout(
+            &worktree,
+            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "moved"],
+        )
+        .unwrap();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.control_runs = 1;
+        record.control_review = Some(ControlReview {
+            status: ControlReviewStatus::Pending,
+            outcome: None,
+        });
+        write_correction_record(&review, &record).unwrap();
+
+        let err = record_control_review_outcome_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            ControlReviewOutcome {
+                verdict: ControlVerdict::Green,
+                blocking_findings: 0,
+                review_folder: "rev-1-control-1".into(),
+            },
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err.contains("pas celle relue"));
+        let kept = read_correction_record(&review).unwrap();
+        assert_eq!(kept.control_review.unwrap().status, ControlReviewStatus::Pending);
     }
 
     #[test]
