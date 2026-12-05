@@ -158,3 +158,39 @@
     transform: scale(1.01);
   }
 }
+
+.ds-page .ds-demo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+}
+
+.ds-page .ds-anim-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ds-accent-text);
+}
+
+/* Rythme discret (Atelier, Sobre clair) : seule l'opacité du point varie, lentement. */
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-anim-dot {
+    animation: ds-anim-breathe 3.2s ease-in-out infinite;
+  }
+}
+
+@keyframes ds-anim-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.35;
+  }
+}
