@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-card-signals"
+description = "Enables the read_card_signals command without any pre-configured scope."
+commands.allow = ["read_card_signals"]
+
+[[permission]]
+identifier = "deny-read-card-signals"
+description = "Denies the read_card_signals command without any pre-configured scope."
+commands.deny = ["read_card_signals"]

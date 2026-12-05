@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dismiss-review-report"
+description = "Enables the dismiss_review_report command without any pre-configured scope."
+commands.allow = ["dismiss_review_report"]
+
+[[permission]]
+identifier = "deny-dismiss-review-report"
+description = "Denies the dismiss_review_report command without any pre-configured scope."
+commands.deny = ["dismiss_review_report"]

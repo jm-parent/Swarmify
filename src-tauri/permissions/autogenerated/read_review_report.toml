@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-review-report"
+description = "Enables the read_review_report command without any pre-configured scope."
+commands.allow = ["read_review_report"]
+
+[[permission]]
+identifier = "deny-read-review-report"
+description = "Denies the read_review_report command without any pre-configured scope."
+commands.deny = ["read_review_report"]
