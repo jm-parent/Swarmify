@@ -2,34 +2,38 @@ import type { ReactNode } from "react";
 import { SectionIntro, type ControlSection, type StateName } from "./sections";
 import type { ThemeId } from "./themes";
 
-type ElementState = Exclude<StateName, "erreur">;
 type Provider = "Claude" | "Codex";
 
 interface StateProps {
-  state: ElementState;
+  state: StateName;
   animated: boolean;
 }
 
-const STATES: ElementState[] = ["repos", "survol", "focus", "actif", "désactivé"];
-const STATE_LABEL: Record<ElementState, string> = {
+const STATES: StateName[] = ["repos", "survol", "focus", "actif", "désactivé"];
+// La barre de commande est un champ : elle porte aussi l'état erreur (FR-008).
+const COMMAND_STATES: StateName[] = [...STATES, "erreur"];
+const STATE_LABEL: Record<StateName, string> = {
   repos: "Repos",
   survol: "Survol",
   focus: "Focus",
   actif: "Actif",
   "désactivé": "Désactivé",
+  erreur: "Erreur",
 };
-const INTERACTION_CLASS: Partial<Record<ElementState, string>> = {
+const INTERACTION_CLASS: Partial<Record<StateName, string>> = {
   survol: "is-hover",
   focus: "is-focus",
   "désactivé": "is-disabled",
+  erreur: "is-error",
 };
+const COMMAND_ERROR_ID = "ds-command-error";
 const TOOLS = ["+ Note", "+ Kanban", "+ Agent", "+ Groupe", "Exporter", "Importer"];
 
 interface AgentProps {
   provider: Provider;
   name: string;
   output: string;
-  state: ElementState;
+  state: StateName;
 }
 
 const SAMPLE_AGENT: Omit<AgentProps, "state"> = {
@@ -56,44 +60,54 @@ const GROUP_MEMBERS: Array<{ provider: Provider; running: boolean }> = [
   { provider: "Claude", running: true },
 ];
 
-function stateClass(state: ElementState): string {
+function stateClass(state: StateName): string {
   const base = state === "actif" ? "is-active" : "is-repos";
   const interaction = INTERACTION_CLASS[state];
   return interaction ? `${base} ${interaction}` : base;
 }
 
 // Survol, focus et désactivé sont des interactions : le libellé d'agent reste Actif ou Repos.
-function stateText(state: ElementState): string {
+function stateText(state: StateName): string {
   return state === "actif" ? "Actif" : "Repos";
 }
 
 function CommandBar({ state, animated }: StateProps) {
   const disabled = state === "désactivé";
+  const invalid = state === "erreur";
   return (
-    <div
-      className={`ds-command-bar ${stateClass(state)}`}
-      role="group"
-      aria-label="Barre de commande"
-      aria-disabled={disabled || undefined}
-    >
-      {animated && state === "actif" ? <span className="ds-anim-orb" aria-hidden="true" /> : null}
-      <span className="ds-command-state">
-        <span aria-hidden="true">{state === "actif" ? "●" : "○"}</span>
-        {stateText(state)}
-      </span>
-      <input
-        className="ds-command-input"
-        aria-label="Commande"
-        placeholder="Entrée pour envoyer · @ pour cibler…"
-        disabled={disabled}
-      />
-      <button type="button" className="ds-command-button" disabled={disabled}>
-        Étendre
-      </button>
-      <button type="button" className="ds-command-button ds-command-send" disabled={disabled}>
-        Envoyer
-      </button>
-    </div>
+    <>
+      <div
+        className={`ds-command-bar ${stateClass(state)}`}
+        role="group"
+        aria-label="Barre de commande"
+        aria-disabled={disabled || undefined}
+      >
+        {animated && state === "actif" ? <span className="ds-anim-orb" aria-hidden="true" /> : null}
+        <span className="ds-command-state">
+          <span aria-hidden="true">{state === "actif" ? "●" : "○"}</span>
+          {stateText(state)}
+        </span>
+        <input
+          className="ds-command-input"
+          aria-label="Commande"
+          placeholder="Entrée pour envoyer · @ pour cibler…"
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? COMMAND_ERROR_ID : undefined}
+        />
+        <button type="button" className="ds-command-button" disabled={disabled}>
+          Étendre
+        </button>
+        <button type="button" className="ds-command-button ds-command-send" disabled={disabled}>
+          Envoyer
+        </button>
+      </div>
+      {invalid ? (
+        <p id={COMMAND_ERROR_ID} className="ds-command-error">
+          Erreur : commande non envoyée, réessayez.
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -165,10 +179,7 @@ function GroupFrame({ state, animated }: StateProps) {
 function AgentCard({ provider, name, state, output }: AgentProps) {
   const providerClass = provider === "Claude" ? "ds-agent-claude" : "ds-agent-codex";
   return (
-    <article
-      className={`ds-agent-card ${providerClass} ${stateClass(state)}`}
-      aria-disabled={state === "désactivé" || undefined}
-    >
+    <article className={`ds-agent-card ${providerClass} ${stateClass(state)}`}>
       <header className="ds-agent-header">
         <span className="ds-agent-provider">{provider}</span>
         <span className="ds-agent-state">
@@ -184,7 +195,7 @@ function AgentCard({ provider, name, state, output }: AgentProps) {
 
 function ModuleCard({ state }: StateProps) {
   return (
-    <article className={`ds-module-card ${stateClass(state)}`} aria-disabled={state === "désactivé" || undefined}>
+    <article className={`ds-module-card ${stateClass(state)}`}>
       <p className="ds-module-kind">Module</p>
       <p className="ds-module-title">Journal de build</p>
       <p className="ds-module-meta">{state === "actif" ? "Exécution en cours" : "En attente"}</p>
@@ -212,17 +223,19 @@ function VisualLinks({ state }: StateProps) {
 function ElementRow({
   title,
   animated,
+  states = STATES,
   render,
 }: {
   title: string;
   animated: boolean;
+  states?: StateName[];
   render: (props: StateProps) => ReactNode;
 }) {
   return (
     <div className="ds-swarmify-element">
       <h3 className="ds-swarmify-name">{title}</h3>
       <div className="ds-swarmify-states">
-        {STATES.map((state) => (
+        {states.map((state) => (
           <div key={state} className="ds-swarmify-cell" data-state={state}>
             <span className="ds-swarmify-cell-label">{STATE_LABEL[state]}</span>
             {render({ state, animated })}
@@ -237,8 +250,8 @@ export const SWARMIFY: ControlSection = {
   id: "swarmify",
   title: "Swarmify",
   role: "Éléments de pilotage des agents : barre de commande, rail d'outils, zoom, cadre de groupe, cartes agent et carte de module.",
-  usage: "Envoyer une commande à un agent, lancer un outil, zoomer, regrouper des agents et lire leur état. L'état actif ou repos se lit d'abord par la couleur ; la barre de commande, le cadre de groupe, les cartes agent et la carte de module l'écrivent aussi en texte. Le rail d'outils ne le montre que par la couleur, et les liens visuels par la couleur ou le tracé.",
-  states: STATES,
+  usage: "Envoyer une commande à un agent, lancer un outil, zoomer, regrouper des agents et lire leur état. L'état actif ou repos se lit d'abord par la couleur ; la barre de commande, le cadre de groupe, les cartes agent et la carte de module l'écrivent aussi en texte. Le rail d'outils ne le montre que par la couleur, et les liens visuels par la couleur ou le tracé. L'erreur de la barre de commande porte un message écrit, pas la couleur seule.",
+  states: COMMAND_STATES,
   themeNote: {
     atelier: "Pas de boucle ni de lueur dans cette section : l'état actif se lit par la couleur, et par son libellé là où il est écrit.",
     neon: "Boucles et lueurs propres à Néon : un orbe pulse dans la barre de commande active, un faisceau tourne autour du cadre de groupe actif, et la barre de commande, le cadre de groupe, la carte de module et le tracé du lien actif ont une lueur.",
@@ -252,7 +265,12 @@ export function SwarmifyElements({ themeId }: { themeId: ThemeId }) {
   return (
     <section className="ds-section" aria-labelledby={`ds-section-${SWARMIFY.id}`}>
       <SectionIntro section={SWARMIFY} themeId={themeId} />
-      <ElementRow title="Barre de commande" animated={animated} render={(props) => <CommandBar {...props} />} />
+      <ElementRow
+        title="Barre de commande"
+        animated={animated}
+        states={COMMAND_STATES}
+        render={(props) => <CommandBar {...props} />}
+      />
       <ElementRow title="Rail d'outils" animated={animated} render={(props) => <ToolRail {...props} />} />
       <ElementRow title="Zoom" animated={animated} render={(props) => <ZoomControl {...props} />} />
       <ElementRow title="Cadre de groupe" animated={animated} render={(props) => <GroupFrame {...props} />} />

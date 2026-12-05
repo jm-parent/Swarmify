@@ -1052,6 +1052,19 @@
   border-color: var(--ds-accent-text);
 }
 
+/* Erreur : bordure et liseré en accent, plus un message écrit sous la barre. La couleur ne porte pas seule l'information. */
+.ds-page .ds-command-bar.is-error {
+  border-color: var(--ds-accent-text);
+  box-shadow: inset 0 0 0 1px var(--ds-accent-text);
+}
+
+.ds-page .ds-command-error {
+  margin: 0;
+  color: var(--ds-accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .ds-page .ds-command-state {
   display: inline-flex;
   flex: 0 0 auto;
@@ -1421,7 +1434,16 @@
   outline-offset: 2px;
 }
 
-/* Désactivé : estompé, contour pointillé et curseur interdit. Pas de réaction au survol. */
+/* Désactivé : estompé et curseur interdit. Pas de réaction au survol. Contour pointillé, sauf pour les liens : ils n'ont pas de contour. */
+.ds-page .ds-command-bar.is-disabled,
+.ds-page .ds-tool-rail.is-disabled,
+.ds-page .ds-zoom.is-disabled,
+.ds-page .ds-group-frame.is-disabled,
+.ds-page .ds-agent-card.is-disabled,
+.ds-page .ds-module-card.is-disabled {
+  border-style: dashed;
+}
+
 .ds-page .ds-command-bar.is-disabled,
 .ds-page .ds-tool-rail.is-disabled,
 .ds-page .ds-zoom.is-disabled,
@@ -1430,7 +1452,6 @@
 .ds-page .ds-module-card.is-disabled,
 .ds-page .ds-link-diagram.is-disabled {
   opacity: 0.45;
-  border-style: dashed;
   cursor: not-allowed;
 }
 

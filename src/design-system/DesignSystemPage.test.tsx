@@ -37,15 +37,19 @@ const FAMILY_TITLES: Array<{ family: string; selector: string; titles: string[] 
 ];
 
 const FR008_STATES: StateName[] = ["repos", "survol", "focus", "actif", "désactivé"];
-const CONTROL_IDS = ["buttons", "fields", "selection", "badges", "cards", "overlays", "tooltips"];
+const CONTROL_IDS = ["buttons", "fields", "selection", "badges", "cards", "overlays", "tooltips", "swarmify"];
+const FR008_SECTIONS: ControlSection[] = [...CONTROL_SECTIONS, SWARMIFY];
 const HALO_SECTION_IDS = ["tooltips", "toasts", "animations"];
-const SWARMIFY_STATE_MARKERS: Array<[StateName, string]> = [
-  ["repos", ".is-repos"],
-  ["survol", ".is-hover"],
-  ["focus", ".is-focus"],
-  ["actif", ".is-active"],
-  ["désactivé", ".is-disabled"],
-];
+const SWARMIFY_SECTION = 'section[aria-labelledby="ds-section-swarmify"]';
+// Marqueur CSS de chaque état, partagé par les contrôles et par les éléments Swarmify.
+const STATE_MARKER: Record<StateName, string> = {
+  repos: ".is-repos",
+  survol: ".is-hover",
+  focus: ".is-focus",
+  actif: ".is-active",
+  "désactivé": ".is-disabled",
+  erreur: ".is-error",
+};
 
 let cleanups: Array<() => void> = [];
 
@@ -336,11 +340,10 @@ describe("DesignSystemPage", () => {
 
   it("déclare les cinq états FR-008 dans chaque section de contrôle", () => {
     for (const id of CONTROL_IDS) {
-      const section = CONTROL_SECTIONS.find((candidate) => candidate.id === id);
+      const section = FR008_SECTIONS.find((candidate) => candidate.id === id);
       expect(section, id).toBeDefined();
       expect(section?.states, id).toEqual(expect.arrayContaining(FR008_STATES));
     }
-    expect(SWARMIFY.states, SWARMIFY.id).toEqual(expect.arrayContaining(FR008_STATES));
   });
 
   it("rend chaque état déclaré par la section Toasts dans sa ligne, sans état actif ni survol", async () => {
@@ -610,11 +613,13 @@ describe("DesignSystemPage", () => {
     async (_id, theme) => {
       const container = await render();
       await chooseTheme(container, theme);
-      const page = pageRoot(container);
+      const section = pageRoot(container).querySelector<HTMLElement>(SWARMIFY_SECTION);
+      if (!section) throw new Error("Section absente : swarmify");
 
       for (const selector of [".ds-agent-card", ".ds-group-frame", ".ds-command-bar", ".ds-tool-rail", ".ds-zoom", ".ds-module-card"]) {
-        expect(page.querySelector(`${selector}.is-active`), `${selector} actif`).not.toBeNull();
-        expect(page.querySelector(`${selector}.is-repos`), `${selector} repos`).not.toBeNull();
+        for (const state of ["actif", "repos"] as const) {
+          expect(section.querySelector(`${selector}${STATE_MARKER[state]}`), `${selector} ${state}`).not.toBeNull();
+        }
       }
     },
   );
@@ -624,26 +629,48 @@ describe("DesignSystemPage", () => {
     async (_id, theme) => {
       const container = await render();
       await chooseTheme(container, theme);
-      const rows = Array.from(
-        pageRoot(container).querySelectorAll<HTMLElement>('section[aria-labelledby="ds-section-swarmify"] .ds-swarmify-states'),
-      );
+      const rows = Array.from(pageRoot(container).querySelectorAll<HTMLElement>(`${SWARMIFY_SECTION} .ds-swarmify-states`));
       expect(rows).toHaveLength(7);
 
-      for (const row of rows) {
+      // La barre de commande, première ligne, est le seul champ Swarmify : elle porte aussi l'état erreur.
+      rows.forEach((row, index) => {
         const cells = Array.from(row.querySelectorAll<HTMLElement>(".ds-swarmify-cell"));
-        expect(cells.map((cell) => cell.dataset.state)).toEqual(FR008_STATES);
+        expect(cells.map((cell) => cell.dataset.state)).toEqual(index === 0 ? SWARMIFY.states : FR008_STATES);
 
-        cells.forEach((cell, index) => {
-          const [state, marker] = SWARMIFY_STATE_MARKERS[index];
-          const element = cell.querySelector(marker);
-          expect(element, `${state} : ${marker}`).not.toBeNull();
+        for (const cell of cells) {
+          const state = cell.dataset.state as StateName;
+          const element = cell.querySelector(STATE_MARKER[state]);
+          expect(element, `${state} : ${STATE_MARKER[state]}`).not.toBeNull();
 
           const controls = Array.from(cell.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input"));
           const disabledControls = controls.filter((control) => control.disabled).length;
           expect(disabledControls, `${state} : contrôles désactivés`).toBe(state === "désactivé" ? controls.length : 0);
-          expect(element?.hasAttribute("aria-disabled"), `${state} : aria-disabled`).toBe(state === "désactivé");
-        });
-      }
+          // Les articles (carte agent, carte de module) n'ont pas de rôle et ne portent pas aria-disabled.
+          expect(element?.hasAttribute("aria-disabled"), `${state} : aria-disabled`).toBe(
+            element?.tagName !== "ARTICLE" && state === "désactivé",
+          );
+        }
+      });
+    },
+  );
+
+  it.each(THEMES.map((theme) => [theme.id, theme] as const))(
+    "rend la barre de commande Swarmify en erreur, avec un message écrit, dans le thème %s",
+    async (_id, theme) => {
+      const container = await render();
+      await chooseTheme(container, theme);
+      const page = pageRoot(container);
+      const cells = Array.from(page.querySelectorAll<HTMLElement>(`${SWARMIFY_SECTION} .ds-swarmify-cell[data-state="erreur"]`));
+      expect(cells, "cellules erreur").toHaveLength(1);
+
+      const bar = cells[0].querySelector<HTMLElement>(".ds-command-bar.is-error");
+      const input = bar?.querySelector<HTMLInputElement>('input[aria-label="Commande"]');
+      expect(bar, "barre en erreur").not.toBeNull();
+      expect(input?.getAttribute("aria-invalid"), "aria-invalid").toBe("true");
+
+      const messageId = input?.getAttribute("aria-describedby");
+      const message = messageId ? page.ownerDocument.getElementById(messageId) : null;
+      expect(message?.textContent, "message d'erreur").toContain("Erreur");
     },
   );
 
