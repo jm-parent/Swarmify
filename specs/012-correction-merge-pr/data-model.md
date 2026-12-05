@@ -46,14 +46,14 @@ Un fichier par review corrigée. Il porte le compteur de cycles et l'état du ve
 
 ## Alerte
 
-Pas de fichier dédié. Une alerte est une entrée dans la supervision (`deriveSupervision.ts`) avec un `kind` de `decision` ou `blocage`. Seuls ces deux types alertent (FR-025, FR-026). Un rapport d'arrêt sans décision reste sur la carte PR.
+Pas de fichier dédié. Une alerte est une entrée dans la supervision (`deriveSupervision.ts`) avec un `kind` de `decision` ou `blocage`. Tout arrêt crée une alerte `blocage` avec son rapport (FR-025). Un agent qui demande une décision crée une alerte `decision` (FR-026). Les succès n'alertent pas (FR-027).
 
 ## Machine d'états de la correction
 
 ```text
 en attente ──(lancement, verrou libre)──▶ en cours
 en cours ──(build, tests, contrôle OK)──▶ terminée
-en cours ──(zone sensible, conflit, cycles épuisés)──▶ arrêtée  (rapport)
+en cours ──(zone sensible, conflit, cycles épuisés)──▶ arrêtée  (rapport + alerte blocage)
 en cours ──(échec après délai + retry)──▶ alerte                (alerte)
 en cours ──(redémarrage)──▶ interrompue                         (alerte, FR-031)
 arrêtée | alerte | interrompue ──(relance humaine)──▶ en attente

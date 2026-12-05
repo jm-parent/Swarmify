@@ -18,12 +18,12 @@ Vérifier le flow sur une PR de test, sans attendre la fin de l'implémentation 
 ## Scénario 2 : arrêt sur zone sensible
 
 1. Préparer une tâche qui modifie `package.json`.
-2. Lancer la correction. Le cycle doit s'arrêter avec l'état `arrêtée` et un rapport sur la carte. Aucune alerte ne doit apparaître dans le bandeau de supervision (FR-025 : un arrêt reste un rapport).
+2. Lancer la correction. Le cycle doit s'arrêter avec l'état `arrêtée`, un rapport sur la carte, et une alerte `blocage` dans le bandeau de supervision (FR-025 : tout arrêt crée une alerte).
 
 ## Scénario 3 : alerte de décision après échec
 
 1. Faire échouer les tests sur la branche corrigée.
-2. Vérifier : un retry après `retryDelayMs`, puis une alerte `decision` dans le bandeau si l'échec persiste.
+2. Vérifier : un retry après `retryDelayMs`, puis une alerte `blocage` dans le bandeau si l'échec persiste (FR-035).
 
 ## Scénario 4 : redémarrage pendant une correction
 

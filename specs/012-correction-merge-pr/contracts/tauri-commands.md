@@ -18,9 +18,9 @@ Toutes les commandes ont `workspaceId` et `reviewId` validés par `is_valid_work
 | Événement | Charge utile | Émis quand |
 |-----------|--------------|------------|
 | `correction://updated` | `CorrectionRecord` | À chaque changement d'état ou de tâche. Le frontend remplace sa copie. |
-| `correction://alert` | `{ reviewId, kind: "decision" \| "blocage", message, agent? }` | Échec persistant après délai et retry (FR-035), ou besoin de décision. `agent` nomme l'agent qui s'en occupe (FR-034). |
+| `correction://alert` | `{ reviewId, kind: "decision" \| "blocage", message, agent? }` | Arrêt (`kind: "blocage"`), échec persistant après délai et retry (FR-035, `blocage`), ou besoin de décision (`decision`). `agent` nomme l'agent qui s'en occupe (FR-034). |
 
-Un arrêt sans décision n'émet que `correction://updated` avec `state: "arrêtée"`. Il ne crée pas d'alerte (FR-025).
+Un arrêt émet `correction://updated` avec `state: "arrêtée"` et `correction://alert` de type `blocage` (FR-025).
 
 ## Compatibilité
 
