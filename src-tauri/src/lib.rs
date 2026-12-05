@@ -32,6 +32,8 @@ pub fn run() {
                 dir: hooks_dir,
                 started_at_ms: hooks::now_ms(),
             });
+            let workspaces_root = app.path().app_data_dir()?.join("workspaces");
+            review_correction::interrupt_running_corrections(&workspaces_root);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
