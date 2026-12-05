@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-// @ts-expect-error TS2591 : @types/node n'est pas installé ; les modules sont lus à l'exécution, sans nouvelle dépendance.
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DesignSystemPage } from "./DesignSystemPage";
