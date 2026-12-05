@@ -818,6 +818,7 @@ fn start_correction_with(
                 dir,
                 &mut record,
                 cycle_limit_error(),
+                None,
                 emit_updated,
                 emit_alert,
             )?;
@@ -870,13 +871,14 @@ fn stop_with_blocage(
     dir: &Path,
     record: &mut CorrectionRecord,
     message: String,
+    agent: Option<String>,
     emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
     emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
 ) -> Result<(), String> {
     let alerte = Alerte {
         kind: AlerteKind::Blocage,
         message,
-        agent: None,
+        agent,
         question: None,
         options: Vec::new(),
         reponse: None,
@@ -933,6 +935,7 @@ fn report_dispatch_with(
                         dir,
                         &mut record,
                         cycle_limit_error(),
+                        None,
                         emit_updated,
                         emit_alert,
                     )?;
@@ -951,7 +954,13 @@ fn report_dispatch_with(
                     .filter(|motif| !motif.is_empty())
                     .unwrap_or(DISPATCH_REFUSED_MESSAGE)
                     .to_string();
-                stop_with_blocage(dir, &mut record, motif, emit_updated, emit_alert)?;
+                // Le plan émis est toujours le plan initial, dont l'orchestrateur porte le dispatch.
+                let lead = initial_dispatch_plan(workspace_id, review_id, dir)
+                    .agents
+                    .into_iter()
+                    .find(|agent| agent.role == AgentRole::Orchestrateur)
+                    .map(|agent| agent.name);
+                stop_with_blocage(dir, &mut record, motif, lead, emit_updated, emit_alert)?;
                 Ok(record)
             }
         }
@@ -1112,6 +1121,15 @@ fn resume_correction_with(
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
         check_resume(&record, &record.alertes)?;
+        if record.state == CorrectionState::Pending {
+            let plan = initial_dispatch_plan(workspace_id, review_id, dir);
+            validate_dispatch_plan(&plan.agents)?;
+            emit(&plan)?;
+        } else {
+            eprintln!(
+                "reprise de la correction {review_id} : le pipeline sera branché par les unités suivantes"
+            );
+        }
         if record
             .alertes
             .iter()
@@ -1122,15 +1140,6 @@ fn resume_correction_with(
                 .retain(|alerte| alerte.kind != AlerteKind::Blocage);
             record.updated_at = now_ms();
             write_correction_record(dir, &record)?;
-        }
-        if record.state == CorrectionState::Pending {
-            let plan = initial_dispatch_plan(workspace_id, review_id, dir);
-            validate_dispatch_plan(&plan.agents)?;
-            emit(&plan)?;
-        } else {
-            eprintln!(
-                "reprise de la correction {review_id} : le pipeline sera branché par les unités suivantes"
-            );
         }
         Ok(record)
     })?
@@ -1963,6 +1972,34 @@ mod tests {
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].0, AlerteKind::Blocage);
         assert_eq!(alerts[0].1, "Pas de terminal disponible");
+    }
+
+    #[test]
+    fn refused_report_names_the_orchestrateur_on_its_blocage_alert() {
+        let dir = TempDir::new("report-refused-agent");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(())).unwrap();
+        let alerted_agent = RefCell::new(None);
+
+        report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Refused,
+            None,
+            |_| Ok(()),
+            |alerte| {
+                *alerted_agent.borrow_mut() = alerte.agent.clone();
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(alerted_agent.borrow().as_deref(), Some("orchestrateur"));
+        let stored = read_correction_record(&dir.0).unwrap();
+        assert_eq!(stored.alertes[0].agent.as_deref(), Some("orchestrateur"));
     }
 
     #[test]

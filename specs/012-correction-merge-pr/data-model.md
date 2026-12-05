@@ -16,6 +16,7 @@ Un fichier par review corrigée. Il porte le compteur de cycles et l'état du ve
 | `triage` | liste de `Constat` | Un élément par constat du rapport. |
 | `tasks` | liste de `Tache` | Tâches données aux agents de dev. |
 | `rejected` | liste de `ConstatEcarte` | Constats écartés, avec justification (FR-003). |
+| `alertes` | liste d'`Alerte`, optionnel | Alertes ouvertes : `blocage` jusqu'à relance humaine acceptée, `decision` jusqu'à réponse. Absent quand vide. |
 | `createdAt`, `updatedAt` | entier (ms) | Horodatage Unix en ms, comme `now_ms`. |
 
 ## Constat
@@ -66,8 +67,9 @@ Pas de fichier dédié : les alertes sont stockées dans `correction.json`, dans
 en attente ──(lancement, verrou libre)──▶ en attente  (plan émis, attend le rapport du board)
 en attente ──(rapport `started` du board)──▶ en cours
 en attente ──(rapport `refused` du board)──▶ arrêtée  (rapport + alerte blocage)
+en attente ──(cycles épuisés au lancement ou au rapport started)──▶ arrêtée  (rapport + alerte blocage)
 en cours ──(build, tests, contrôle OK)──▶ terminée
-en cours ──(zone sensible, conflit, cycles épuisés)──▶ arrêtée  (rapport + alerte blocage)
+en cours ──(zone sensible, conflit, cycles épuisés au lancement ou au rapport started)──▶ arrêtée  (rapport + alerte blocage)
 en cours ──(échec après délai + retry)──▶ alerte                (alerte)
 en cours ──(décision demandée, FR-026)──▶ alerte                (alerte decision)
 alerte ──(réponse à la décision, relance de l'agent)──▶ en cours (FR-026)
