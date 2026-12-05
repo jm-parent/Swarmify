@@ -940,7 +940,8 @@ fn publish_in(
             reviewed_commit: proposal.reviewed_commit.clone(),
             link: html_url(stdout),
             reason: warning,
-            comment_id: comment_id(stdout),
+            // Seul un commentaire inline ouvre un fil (FR-021) : un commentaire général de la PR n'en a pas.
+            comment_id: comment_id(stdout).filter(|_| placement == Placement::Inline),
             placement: Some(placement),
             updated_at: now_ms(),
         },
@@ -1263,6 +1264,8 @@ mod tests {
         publish_in, publish_with_retry, read_publications, read_review_comments_in, reject_in,
         update_publications, write_control_publication_source, write_publications,
     };
+    use crate::review_correction::{Constat, ConstatStatus};
+    use crate::review_merge::corrected_threads;
     use crate::reviews::{PrRef, ReviewLocks};
 
     struct TempDir(PathBuf);
@@ -1663,6 +1666,42 @@ diff --git "a/x y.rs" "b/x y.rs"
         .unwrap();
         assert_eq!(published.placement, Placement::General);
         assert_eq!(published.state, ProposalState::Published);
+    }
+
+    #[test]
+    fn general_publication_comment_id_never_becomes_a_thread_target() {
+        let dir = publish_fixture("publish-general-thread", Some("c0ffee"));
+        fs::write(
+            dir.0.join(COMMENTS_FILE),
+            r#"{"version": 1, "comments": [{"reviewer": "security", "path": "src/a.ts", "line": 99, "body": "Général"}]}"#,
+        )
+        .unwrap();
+        let locks = ReviewLocks::default();
+        let id = proposal_id("security", "src/a.ts", 99, "Général");
+        let published = publish_in(
+            &locks,
+            "rev-general-thread",
+            &dir.0,
+            &known(),
+            &id,
+            view_open,
+            |_, _| {
+                Ok(r#"{"id": 555, "html_url": "https://github.test/pull/123#issuecomment-555"}"#
+                    .into())
+            },
+        )
+        .unwrap();
+        assert_eq!(published.placement, Placement::General);
+        assert_eq!(published.comment_id, None);
+        let constat = Constat {
+            id,
+            severity: None,
+            path: published.path,
+            line: published.line,
+            comment_id: published.comment_id,
+            status: ConstatStatus::Fixed,
+        };
+        assert!(corrected_threads(&[constat]).is_empty());
     }
 
     #[test]
