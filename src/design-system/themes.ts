@@ -12,6 +12,7 @@ export type PaletteToken =
   | "accentText"
   | "codex"
   | "codexText"
+  | "role"
   | "focus"
   | "border"
   | "glow";
@@ -39,6 +40,7 @@ export const THEMES: ThemeDefinition[] = [
       accentText: "#FA6232",
       codex: "#5B63E6",
       codexText: "#6B73E9",
+      role: "#B48CE0",
       focus: "#FA6232",
       border: "rgba(255, 255, 255, 0.14)",
       glow: "transparent",
@@ -58,6 +60,7 @@ export const THEMES: ThemeDefinition[] = [
       accentText: "#FF8A4C",
       codex: "#5B63E6",
       codexText: "#6870E8",
+      role: "#B48CE0",
       focus: "#5CE1FF",
       border: "rgba(124, 126, 255, 0.28)",
       glow: "rgba(255, 107, 44, 0.55)",
@@ -77,6 +80,7 @@ export const THEMES: ThemeDefinition[] = [
       accentText: "#B3400F",
       codex: "#4349C4",
       codexText: "#6065CD",
+      role: "#8A4FC4",
       focus: "#2B59D6",
       border: "rgba(28, 29, 25, 0.16)",
       glow: "transparent",

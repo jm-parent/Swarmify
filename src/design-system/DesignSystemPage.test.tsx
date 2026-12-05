@@ -392,4 +392,13 @@ describe("DesignSystemPage", () => {
       expect(page.querySelector(`${selector}.is-repos`), `${selector} repos`).not.toBeNull();
     }
   });
+
+  it("écrit l'état de la barre de commande en texte, en plus de sa bordure", async () => {
+    const container = await render();
+    const page = pageRoot(container);
+
+    const section = 'section[aria-labelledby="ds-section-swarmify"]';
+    expect(page.querySelector(`${section} .ds-command-bar.is-active`)?.textContent).toContain("Actif");
+    expect(page.querySelector(`${section} .ds-command-bar.is-repos`)?.textContent).toContain("Repos");
+  });
 });

@@ -1002,6 +1002,7 @@
   box-shadow: 0 0 14px var(--ds-glow);
 }
 
+/* Éléments Swarmify : sans règle is-repos, un élément garde son rendu de base, qui sert d'état repos. */
 .ds-page .ds-swarmify-element {
   display: flex;
   flex-direction: column;
@@ -1049,6 +1050,21 @@
 
 .ds-page .ds-command-bar.is-active {
   border-color: var(--ds-accent-text);
+}
+
+.ds-page .ds-command-state {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.ds-page .ds-command-bar.is-active .ds-command-state {
+  color: var(--ds-text);
 }
 
 .ds-page .ds-command-input {
@@ -1335,9 +1351,9 @@
   border-radius: inherit;
   overflow: hidden;
   pointer-events: none;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask: linear-gradient(currentColor 0 0) content-box, linear-gradient(currentColor 0 0);
   -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(currentColor 0 0) content-box, linear-gradient(currentColor 0 0);
   mask-composite: exclude;
 }
 

@@ -5,6 +5,7 @@ const TEXT_TOKENS = ["text", "textMuted", "accentText", "codexText"] as const;
 const BACKGROUND_TOKENS = ["bg", "surface"] as const;
 const HEX_COLOR = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 const WCAG_AA_NORMAL_TEXT = 4.5;
+const WCAG_NON_TEXT_CONTRAST = 3;
 
 function relativeLuminance(hex: string): number {
   const digits = hex.slice(1);
@@ -53,6 +54,19 @@ describe("thèmes du design system", () => {
             ).toBeGreaterThanOrEqual(WCAG_AA_NORMAL_TEXT);
           });
         }
+      }
+
+      for (const background of BACKGROUND_TOKENS) {
+        it(`role atteint ${WCAG_NON_TEXT_CONTRAST}:1 sur ${background}`, () => {
+          const roleColor = theme.palette.role;
+          const backgroundColor = theme.palette[background];
+
+          expect(roleColor).toMatch(HEX_COLOR);
+          expect(backgroundColor).toMatch(HEX_COLOR);
+          expect(
+            contrastRatio(roleColor, backgroundColor),
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_CONTRAST);
+        });
       }
     },
   );

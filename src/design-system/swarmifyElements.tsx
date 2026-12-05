@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { ThemeId } from "./themes";
 
 type ElementState = "actif" | "repos";
@@ -12,8 +12,6 @@ interface StateProps {
 const STATES: ElementState[] = ["repos", "actif"];
 const STATE_LABEL: Record<ElementState, string> = { repos: "Repos", actif: "Actif" };
 const TOOLS = ["+ Note", "+ Kanban", "+ Agent", "+ Groupe", "Exporter", "Importer"];
-// Couleur du rôle Backend (DESIGN.md), seule couleur de rôle affichée sur la page.
-const BACKEND_ROLE = "#B48CE0";
 
 const AGENTS: Array<{ provider: Provider; name: string; state: ElementState; output: string }> = [
   { provider: "Claude", name: "Frontend", state: "actif", output: "› Refactor du tableau de bord…" },
@@ -41,6 +39,10 @@ function CommandBar({ state, animated }: StateProps) {
   return (
     <div className={`ds-command-bar ${stateClass(state)}`} role="group" aria-label="Barre de commande">
       {animated && state === "actif" ? <span className="ds-anim-orb" aria-hidden="true" /> : null}
+      <span className="ds-command-state">
+        <span aria-hidden="true">{state === "actif" ? "●" : "○"}</span>
+        {STATE_LABEL[state]}
+      </span>
       <input className="ds-command-input" aria-label="Commande" placeholder="Entrée pour envoyer · @ pour cibler…" />
       <button type="button" className="ds-command-button">
         Étendre
@@ -56,7 +58,12 @@ function ToolRail({ state }: StateProps) {
   return (
     <div className={`ds-tool-rail ${stateClass(state)}`} role="toolbar" aria-label="Outils">
       {TOOLS.map((tool) => (
-        <button key={tool} type="button" className="ds-tool-button" aria-pressed={state === "actif" && tool === "+ Agent"}>
+        <button
+          key={tool}
+          type="button"
+          className="ds-tool-button"
+          aria-pressed={tool === "+ Agent" ? state === "actif" : undefined}
+        >
           {tool}
         </button>
       ))}
@@ -81,7 +88,7 @@ function ZoomControl({ state }: StateProps) {
 function GroupFrame({ state, animated }: StateProps) {
   const running = state === "actif" ? GROUP_MEMBERS.filter((member) => member.running).length : 0;
   return (
-    <div className={`ds-group-frame ${stateClass(state)}`} style={{ "--ds-role": BACKEND_ROLE } as CSSProperties}>
+    <div className={`ds-group-frame ${stateClass(state)}`}>
       {animated && state === "actif" ? <span className="ds-anim-beam" aria-hidden="true" /> : null}
       <div className="ds-group-label">
         <span className="ds-group-dot" aria-hidden="true" />
