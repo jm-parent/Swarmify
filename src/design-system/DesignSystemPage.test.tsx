@@ -1,12 +1,39 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+// @ts-expect-error TS2591 : @types/node n'est pas installé ; les modules sont lus à l'exécution, sans nouvelle dépendance.
+import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DesignSystemPage } from "./DesignSystemPage";
 import { THEMES, themeToCssVars, type ThemeDefinition, type ThemeId } from "./themes";
 
 // Hypothèse : toute animation décorative porte une classe commençant par ds-anim ou ds-neon.
 const ANIMATION_CLASS = /^ds-(anim|neon)/;
+const WCAG_NON_TEXT_CONTRAST = 3;
+const HEX_COLOR = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+// Titre rendu par famille FR-005 : sélecteur des titres et textes attendus, exacts et dans l'ordre.
+const FAMILY_TITLES: Array<{ family: string; selector: string; titles: string[] }> = [
+  { family: "boutons", selector: "#ds-section-buttons", titles: ["Boutons"] },
+  { family: "champs", selector: "#ds-section-fields", titles: ["Champs"] },
+  { family: "toggle", selector: 'tr[data-family="switch"] > th', titles: ["Bascule"] },
+  { family: "case à cocher", selector: 'tr[data-family="check"] > th', titles: ["Case à cocher"] },
+  { family: "radio", selector: 'tr[data-family="radio"] > th', titles: ["Groupe radio"] },
+  { family: "select", selector: 'tr[data-family="select"] > th', titles: ["Liste déroulante"] },
+  { family: "menu", selector: 'tr[data-family="menu"] > th', titles: ["Menu"] },
+  { family: "onglets", selector: 'tr[data-family="tabs"] > th', titles: ["Onglets"] },
+  {
+    family: "badges",
+    selector: 'section[aria-labelledby="ds-section-badges"] .ds-badge-label',
+    titles: ["En cours", "Terminé", "Erreur"],
+  },
+  { family: "chips", selector: 'tr[data-family="chip"] > th', titles: ["Filtre"] },
+  { family: "cartes", selector: "#ds-section-cards", titles: ["Cartes"] },
+  { family: "dialogues", selector: 'tr[data-family="dialog"] > th', titles: ["Dialogue"] },
+  { family: "popovers", selector: 'tr[data-family="popover"] > th', titles: ["Popover"] },
+  { family: "tooltips", selector: "#ds-section-tooltips", titles: ["Tooltips"] },
+  { family: "toasts", selector: "#ds-section-toasts", titles: ["Toasts"] },
+];
 
 let cleanups: Array<() => void> = [];
 
@@ -54,6 +81,20 @@ function animatedElements(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>("*")).filter((element) =>
     Array.from(element.classList).some((name) => ANIMATION_CLASS.test(name)),
   );
+}
+
+// Même calcul que themes.test.ts (non exporté) : luminance relative WCAG sur couleurs hexadécimales.
+function relativeLuminance(hex: string): number {
+  const digits = hex.slice(1);
+  const full = digits.length === 3 ? [...digits].map((c) => c + c).join("") : digits;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16) / 255);
+  const linear = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+function contrastRatio(a: string, b: string): number {
+  const [lighter, darker] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return (lighter + 0.05) / (darker + 0.05);
 }
 
 describe("DesignSystemPage", () => {
@@ -242,14 +283,18 @@ describe("DesignSystemPage", () => {
     await act(async () => {
       liveTrigger()?.click();
     });
+    const dialog = container.querySelector('.ds-overlay-live [role="dialog"]');
     expect(liveTrigger()?.getAttribute("aria-expanded")).toBe("true");
+    expect(dialog).not.toBeNull();
 
-    await chooseTheme(container, themeOf("neon"));
+    for (const theme of [themeOf("neon"), themeOf("sobre"), themeOf("atelier")]) {
+      await chooseTheme(container, theme);
 
-    expect(pageRoot(container).dataset.theme).toBe("neon");
-    expect(liveTrigger()?.getAttribute("aria-expanded"), "après changement de thème").toBe("true");
-    expect(container.querySelector(".ds-overlay-live")?.getAttribute("data-state")).toBe("ouvert");
-    expect(container.querySelector('.ds-overlay-live [role="dialog"]')).not.toBeNull();
+      expect(pageRoot(container).dataset.theme).toBe(theme.id);
+      expect(liveTrigger()?.getAttribute("aria-expanded"), `après ${theme.id}`).toBe("true");
+      expect(container.querySelector(".ds-overlay-live")?.getAttribute("data-state"), theme.id).toBe("ouvert");
+      expect(container.querySelector('.ds-overlay-live [role="dialog"]'), `même nœud après ${theme.id}`).toBe(dialog);
+    }
   });
 
   it("rend l'infobulle masquée puis visible, liée à son déclencheur par aria-describedby", async () => {
@@ -280,5 +325,52 @@ describe("DesignSystemPage", () => {
     const toasts = Array.from(row.querySelectorAll<HTMLElement>(".ds-toast"));
     expect(toasts.map((toast) => toast.querySelector(".ds-toast-label")?.textContent)).toEqual(["Info", "Succès", "Erreur"]);
     expect(toasts.map((toast) => toast.getAttribute("role"))).toEqual(["status", "status", "alert"]);
+  });
+
+  it.each(THEMES.map((theme) => [theme.id, theme] as const))(
+    "rend le titre de chaque famille FR-005 dans le thème %s",
+    async (_id, theme) => {
+      const container = await render();
+      await chooseTheme(container, theme);
+      const page = pageRoot(container);
+
+      expect(page.dataset.theme).toBe(theme.id);
+      for (const { family, selector, titles } of FAMILY_TITLES) {
+        const rendered = Array.from(page.querySelectorAll<HTMLElement>(selector)).map((element) =>
+          element.textContent?.trim(),
+        );
+        expect(rendered, family).toEqual(titles);
+      }
+    },
+  );
+
+  it.each(THEMES.map((theme) => [theme.id, theme] as const))(
+    "--ds-focus atteint 3:1 sur --ds-bg dans le thème %s (FR-013)",
+    async (_id, theme) => {
+      const container = await render();
+      await chooseTheme(container, theme);
+      const style = pageRoot(container).style;
+      const focus = style.getPropertyValue("--ds-focus");
+      const bg = style.getPropertyValue("--ds-bg");
+
+      expect(focus).toMatch(HEX_COLOR);
+      expect(bg).toMatch(HEX_COLOR);
+      expect(contrastRatio(focus, bg), `${theme.id} : ${focus} sur ${bg}`).toBeGreaterThanOrEqual(
+        WCAG_NON_TEXT_CONTRAST,
+      );
+    },
+  );
+
+  it("designSystem.css trace le focus clavier en var(--ds-focus) via :focus-visible", () => {
+    // Vite réécrit `new URL("./…", import.meta.url)` en chemin d'asset : on part de la chaîne brute.
+    const cssUrl = import.meta.url.replace(/[^/]*$/, "designSystem.css");
+    const cssPath = decodeURIComponent(cssUrl.replace(/^file:\/\/\/(?=[A-Za-z]:)/, "").replace(/^file:\/\//, ""));
+    const css = readFileSync(cssPath, "utf8") as string;
+    const rules = Array.from(css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g));
+    const focusRules = rules.filter(
+      ([, selector, body]) => selector.includes(":focus-visible") && /outline\s*:[^;]*var\(--ds-focus\)/.test(body),
+    );
+
+    expect(focusRules.length).toBeGreaterThan(0);
   });
 });
