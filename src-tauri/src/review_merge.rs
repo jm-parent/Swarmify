@@ -549,7 +549,10 @@ pub fn rebase_onto(
     new_head: &str,
 ) -> Result<Result<(), StopReason>, String> {
     // Déjà rebasée sur `new_head` (rejeu après une écriture perdue) : rejouer `cible..HEAD` dupliquerait les commits.
-    if git_stdout(worktree, &["merge-base", "--is-ancestor", new_head, "HEAD"]).is_ok() {
+    // Si `new_head` est ancêtre de la cible, la PR a été réécrite et a retiré des commits de la cible : il faut rebaser.
+    if git_stdout(worktree, &["merge-base", "--is-ancestor", new_head, "HEAD"]).is_ok()
+        && git_stdout(worktree, &["merge-base", "--is-ancestor", new_head, cible]).is_err()
+    {
         return Ok(Ok(()));
     }
     let head_before = git_stdout(worktree, &["rev-parse", "HEAD"])?;
@@ -1170,5 +1173,27 @@ deleted file mode 100644\n\
         assert_eq!(git_line(&dir, &["rev-parse", "HEAD"]), rebased);
         assert_eq!(git_line(&dir, &["rev-list", "--count", &format!("{new_head}..HEAD")]), "1");
         assert_eq!(git_line(&dir, &["show", "HEAD:b.txt"]), "mine");
+    }
+
+    #[test]
+    fn rebase_onto_drops_target_commits_that_a_rewritten_pr_no_longer_has() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("rebase-tests")
+            .join("rebase-rewritten");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        git_stdout(&dir, &["init", "-q"]).unwrap();
+        git_stdout(&dir, &["config", "user.name", "Test"]).unwrap();
+        git_stdout(&dir, &["config", "user.email", "test@example.com"]).unwrap();
+        let new_head = commit_file(&dir, "a.txt", "one", "pr head");
+        let cible = commit_file(&dir, "c.txt", "dropped", "target only");
+        commit_file(&dir, "b.txt", "mine", "correction");
+
+        assert!(matches!(rebase_onto(&dir, &cible, &new_head), Ok(Ok(()))));
+        assert_eq!(git_line(&dir, &["rev-parse", "HEAD^"]), new_head);
+        assert_eq!(git_line(&dir, &["log", "-1", "--format=%s"]), "correction");
+        assert_eq!(git_line(&dir, &["rev-list", "--count", &format!("{new_head}..HEAD")]), "1");
+        assert!(!dir.join("c.txt").exists());
     }
 }
