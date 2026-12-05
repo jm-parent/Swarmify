@@ -1404,6 +1404,7 @@ struct PrState {
     state: String,
     is_cross_repository: bool,
     head_ref_oid: String,
+    head_ref_name: String,
     base_ref_name: String,
 }
 
@@ -1417,7 +1418,7 @@ fn fetch_pr_state(pr: &PrRef) -> Result<PrState, String> {
         "--repo",
         &repo,
         "--json",
-        "state,isCrossRepository,headRefOid,baseRefName",
+        "state,isCrossRepository,headRefOid,headRefName,baseRefName",
     ])
     .map_err(gh_failure)?;
     serde_json::from_str(&body).map_err(|err| format!("réponse de gh pr view illisible : {err}"))
@@ -1451,30 +1452,153 @@ fn base_correction_config(cache: &str, base_ref: &str) -> Result<Option<Correcti
 }
 
 /// Porte de fusion (FR-010 à FR-012, T045) : contrôle de la PR, puis build, tests, zones sensibles et constats.
+/// Une PR déjà à la tête de la correction (FR-018) est fusionnée sans rejouer la porte.
 /// `Err` arrête la correction (fail closed) ; son texte nomme la cause.
 fn control_merge_gate(
     dir: &Path,
     workspace_root: &Path,
     outcome: &ControlReviewOutcome,
 ) -> Result<MergeDecision, String> {
-    let pr = read_pr_ref(dir).ok_or_else(|| "prRef absent de review.json".to_string())?;
-    validate_pr_ref(&pr.owner, &pr.repo, pr.number)?;
-    let reviewed = reviewed_commit(dir)?;
-    let state = fetch_pr_state(&pr)?;
-    if let Some(reason) = pr_pre_merge_stop(&state, &reviewed) {
+    let snapshot = read_merge_snapshot(dir)?;
+    if merge_target(&snapshot.state.head_ref_oid, &snapshot.reviewed, &snapshot.correction_head)
+        == MergeTarget::AlreadyMerged
+    {
+        return Ok(MergeDecision::Merge);
+    }
+    if let Some(reason) = pr_pre_merge_stop(&snapshot.state, &snapshot.reviewed) {
         return Err(reason);
     }
-    let cache = bare_cache_path(workspace_root, &pr.owner, &pr.repo);
-    let base_config = base_correction_config(path_str(&cache)?, &state.base_ref_name)?;
+    let cache = bare_cache_path(workspace_root, &snapshot.pr.owner, &snapshot.pr.repo);
+    let base_config = base_correction_config(path_str(&cache)?, &snapshot.state.base_ref_name)?;
     let worktree = dir.join(CORRECTION_WORKTREE);
     let settings = resolve_correction_settings(&worktree, base_config.as_ref());
     merge_decision_for(
         &settings,
         |command| run_step(&worktree, command),
         |ms| thread::sleep(Duration::from_millis(ms)),
-        || sensitive_files(&worktree, &reviewed),
+        || sensitive_files(&worktree, &snapshot.reviewed),
         outcome.blocking_findings as usize,
     )
+}
+
+/// Ce que la porte et la fusion comparent : la PR, la révision relue et la tête de la correction.
+struct MergeSnapshot {
+    pr: PrRef,
+    state: PrState,
+    reviewed: String,
+    correction_head: String,
+}
+
+fn read_merge_snapshot(dir: &Path) -> Result<MergeSnapshot, String> {
+    let pr = read_pr_ref(dir).ok_or_else(|| "prRef absent de review.json".to_string())?;
+    validate_pr_ref(&pr.owner, &pr.repo, pr.number)?;
+    let reviewed = reviewed_commit(dir)?;
+    let state = fetch_pr_state(&pr)?;
+    let correction_head = git_stdout(&dir.join(CORRECTION_WORKTREE), &["rev-parse", "HEAD"])?
+        .trim()
+        .to_string();
+    Ok(MergeSnapshot {
+        pr,
+        state,
+        reviewed,
+        correction_head,
+    })
+}
+
+/// Où en est la fusion, d'après les têtes de la PR, de la révision relue et de la correction (T032).
+/// Une correction sans commit (tête = révision relue) reste `Push` : `AlreadyMerged` sauterait la porte.
+#[derive(Debug, PartialEq, Eq)]
+enum MergeTarget {
+    AlreadyMerged,
+    Push,
+    Moved,
+}
+
+fn merge_target(pr_head: &str, reviewed: &str, correction_head: &str) -> MergeTarget {
+    if !correction_head.eq_ignore_ascii_case(reviewed) && pr_head.eq_ignore_ascii_case(correction_head) {
+        MergeTarget::AlreadyMerged
+    } else if pr_head.eq_ignore_ascii_case(reviewed) {
+        MergeTarget::Push
+    } else {
+        MergeTarget::Moved
+    }
+}
+
+/// Fusion (FR-018) : pousse la correction sur la branche de la PR. `Err` est le motif d'arrêt.
+fn finish_merge(dir: &Path, snapshot: &MergeSnapshot) -> Result<(), String> {
+    match merge_target(&snapshot.state.head_ref_oid, &snapshot.reviewed, &snapshot.correction_head) {
+        MergeTarget::AlreadyMerged => Ok(()),
+        MergeTarget::Moved => Err("la tête de la PR a changé pendant la correction".to_string()),
+        MergeTarget::Push => push_to_pr(dir, snapshot),
+    }
+}
+
+fn push_to_pr(dir: &Path, snapshot: &MergeSnapshot) -> Result<(), String> {
+    if let Some(reason) = pr_pre_merge_stop(&snapshot.state, &snapshot.reviewed) {
+        return Err(reason);
+    }
+    let worktree = dir.join(CORRECTION_WORKTREE);
+    validate_head_ref_name(&worktree, &snapshot.state.head_ref_name)?;
+    push_fast_forward(&worktree, "origin", &snapshot.state.head_ref_name)
+        .map_err(|err| format!("Git a refusé le fast-forward ({err})"))
+}
+
+fn validate_head_ref_name(worktree: &Path, name: &str) -> Result<(), String> {
+    let invalid = || format!("nom de branche de la PR invalide : {name}");
+    if name.is_empty() || name.starts_with('-') {
+        return Err(invalid());
+    }
+    git_stdout(worktree, &["check-ref-format", &format!("refs/heads/{name}")])
+        .map(|_| ())
+        .map_err(|_| invalid())
+}
+
+/// Arguments du fast-forward : jamais de `--force`, `-f` ni de refspec `+` (FR-018).
+fn fast_forward_args(remote: &str, branch: &str) -> [String; 3] {
+    ["push".into(), remote.into(), format!("HEAD:refs/heads/{branch}")]
+}
+
+fn push_fast_forward(worktree: &Path, remote: &str, branch: &str) -> Result<(), String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(worktree)
+        .args(fast_forward_args(remote, branch))
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|err| format!("git introuvable : {err}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let detail = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    Err(if detail.is_empty() {
+        "git a échoué sans message.".to_string()
+    } else {
+        detail
+    })
+}
+
+/// Passe le record à `terminée` après la fusion, puis émet `updated`.
+fn complete_record(
+    dir: &Path,
+    mut record: CorrectionRecord,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    if !record.state.can_move_to(CorrectionState::Done) {
+        return Err("passage à terminée refusé : la correction n'est pas en cours".to_string());
+    }
+    record.state = CorrectionState::Done;
+    record.updated_at = now_ms();
+    write_correction_record(dir, &record)?;
+    log_emit_failure("correction", emit_updated(&record));
+    Ok(record)
 }
 
 /// Décision à partir des étapes injectées : `verify` (build, puis tests), zones sensibles, constats.
@@ -1518,7 +1642,7 @@ fn is_still_gated(record: &CorrectionRecord, outcome: &ControlReviewOutcome) -> 
 }
 
 /// Applique la décision de la porte, seulement si le record est toujours `en cours` avec cette même issue.
-/// `Merge` n'écrit rien : la fusion (fast-forward, passage à `terminée`) relève de U17.
+/// `Merge` pousse la correction (fast-forward) puis passe le record à `terminée` ; un refus arrête la correction.
 fn apply_control_gate_decision(
     dir: &Path,
     workspace_id: &str,
@@ -1537,7 +1661,12 @@ fn apply_control_gate_decision(
             return Ok(record);
         }
         let motif = match decision {
-            Ok(MergeDecision::Merge) => return Ok(record),
+            Ok(MergeDecision::Merge) => {
+                match read_merge_snapshot(dir).and_then(|snapshot| finish_merge(dir, &snapshot)) {
+                    Ok(()) => return complete_record(dir, record, emit_updated),
+                    Err(motif) => motif,
+                }
+            }
             Ok(MergeDecision::Stop(reason)) => stop_phrase(&reason),
             Err(err) => err,
         };
@@ -2092,8 +2221,9 @@ mod tests {
         PrState, RETRY_DELAY_MS, Tache, TaskState,
         TaskResult, apply_task_result, base_correction_config, check_resume, commit_dev_task,
         correction_lock_key, create_correction_worktree, control_blocking_count, correction_branch,
-        dev_commit_message, git_stdout, initial_dispatch_plan,
-        interrupt_running_corrections, is_still_gated, merge_decision_for, order_tasks,
+        complete_record, dev_commit_message, fast_forward_args, finish_merge, git_stdout,
+        initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
+        merge_target, MergeSnapshot, MergeTarget, order_tasks, push_fast_forward,
         parse_correction_config,
         parse_triage, pr_pre_merge_stop, read_base_correction_config, read_correction_record,
         read_triage, record_control_review_outcome_with,
@@ -4021,6 +4151,7 @@ mod tests {
             state: state.into(),
             is_cross_repository: cross,
             head_ref_oid: head.into(),
+            head_ref_name: "feat".into(),
             base_ref_name: "main".into(),
         };
         assert_eq!(pr_pre_merge_stop(&pr("OPEN", false, "ABC123"), "abc123"), None);
@@ -4036,6 +4167,100 @@ mod tests {
             pr_pre_merge_stop(&pr("OPEN", false, "def456"), "abc123").as_deref(),
             Some("la tête de la PR a changé depuis la revue")
         );
+    }
+
+    #[test]
+    fn merge_target_pushes_a_moved_correction_and_recognises_an_already_pushed_one() {
+        assert_eq!(merge_target("abc", "abc", "def"), MergeTarget::Push);
+        assert_eq!(merge_target("def", "abc", "def"), MergeTarget::AlreadyMerged);
+        assert_eq!(merge_target("abc", "abc", "abc"), MergeTarget::Push);
+        assert_eq!(merge_target("xyz", "abc", "def"), MergeTarget::Moved);
+        assert_eq!(merge_target("xyz", "abc", "abc"), MergeTarget::Moved);
+    }
+
+    /// Dépôt distant bare avec `feat` au commit de base, et un clone de travail qui suit `origin`.
+    fn pr_branch_fixture(root: &Path) -> (PathBuf, PathBuf) {
+        let remote = root.join("remote.git");
+        git_stdout(root, &["init", "-q", "--bare", remote.to_str().unwrap()]).unwrap();
+        let work = root.join("work");
+        fs::create_dir_all(&work).unwrap();
+        git_stdout(&work, &["init", "-q"]).unwrap();
+        git_stdout(&work, &["config", "user.email", "dev@example.com"]).unwrap();
+        git_stdout(&work, &["config", "user.name", "Dev"]).unwrap();
+        git_stdout(&work, &["remote", "add", "origin", remote.to_str().unwrap()]).unwrap();
+        fs::write(work.join("a.txt"), "v1\n").unwrap();
+        git_stdout(&work, &["add", "-A"]).unwrap();
+        git_stdout(&work, &["commit", "-q", "-m", "base"]).unwrap();
+        git_stdout(&work, &["push", "-q", "origin", "HEAD:refs/heads/feat"]).unwrap();
+        (remote, work)
+    }
+
+    #[test]
+    fn push_fast_forward_moves_the_pr_branch_to_the_correction_head() {
+        let dir = TempDir::new("merge-push");
+        let (remote, work) = pr_branch_fixture(&dir.0);
+        fs::write(work.join("a.txt"), "v2\n").unwrap();
+        git_stdout(&work, &["commit", "-q", "-am", "correction"]).unwrap();
+        let head = git_stdout(&work, &["rev-parse", "HEAD"]).unwrap();
+
+        push_fast_forward(&work, "origin", "feat").unwrap();
+
+        assert_eq!(
+            git_in_cache(&remote, &["rev-parse", "refs/heads/feat"]),
+            head
+        );
+    }
+
+    #[test]
+    fn push_fast_forward_refuses_a_diverged_pr_branch_without_forcing() {
+        let dir = TempDir::new("merge-diverged");
+        let (remote, work) = pr_branch_fixture(&dir.0);
+        let base = git_stdout(&work, &["rev-parse", "HEAD"]).unwrap();
+        fs::write(work.join("a.txt"), "v3\n").unwrap();
+        git_stdout(&work, &["commit", "-q", "-am", "poussé ailleurs"]).unwrap();
+        git_stdout(&work, &["push", "-q", "origin", "HEAD:refs/heads/feat"]).unwrap();
+        let remote_head = git_in_cache(&remote, &["rev-parse", "refs/heads/feat"]);
+        git_stdout(&work, &["reset", "-q", "--hard", base.trim()]).unwrap();
+        fs::write(work.join("a.txt"), "v2\n").unwrap();
+        git_stdout(&work, &["commit", "-q", "-am", "correction"]).unwrap();
+
+        let err = push_fast_forward(&work, "origin", "feat").unwrap_err();
+
+        assert!(!err.is_empty());
+        assert_eq!(
+            git_in_cache(&remote, &["rev-parse", "refs/heads/feat"]),
+            remote_head
+        );
+        assert_eq!(
+            fast_forward_args("origin", "feat"),
+            ["push", "origin", "HEAD:refs/heads/feat"]
+        );
+    }
+
+    #[test]
+    fn finish_merge_on_an_already_pushed_correction_completes_the_record_without_pushing() {
+        let dir = TempDir::new("merge-sticky");
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        write_correction_record(&dir.0, &record).unwrap();
+        let snapshot = MergeSnapshot {
+            pr: pr_ref(),
+            state: PrState {
+                state: "OPEN".into(),
+                is_cross_repository: false,
+                head_ref_oid: "def456".into(),
+                head_ref_name: "feat".into(),
+                base_ref_name: "main".into(),
+            },
+            reviewed: "abc123".into(),
+            correction_head: "def456".into(),
+        };
+
+        finish_merge(&dir.0, &snapshot).unwrap();
+        let done = complete_record(&dir.0, record, |_| Ok(())).unwrap();
+
+        assert_eq!(done.state, CorrectionState::Done);
+        assert_eq!(read_correction_record(&dir.0).unwrap().state, CorrectionState::Done);
     }
 
     #[test]
