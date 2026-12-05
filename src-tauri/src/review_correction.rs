@@ -185,6 +185,9 @@ pub struct CorrectionRecord {
     pub triage: Vec<Constat>,
     pub tasks: Vec<Tache>,
     pub rejected: Vec<ConstatEcarte>,
+    /// Alertes de supervision ouvertes (`blocage` jusqu'à une relance humaine, `decision` jusqu'à réponse).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alertes: Vec<Alerte>,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -200,6 +203,7 @@ impl CorrectionRecord {
             triage: Vec::new(),
             tasks: Vec::new(),
             rejected: Vec::new(),
+            alertes: Vec::new(),
             created_at: now,
             updated_at: now,
         }
@@ -797,10 +801,12 @@ fn start_correction_with(
     review_id: &str,
     locks: &CorrectionLocks,
     emit: impl FnOnce(&DispatchPlan) -> Result<(), String>,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
 ) -> Result<CorrectionRecord, String> {
     let key = correction_lock_key(dir, workspace_id, review_id);
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
-        let record = start_record(dir, review_id)?;
+        let mut record = start_record(dir, review_id)?;
         if record.state != CorrectionState::Pending {
             return Ok(record);
         }
@@ -808,6 +814,13 @@ fn start_correction_with(
         validate_dispatch_plan(&plan.agents)?;
         let mut probe = record.clone();
         if !probe.begin_cycle(&reviewed_commit(dir)?) {
+            stop_with_blocage(
+                dir,
+                &mut record,
+                cycle_limit_error(),
+                emit_updated,
+                emit_alert,
+            )?;
             return Err(cycle_limit_error());
         }
         emit(&plan)?;
@@ -822,16 +835,59 @@ pub(crate) fn start_correction_in(
     review_id: &str,
 ) -> Result<CorrectionRecord, String> {
     let dir = review_dir(app, workspace_id, review_id)?;
-    start_correction_with(&dir, workspace_id, review_id, locks, |plan| {
-        app.emit(CORRECTION_DISPATCH_EVENT, plan)
-            .map_err(|err| err.to_string())
-    })
+    start_correction_with(
+        &dir,
+        workspace_id,
+        review_id,
+        locks,
+        |plan| {
+            app.emit(CORRECTION_DISPATCH_EVENT, plan)
+                .map_err(|err| err.to_string())
+        },
+        |record| emit_correction_updated(app, record),
+        |alerte| emit_correction_alert(app, review_id, alerte),
+    )
 }
 
 /// Émetteur unique de `correction://updated` : chaque changement d'état ou de tâche passe par ici (FR-024).
 fn emit_correction_updated(app: &AppHandle, record: &CorrectionRecord) -> Result<(), String> {
     app.emit(CORRECTION_UPDATED_EVENT, record)
         .map_err(|err| err.to_string())
+}
+
+/// Émetteur unique de `correction://alert` (FR-025, FR-034).
+fn emit_correction_alert(app: &AppHandle, review_id: &str, alerte: &Alerte) -> Result<(), String> {
+    app.emit(
+        CORRECTION_ALERT_EVENT,
+        CorrectionAlertEvent { review_id, alerte },
+    )
+    .map_err(|err| err.to_string())
+}
+
+/// Arrête la correction sur une alerte `blocage` persistée puis émise (FR-025, FR-034).
+/// L'écriture précède les émissions : une alerte émise est toujours présente dans `correction.json`.
+fn stop_with_blocage(
+    dir: &Path,
+    record: &mut CorrectionRecord,
+    message: String,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
+) -> Result<(), String> {
+    let alerte = Alerte {
+        kind: AlerteKind::Blocage,
+        message,
+        agent: None,
+        question: None,
+        options: Vec::new(),
+        reponse: None,
+    };
+    record.state = CorrectionState::Stopped;
+    record.updated_at = now_ms();
+    record.alertes.push(alerte.clone());
+    write_correction_record(dir, record)?;
+    log_emit_failure("correction", emit_updated(record));
+    log_emit_failure("alerte de blocage", emit_alert(&alerte));
+    Ok(())
 }
 
 /// Charge utile de `correction://alert` : le contrat y ajoute `reviewId` à l'alerte.
@@ -873,6 +929,13 @@ fn report_dispatch_with(
         match outcome {
             DispatchOutcome::Started => {
                 if !record.begin_cycle(&reviewed_commit(dir)?) {
+                    stop_with_blocage(
+                        dir,
+                        &mut record,
+                        cycle_limit_error(),
+                        emit_updated,
+                        emit_alert,
+                    )?;
                     return Err(cycle_limit_error());
                 }
                 record.state = CorrectionState::Running;
@@ -888,21 +951,7 @@ fn report_dispatch_with(
                     .filter(|motif| !motif.is_empty())
                     .unwrap_or(DISPATCH_REFUSED_MESSAGE)
                     .to_string();
-                record.state = CorrectionState::Stopped;
-                record.updated_at = now_ms();
-                write_correction_record(dir, &record)?;
-                log_emit_failure("correction", emit_updated(&record));
-                log_emit_failure(
-                    "alerte de blocage",
-                    emit_alert(&Alerte {
-                        kind: AlerteKind::Blocage,
-                        message: motif,
-                        agent: None,
-                        question: None,
-                        options: Vec::new(),
-                        reponse: None,
-                    }),
-                );
+                stop_with_blocage(dir, &mut record, motif, emit_updated, emit_alert)?;
                 Ok(record)
             }
         }
@@ -1060,10 +1109,20 @@ fn resume_correction_with(
 ) -> Result<CorrectionRecord, String> {
     let key = correction_lock_key(dir, workspace_id, review_id);
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
-        let record = read_correction_in(dir)?
+        let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
-        // Les alertes ne sont pas encore persistées : aucune alerte ouverte ne peut exister à ce stade.
-        check_resume(&record, &[])?;
+        check_resume(&record, &record.alertes)?;
+        if record
+            .alertes
+            .iter()
+            .any(|alerte| alerte.kind == AlerteKind::Blocage)
+        {
+            record
+                .alertes
+                .retain(|alerte| alerte.kind != AlerteKind::Blocage);
+            record.updated_at = now_ms();
+            write_correction_record(dir, &record)?;
+        }
         if record.state == CorrectionState::Pending {
             let plan = initial_dispatch_plan(workspace_id, review_id, dir);
             validate_dispatch_plan(&plan.agents)?;
@@ -1137,16 +1196,7 @@ pub async fn report_correction_dispatch(
             outcome,
             message,
             |record| emit_correction_updated(&app, record),
-            |alerte| {
-                app.emit(
-                    CORRECTION_ALERT_EVENT,
-                    CorrectionAlertEvent {
-                        review_id: &review_id,
-                        alerte,
-                    },
-                )
-                .map_err(|err| err.to_string())
-            },
+            |alerte| emit_correction_alert(&app, &review_id, alerte),
         )
     })
     .await
@@ -1517,6 +1567,41 @@ mod tests {
     }
 
     #[test]
+    fn persisted_alerts_round_trip_in_camel_case() {
+        let dir = TempDir::new("alerts-round-trip");
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1_000);
+        record.state = CorrectionState::Stopped;
+        record.alertes.push(Alerte {
+            kind: AlerteKind::Blocage,
+            message: "Limite atteinte".into(),
+            agent: Some("dev-1".into()),
+            question: None,
+            options: Vec::new(),
+            reponse: None,
+        });
+
+        write_correction_record(&dir.0, &record).unwrap();
+        let json: Value =
+            serde_json::from_str(&fs::read_to_string(dir.0.join(CORRECTION_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(json["alertes"][0]["kind"], "blocage");
+        assert_eq!(json["alertes"][0]["agent"], "dev-1");
+        assert!(json["alertes"][0].get("question").is_none());
+        assert_eq!(read_correction_record(&dir.0).unwrap(), record);
+    }
+
+    #[test]
+    fn correction_json_without_alertes_still_loads() {
+        let dir = TempDir::new("alerts-legacy");
+        write_correction_record(&dir.0, &CorrectionRecord::new("rev-1", "abc123", 1)).unwrap();
+        let body = fs::read_to_string(dir.0.join(CORRECTION_FILE)).unwrap();
+        assert!(!body.contains("alertes"));
+
+        let record = read_correction_record(&dir.0).unwrap();
+        assert!(record.alertes.is_empty());
+    }
+
+    #[test]
     fn resume_is_accepted_only_from_stopped_alert_or_interrupted() {
         let mut record = CorrectionRecord::new("rev-4", "abc", 1);
         for state in [
@@ -1785,7 +1870,7 @@ mod tests {
 
         let failed = start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
             Err("boom".into())
-        });
+        }, |_| Ok(()), |_| Ok(()));
 
         assert!(failed.unwrap_err().contains("boom"));
         let pending = read_correction_record(&dir.0).unwrap();
@@ -1797,7 +1882,7 @@ mod tests {
         let started = start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |plan| {
             emitted_agents.set(plan.agents.len());
             Ok(())
-        })
+        }, |_| Ok(()), |_| Ok(()))
         .unwrap();
 
         assert_eq!(emitted_agents.get(), 2);
@@ -1811,7 +1896,7 @@ mod tests {
         let dir = TempDir::new("report-started");
         fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
         let locks = CorrectionLocks::default();
-        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(())).unwrap();
 
         let running = report_dispatch_with(
             &dir.0,
@@ -1847,7 +1932,7 @@ mod tests {
         let dir = TempDir::new("report-refused");
         fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
         let locks = CorrectionLocks::default();
-        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(())).unwrap();
         let alerts = RefCell::new(Vec::new());
         let updates = Cell::new(0);
 
@@ -1885,7 +1970,7 @@ mod tests {
         let dir = TempDir::new("report-refused-default");
         fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
         let locks = CorrectionLocks::default();
-        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(())).unwrap();
         let message = RefCell::new(String::new());
 
         report_dispatch_with(
@@ -1911,7 +1996,7 @@ mod tests {
         let dir = TempDir::new("resume-pending");
         fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
         let locks = CorrectionLocks::default();
-        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(())).unwrap();
         let emitted = Cell::new(0);
 
         let resumed = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |plan| {
@@ -1925,20 +2010,172 @@ mod tests {
     }
 
     #[test]
-    fn start_is_refused_when_the_cycle_limit_is_reached_on_this_commit() {
-        let dir = TempDir::new("start-cycle-limit");
+    fn cycle_limit_stops_the_correction_with_a_blocage_alert() {
+        let dir = TempDir::new("start-cycle-blocage");
         fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
         let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
         record.state = CorrectionState::Pending;
         record.cycles = CYCLE_LIMIT;
         write_correction_record(&dir.0, &record).unwrap();
         let locks = CorrectionLocks::default();
+        let alerts = RefCell::new(Vec::new());
+        let updates = Cell::new(0);
 
-        let refused = start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
-            panic!("un plan ne doit pas partir au-delà de la limite de cycles")
-        });
+        let refused = start_correction_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            |_| panic!("un plan ne doit pas partir au-delà de la limite de cycles"),
+            |_| {
+                updates.set(updates.get() + 1);
+                Ok(())
+            },
+            |alerte| {
+                alerts.borrow_mut().push((alerte.kind, alerte.message.clone()));
+                Ok(())
+            },
+        );
+
+        let error = refused.unwrap_err();
+        assert!(error.contains("limite"));
+        let stored = read_correction_record(&dir.0).unwrap();
+        assert_eq!(stored.state, CorrectionState::Stopped);
+        assert_eq!(stored.alertes.len(), 1);
+        assert_eq!(stored.alertes[0].kind, AlerteKind::Blocage);
+        assert_eq!(stored.alertes[0].message, error);
+        assert_eq!(stored.alertes[0].agent, None);
+        assert_eq!(updates.get(), 1);
+        let alerts = alerts.borrow();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].1, error);
+    }
+
+    #[test]
+    fn started_report_at_the_cycle_limit_also_stops_with_a_blocage_alert() {
+        let dir = TempDir::new("report-started-cycle-limit");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Pending;
+        record.cycles = CYCLE_LIMIT;
+        write_correction_record(&dir.0, &record).unwrap();
+        let locks = CorrectionLocks::default();
+        let alerts = Cell::new(0);
+
+        let refused = report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Started,
+            None,
+            |_| Ok(()),
+            |_| {
+                alerts.set(alerts.get() + 1);
+                Ok(())
+            },
+        );
 
         assert!(refused.unwrap_err().contains("limite"));
+        let stored = read_correction_record(&dir.0).unwrap();
+        assert_eq!(stored.state, CorrectionState::Stopped);
+        assert_eq!(stored.alertes.len(), 1);
+        assert_eq!(alerts.get(), 1);
+    }
+
+    #[test]
+    fn finished_task_adds_no_alert() {
+        let dir = TempDir::new("alerts-success");
+        write_correction_record(&dir.0, &running_with_task()).unwrap();
+        let locks = CorrectionLocks::default();
+        let result = TaskResult {
+            task_id: "t1".into(),
+            agent: "dev-1".into(),
+            state: TaskState::Done,
+            commit_sha: Some("def456".into()),
+        };
+
+        let record = record_task_result_with(&dir.0, "ws-1", "rev-1", &locks, &result, |_| Ok(()))
+            .unwrap();
+
+        assert!(record.alertes.is_empty());
+        let body = fs::read_to_string(dir.0.join(CORRECTION_FILE)).unwrap();
+        assert!(!body.contains("alertes"));
+    }
+
+    #[test]
+    fn blocage_alert_survives_a_refused_resume_and_an_accepted_one_removes_it() {
+        let dir = TempDir::new("resume-blocage");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.alertes.push(blocage("Terminal perdu"));
+        write_correction_record(&dir.0, &record).unwrap();
+
+        let refused = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
+            panic!("une reprise refusée n'émet pas de plan")
+        });
+
+        assert!(refused.is_err());
+        assert_eq!(
+            read_correction_record(&dir.0).unwrap().alertes,
+            record.alertes
+        );
+
+        record.state = CorrectionState::Stopped;
+        write_correction_record(&dir.0, &record).unwrap();
+        let resumed = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
+            panic!("une reprise arrêtée n'émet pas de plan")
+        })
+        .unwrap();
+
+        assert_eq!(resumed.state, CorrectionState::Stopped);
+        assert!(resumed.alertes.is_empty());
+        assert_eq!(read_correction_record(&dir.0).unwrap(), resumed);
+    }
+
+    #[test]
+    fn persisted_open_decision_still_refuses_resume() {
+        let dir = TempDir::new("resume-decision");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Alert;
+        record.alertes.push(Alerte {
+            kind: AlerteKind::Decision,
+            message: "Choisir une option".into(),
+            agent: None,
+            question: Some("Quelle option ?".into()),
+            options: vec![AlerteOption {
+                id: "a".into(),
+                libelle: "Option A".into(),
+            }],
+            reponse: None,
+        });
+        record.alertes.push(blocage("Terminal perdu"));
+        write_correction_record(&dir.0, &record).unwrap();
+
+        let refused = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
+            panic!("une décision ouverte n'émet pas de plan")
+        });
+
+        assert!(refused.unwrap_err().contains("décision"));
+        assert_eq!(
+            read_correction_record(&dir.0).unwrap().alertes,
+            record.alertes
+        );
+    }
+
+    fn blocage(message: &str) -> Alerte {
+        Alerte {
+            kind: AlerteKind::Blocage,
+            message: message.into(),
+            agent: Some("dev-1".into()),
+            question: None,
+            options: Vec::new(),
+            reponse: None,
+        }
     }
 
     #[test]

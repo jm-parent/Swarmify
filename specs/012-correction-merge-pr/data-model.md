@@ -49,7 +49,7 @@ Un fichier par review corrigée. Il porte le compteur de cycles et l'état du ve
 
 ## Alerte
 
-Pas de fichier dédié. Une alerte est une entrée dans la supervision (`deriveSupervision.ts`) avec un `kind` de `decision` ou `blocage`. Tout arrêt crée une alerte `blocage` avec son rapport (FR-025). Un échec de fil après merge (FR-022) crée aussi une alerte `blocage`. Un agent qui demande une décision crée une alerte `decision` immédiatement, sans délai ni retry (FR-026, FR-035). Les succès n'alertent pas (FR-027).
+Pas de fichier dédié : les alertes sont stockées dans `correction.json`, dans le champ `alertes` (absent tant qu'il est vide). Une alerte est une entrée dans la supervision (`deriveSupervision.ts`) avec un `kind` de `decision` ou `blocage`. Tout arrêt crée une alerte `blocage` avec son rapport (FR-025). Un échec de fil après merge (FR-022) crée aussi une alerte `blocage`. Un agent qui demande une décision crée une alerte `decision` immédiatement, sans délai ni retry (FR-026, FR-035). Les succès n'alertent pas (FR-027). Une alerte `blocage` reste active jusqu'à une relance humaine acceptée, qui la retire de `correction.json` ; aucune commande dédiée ne la retire (FR-028).
 
 | Champ | Type | Règle |
 |-------|------|-------|
