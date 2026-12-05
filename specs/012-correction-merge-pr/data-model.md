@@ -37,6 +37,8 @@ Un fichier par review corrigée. Il porte le compteur de cycles et l'état du ve
 | `agent` | texte | Nom de l'agent de dev affiché sur la carte (FR-034). |
 | `state` | `en attente` \| `en cours` \| `terminée` \| `échec` | Un échec déclenche le délai et le retry (FR-035). |
 | `commitSha` | texte, optionnel | Renseigné une fois le commit fait. |
+| `fichiers` | liste de texte, optionnel | Fichiers touchés par la tâche, utilisés pour séquencer les tâches qui partagent un fichier. |
+| `dependsOn` | liste de texte, optionnel | Identifiants des tâches à terminer avant celle-ci. Calculé par l'ordonnancement. |
 
 ## ConstatEcarte
 

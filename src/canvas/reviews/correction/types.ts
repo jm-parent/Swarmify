@@ -21,6 +21,8 @@ export interface Tache {
   agent: string;
   state: TacheState;
   commitSha?: string;
+  fichiers?: string[];
+  dependsOn?: string[];
 }
 
 export interface ConstatEcarte {
@@ -61,5 +63,20 @@ export interface CorrectionAlertPayload extends Omit<Alerte, "reponse"> {
   reviewId: string;
 }
 
+export type DispatchRole = "orchestrateur" | "dev" | "architecte";
+
+export interface DispatchAgent {
+  role: DispatchRole;
+  name: string;
+  brief: string;
+}
+
+export interface DispatchPlan {
+  workspaceId: string;
+  reviewId: string;
+  agents: DispatchAgent[];
+}
+
 export const CORRECTION_UPDATED_EVENT = "correction://updated";
 export const CORRECTION_ALERT_EVENT = "correction://alert";
+export const CORRECTION_DISPATCH_EVENT = "correction://dispatch";

@@ -386,3 +386,39 @@ register<AddReviewerArgs, ChatContext>({
   },
 });
 
+interface AddCorrectionAgentArgs {
+  name: string;
+  role: CorrectionRole;
+  brief: string;
+}
+
+const CORRECTION_ROLES = ["orchestrateur", "dev", "architecte"] as const;
+type CorrectionRole = (typeof CORRECTION_ROLES)[number];
+
+// Commande interne du dispatch de correction : même garde-fou que checkBriefPath, car le brief finit dans une commande PowerShell.
+register<AddCorrectionAgentArgs, ChatContext>({
+  name: "add_correction_agent",
+  description: "Crée la carte d'un agent de correction. Commande interne du dispatch : ne pas l'appeler directement.",
+  internal: true,
+  args: [
+    { name: "name", type: "string", required: true, description: "Nom de l'agent" },
+    { name: "role", type: "enum", required: true, values: CORRECTION_ROLES, description: "Rôle de l'agent" },
+    { name: "brief", type: "string", required: true, description: "Chemin absolu du brief de l'agent" },
+  ],
+  resolve: ({ brief }) => {
+    if (!/^([A-Za-z]:)?[\\/]/.test(brief) || /\p{Cc}|["$`]/u.test(brief)) {
+      throw new Error(`Chemin de brief invalide : « ${brief} ».`);
+    }
+    return { ok: true };
+  },
+  run: ({ name, role, brief }, ctx) => {
+    const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
+    ctx.store.getState().updateCard(id, {
+      title: name,
+      terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: crypto.randomUUID() },
+      startCommand: `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".`,
+    });
+    return { name: "add_correction_agent", status: "done", message: `Agent ${name} créé.`, cardId: id };
+  },
+});
+

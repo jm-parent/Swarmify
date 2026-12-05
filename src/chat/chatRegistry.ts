@@ -6,12 +6,24 @@ import { createChatStore, type ChatState } from "./chatStore";
 // Un fil par workspace, gardé en mémoire tant que le workspace est ouvert : l'écran Historique le lit sans que le board soit affiché.
 const stores = new Map<string, StoreApi<ChatState>>();
 const contexts = new Map<string, ChatContext>();
+const contextListeners = new Map<string, Set<() => void>>();
 const detachers = new Map<string, () => void>();
 let listening = false;
 
 // Le board d'un workspace enregistre son contexte (store du board, cadrage) pour que le chat agisse dessus.
 export function setChatContext(workspaceId: string, ctx: ChatContext) {
   contexts.set(workspaceId, ctx);
+  for (const listener of contextListeners.get(workspaceId) ?? []) listener();
+}
+
+// Prévient à chaque enregistrement du contexte : le même board peut le ré-enregistrer, l'écouteur doit donc tolérer des appels répétés.
+export function onChatContextSet(workspaceId: string, listener: () => void): () => void {
+  const set = contextListeners.get(workspaceId) ?? new Set<() => void>();
+  set.add(listener);
+  contextListeners.set(workspaceId, set);
+  return () => {
+    set.delete(listener);
+  };
 }
 
 export function getChatContext(workspaceId: string): ChatContext | undefined {
@@ -63,4 +75,5 @@ export function forgetChat(workspaceId: string) {
   detachers.delete(workspaceId);
   stores.delete(workspaceId);
   contexts.delete(workspaceId);
+  contextListeners.delete(workspaceId);
 }
