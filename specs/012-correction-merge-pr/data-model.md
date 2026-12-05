@@ -1,0 +1,71 @@
+# Modèle de données : Correction et fusion de PR (spec 012)
+
+Tous les fichiers sont écrits avec `write_atomic` et sérialisés en camelCase, comme `review.json`. Ils vivent dans le dossier de la review, à côté de `review.json` et `publications.json`.
+
+## CorrectionRecord (`correction.json`)
+
+Un fichier par review corrigée. Il porte le compteur de cycles et l'état du verrou.
+
+| Champ | Type | Règle |
+|-------|------|-------|
+| `version` | entier | `1`. Un autre numéro est refusé à la lecture, comme pour `review.json`. |
+| `reviewId` | texte | Identifiant de la review. |
+| `headSha` | texte | Tête de branche de la PR au moment du cycle. Un nouveau push remet `cycles` à zéro (FR-032). |
+| `state` | `en attente` \| `en cours` \| `terminée` \| `arrêtée` \| `interrompue` \| `alerte` | Voir la machine d'états ci-dessous. |
+| `cycles` | entier 0 à 2 | Nombre de cycles de correction sur ce `headSha`. Plafond : 2 (FR-032). |
+| `triage` | liste de `Constat` | Un élément par constat du rapport. |
+| `tasks` | liste de `Tache` | Tâches données aux agents de dev. |
+| `rejected` | liste de `ConstatEcarte` | Constats écartés, avec justification (FR-003). |
+| `createdAt`, `updatedAt` | entier (ms) | Horodatage Unix en ms, comme `now_ms`. |
+
+## Constat
+
+| Champ | Type | Règle |
+|-------|------|-------|
+| `id` | texte | Identifiant du constat dans le rapport du reviewer. |
+| `severity` | `bloquant` \| `majeur` \| `mineur` | Seuls `bloquant` et `majeur` entrent dans le périmètre (FR-002). |
+| `path`, `line` | texte, entier | Emplacement dans la PR. |
+| `status` | `a_traiter` \| `corrige` \| `ecarte` \| `echec` | Mis à jour à chaque tâche. |
+
+## Tache
+
+| Champ | Type | Règle |
+|-------|------|-------|
+| `id` | texte | Identifiant de tâche. |
+| `constatIds` | liste de texte | Constats couverts. Plusieurs constats peuvent partager une tâche. |
+| `agent` | texte | Nom de l'agent de dev affiché sur la carte (FR-034). |
+| `state` | `en attente` \| `en cours` \| `terminée` \| `échec` | Un échec déclenche le délai et le retry (FR-035). |
+| `commitSha` | texte, optionnel | Renseigné une fois le commit fait. |
+
+## ConstatEcarte
+
+| Champ | Type | Règle |
+|-------|------|-------|
+| `constatId` | texte | Constat écarté. |
+| `justification` | texte | Obligatoire, non vide. Affichée dans le rapport (FR-003). |
+
+## Alerte
+
+Pas de fichier dédié. Une alerte est une entrée dans la supervision (`deriveSupervision.ts`) avec un `kind` de `decision` ou `blocage`. Seuls ces deux types alertent (FR-025, FR-026). Un rapport d'arrêt sans décision reste sur la carte PR.
+
+## Machine d'états de la correction
+
+```text
+en attente ──(lancement, verrou libre)──▶ en cours
+en cours ──(build, tests, contrôle OK)──▶ terminée
+en cours ──(zone sensible, conflit, cycles épuisés)──▶ arrêtée  (rapport)
+en cours ──(échec après délai + retry)──▶ alerte                (alerte)
+en cours ──(redémarrage)──▶ interrompue                         (alerte, FR-031)
+arrêtée | alerte | interrompue ──(relance humaine)──▶ en attente
+```
+
+Règle : `cycles` n'augmente qu'au lancement d'un cycle. Il passe de 1 à 2 au second cycle, et une alerte est créée si un troisième est demandé.
+
+## Config du workspace
+
+Lue depuis la branche de base, jamais depuis la PR (FR-008). Format dans [research.md](./research.md), section 1.
+
+| Champ | Type | Règle |
+|-------|------|-------|
+| `build`, `test` | texte, optionnel | Remplace la détection automatique si présent. |
+| `retryDelayMs` | entier, optionnel | Défaut 2000 (FR-035). |
