@@ -86,7 +86,7 @@ Décisions de l'agent (à valider) :
 ## 6bis. Décisions prises pendant le brainstorm
 
 - **Périmètre V1 = le pitch uniquement.** Pas de cartes web, calendrier, dessin, Mission Map, mode Yolo, multi-comptes, ni catalogue de 34 CLIs. Symvibe sert de référence pour la V2+.
-- **Statut « attend une décision » = hooks** dans la config de chaque CLI (`~/.claude/settings.json`, `~/.codex/hooks.json`) qui écrivent sur un canal local. Le hook est l'application elle-même, lancée avec `--swarmify-hook <événement>` (et non un script PowerShell/Node), voir [specs/004-supervision-status/research.md](../../../specs/004-supervision-status/research.md). La config d'origine est sauvegardée avant modification et la désactivation est possible depuis l'app.
+- **Statut « attend une décision » = hooks** dans la config de chaque CLI (`~/.claude/settings.json`, `~/.codex/hooks.json`) qui écrivent sur un canal local. Le hook est l'application elle-même, lancée avec `--swarmify-hook <événement>` (pas de script PowerShell/Node, pas de `.sh`), voir [specs/004-supervision-status/research.md](../../../specs/004-supervision-status/research.md). La config d'origine est sauvegardée avant modification et la désactivation est possible depuis l'app.
 - **Réouverture = reprise.** Chaque carte Agent stocke l'identifiant de conversation de sa CLI et la relance à la réouverture (`claude --resume <id>`, équivalent Codex et Copilot CLI). Les processus ne survivent pas à la fermeture de l'app.
 - **CLIs V1** : Claude Code, Codex, Copilot CLI, shell (PowerShell, CMD, WSL, Git Bash).
 - **Dictée vocale** (push-to-talk Whisper) : reportée en V2.

@@ -11,10 +11,10 @@ SpecKit cadre le quoi (idée, spec, plan, tâches). Superpowers exécute le comm
 | 2. `/speckit-specify` | SpecKit | `specs/<id>/spec.md` |
 | 3. `/speckit-clarify` | SpecKit | questions ouvertes résolues |
 | 4. `/speckit-plan` | SpecKit | `specs/<id>/plan.md` |
-| 5. `/speckit-tasks` | SpecKit | `specs/<id>/tasks.md` |
+| 5. `/speckit-tasks` | SpecKit | `specs/<id>/tasks.md`, avec les vagues et les lanes parallèles (fichiers disjoints) |
 | 6. `/speckit-analyze` | SpecKit | rapport de cohérence spec / plan / tâches, à corriger avant exécution |
 | 6b. Cartographie : lire `graphify-out/GRAPH_REPORT.md`, ou `graphify query "<question>"` | graphify | repérer les modules, dépendances et hubs concernés avant de spécifier |
-| 7. Worktree, TDD, exécution par subagents | Superpowers | code et tests, une tâche par subagent |
+| 7. Worktree, TDD, exécution par subagents | Superpowers | code et tests, une lane par subagent, lanes d'une vague en parallèle |
 | 7b. Passe `impeccable` (si la feature modifie l'interface) | impeccable | critique et polissage de l'UI, avant la revue |
 | 8. Revue de code | Superpowers | liste de points par sévérité |
 | 9. Finition de branche | Superpowers | PR ouverte ou branche fusionnée |
