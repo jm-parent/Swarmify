@@ -1458,6 +1458,7 @@ fn control_merge_gate(
     outcome: &ControlReviewOutcome,
 ) -> Result<MergeDecision, String> {
     let pr = read_pr_ref(dir).ok_or_else(|| "prRef absent de review.json".to_string())?;
+    validate_pr_ref(&pr.owner, &pr.repo, pr.number)?;
     let reviewed = reviewed_commit(dir)?;
     let state = fetch_pr_state(&pr)?;
     if let Some(reason) = pr_pre_merge_stop(&state, &reviewed) {
@@ -1510,6 +1511,12 @@ fn stop_phrase(reason: &StopReason) -> String {
     }
 }
 
+/// Le record attend encore la porte : `en cours` avec exactement cette issue de revue de contrôle.
+fn is_still_gated(record: &CorrectionRecord, outcome: &ControlReviewOutcome) -> bool {
+    record.state == CorrectionState::Running
+        && record.control_review.as_ref().and_then(|control| control.outcome.as_ref()) == Some(outcome)
+}
+
 /// Applique la décision de la porte, seulement si le record est toujours `en cours` avec cette même issue.
 /// `Merge` n'écrit rien : la fusion (fast-forward, passage à `terminée`) relève de U17.
 fn apply_control_gate_decision(
@@ -1526,10 +1533,7 @@ fn apply_control_gate_decision(
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
-        let still_gated = record.state == CorrectionState::Running
-            && record.control_review.as_ref().and_then(|control| control.outcome.as_ref())
-                == Some(outcome);
-        if !still_gated {
+        if !is_still_gated(&record, outcome) {
             return Ok(record);
         }
         let motif = match decision {
@@ -1962,7 +1966,7 @@ pub async fn record_control_review_outcome(
             outcome,
             &emit_updated,
         )?;
-        if !fresh {
+        if !fresh && !is_still_gated(&record, &gated) {
             return Ok(record);
         }
         let decision = workspace_dir(&app, &workspace_id)
@@ -2089,7 +2093,8 @@ mod tests {
         TaskResult, apply_task_result, base_correction_config, check_resume, commit_dev_task,
         correction_lock_key, create_correction_worktree, control_blocking_count, correction_branch,
         dev_commit_message, git_stdout, initial_dispatch_plan,
-        interrupt_running_corrections, merge_decision_for, order_tasks, parse_correction_config,
+        interrupt_running_corrections, is_still_gated, merge_decision_for, order_tasks,
+        parse_correction_config,
         parse_triage, pr_pre_merge_stop, read_base_correction_config, read_correction_record,
         read_triage, record_control_review_outcome_with,
         record_task_result_with, report_control_review_failure_with, stop_with_blocage,
@@ -3958,6 +3963,49 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn replay_regates_only_while_the_same_outcome_is_still_running() {
+        let dir = TempDir::new("control-replay-gate");
+        let review = review_in(&dir);
+        let locks = CorrectionLocks::default();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.control_review = Some(ControlReview {
+            status: ControlReviewStatus::Pending,
+            outcome: None,
+        });
+        write_correction_record(&review, &record).unwrap();
+        let outcome = ControlReviewOutcome {
+            verdict: ControlVerdict::Green,
+            blocking_findings: 0,
+            review_folder: "rev-1-control".into(),
+        };
+        let record_outcome = || {
+            record_control_review_outcome_with(
+                &review,
+                "ws-1",
+                "rev-1",
+                &locks,
+                outcome.clone(),
+                |_| Ok(()),
+            )
+            .unwrap()
+        };
+
+        let (_, fresh) = record_outcome();
+        assert!(fresh);
+        let (replay, fresh) = record_outcome();
+        assert!(!fresh);
+        assert!(is_still_gated(&replay, &outcome));
+
+        let mut stopped = replay;
+        stopped.state = CorrectionState::Stopped;
+        write_correction_record(&review, &stopped).unwrap();
+        let (replay, fresh) = record_outcome();
+        assert!(!fresh);
+        assert!(!is_still_gated(&replay, &outcome));
     }
 
     fn outcome_of(success: bool) -> StepOutcome {
