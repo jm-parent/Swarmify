@@ -268,7 +268,7 @@ describe("DesignSystemPage", () => {
       const tooltip = demo.querySelector<HTMLElement>('[role="tooltip"]');
       expect(tooltip?.id, "id de l'infobulle").toBeTruthy();
       expect(trigger?.getAttribute("aria-describedby"), "aria-describedby").toBe(tooltip?.id);
-      expect(tooltip?.textContent?.trim(), "texte de l'infobulle").toBeTruthy();
+      expect(tooltip?.textContent?.trim(), "texte de l'infobulle").toBe("Exporter le journal de l'agent");
     }
   });
 
