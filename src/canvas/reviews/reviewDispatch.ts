@@ -349,6 +349,8 @@ async function finishControlReview(d: Dispatch) {
     await failControlReview(d, `Enregistrement de la revue de contrôle impossible : ${errorMessage(err)}`);
     return;
   }
+  // Publication des commentaires de contrôle en arrière-plan, après l'issue enregistrée (FR-013).
+  publishReviewCommentsAuto(d.workspaceId, d.reviewId, reviewerNames(d)).catch(console.error);
   try {
     await withRetry(
       () => invoke("record_review_outcome", { workspaceId: d.workspaceId, reviewId: d.reviewId, outcome: { state: "done" } }),

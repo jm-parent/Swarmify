@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::github::{CREATE_NO_WINDOW, is_valid_name, run_gh};
 use crate::hooks::{now_ms, write_atomic};
+use crate::review_comments::write_control_publication_source;
 use crate::review_dispatch::{
     CACHE_LOCK, add_detached_worktree, bare_cache_path, gh_failure, path_str,
     remove_detached_worktree, run_git_scoped, validate_pr_ref,
@@ -1288,6 +1289,8 @@ fn launch_control_review(
     let folder = control_folder(dir, &event.control_review_id);
     fs::create_dir_all(folder.join("briefs")).map_err(|err| err.to_string())?;
     fs::create_dir_all(folder.join("findings")).map_err(|err| err.to_string())?;
+    let source = read_review_record(dir)?;
+    write_control_publication_source(&folder, &source.pr_ref, &event.head_sha, &event.review_id)?;
     (hooks.emit_control)(event)
 }
 

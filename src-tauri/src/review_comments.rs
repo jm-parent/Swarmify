@@ -14,8 +14,7 @@ use crate::github::{is_valid_name, run_gh, run_gh_stdin};
 use crate::hooks::{now_ms, write_atomic};
 use crate::review_dispatch::{gh_failure, is_confined_relative, validate_pr_ref};
 use crate::reviews::{
-    PrRef, ReviewLocks, ReviewRecord, ReviewState, Severity, read_review_record, review_dir,
-    with_review_lock,
+    PrRef, ReviewLocks, ReviewState, Severity, read_review_record, review_dir, with_review_lock,
 };
 
 const COMMENTS_FILE: &str = "commentaires.json";
@@ -24,6 +23,8 @@ const PR_DIFF_FILE: &str = "pr.diff";
 const MAX_BODY_CHARS: usize = 65_536;
 const PUBLICATIONS_FILE: &str = "publications.json";
 const PUBLICATIONS_VERSION: u32 = 1;
+const PUBLICATION_SOURCE_FILE: &str = "publication-source.json";
+const PUBLICATION_SOURCE_VERSION: u32 = 1;
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
@@ -399,13 +400,81 @@ fn mark_interrupted(review_id: &str, file: &mut PublicationsFile) -> bool {
     changed
 }
 
-fn read_reviewed_commit(dir: &Path, warnings: &mut Vec<String>) -> String {
-    match read_review_record(dir) {
-        // Absent avant la spec 011 : la publication refusera la proposition.
-        Ok(record) => record.reviewed_commit.unwrap_or_default(),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SourceKind {
+    Review,
+    Control,
+}
+
+/// PR et commit relu d'un dossier de publication.
+struct PublicationSource {
+    pr_ref: PrRef,
+    reviewed_commit: String,
+    kind: SourceKind,
+}
+
+#[derive(Deserialize)]
+struct PublicationSourceFile {
+    version: u32,
+    pr_ref: PrRef,
+    reviewed_commit: String,
+}
+
+/// `publication-source.json` pour une revue de contrôle, sinon `review.json` de la review source.
+fn publication_source(dir: &Path) -> Result<PublicationSource, String> {
+    match fs::read_to_string(dir.join(PUBLICATION_SOURCE_FILE)) {
+        Ok(text) => {
+            let file: PublicationSourceFile = serde_json::from_str(&text)
+                .map_err(|err| format!("{PUBLICATION_SOURCE_FILE} illisible : {err}"))?;
+            if file.version != PUBLICATION_SOURCE_VERSION {
+                return Err(format!(
+                    "{PUBLICATION_SOURCE_FILE} : version {} non prise en charge",
+                    file.version
+                ));
+            }
+            Ok(PublicationSource {
+                pr_ref: file.pr_ref,
+                reviewed_commit: file.reviewed_commit,
+                kind: SourceKind::Control,
+            })
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            let record = read_review_record(dir)?;
+            Ok(PublicationSource {
+                pr_ref: record.pr_ref,
+                // Absent avant la spec 011 : la publication refusera la proposition.
+                reviewed_commit: record.reviewed_commit.unwrap_or_default(),
+                kind: SourceKind::Review,
+            })
+        }
+        Err(err) => Err(format!("{PUBLICATION_SOURCE_FILE} illisible : {err}")),
+    }
+}
+
+/// Écrit `publication-source.json` dans le dossier d'une revue de contrôle, pour qu'elle publie
+/// sous les règles de la review source (spec 012, FR-013).
+pub(crate) fn write_control_publication_source(
+    dir: &Path,
+    pr_ref: &PrRef,
+    reviewed_commit: &str,
+    source_review_id: &str,
+) -> Result<(), String> {
+    let body = json!({
+        "version": PUBLICATION_SOURCE_VERSION,
+        "kind": "control",
+        "pr_ref": pr_ref,
+        "reviewed_commit": reviewed_commit,
+        "source_review_id": source_review_id,
+    });
+    write_atomic(&dir.join(PUBLICATION_SOURCE_FILE), &body.to_string())
+}
+
+fn read_publication_source(dir: &Path, warnings: &mut Vec<String>) -> Option<PublicationSource> {
+    match publication_source(dir) {
+        Ok(source) => Some(source),
         Err(err) => {
             warnings.push(format!("{err} ; le commit relu est inconnu"));
-            String::new()
+            None
         }
     }
 }
@@ -491,8 +560,18 @@ fn comments_view(
         }
         CommentsFile::Readable(entries) => entries,
     };
-    let side_lines = read_side_lines(dir, &mut warnings);
-    let reviewed_commit = read_reviewed_commit(dir, &mut warnings);
+    let source = read_publication_source(dir, &mut warnings);
+    // Une revue de contrôle n'a pas de diff : toutes ses propositions sont générales.
+    let side_lines = match &source {
+        Some(PublicationSource {
+            kind: SourceKind::Control,
+            ..
+        }) => HashMap::new(),
+        _ => read_side_lines(dir, &mut warnings),
+    };
+    let reviewed_commit = source
+        .map(|source| source.reviewed_commit)
+        .unwrap_or_default();
 
     let mut proposals = Vec::new();
     let mut rejected = Vec::new();
@@ -659,12 +738,12 @@ fn comment_id(stdout: &str) -> Option<String> {
 
 /// Endpoint et corps JSON d'une publication. Hors diff, la proposition devient un commentaire
 /// général de la PR, avec le fichier et la ligne en tête du texte (FR-003, R2).
-fn publication_request(record: &ReviewRecord, proposal: &Proposal) -> (String, String) {
+fn publication_request(source: &PublicationSource, proposal: &Proposal) -> (String, String) {
     let PrRef {
         owner,
         repo,
         number,
-    } = &record.pr_ref;
+    } = &source.pr_ref;
     match proposal.placement {
         Placement::Inline => (
             format!("repos/{owner}/{repo}/pulls/{number}/comments"),
@@ -677,13 +756,21 @@ fn publication_request(record: &ReviewRecord, proposal: &Proposal) -> (String, S
             })
             .to_string(),
         ),
-        Placement::General => (
-            format!("repos/{owner}/{repo}/issues/{number}/comments"),
-            json!({
-                "body": format!("{}:{} — {}", proposal.path, proposal.line, proposal.body),
-            })
-            .to_string(),
-        ),
+        Placement::General => {
+            let text = match source.kind {
+                SourceKind::Review => {
+                    format!("{}:{} — {}", proposal.path, proposal.line, proposal.body)
+                }
+                SourceKind::Control => format!(
+                    "{}:{} (commit {}) — {}",
+                    proposal.path, proposal.line, source.reviewed_commit, proposal.body
+                ),
+            };
+            (
+                format!("repos/{owner}/{repo}/issues/{number}/comments"),
+                json!({ "body": text }).to_string(),
+            )
+        }
     }
 }
 
@@ -701,12 +788,15 @@ fn publish_in(
     let key: InFlightKey = (review_id.to_string(), id.to_string());
     let mut claimed = false;
     let claim = update_publications(locks, review_id, dir, |file| {
-        let record = read_review_record(dir)?;
-        if record.state != ReviewState::Done {
-            return Err("La review n'est pas terminée : publication impossible.".into());
-        }
-        if !is_valid_name(&record.pr_ref.owner) || !is_valid_name(&record.pr_ref.repo) {
-            return Err("Dépôt de la review invalide : publication impossible.".into());
+        let source = publication_source(dir)?;
+        if source.kind == SourceKind::Review {
+            let record = read_review_record(dir)?;
+            if record.state != ReviewState::Done {
+                return Err("La review n'est pas terminée : publication impossible.".into());
+            }
+            if !is_valid_name(&record.pr_ref.owner) || !is_valid_name(&record.pr_ref.repo) {
+                return Err("Dépôt de la review invalide : publication impossible.".into());
+            }
         }
         mark_interrupted(review_id, file);
         let view = comments_view(dir, known, file, Vec::new());
@@ -750,14 +840,14 @@ fn publish_in(
                 updated_at: now_ms(),
             },
         );
-        let (endpoint, body) = publication_request(&record, &proposal);
+        let (endpoint, body) = publication_request(&source, &proposal);
         in_flight().insert(key.clone());
         claimed = true;
         Ok(Claim::Started {
             endpoint,
             body,
             proposal,
-            pr: record.pr_ref.clone(),
+            pr: source.pr_ref,
         })
     });
     let claim = match claim {
@@ -998,11 +1088,12 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        COMMENTS_FILE, CommentsStatus, MAX_BODY_CHARS, PR_DIFF_FILE, PUBLICATIONS_FILE, Placement,
-        Proposal, ProposalState, PublicationEntry, PublicationsFile, ReviewCommentsView, Severity,
-        check_comment, check_target_in, fnv1a_64, in_flight, new_side_lines, pending_ids,
-        proposal_id, publish_in, publish_with_retry, read_publications, read_review_comments_in,
-        reject_in, update_publications, write_publications,
+        COMMENTS_FILE, CommentsStatus, MAX_BODY_CHARS, PR_DIFF_FILE, PUBLICATION_SOURCE_FILE,
+        PUBLICATIONS_FILE, Placement, Proposal, ProposalState, PublicationEntry, PublicationsFile,
+        ReviewCommentsView, Severity, check_comment, check_target_in, comments_view, fnv1a_64,
+        in_flight, new_side_lines, pending_ids, proposal_id, publish_in, publish_with_retry,
+        read_publications, read_review_comments_in, reject_in, update_publications,
+        write_publications,
     };
     use crate::reviews::{PrRef, ReviewLocks};
 
@@ -1893,5 +1984,92 @@ diff --git "a/x y.rs" "b/x y.rs"
         .unwrap();
         assert!(moved.head_moved);
         assert_eq!(moved.reviewed_commit, "c0ffee");
+    }
+
+    const CONTROL_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// Dossier d'une revue de contrôle : `publication-source.json` et `commentaires.json`, sans
+    /// `review.json` ni `pr.diff`.
+    fn control_fixture(name: &str) -> TempDir {
+        let dir = TempDir::new(name);
+        fs::write(
+            dir.0.join(PUBLICATION_SOURCE_FILE),
+            format!(
+                r#"{{"version": 1, "kind": "control", "pr_ref": {{"owner": "jm-parent", "repo": "Swarmify", "number": 123}}, "reviewed_commit": "{CONTROL_SHA}", "source_review_id": "rev-1"}}"#
+            ),
+        )
+        .unwrap();
+        fs::write(
+            dir.0.join(COMMENTS_FILE),
+            r#"{"version": 1, "comments": [{"reviewer": "security", "path": "src/a.ts", "line": 2, "body": "Contrôle"}]}"#,
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn control_comments_are_general_and_read_without_diff_or_review_record() {
+        let dir = control_fixture("control-view");
+        let view = comments_view(&dir.0, &known(), &PublicationsFile::empty(), Vec::new());
+        assert_eq!(view.status, CommentsStatus::Ok);
+        assert_eq!(view.proposals.len(), 1);
+        assert_eq!(view.proposals[0].placement, Placement::General);
+        assert_eq!(view.proposals[0].reviewed_commit, CONTROL_SHA);
+        assert!(view.warnings.is_empty(), "{:?}", view.warnings);
+    }
+
+    #[test]
+    fn control_comment_is_published_as_a_general_comment_naming_its_commit() {
+        let dir = control_fixture("control-publish");
+        let id = proposal_id("security", "src/a.ts", 2, "Contrôle");
+        let pr_view = format!(
+            r#"{{"state": "OPEN", "headRefOid": "{CONTROL_SHA}", "isCrossRepository": false}}"#
+        );
+        let published = publish_in(
+            &ReviewLocks::default(),
+            "rev-control",
+            &dir.0,
+            &known(),
+            &id,
+            |_| Ok(pr_view.clone()),
+            |endpoint, body| {
+                assert_eq!(endpoint, "repos/jm-parent/Swarmify/issues/123/comments");
+                let sent: Value = serde_json::from_str(body).unwrap();
+                assert_eq!(
+                    sent["body"],
+                    format!("src/a.ts:2 (commit {CONTROL_SHA}) — Contrôle")
+                );
+                Ok(GH_OK.into())
+            },
+        )
+        .unwrap();
+        assert_eq!(published.placement, Placement::General);
+        assert_eq!(published.state, ProposalState::Published);
+    }
+
+    #[test]
+    fn publication_without_source_file_is_refused_before_any_gh_call() {
+        let dir = TempDir::new("publish-no-source");
+        fs::write(
+            dir.0.join(COMMENTS_FILE),
+            r#"{"version": 1, "comments": [{"reviewer": "security", "path": "src/a.ts", "line": 2, "body": "Sans source"}]}"#,
+        )
+        .unwrap();
+        let id = proposal_id("security", "src/a.ts", 2, "Sans source");
+        let called = Cell::new(false);
+        let result = publish_in(
+            &ReviewLocks::default(),
+            "rev-no-source",
+            &dir.0,
+            &known(),
+            &id,
+            view_open,
+            |_, _| {
+                called.set(true);
+                Ok(GH_OK.into())
+            },
+        );
+        assert!(result.is_err());
+        assert!(!called.get());
     }
 }

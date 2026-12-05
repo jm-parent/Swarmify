@@ -785,6 +785,27 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
     expect(created).toEqual([first, second]);
     expect(calls("record_control_review_outcome")).toHaveLength(2);
   });
+
+  it("une revue de contrôle publie ses commentaires après l'issue enregistrée, avec ses reviewers (FR-013)", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    const controlId = `${reviewId}-control-1`;
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "read_review_blocking_count" ? 0 : base?.(command, args),
+    );
+
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: controlId });
+    await finishReviewers(store, controlId, ["securite"]);
+    await poll();
+
+    expect(calls("publish_review_comments_auto")).toEqual([
+      ["publish_review_comments_auto", { workspaceId: WS, reviewId: controlId, knownReviewers: ["securite"] }],
+    ]);
+    const order = vi.mocked(invoke).mock.calls.map(([name]) => name);
+    expect(order.indexOf("publish_review_comments_auto")).toBeGreaterThan(order.indexOf("record_control_review_outcome"));
+  });
 });
 
 describe("startReviewDispatch : rapport et fin de review (US4)", () => {
