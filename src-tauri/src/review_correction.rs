@@ -14,12 +14,15 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::github::CREATE_NO_WINDOW;
 use crate::hooks::{now_ms, write_atomic};
+use crate::review_dispatch::prepare_worktree;
 use crate::reviews::{
-    PrRef, ReviewLocks, ReviewRecord, Severity, is_valid_review_id, read_review_record,
-    review_dir, update_review_checked,
+    PrRef, ReviewLocks, ReviewRecord, Severity, is_valid_review_id, is_valid_reviewer_name,
+    read_review_record, review_dir, update_review_checked,
 };
 
 const CORRECTION_FILE: &str = "correction.json";
+/// Dossier du worktree de correction, à côté de `worktree` (la revue) dans le dossier de la review.
+const CORRECTION_WORKTREE: &str = "correction";
 const TRIAGE_FILE: &str = "triage.json";
 const CORRECTION_DISPATCH_EVENT: &str = "correction://dispatch";
 const CORRECTION_UPDATED_EVENT: &str = "correction://updated";
@@ -705,6 +708,63 @@ fn cycle_limit_error() -> String {
     format!("limite de {CYCLE_LIMIT} cycles atteinte pour ce commit")
 }
 
+/// Worktree de correction au head de la PR au moment de la review (FR-006), dans `<review>/correction`.
+/// Ne touche pas à `correction.json` : un échec laisse le record tel quel, sans cycle `en cours` orphelin.
+pub(crate) fn create_correction_worktree(
+    folder: &str,
+    workspace_root: &Path,
+    dir: &Path,
+    review_id: &str,
+    pr: &PrRef,
+    locks: &ReviewLocks,
+) -> Result<String, String> {
+    prepare_worktree(
+        folder,
+        workspace_root,
+        &dir.join(CORRECTION_WORKTREE),
+        &pr.owner,
+        &pr.repo,
+        pr.number,
+        review_id,
+        locks,
+    )
+}
+
+/// Message de commit d'une tâche de dev (FR-034) : `[dev: <agent>] <résumé>`.
+pub(crate) fn dev_commit_message(agent: &str, summary: &str) -> Result<String, String> {
+    if !is_valid_reviewer_name(agent) {
+        return Err(format!("nom d'agent de dev invalide : {agent}"));
+    }
+    let summary = summary.trim();
+    if summary.is_empty() {
+        return Err("résumé de commit vide".to_string());
+    }
+    if summary.contains(['\r', '\n']) {
+        return Err("résumé de commit sur plusieurs lignes".to_string());
+    }
+    Ok(format!("[dev: {agent}] {summary}"))
+}
+
+/// Commit d'une tâche dans le worktree de correction, avec la config Git de l'utilisateur. Renvoie le sha.
+pub(crate) fn commit_dev_task(
+    worktree: &Path,
+    agent: &str,
+    summary: &str,
+) -> Result<String, String> {
+    let message = dev_commit_message(agent, summary)?;
+    git_stdout(worktree, &["add", "-A"])?;
+    if git_stdout(worktree, &["status", "--porcelain"])?
+        .trim()
+        .is_empty()
+    {
+        return Err("rien à committer dans le worktree de correction".to_string());
+    }
+    git_stdout(worktree, &["commit", "-m", &message])?;
+    Ok(git_stdout(worktree, &["rev-parse", "HEAD"])?
+        .trim()
+        .to_string())
+}
+
 /// Émet le plan initial sans rien persister de plus : la correction reste `en attente` jusqu'au
 /// rapport du front. Le cycle n'est compté qu'à `started` (`report_dispatch_with`).
 fn start_correction_with(
@@ -742,6 +802,12 @@ fn start_correction_in(
         app.emit(CORRECTION_DISPATCH_EVENT, plan)
             .map_err(|err| err.to_string())
     })
+}
+
+/// Émetteur unique de `correction://updated` : chaque changement d'état ou de tâche passe par ici (FR-024).
+fn emit_correction_updated(app: &AppHandle, record: &CorrectionRecord) -> Result<(), String> {
+    app.emit(CORRECTION_UPDATED_EVENT, record)
+        .map_err(|err| err.to_string())
 }
 
 /// Charge utile de `correction://alert` : le contrat y ajoute `reviewId` à l'alerte.
@@ -813,6 +879,86 @@ fn report_dispatch_with(
                 Ok(record)
             }
         }
+    })?
+}
+
+/// Résultat final d'une tâche, rapporté par le pipeline une fois son commit fait ou son échec constaté.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaskResult {
+    pub task_id: String,
+    pub agent: String,
+    pub state: TaskState,
+    pub commit_sha: Option<String>,
+}
+
+/// Applique le résultat d'une tâche au record. Seule une correction `en cours` accepte un résultat final,
+/// et une tâche `terminée` ne se réécrit pas. Les constats couverts suivent la tâche (data-model.md).
+pub(crate) fn apply_task_result(
+    record: &mut CorrectionRecord,
+    result: &TaskResult,
+    now: u64,
+) -> Result<(), String> {
+    if record.state != CorrectionState::Running {
+        return Err("résultat de tâche refusé : la correction n'est pas en cours".to_string());
+    }
+    if !matches!(result.state, TaskState::Done | TaskState::Failed) {
+        return Err("résultat de tâche refusé : l'état doit être terminée ou échec".to_string());
+    }
+    if !is_valid_reviewer_name(&result.agent) {
+        return Err(format!("nom d'agent de dev invalide : {}", result.agent));
+    }
+    let commit_sha = result
+        .commit_sha
+        .as_deref()
+        .map(str::trim)
+        .filter(|sha| !sha.is_empty());
+    if result.state == TaskState::Done && commit_sha.is_none() {
+        return Err("tâche terminée sans commit".to_string());
+    }
+    let task = record
+        .tasks
+        .iter_mut()
+        .find(|task| task.id == result.task_id)
+        .ok_or_else(|| format!("tâche inconnue : {}", result.task_id))?;
+    if task.state == TaskState::Done {
+        return Err(format!("tâche déjà terminée : {}", result.task_id));
+    }
+    task.state = result.state;
+    task.agent = result.agent.clone();
+    task.commit_sha = commit_sha.map(str::to_string);
+    let covered = task.constat_ids.clone();
+    let constat_status = match result.state {
+        TaskState::Done => ConstatStatus::Fixed,
+        _ => ConstatStatus::Failed,
+    };
+    for constat in record
+        .triage
+        .iter_mut()
+        .filter(|constat| covered.contains(&constat.id))
+    {
+        constat.status = constat_status;
+    }
+    record.updated_at = now;
+    Ok(())
+}
+
+/// Enregistre le résultat d'une tâche sous le verrou de la PR, puis émet le record une seule fois.
+fn record_task_result_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    result: &TaskResult,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        apply_task_result(&mut record, result, now_ms())?;
+        write_correction_record(dir, &record)?;
+        emit_updated(&record)?;
+        Ok(record)
     })?
 }
 
@@ -908,10 +1054,7 @@ pub async fn report_correction_dispatch(
             &locks,
             outcome,
             message,
-            |record| {
-                app.emit(CORRECTION_UPDATED_EVENT, record)
-                    .map_err(|err| err.to_string())
-            },
+            |record| emit_correction_updated(&app, record),
             |alerte| {
                 app.emit(
                     CORRECTION_ALERT_EVENT,
@@ -944,14 +1087,15 @@ mod tests {
         Alerte, AlerteKind, AlerteOption, AgentRole, CORRECTION_FILE, CYCLE_LIMIT, Constat,
         ConstatEcarte, ConstatStatus, CorrectionLocks, CorrectionRecord, CorrectionSettings,
         CorrectionState, DispatchAgent, DispatchOutcome, RETRY_DELAY_MS, Tache, TaskState,
-        check_resume, correction_lock_key, initial_dispatch_plan, order_tasks,
-        parse_correction_config, parse_triage, read_base_correction_config,
-        read_correction_record, read_triage, report_dispatch_with, resolve_correction_settings,
-        resume_correction_with, start_correction_with, triage_constats,
-        update_review_json_locked, validate_dispatch_plan, with_pr_lock, with_single_retry,
-        write_correction_record,
+        TaskResult, apply_task_result, check_resume, commit_dev_task, correction_lock_key,
+        create_correction_worktree, dev_commit_message, git_stdout, initial_dispatch_plan,
+        order_tasks, parse_correction_config, parse_triage, read_base_correction_config,
+        read_correction_record, read_triage, record_task_result_with, report_dispatch_with,
+        resolve_correction_settings, resume_correction_with, start_correction_with,
+        triage_constats, update_review_json_locked, validate_dispatch_plan, with_pr_lock,
+        with_single_retry, write_correction_record,
     };
-    use crate::reviews::{ReviewLocks, Severity, read_review_record, with_review_lock};
+    use crate::reviews::{PrRef, ReviewLocks, Severity, read_review_record, with_review_lock};
 
     struct TempDir(PathBuf);
 
@@ -1721,5 +1865,133 @@ mod tests {
         assert_eq!(names, ["orchestrateur", "architecte"]);
         assert!(plan.agents[0].brief.ends_with("orchestrateur.md"));
         assert_eq!(plan.agents[0].role, AgentRole::Orchestrateur);
+    }
+
+    fn running_with_task() -> CorrectionRecord {
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.triage = vec![constat("c1", None, "src/a.ts"), constat("c2", None, "src/b.ts")];
+        record.tasks.push(Tache {
+            id: "t1".into(),
+            constat_ids: vec!["c1".into()],
+            agent: "dev".into(),
+            state: TaskState::Pending,
+            commit_sha: None,
+            fichiers: vec![],
+            depends_on: vec![],
+        });
+        record
+    }
+
+    #[test]
+    fn dev_commit_message_uses_the_agent_prefix_and_refuses_bad_input() {
+        assert_eq!(
+            dev_commit_message("dev-1", "  corrige la marge  ").unwrap(),
+            "[dev: dev-1] corrige la marge"
+        );
+        assert!(dev_commit_message("dev 1", "corrige").is_err());
+        assert!(dev_commit_message("dev-1", "   ").is_err());
+        assert!(dev_commit_message("dev-1", "corrige\nencore").is_err());
+    }
+
+    #[test]
+    fn commit_dev_task_commits_the_worktree_and_refuses_an_empty_change() {
+        let dir = TempDir::new("commit-dev-task");
+        git_stdout(&dir.0, &["init", "-q"]).unwrap();
+        git_stdout(&dir.0, &["config", "user.email", "dev@example.com"]).unwrap();
+        git_stdout(&dir.0, &["config", "user.name", "Dev"]).unwrap();
+        fs::write(dir.0.join("a.txt"), "un\n").unwrap();
+
+        let sha = commit_dev_task(&dir.0, "dev-1", "corrige la marge").unwrap();
+        assert_eq!(git_stdout(&dir.0, &["rev-parse", "HEAD"]).unwrap().trim(), sha);
+        assert_eq!(
+            git_stdout(&dir.0, &["log", "-1", "--format=%s"]).unwrap().trim(),
+            "[dev: dev-1] corrige la marge"
+        );
+        assert_eq!(
+            commit_dev_task(&dir.0, "dev-1", "rien de neuf").unwrap_err(),
+            "rien à committer dans le worktree de correction"
+        );
+    }
+
+    #[test]
+    fn task_result_marks_its_task_and_constats_and_refuses_repeats() {
+        let mut record = running_with_task();
+        let done = TaskResult {
+            task_id: "t1".into(),
+            agent: "dev-1".into(),
+            state: TaskState::Done,
+            commit_sha: Some("def456".into()),
+        };
+        apply_task_result(&mut record, &done, 42).unwrap();
+        assert_eq!(record.tasks[0].state, TaskState::Done);
+        assert_eq!(record.tasks[0].agent, "dev-1");
+        assert_eq!(record.tasks[0].commit_sha.as_deref(), Some("def456"));
+        assert_eq!(record.triage[0].status, ConstatStatus::Fixed);
+        assert_eq!(record.triage[1].status, ConstatStatus::ToProcess);
+        assert_eq!(record.updated_at, 42);
+        assert!(apply_task_result(&mut record, &done, 43)
+            .unwrap_err()
+            .contains("déjà terminée"));
+
+        let mut without_commit = running_with_task();
+        let no_sha = TaskResult { commit_sha: None, ..done.clone() };
+        assert!(apply_task_result(&mut without_commit, &no_sha, 42).is_err());
+
+        let mut idle = running_with_task();
+        idle.state = CorrectionState::Pending;
+        assert!(apply_task_result(&mut idle, &done, 42).is_err());
+
+        let mut failed = running_with_task();
+        let failure = TaskResult {
+            state: TaskState::Failed,
+            commit_sha: None,
+            ..done
+        };
+        apply_task_result(&mut failed, &failure, 42).unwrap();
+        assert_eq!(failed.tasks[0].state, TaskState::Failed);
+        assert_eq!(failed.triage[0].status, ConstatStatus::Failed);
+    }
+
+    #[test]
+    fn record_task_result_persists_under_the_lock_and_emits_once() {
+        let dir = TempDir::new("task-result");
+        write_correction_record(&dir.0, &running_with_task()).unwrap();
+        let locks = CorrectionLocks::default();
+        let result = TaskResult {
+            task_id: "t1".into(),
+            agent: "dev-1".into(),
+            state: TaskState::Done,
+            commit_sha: Some("def456".into()),
+        };
+
+        let mut emitted = Vec::new();
+        let record = record_task_result_with(&dir.0, "ws-1", "rev-1", &locks, &result, |record| {
+            emitted.push(record.tasks[0].state);
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(record.tasks[0].state, TaskState::Done);
+        assert_eq!(read_correction_record(&dir.0).unwrap(), record);
+        assert_eq!(emitted, [TaskState::Done]);
+    }
+
+    #[test]
+    fn correction_worktree_refuses_an_existing_directory_without_touching_the_record() {
+        let dir = TempDir::new("correction-worktree");
+        fs::create_dir_all(dir.0.join("correction")).unwrap();
+        let pr = PrRef {
+            owner: "jm-parent".into(),
+            repo: "Swarmify".into(),
+            number: 123,
+        };
+
+        let err =
+            create_correction_worktree("", &dir.0, &dir.0, "rev-1", &pr, &ReviewLocks::default())
+                .unwrap_err();
+
+        assert!(err.contains("existe déjà"));
+        assert!(!dir.0.join(CORRECTION_FILE).exists());
     }
 }
