@@ -53,6 +53,9 @@
     "allow-publish-review-comment",
     "allow-publish-review-comments-auto",
     "allow-reject-review-comment",
+    "allow-start-correction",
+    "allow-read-correction",
+    "allow-resume-correction",
     "allow-report-correction-dispatch"
   ]
 }

@@ -46,6 +46,9 @@ fn main() {
             "publish_review_comment",
             "publish_review_comments_auto",
             "reject_review_comment",
+            "start_correction",
+            "read_correction",
+            "resume_correction",
             "report_correction_dispatch",
         ])),
     )
