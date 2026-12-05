@@ -1,1 +1,329 @@
 //! Contrôle et merge de la PR corrigée.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Green,
+    Red,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestVerdict {
+    NotDetected,
+    Passed,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeGate {
+    pub build: Verdict,
+    pub tests: TestVerdict,
+    pub sensitive_files: Vec<String>,
+    pub blocking_findings: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum StopReason {
+    BuildRed,
+    TestsNotGreen,
+    SensitiveZone(Vec<String>),
+    BlockingRemaining(usize),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum MergeDecision {
+    Merge,
+    Stop(StopReason),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub deleted: bool,
+    pub added_lines: Vec<String>,
+}
+
+pub fn should_merge(gate: &MergeGate) -> MergeDecision {
+    if gate.build != Verdict::Green {
+        return MergeDecision::Stop(StopReason::BuildRed);
+    }
+    if gate.tests != TestVerdict::Passed {
+        return MergeDecision::Stop(StopReason::TestsNotGreen);
+    }
+    if !gate.sensitive_files.is_empty() {
+        return MergeDecision::Stop(StopReason::SensitiveZone(gate.sensitive_files.clone()));
+    }
+    if gate.blocking_findings > 0 {
+        return MergeDecision::Stop(StopReason::BlockingRemaining(gate.blocking_findings));
+    }
+    MergeDecision::Merge
+}
+
+const MANIFESTS: &[&str] = &[
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "cargo.toml",
+    "cargo.lock",
+    "requirements.txt",
+    "pyproject.toml",
+    "poetry.lock",
+    "go.mod",
+    "go.sum",
+    "gemfile",
+    "gemfile.lock",
+    "composer.json",
+    "composer.lock",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+];
+
+const SECRET_EXTENSIONS: &[&str] = &["pem", "key", "p12", "pfx"];
+
+const DISABLING_MARKERS: &[&str] = &[
+    "#[ignore]",
+    ".skip(",
+    "xit(",
+    "xdescribe(",
+    "@pytest.mark.skip",
+    "t.Skip(",
+];
+
+/// Returns the paths of the changed files that touch a sensitive zone, in input order.
+///
+/// Zones: CI workflows (`.github/workflows/`, `.circleci/`, `.gitlab-ci.yml`,
+/// `azure-pipelines.yml`); dependency manifests and lockfiles by file name; config and
+/// secrets (`.env*`, `.swarmify/`, `.pem`/`.key`/`.p12`/`.pfx`, names containing `secret`
+/// or `credential`); test suppression (a test file that is deleted or adds a disabling
+/// marker). Matching is case-insensitive and treats `\` as `/`.
+pub fn sensitive_zones(files: &[ChangedFile]) -> Vec<String> {
+    files
+        .iter()
+        .filter(|file| is_sensitive(file))
+        .map(|file| file.path.clone())
+        .collect()
+}
+
+fn is_sensitive(file: &ChangedFile) -> bool {
+    let path = file.path.replace('\\', "/").to_lowercase();
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let extension = name.rsplit_once('.').map(|(_, ext)| ext);
+    is_ci_zone(&path, name)
+        || MANIFESTS.contains(&name)
+        || is_config_or_secret(&path, name, extension)
+        || is_test_suppression(file, &path)
+}
+
+fn is_ci_zone(path: &str, name: &str) -> bool {
+    path.starts_with(".github/workflows/")
+        || path.starts_with(".circleci/")
+        || name == ".gitlab-ci.yml"
+        || name == "azure-pipelines.yml"
+}
+
+fn is_config_or_secret(path: &str, name: &str, extension: Option<&str>) -> bool {
+    path.starts_with(".swarmify/")
+        || name.starts_with(".env")
+        || extension.is_some_and(|ext| SECRET_EXTENSIONS.contains(&ext))
+        || name.contains("secret")
+        || name.contains("credential")
+}
+
+fn is_test_suppression(file: &ChangedFile, path: &str) -> bool {
+    let is_test = path.contains("test") || path.contains(".spec.");
+    is_test
+        && (file.deleted
+            || file
+                .added_lines
+                .iter()
+                .any(|line| has_disabling_marker(line)))
+}
+
+fn has_disabling_marker(line: &str) -> bool {
+    DISABLING_MARKERS.iter().any(|marker| {
+        line.match_indices(marker).any(|(index, _)| {
+            // Word-like markers (`xit(`, `t.Skip(`) must not sit inside a longer identifier, e.g. `exit(`.
+            let word_start = marker.starts_with(char::is_alphabetic);
+            !word_start
+                || line[..index]
+                    .chars()
+                    .next_back()
+                    .map_or(true, |before| !(before.is_alphanumeric() || before == '_'))
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn green_gate() -> MergeGate {
+        MergeGate {
+            build: Verdict::Green,
+            tests: TestVerdict::Passed,
+            sensitive_files: Vec::new(),
+            blocking_findings: 0,
+        }
+    }
+
+    fn file(path: &str) -> ChangedFile {
+        ChangedFile {
+            path: path.to_string(),
+            deleted: false,
+            added_lines: Vec::new(),
+        }
+    }
+
+    fn file_with_added(path: &str, added: &[&str]) -> ChangedFile {
+        ChangedFile {
+            path: path.to_string(),
+            deleted: false,
+            added_lines: added.iter().map(|line| line.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn merges_when_every_gate_is_green() {
+        assert_eq!(should_merge(&green_gate()), MergeDecision::Merge);
+    }
+
+    #[test]
+    fn stops_when_build_is_red() {
+        let gate = MergeGate {
+            build: Verdict::Red,
+            ..green_gate()
+        };
+        assert_eq!(
+            should_merge(&gate),
+            MergeDecision::Stop(StopReason::BuildRed)
+        );
+    }
+
+    #[test]
+    fn stops_when_tests_failed() {
+        let gate = MergeGate {
+            tests: TestVerdict::Failed,
+            ..green_gate()
+        };
+        assert_eq!(
+            should_merge(&gate),
+            MergeDecision::Stop(StopReason::TestsNotGreen)
+        );
+    }
+
+    #[test]
+    fn stops_when_no_tests_are_detected() {
+        let gate = MergeGate {
+            tests: TestVerdict::NotDetected,
+            ..green_gate()
+        };
+        assert_eq!(
+            should_merge(&gate),
+            MergeDecision::Stop(StopReason::TestsNotGreen)
+        );
+    }
+
+    #[test]
+    fn stops_on_sensitive_zone_and_lists_the_files() {
+        let gate = MergeGate {
+            sensitive_files: vec![".github/workflows/ci.yml".to_string()],
+            ..green_gate()
+        };
+        assert_eq!(
+            should_merge(&gate),
+            MergeDecision::Stop(StopReason::SensitiveZone(vec![
+                ".github/workflows/ci.yml".to_string()
+            ]))
+        );
+    }
+
+    #[test]
+    fn stops_when_a_blocking_finding_remains() {
+        let gate = MergeGate {
+            blocking_findings: 1,
+            ..green_gate()
+        };
+        assert_eq!(
+            should_merge(&gate),
+            MergeDecision::Stop(StopReason::BlockingRemaining(1))
+        );
+    }
+
+    #[test]
+    fn flags_ci_workflow_files() {
+        assert_eq!(
+            sensitive_zones(&[file(".github/workflows/ci.yml")]),
+            vec![".github/workflows/ci.yml"]
+        );
+    }
+
+    #[test]
+    fn flags_dependency_manifests() {
+        assert_eq!(sensitive_zones(&[file("Cargo.toml")]), vec!["Cargo.toml"]);
+    }
+
+    #[test]
+    fn flags_env_files() {
+        assert_eq!(sensitive_zones(&[file(".env.local")]), vec![".env.local"]);
+    }
+
+    #[test]
+    fn flags_config_and_secret_files() {
+        let files = [
+            file(".swarmify/config.toml"),
+            file("certs/server.pem"),
+            file("deploy/prod_secrets.json"),
+        ];
+        assert_eq!(
+            sensitive_zones(&files),
+            vec![
+                ".swarmify/config.toml",
+                "certs/server.pem",
+                "deploy/prod_secrets.json"
+            ]
+        );
+    }
+
+    #[test]
+    fn flags_deleted_test_files() {
+        let deleted = ChangedFile {
+            path: "tests/merge_gate.rs".to_string(),
+            deleted: true,
+            added_lines: Vec::new(),
+        };
+        assert_eq!(sensitive_zones(&[deleted]), vec!["tests/merge_gate.rs"]);
+    }
+
+    #[test]
+    fn flags_disabling_marker_added_to_test_files() {
+        let files = [file_with_added("tests/merge_gate.rs", &["#[ignore]"])];
+        assert_eq!(sensitive_zones(&files), vec!["tests/merge_gate.rs"]);
+    }
+
+    #[test]
+    fn matches_backslash_paths_like_forward_slash_paths() {
+        assert_eq!(
+            sensitive_zones(&[file(".github\\workflows\\ci.yml")]),
+            vec![".github\\workflows\\ci.yml"]
+        );
+    }
+
+    #[test]
+    fn ignores_disabling_marker_outside_test_files() {
+        let files = [file_with_added("src/lib.rs", &["#[ignore]"])];
+        assert!(sensitive_zones(&files).is_empty());
+    }
+
+    #[test]
+    fn ignores_test_edits_without_a_disabling_marker() {
+        let files = [file_with_added(
+            "tests/merge_gate.rs",
+            &[
+                "assert_eq!(gate.blocking_findings, 0);",
+                "std::process::exit(0);",
+            ],
+        )];
+        assert!(sensitive_zones(&files).is_empty());
+    }
+}
