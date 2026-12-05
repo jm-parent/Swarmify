@@ -7,7 +7,11 @@ use std::process::{Command, Stdio};
 
 #[cfg(windows)]
 use crate::github::CREATE_NO_WINDOW;
-use crate::review_correction::{CorrectionSettings, with_single_retry};
+use crate::review_comments::{
+    RETRY_DELAYS_MS, ReviewThread, find_review_thread, reply_to_review_comment, resolve_review_thread,
+};
+use crate::review_correction::{Constat, ConstatStatus, CorrectionSettings, with_single_retry};
+use crate::reviews::PrRef;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -588,10 +592,149 @@ pub fn rebase_onto(
     Ok(Err(StopReason::RebaseConflict(new_head.to_string())))
 }
 
+/// Texte de la réponse posée dans chaque fil corrigé (FR-021).
+const THREAD_REPLY: &str = "Corrigé : la correction a été fusionnée dans la PR.";
+
+/// Fil à traiter : un constat corrigé dont le commentaire est publié (FR-021).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadTarget {
+    pub constat_id: String,
+    pub path: String,
+    pub line: u64,
+    pub comment_id: String,
+}
+
+/// Seuls les constats `corrigé` avec un `comment_id` ciblent un fil ; les autres ne sont jamais touchés.
+pub fn corrected_threads(triage: &[Constat]) -> Vec<ThreadTarget> {
+    triage
+        .iter()
+        .filter(|constat| constat.status == ConstatStatus::Fixed)
+        .filter_map(|constat| {
+            Some(ThreadTarget {
+                constat_id: constat.id.clone(),
+                path: constat.path.clone(),
+                line: constat.line,
+                comment_id: constat.comment_id.clone()?,
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadStep {
+    Lookup,
+    Reply,
+    Resolve,
+}
+
+impl ThreadStep {
+    fn label(self) -> &'static str {
+        match self {
+            ThreadStep::Lookup => "lookup",
+            ThreadStep::Reply => "reply",
+            ThreadStep::Resolve => "resolve",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadFailure {
+    pub constat_id: String,
+    pub path: String,
+    pub line: u64,
+    pub step: ThreadStep,
+    pub reason: String,
+}
+
+impl ThreadFailure {
+    /// Message de l'alerte `blocage` : il nomme le fil, le constat et l'étape (FR-022).
+    pub fn message(&self) -> String {
+        format!(
+            "Fil {}:{} (constat {}) non traité à l'étape {} : {}.",
+            self.path,
+            self.line,
+            self.constat_id,
+            self.step.label(),
+            self.reason
+        )
+    }
+}
+
+/// Trois tentatives au plus, pauses de 011 (`RETRY_DELAYS_MS`). Une réussite arrête la boucle.
+fn with_three_attempts(
+    attempt: impl Fn() -> Result<(), String>,
+    pause: &impl Fn(u64),
+) -> Result<(), String> {
+    let mut result = attempt();
+    for delay in RETRY_DELAYS_MS {
+        if result.is_ok() {
+            break;
+        }
+        pause(delay);
+        result = attempt();
+    }
+    result
+}
+
+/// Pour chaque fil : recherche, réponse, puis résolution (FR-021). Un fil en échec n'arrête pas les autres ;
+/// une réponse réussie n'est jamais republiée. Renvoie un échec par fil en panne (FR-022).
+pub fn reply_and_resolve_threads(
+    targets: &[ThreadTarget],
+    lookup: impl Fn(&ThreadTarget) -> Result<Option<ReviewThread>, String>,
+    reply: impl Fn(&str, &str) -> Result<(), String>,
+    resolve: impl Fn(&str) -> Result<(), String>,
+    pause: impl Fn(u64),
+) -> Vec<ThreadFailure> {
+    let mut failures = Vec::new();
+    for target in targets {
+        let fail = |step, reason: String| ThreadFailure {
+            constat_id: target.constat_id.clone(),
+            path: target.path.clone(),
+            line: target.line,
+            step,
+            reason,
+        };
+        let thread = match lookup(target) {
+            Ok(Some(thread)) => thread,
+            Ok(None) => {
+                failures.push(fail(ThreadStep::Lookup, "fil introuvable".to_string()));
+                continue;
+            }
+            Err(reason) => {
+                failures.push(fail(ThreadStep::Lookup, reason));
+                continue;
+            }
+        };
+        if let Err(reason) = with_three_attempts(|| reply(&target.comment_id, THREAD_REPLY), &pause)
+        {
+            failures.push(fail(ThreadStep::Reply, reason));
+            continue;
+        }
+        if thread.resolved {
+            continue;
+        }
+        if let Err(reason) = with_three_attempts(|| resolve(&thread.id), &pause) {
+            failures.push(fail(ThreadStep::Resolve, reason));
+        }
+    }
+    failures
+}
+
+/// Traite les fils des constats corrigés après une fusion réussie, avec les appels gh réels (T049).
+pub fn resolve_corrected_threads(pr: &PrRef, triage: &[Constat]) -> Vec<ThreadFailure> {
+    reply_and_resolve_threads(
+        &corrected_threads(triage),
+        |target| find_review_thread(pr, &target.comment_id),
+        |comment_id, body| reply_to_review_comment(pr, comment_id, body),
+        resolve_review_thread,
+        |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
     use std::fs;
     use std::path::PathBuf;
@@ -1230,5 +1373,207 @@ deleted file mode 100644\n\
 
         assert!(rebase_onto(&dir, "missing-target", &new_head).is_err());
         assert_eq!(git_line(&dir, &["log", "-1", "--format=%s"]), "correction");
+    }
+
+    fn constat(id: &str, status: ConstatStatus, comment_id: Option<&str>) -> Constat {
+        Constat {
+            id: id.to_string(),
+            severity: None,
+            path: "src/a.rs".to_string(),
+            line: 3,
+            comment_id: comment_id.map(str::to_owned),
+            status,
+        }
+    }
+
+    fn target(id: &str, comment_id: &str) -> ThreadTarget {
+        ThreadTarget {
+            constat_id: id.to_string(),
+            path: "src/a.rs".to_string(),
+            line: 3,
+            comment_id: comment_id.to_string(),
+        }
+    }
+
+    fn thread(id: &str, resolved: bool) -> ReviewThread {
+        ReviewThread {
+            id: id.to_string(),
+            resolved,
+        }
+    }
+
+    #[test]
+    fn corrected_threads_targets_only_fixed_constats_with_a_comment() {
+        let triage = vec![
+            constat("c1", ConstatStatus::Fixed, Some("101")),
+            constat("c2", ConstatStatus::Rejected, Some("102")),
+            constat("c3", ConstatStatus::Fixed, None),
+            constat("c4", ConstatStatus::ToProcess, Some("104")),
+            constat("c5", ConstatStatus::Failed, Some("105")),
+        ];
+
+        assert_eq!(corrected_threads(&triage), vec![target("c1", "101")]);
+    }
+
+    #[test]
+    fn each_thread_is_looked_up_then_replied_then_resolved() {
+        let log = RefCell::new(Vec::new());
+        let failures = reply_and_resolve_threads(
+            &[target("c1", "101")],
+            |_| {
+                log.borrow_mut().push("lookup".to_string());
+                Ok(Some(thread("T1", false)))
+            },
+            |comment, _| {
+                log.borrow_mut().push(format!("reply {comment}"));
+                Ok(())
+            },
+            |id| {
+                log.borrow_mut().push(format!("resolve {id}"));
+                Ok(())
+            },
+            |_| {},
+        );
+
+        assert!(failures.is_empty());
+        assert_eq!(log.into_inner(), vec!["lookup", "reply 101", "resolve T1"]);
+    }
+
+    #[test]
+    fn an_already_resolved_thread_is_replied_but_not_resolved_again() {
+        let log = RefCell::new(Vec::new());
+        let failures = reply_and_resolve_threads(
+            &[target("c1", "101")],
+            |_| Ok(Some(thread("T1", true))),
+            |comment, _| {
+                log.borrow_mut().push(format!("reply {comment}"));
+                Ok(())
+            },
+            |id| {
+                log.borrow_mut().push(format!("resolve {id}"));
+                Ok(())
+            },
+            |_| {},
+        );
+
+        assert!(failures.is_empty());
+        assert_eq!(log.into_inner(), vec!["reply 101"]);
+    }
+
+    #[test]
+    fn a_failed_reply_is_retried_then_resolved_without_republishing_the_success() {
+        let replies = Cell::new(0);
+        let resolves = Cell::new(0);
+        let pauses = RefCell::new(Vec::new());
+        let failures = reply_and_resolve_threads(
+            &[target("c1", "101")],
+            |_| Ok(Some(thread("T1", false))),
+            |_, _| {
+                replies.set(replies.get() + 1);
+                if replies.get() < 3 {
+                    Err("503".to_string())
+                } else {
+                    Ok(())
+                }
+            },
+            |_| {
+                resolves.set(resolves.get() + 1);
+                Ok(())
+            },
+            |ms| pauses.borrow_mut().push(ms),
+        );
+
+        assert!(failures.is_empty());
+        assert_eq!(replies.get(), 3);
+        assert_eq!(resolves.get(), 1);
+        assert_eq!(pauses.into_inner(), vec![2000, 4000]);
+    }
+
+    #[test]
+    fn a_reply_failing_three_times_is_reported_and_the_thread_is_left_open() {
+        let resolves = Cell::new(0);
+        let pauses = RefCell::new(Vec::new());
+        let failures = reply_and_resolve_threads(
+            &[target("c1", "101")],
+            |_| Ok(Some(thread("T1", false))),
+            |_, _| Err("422 boom".to_string()),
+            |_| {
+                resolves.set(resolves.get() + 1);
+                Ok(())
+            },
+            |ms| pauses.borrow_mut().push(ms),
+        );
+
+        assert_eq!(
+            failures,
+            vec![ThreadFailure {
+                constat_id: "c1".to_string(),
+                path: "src/a.rs".to_string(),
+                line: 3,
+                step: ThreadStep::Reply,
+                reason: "422 boom".to_string(),
+            }]
+        );
+        assert_eq!(resolves.get(), 0);
+        assert_eq!(pauses.into_inner(), vec![2000, 4000]);
+    }
+
+    #[test]
+    fn a_resolve_failure_does_not_stop_the_other_threads() {
+        let log = RefCell::new(Vec::new());
+        let failures = reply_and_resolve_threads(
+            &[target("c1", "101"), target("c2", "102")],
+            |target| {
+                let id = if target.constat_id == "c1" { "T1" } else { "T2" };
+                Ok(Some(thread(id, false)))
+            },
+            |comment, _| {
+                log.borrow_mut().push(format!("reply {comment}"));
+                Ok(())
+            },
+            |id| {
+                log.borrow_mut().push(format!("resolve {id}"));
+                if id == "T1" {
+                    Err("nope".to_string())
+                } else {
+                    Ok(())
+                }
+            },
+            |_| {},
+        );
+
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].constat_id, "c1");
+        assert_eq!(failures[0].step, ThreadStep::Resolve);
+        assert_eq!(
+            failures[0].message(),
+            "Fil src/a.rs:3 (constat c1) non traité à l'étape resolve : nope."
+        );
+        assert_eq!(
+            log.into_inner(),
+            vec![
+                "reply 101",
+                "resolve T1",
+                "resolve T1",
+                "resolve T1",
+                "reply 102",
+                "resolve T2",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_thread_missing_from_github_is_reported_at_lookup_without_any_write() {
+        let failures = reply_and_resolve_threads(
+            &[target("c1", "101")],
+            |_| Ok(None),
+            |_, _| panic!("aucune réponse sans fil"),
+            |_| panic!("aucune résolution sans fil"),
+            |_| {},
+        );
+
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].step, ThreadStep::Lookup);
+        assert_eq!(failures[0].reason, "fil introuvable");
     }
 }

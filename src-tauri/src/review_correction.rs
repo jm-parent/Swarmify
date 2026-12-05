@@ -20,8 +20,8 @@ use crate::review_dispatch::{
     remove_detached_worktree, run_git_scoped, validate_pr_ref,
 };
 use crate::review_merge::{
-    MergeDecision, MergeGate, StepOutcome, StopReason, rebase_onto, run_step, sensitive_files,
-    should_merge, verify,
+    MergeDecision, MergeGate, StepOutcome, StopReason, ThreadFailure, rebase_onto,
+    resolve_corrected_threads, run_step, sensitive_files, should_merge, verify,
 };
 use crate::reviews::{
     PrRef, ReviewLocks, ReviewRecord, Severity, is_valid_review_id, is_valid_reviewer_name,
@@ -1715,17 +1715,18 @@ fn check_gated_head(gated: &str, locked: &str) -> Result<(), String> {
 }
 
 /// Fusion (FR-018) : pousse la correction sur la branche de la PR. `Err` est le motif d'arrêt.
-fn finish_merge(dir: &Path, snapshot: &MergeSnapshot, gated_head: &str) -> Result<(), String> {
+/// Renvoie `true` seulement si ce passage a poussé ; une fusion déjà faite ne retraite pas les fils.
+fn finish_merge(dir: &Path, snapshot: &MergeSnapshot, gated_head: &str) -> Result<bool, String> {
     check_gated_head(gated_head, &snapshot.correction_head)?;
     match merge_target(&snapshot.state.head_ref_oid, &snapshot.target, &snapshot.correction_head) {
         MergeTarget::AlreadyMerged
             if sticky_merge_applies(&snapshot.state, &snapshot.target, &snapshot.correction_head) =>
         {
-            Ok(())
+            Ok(false)
         }
         MergeTarget::AlreadyMerged => Err("la PR n'est plus ouverte".to_string()),
         MergeTarget::Moved => Err("la tête de la PR a changé pendant la correction".to_string()),
-        MergeTarget::Push => push_to_pr(dir, snapshot, gated_head),
+        MergeTarget::Push => push_to_pr(dir, snapshot, gated_head).map(|()| true),
     }
 }
 
@@ -1805,6 +1806,45 @@ fn push_fast_forward(
             detail
         }
     ))
+}
+
+/// Fusion poussée : traite les fils des constats corrigés (FR-021) et pose une alerte `blocage` par fil en
+/// échec (FR-022). Le record reste `terminée` ; les alertes sont écrites avant d'être émises.
+fn complete_merged_record(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    mut record: CorrectionRecord,
+    pushed: bool,
+    pr: &PrRef,
+    emitters: &CorrectionEmitters,
+) -> Result<CorrectionRecord, String> {
+    let thread_alertes: Vec<Alerte> = if pushed {
+        resolve_corrected_threads(pr, &record.triage)
+            .iter()
+            .map(|failure| thread_blocage(failure, orchestrator_name(workspace_id, review_id, dir)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    record.alertes.extend(thread_alertes.iter().cloned());
+    let record = complete_record(dir, record, emitters.updated)?;
+    for alerte in &thread_alertes {
+        log_emit_failure("alerte de blocage", (emitters.alert)(alerte));
+    }
+    Ok(record)
+}
+
+/// Alerte `blocage` d'un fil resté ouvert après fusion (FR-022).
+fn thread_blocage(failure: &ThreadFailure, agent: Option<String>) -> Alerte {
+    Alerte {
+        kind: AlerteKind::Blocage,
+        message: failure.message(),
+        agent,
+        question: None,
+        options: Vec::new(),
+        reponse: None,
+    }
 }
 
 /// Passe le record à `terminée` après la fusion, puis émet `updated`.
@@ -1889,10 +1929,20 @@ fn apply_control_gate_decision(
         }
         let motif = match decision {
             Ok(GateStep::Decide(MergeDecision::Merge, gated_head)) => {
-                match read_merge_snapshot(dir)
-                    .and_then(|snapshot| finish_merge(dir, &snapshot, &gated_head))
-                {
-                    Ok(()) => return complete_record(dir, record, emitters.updated),
+                match read_merge_snapshot(dir).and_then(|snapshot| {
+                    finish_merge(dir, &snapshot, &gated_head).map(|pushed| (snapshot.pr, pushed))
+                }) {
+                    Ok((pr, pushed)) => {
+                        return complete_merged_record(
+                            dir,
+                            workspace_id,
+                            review_id,
+                            record,
+                            pushed,
+                            &pr,
+                            emitters,
+                        );
+                    }
                     Err(motif) => motif,
                 }
             }

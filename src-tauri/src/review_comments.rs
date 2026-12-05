@@ -976,7 +976,7 @@ fn publish_in(
 }
 
 /// Pauses entre les tentatives d'une publication en `échec` : 3 tentatives au plus.
-const RETRY_DELAYS_MS: [u64; 2] = [2000, 4000];
+pub(crate) const RETRY_DELAYS_MS: [u64; 2] = [2000, 4000];
 
 /// Relance tant que la publication reste en `échec`. Une erreur ou un autre état arrête la boucle.
 fn publish_with_retry(
@@ -1140,6 +1140,110 @@ pub fn reject_review_comment(
 ) -> Result<Proposal, String> {
     let dir = review_dir(&app, &workspace_id, &review_id)?;
     reject_in(&locks, &review_id, &dir, &known_reviewers, &id)
+}
+
+/// Fil de revue GitHub : id GraphQL et état de résolution (spec 012, U19).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReviewThread {
+    pub(crate) id: String,
+    pub(crate) resolved: bool,
+}
+
+const REVIEW_THREADS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String){ repository(owner:$owner,name:$name){ pullRequest(number:$number){ reviewThreads(first:100, after:$after){ pageInfo{hasNextPage endCursor} nodes{ id isResolved comments(first:1){ nodes{ fullDatabaseId } } } } } } }";
+
+const RESOLVE_THREAD_MUTATION: &str = "mutation($id:ID!){ resolveReviewThread(input:{threadId:$id}){ thread{ id isResolved } } }";
+
+/// Fil dont le premier commentaire porte `comment_id`, cherché sur toutes les pages de `reviewThreads`.
+pub(crate) fn find_review_thread(pr: &PrRef, comment_id: &str) -> Result<Option<ReviewThread>, String> {
+    find_review_thread_with(pr, comment_id, |body| {
+        run_gh_stdin(&["api", "graphql", "--input", "-"], body).map_err(|err| err.message)
+    })
+}
+
+fn find_review_thread_with(
+    pr: &PrRef,
+    comment_id: &str,
+    run: impl Fn(&str) -> Result<String, String>,
+) -> Result<Option<ReviewThread>, String> {
+    let mut after = Value::Null;
+    loop {
+        let body = json!({
+            "query": REVIEW_THREADS_QUERY,
+            "variables": { "owner": pr.owner, "name": pr.repo, "number": pr.number, "after": after },
+        })
+        .to_string();
+        let data = graphql_data(&run(&body)?)?;
+        let threads = &data["repository"]["pullRequest"]["reviewThreads"];
+        let nodes = threads["nodes"]
+            .as_array()
+            .ok_or("réponse GraphQL sans reviewThreads")?;
+        for node in nodes {
+            if id_matches(&node["comments"]["nodes"][0]["fullDatabaseId"], comment_id) {
+                let id = node["id"].as_str().ok_or("fil sans id")?.to_string();
+                let resolved = node["isResolved"].as_bool().unwrap_or(false);
+                return Ok(Some(ReviewThread { id, resolved }));
+            }
+        }
+        let page = &threads["pageInfo"];
+        if !page["hasNextPage"].as_bool().unwrap_or(false) {
+            return Ok(None);
+        }
+        let cursor = page["endCursor"]
+            .as_str()
+            .ok_or("pagination des fils sans curseur")?;
+        after = Value::String(cursor.to_string());
+    }
+}
+
+/// `fullDatabaseId` est un BigInt : GitHub le sérialise en chaîne, mais un nombre reste accepté.
+fn id_matches(value: &Value, comment_id: &str) -> bool {
+    match value {
+        Value::String(id) => id == comment_id,
+        Value::Number(id) => id.to_string() == comment_id,
+        _ => false,
+    }
+}
+
+/// Renvoie `data` d'une réponse GraphQL ; un champ `errors` est un échec, même si `data` est présent.
+fn graphql_data(stdout: &str) -> Result<Value, String> {
+    let response: Value = serde_json::from_str(stdout)
+        .map_err(|err| format!("réponse GraphQL illisible : {err}"))?;
+    if let Some(errors) = response.get("errors") {
+        return Err(format!("GraphQL a refusé la requête : {errors}"));
+    }
+    response
+        .get("data")
+        .cloned()
+        .ok_or_else(|| "réponse GraphQL sans data".to_string())
+}
+
+/// Répond dans le fil d'un commentaire REST : l'endpoint porte owner et repo de la PR explicitement.
+pub(crate) fn reply_to_review_comment(pr: &PrRef, comment_id: &str, body: &str) -> Result<(), String> {
+    if comment_id.is_empty() || !comment_id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(format!("identifiant de commentaire invalide : {comment_id}"));
+    }
+    let PrRef {
+        owner,
+        repo,
+        number,
+    } = pr;
+    let endpoint = format!("repos/{owner}/{repo}/pulls/{number}/comments/{comment_id}/replies");
+    let payload = json!({ "body": body }).to_string();
+    run_gh_stdin(&["api", "--method", "POST", &endpoint, "--input", "-"], &payload)
+        .map(|_| ())
+        .map_err(|err| err.message)
+}
+
+/// Résout un fil ; GitHub doit confirmer `isResolved`.
+pub(crate) fn resolve_review_thread(thread_id: &str) -> Result<(), String> {
+    let payload = json!({ "query": RESOLVE_THREAD_MUTATION, "variables": { "id": thread_id } }).to_string();
+    let stdout = run_gh_stdin(&["api", "graphql", "--input", "-"], &payload).map_err(|err| err.message)?;
+    let resolved = graphql_data(&stdout)?["resolveReviewThread"]["thread"]["isResolved"].as_bool();
+    if resolved == Some(true) {
+        Ok(())
+    } else {
+        Err("GitHub n'a pas confirmé la résolution du fil".to_string())
+    }
 }
 
 #[cfg(test)]
@@ -2334,5 +2438,48 @@ diff --git "a/x y.rs" "b/x y.rs"
         );
         assert!(result.is_err());
         assert!(!called.get());
+    }
+
+    #[test]
+    fn find_review_thread_walks_every_page_until_the_comment_is_found() {
+        let pr = PrRef {
+            owner: "o".into(),
+            repo: "r".into(),
+            number: 7,
+        };
+        let calls = Cell::new(0);
+        let found = super::find_review_thread_with(&pr, "42", |body| {
+            let request: serde_json::Value = serde_json::from_str(body).unwrap();
+            let call = calls.get();
+            calls.set(call + 1);
+            let page = match call {
+                0 => {
+                    assert!(request["variables"]["after"].is_null());
+                    serde_json::json!({
+                        "pageInfo": {"hasNextPage": true, "endCursor": "c1"},
+                        "nodes": [{"id": "T1", "isResolved": false,
+                            "comments": {"nodes": [{"fullDatabaseId": "11"}]}}]
+                    })
+                }
+                _ => {
+                    assert_eq!(request["variables"]["after"], "c1");
+                    serde_json::json!({
+                        "pageInfo": {"hasNextPage": false, "endCursor": null},
+                        "nodes": [{"id": "T2", "isResolved": true,
+                            "comments": {"nodes": [{"fullDatabaseId": "42"}]}}]
+                    })
+                }
+            };
+            Ok(serde_json::json!({"data": {"repository": {"pullRequest": {"reviewThreads": page}}}})
+                .to_string())
+        });
+        assert_eq!(
+            found,
+            Ok(Some(super::ReviewThread {
+                id: "T2".into(),
+                resolved: true,
+            }))
+        );
+        assert_eq!(calls.get(), 2);
     }
 }
