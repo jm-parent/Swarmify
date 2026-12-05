@@ -35,6 +35,9 @@ const FAMILY_TITLES: Array<{ family: string; selector: string; titles: string[] 
   { family: "toasts", selector: "#ds-section-toasts", titles: ["Toasts"] },
 ];
 
+const FR008_STATES: StateName[] = ["repos", "survol", "focus", "actif", "désactivé"];
+const CONTROL_IDS = ["buttons", "fields", "selection", "badges", "cards", "overlays", "tooltips"];
+
 let cleanups: Array<() => void> = [];
 
 function themeOf(id: ThemeId): ThemeDefinition {
@@ -270,7 +273,7 @@ describe("DesignSystemPage", () => {
     expect(cards.map((card) => card.disabled), "désactivé").toEqual([false, false, false, false, true]);
   });
 
-  it("rend le dialogue et le popover dans les états fermé, ouvert, focus et désactivé", async () => {
+  it("rend le dialogue et le popover dans les états repos, survol, focus, actif et désactivé", async () => {
     const container = await render();
     const page = pageRoot(container);
 
@@ -278,8 +281,16 @@ describe("DesignSystemPage", () => {
       const row = page.querySelector<HTMLElement>(`tr[data-family="${kind}"]`);
       if (!row) throw new Error(`Ligne absente : ${kind}`);
       const demos = Array.from(row.querySelectorAll<HTMLElement>(".ds-overlay-demo"));
-      expect(demos.map((demo) => demo.dataset.state), kind).toEqual(["fermé", "ouvert", "focus", "désactivé"]);
+      expect(demos.map((demo) => demo.dataset.state), kind).toEqual(["repos", "survol", "focus", "actif", "désactivé"]);
+      expect(demos.map((demo) => demo.querySelector("button")?.classList.contains("is-hover")), `${kind} survol`).toEqual([
+        false,
+        true,
+        false,
+        false,
+        false,
+      ]);
       expect(demos.map((demo) => demo.querySelector("button")?.getAttribute("aria-expanded")), `${kind} aria-expanded`).toEqual([
+        "false",
         "false",
         "true",
         "true",
@@ -287,12 +298,14 @@ describe("DesignSystemPage", () => {
       ]);
       expect(demos.map((demo) => demo.querySelector('[role="dialog"], .ds-popover') !== null), `${kind} panneau`).toEqual([
         false,
+        false,
         true,
         true,
         false,
       ]);
-      expect(demos.map((demo) => demo.querySelector(".is-focus") !== null), `${kind} focus`).toEqual([false, false, true, false]);
+      expect(demos.map((demo) => demo.querySelector(".is-focus") !== null), `${kind} focus`).toEqual([false, false, true, false, false]);
       expect(demos.map((demo) => demo.querySelector("button")?.disabled), `${kind} désactivé`).toEqual([
+        false,
         false,
         false,
         false,
@@ -312,23 +325,31 @@ describe("DesignSystemPage", () => {
     }
   });
 
-  it("rend chaque état déclaré par la section Toasts, et la liste déclarée est celle de FR-008", async () => {
+  it("déclare les cinq états FR-008 dans chaque section de contrôle", () => {
+    for (const id of CONTROL_IDS) {
+      const section = CONTROL_SECTIONS.find((candidate) => candidate.id === id);
+      expect(section, id).toBeDefined();
+      expect(section?.states, id).toEqual(expect.arrayContaining(FR008_STATES));
+    }
+  });
+
+  it("rend chaque état déclaré par la section Toasts dans sa ligne, sans état actif ni survol", async () => {
     const container = await render();
     const section = pageRoot(container).querySelector<HTMLElement>('section[aria-labelledby="ds-section-toasts"]');
     if (!section) throw new Error("Section Toasts absente");
+    const row = section.querySelector<HTMLElement>('tr[data-family="toast"]');
+    if (!row) throw new Error("Ligne absente : toast");
     const probes: Partial<Record<StateName, string>> = {
-      repos: ".ds-toast-info .ds-btn:not(.is-focus):not(:disabled)",
       focus: ".ds-toast .ds-btn.is-focus",
       "désactivé": ".ds-toast .ds-btn:disabled",
-      actif: ".ds-toast-success",
       erreur: ".ds-toast-error",
     };
 
-    expect(TOASTS.states).toEqual(["repos", "focus", "désactivé", "actif", "erreur"]);
+    expect(TOASTS.states).toEqual(["focus", "désactivé", "erreur"]);
     for (const state of TOASTS.states) {
       const selector = probes[state];
       if (!selector) throw new Error(`Aucune sonde pour l'état ${state}`);
-      expect(section.querySelectorAll(selector).length, state).toBeGreaterThan(0);
+      expect(row.querySelectorAll(selector).length, state).toBeGreaterThan(0);
     }
   });
 
@@ -363,14 +384,30 @@ describe("DesignSystemPage", () => {
     }
   });
 
-  it("rend l'infobulle masquée puis visible, liée à son déclencheur par aria-describedby", async () => {
+  it("rend l'infobulle dans les états repos, survol, focus, actif et désactivé, liée à son déclencheur par aria-describedby", async () => {
     const container = await render();
     const row = pageRoot(container).querySelector<HTMLElement>('tr[data-family="tooltip"]');
     if (!row) throw new Error("Ligne absente : tooltip");
 
     const demos = Array.from(row.querySelectorAll<HTMLElement>(".ds-tooltip-demo"));
-    expect(demos.map((demo) => demo.dataset.state)).toEqual(["masqué", "visible", "désactivé"]);
-    expect(demos.map((demo) => demo.querySelector(".ds-tooltip")?.classList.contains("is-visible")), "visible").toEqual([
+    expect(demos.map((demo) => demo.dataset.state)).toEqual(["repos", "survol", "focus", "actif", "désactivé"]);
+    expect(demos.map((demo) => demo.querySelector("button")?.classList.contains("is-hover")), "survol").toEqual([
+      false,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    expect(demos.map((demo) => demo.querySelector("button")?.classList.contains("is-focus")), "focus").toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+    ]);
+    expect(demos.map((demo) => demo.querySelector(".ds-tooltip")?.classList.contains("is-visible")), "actif").toEqual([
+      false,
+      false,
       false,
       true,
       false,
@@ -384,20 +421,19 @@ describe("DesignSystemPage", () => {
     }
   });
 
-  it("rend chaque toast avec son libellé d'état et le rôle ARIA adapté", async () => {
+  it("rend chaque toast d'état et chaque variante avec son libellé et le rôle ARIA adapté", async () => {
     const container = await render();
-    const row = pageRoot(container).querySelector<HTMLElement>('tr[data-family="toast"]');
+    const page = pageRoot(container);
+    const row = page.querySelector<HTMLElement>('tr[data-family="toast"]');
     if (!row) throw new Error("Ligne absente : toast");
 
     const toasts = Array.from(row.querySelectorAll<HTMLElement>(".ds-toast"));
-    expect(toasts.map((toast) => toast.querySelector(".ds-toast-label")?.textContent)).toEqual([
-      "Info",
-      "Info",
-      "Info",
-      "Succès",
-      "Erreur",
-    ]);
-    expect(toasts.map((toast) => toast.getAttribute("role"))).toEqual(["status", "status", "status", "status", "alert"]);
+    expect(toasts.map((toast) => toast.querySelector(".ds-toast-label")?.textContent)).toEqual(["Info", "Info", "Erreur"]);
+    expect(toasts.map((toast) => toast.getAttribute("role"))).toEqual(["status", "status", "alert"]);
+
+    const variants = Array.from(page.querySelectorAll<HTMLElement>(".ds-toast-variants .ds-toast"));
+    expect(variants.map((toast) => toast.querySelector(".ds-toast-label")?.textContent)).toEqual(["Info", "Succès", "Erreur"]);
+    expect(variants.map((toast) => toast.getAttribute("role"))).toEqual(["status", "status", "alert"]);
   });
 
   it.each(THEMES.map((theme) => [theme.id, theme] as const))(

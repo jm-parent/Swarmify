@@ -282,18 +282,19 @@ const OVERLAYS: ControlSection = {
   title: "Dialogues et popovers",
   role: "Afficher une décision ou une aide contextuelle au-dessus de la page : le dialogue demande une confirmation, le popover donne une précision attachée à son déclencheur.",
   usage: "Le déclencheur porte aria-expanded. Ouvert, le panneau apparaît à côté du contrôle ; le focus clavier trace un contour sur le panneau. Les démos restent dans la page, qui reste utilisable.",
-  states: ["repos", "actif", "focus", "désactivé"],
+  states: ["repos", "survol", "focus", "actif", "désactivé"],
 };
 
 interface OverlayState {
-  id: "closed" | "open" | "focus" | "disabled";
+  id: "closed" | "hover" | "focus" | "open" | "disabled";
   label: string;
 }
 
 const OVERLAY_STATES: OverlayState[] = [
-  { id: "closed", label: "fermé" },
-  { id: "open", label: "ouvert" },
+  { id: "closed", label: "repos" },
+  { id: "hover", label: "survol" },
   { id: "focus", label: "focus" },
+  { id: "open", label: "actif" },
   { id: "disabled", label: "désactivé" },
 ];
 
@@ -345,12 +346,14 @@ const TOOLTIPS: ControlSection = {
   title: "Tooltips",
   role: "Préciser le rôle d'un contrôle sans quitter la page : l'infobulle apparaît au survol de son déclencheur ou à son focus clavier.",
   usage: "Le déclencheur porte aria-describedby vers l'infobulle, qui a le rôle tooltip et un texte lisible. Masquée, elle garde sa place sans s'afficher ; visible, elle se place sous le déclencheur.",
-  states: ["repos", "focus", "désactivé"],
+  states: ["repos", "survol", "focus", "actif", "désactivé"],
 };
 
-const TOOLTIP_STATES: Array<{ id: "hidden" | "visible" | "disabled"; label: string }> = [
-  { id: "hidden", label: "masqué" },
-  { id: "visible", label: "visible" },
+const TOOLTIP_STATES: Array<{ id: "rest" | "hover" | "focus" | "visible" | "disabled"; label: string }> = [
+  { id: "rest", label: "repos" },
+  { id: "hover", label: "survol" },
+  { id: "focus", label: "focus" },
+  { id: "visible", label: "actif" },
   { id: "disabled", label: "désactivé" },
 ];
 
@@ -359,7 +362,7 @@ export const TOASTS: ControlSection = {
   title: "Toasts",
   role: "Signaler le résultat d'une action sans interrompre la tâche : une information, un succès ou une erreur, annoncés aux lecteurs d'écran.",
   usage: "Chaque toast écrit son statut et porte un repère : la couleur seule ne le distingue pas. Une erreur est annoncée avec role alert, les autres avec role status.",
-  states: ["repos", "focus", "désactivé", "actif", "erreur"],
+  states: ["focus", "désactivé", "erreur"],
 };
 
 const TOAST_KINDS = {
@@ -368,13 +371,33 @@ const TOAST_KINDS = {
   error: { label: "Erreur", marker: "!", message: "Lancement impossible : quota atteint.", role: "alert" },
 } as const;
 
+function ToastDemo({ kind, focus, disabled }: { kind: keyof typeof TOAST_KINDS; focus?: boolean; disabled?: boolean }) {
+  const toast = TOAST_KINDS[kind];
+  return (
+    <div role={toast.role} className={`ds-toast ds-toast-${kind}`}>
+      <span className="ds-toast-marker" aria-hidden="true">
+        {toast.marker}
+      </span>
+      <span className="ds-toast-label">{toast.label}</span>
+      <span className="ds-toast-message">{toast.message}</span>
+      <button
+        type="button"
+        className={["ds-btn ds-btn-ghost", focus && "is-focus"].filter(Boolean).join(" ")}
+        disabled={disabled}
+        aria-label={`Fermer le toast ${toast.label.toLowerCase()}`}
+      >
+        Fermer
+      </button>
+    </div>
+  );
+}
+
 const TOAST_STATES: Array<{ label: string; kind: keyof typeof TOAST_KINDS; focus?: boolean; disabled?: boolean }> = [
-  { label: "repos", kind: "info" },
   { label: "focus", kind: "info", focus: true },
   { label: "désactivé", kind: "info", disabled: true },
-  { label: "actif", kind: "success" },
   { label: "erreur", kind: "error" },
 ];
+
 
 export const ANIMATIONS: ControlSection = {
   id: "animations",
@@ -642,7 +665,7 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
                         <div className="ds-overlay-demo" data-state={state.label}>
                           <button
                             type="button"
-                            className="ds-btn ds-btn-ghost"
+                            className={["ds-btn ds-btn-ghost", state.id === "hover" && "is-hover"].filter(Boolean).join(" ")}
                             disabled={state.id === "disabled"}
                             aria-expanded={open}
                             aria-controls={open ? panelId : undefined}
@@ -700,7 +723,13 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
                       <div className="ds-tooltip-demo" data-state={state.label}>
                         <button
                           type="button"
-                          className={["ds-btn ds-btn-ghost ds-tooltip-trigger", visible && "is-focus"].filter(Boolean).join(" ")}
+                          className={[
+                            "ds-btn ds-btn-ghost ds-tooltip-trigger",
+                            state.id === "hover" && "is-hover",
+                            state.id === "focus" && "is-focus",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
                           aria-describedby={tooltipId}
                           disabled={state.id === "disabled"}
                         >
@@ -739,31 +768,20 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
             <tbody>
               <tr data-family="toast">
                 <th scope="row">Toast</th>
-                {TOAST_STATES.map((state) => {
-                  const kind = TOAST_KINDS[state.kind];
-                  return (
-                    <td key={state.label}>
-                      <div role={kind.role} className={`ds-toast ds-toast-${state.kind}`}>
-                        <span className="ds-toast-marker" aria-hidden="true">
-                          {kind.marker}
-                        </span>
-                        <span className="ds-toast-label">{kind.label}</span>
-                        <span className="ds-toast-message">{kind.message}</span>
-                        <button
-                          type="button"
-                          className={["ds-btn ds-btn-ghost", state.focus && "is-focus"].filter(Boolean).join(" ")}
-                          disabled={state.disabled}
-                          aria-label={`Fermer le toast ${kind.label.toLowerCase()}`}
-                        >
-                          Fermer
-                        </button>
-                      </div>
-                    </td>
-                  );
-                })}
+                {TOAST_STATES.map((state) => (
+                  <td key={state.label}>
+                    <ToastDemo kind={state.kind} focus={state.focus} disabled={state.disabled} />
+                  </td>
+                ))}
               </tr>
             </tbody>
           </table>
+          <p className="ds-description">Variantes</p>
+          <div className="ds-section-body ds-toast-variants">
+            {(Object.keys(TOAST_KINDS) as Array<keyof typeof TOAST_KINDS>).map((kind) => (
+              <ToastDemo key={kind} kind={kind} />
+            ))}
+          </div>
         </div>
       </section>
       <section className="ds-section" aria-labelledby={`ds-section-${ANIMATIONS.id}`}>
