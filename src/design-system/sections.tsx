@@ -35,6 +35,44 @@ const BUTTON_VARIANTS: Array<{ id: "primary" | "ghost" | "pill" | "icon"; label:
   { id: "icon", label: "Icône" },
 ];
 
+const FIELDS: ControlSection = {
+  id: "fields",
+  title: "Champs",
+  role: "Saisir un texte court ou une consigne longue : saisie pour un nom, zone de texte pour une description. Une erreur s'affiche sous le champ, en texte.",
+  usage: "Le survol colore la bordure, l'état actif ajoute un liseré neutre, le focus clavier trace un contour, le désactivé est estompé et son contour pointillé. L'erreur porte un message écrit, pas la couleur seule.",
+};
+
+interface FieldState {
+  label: string;
+  className?: string;
+  disabled?: boolean;
+  error?: boolean;
+}
+
+const FIELD_STATES: FieldState[] = [
+  { label: "repos" },
+  { label: "survol", className: "is-hover" },
+  { label: "focus", className: "is-focus" },
+  { label: "actif", className: "is-active" },
+  { label: "désactivé", disabled: true },
+  { label: "erreur", className: "is-error", error: true },
+];
+
+const FIELD_VARIANTS: Array<{ id: "input" | "textarea"; label: string; placeholder: string; errorText: string }> = [
+  {
+    id: "input",
+    label: "Saisie",
+    placeholder: "Nom de l'agent",
+    errorText: "Erreur : indiquez un nom pour l'agent.",
+  },
+  {
+    id: "textarea",
+    label: "Zone de texte",
+    placeholder: "Décrire la tâche",
+    errorText: "Erreur : décrivez la tâche avant de lancer l'agent.",
+  },
+];
+
 function PlusIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
@@ -89,6 +127,61 @@ export function ControlSections({ themeId }: { themeId: ThemeId }) {
                       </button>
                     </td>
                   ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section className="ds-section" aria-labelledby={`ds-section-${FIELDS.id}`}>
+        <h2 id={`ds-section-${FIELDS.id}`} className="ds-section-title">
+          {FIELDS.title}
+        </h2>
+        <p className="ds-description">{FIELDS.role}</p>
+        <p className="ds-description">{FIELDS.usage}</p>
+        <div className="ds-table-scroll">
+          <table className="ds-button-matrix ds-field-matrix">
+            <thead>
+              <tr>
+                <th scope="col">Champ</th>
+                {FIELD_STATES.map((state) => (
+                  <th key={state.label} scope="col">
+                    {state.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {FIELD_VARIANTS.map((variant) => (
+                <tr key={variant.id}>
+                  <th scope="row">{variant.label}</th>
+                  {FIELD_STATES.map((state) => {
+                    const errorId = `ds-field-error-${variant.id}`;
+                    const control = {
+                      className: ["ds-field-control", `ds-field-${variant.id}`, state.className].filter(Boolean).join(" "),
+                      "aria-label": `${variant.label}, état ${state.label}`,
+                      "aria-invalid": state.error ? true : undefined,
+                      "aria-describedby": state.error ? errorId : undefined,
+                      disabled: state.disabled,
+                      placeholder: variant.placeholder,
+                    };
+                    return (
+                      <td key={state.label}>
+                        <div className="ds-field">
+                          {variant.id === "input" ? (
+                            <input type="text" {...control} />
+                          ) : (
+                            <textarea rows={2} {...control} />
+                          )}
+                          {state.error && (
+                            <p id={errorId} className="ds-field-error">
+                              {variant.errorText}
+                            </p>
+                          )}
+                        </div>
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>

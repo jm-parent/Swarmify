@@ -129,4 +129,26 @@ describe("DesignSystemPage", () => {
       expect(ofVariant.filter((button) => button.disabled), `${variant} désactivé`).toHaveLength(1);
     }
   });
+
+  it("rend chaque champ dans chaque état, avec un message d'erreur en texte", async () => {
+    const container = await render();
+    const page = pageRoot(container);
+
+    for (const control of ["ds-field-input", "ds-field-textarea"]) {
+      const fields = Array.from(page.querySelectorAll<HTMLElement>(`.${control}`));
+      expect(fields, control).toHaveLength(6);
+      for (const stateClass of ["is-hover", "is-focus", "is-active", "is-error"]) {
+        expect(fields.filter((field) => field.classList.contains(stateClass)), `${control} ${stateClass}`).toHaveLength(1);
+      }
+      expect(fields.filter((field) => (field as HTMLInputElement | HTMLTextAreaElement).disabled), `${control} désactivé`).toHaveLength(1);
+    }
+
+    const errorInput = page.querySelector<HTMLElement>(".ds-field-input.is-error");
+    const errorArea = page.querySelector<HTMLElement>(".ds-field-textarea.is-error");
+    for (const field of [errorInput, errorArea]) {
+      const messageId = field?.getAttribute("aria-describedby");
+      const message = messageId ? page.ownerDocument.getElementById(messageId) : null;
+      expect(message?.textContent, "message d'erreur").toContain("Erreur");
+    }
+  });
 });

@@ -196,26 +196,31 @@
   overflow-x: auto;
 }
 
-.ds-page .ds-button-matrix {
+.ds-page .ds-button-matrix,
+.ds-page .ds-field-matrix {
   border-collapse: collapse;
   min-width: 100%;
 }
 
 .ds-page .ds-button-matrix th,
-.ds-page .ds-button-matrix td {
+.ds-page .ds-button-matrix td,
+.ds-page .ds-field-matrix th,
+.ds-page .ds-field-matrix td {
   padding: 6px 16px 6px 0;
   text-align: left;
   vertical-align: middle;
   font-weight: 400;
 }
 
-.ds-page .ds-button-matrix thead th {
+.ds-page .ds-button-matrix thead th,
+.ds-page .ds-field-matrix thead th {
   color: var(--ds-text-muted);
   font-size: 12px;
   font-weight: 600;
 }
 
-.ds-page .ds-button-matrix tbody th {
+.ds-page .ds-button-matrix tbody th,
+.ds-page .ds-field-matrix tbody th {
   color: var(--ds-text);
   font-weight: 600;
   white-space: nowrap;
@@ -337,5 +342,84 @@
     transition:
       transform 150ms ease,
       opacity 150ms ease;
+  }
+}
+
+/* Champs : règles communes à la saisie et à la zone de texte, couleurs via var(--ds-*). */
+.ds-page .ds-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ds-page .ds-field-control {
+  box-sizing: border-box;
+  width: 180px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.ds-page .ds-field-control::placeholder {
+  color: var(--ds-text-muted);
+  opacity: 1;
+}
+
+.ds-page .ds-field-textarea {
+  min-height: 56px;
+  resize: vertical;
+}
+
+/* Survol : la bordure passe à l'accent. Les démos focus et actif, et un champ déjà focalisé, gardent leur rendu. */
+.ds-page .ds-field-control:hover:not(:disabled):not(:focus):not(.is-focus):not(.is-active),
+.ds-page .ds-field-control.is-hover {
+  border-color: var(--ds-accent-text);
+}
+
+/* Focus clavier : contour de 2px en var(--ds-focus), comme les boutons. La démo statique reprend la règle :focus-visible. */
+.ds-page .ds-field-control:focus-visible,
+.ds-page .ds-field-control.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+/* Actif : bordure et liseré neutres, pour un champ en cours de saisie. */
+.ds-page .ds-field-control:active:not(:disabled),
+.ds-page .ds-field-control.is-active {
+  border-color: var(--ds-text);
+  box-shadow: inset 0 0 0 1px var(--ds-text);
+}
+
+/* Erreur : bordure et liseré en accent, plus un message écrit sous le champ. La couleur ne porte pas seule l'information. */
+.ds-page .ds-field-control.is-error,
+.ds-page .ds-field-control[aria-invalid="true"] {
+  border-color: var(--ds-accent-text);
+  box-shadow: inset 0 0 0 1px var(--ds-accent-text);
+}
+
+.ds-page .ds-field-error {
+  color: var(--ds-accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Désactivé : estompé, contour pointillé et curseur interdit. Pas de réaction au survol ni à l'actif. */
+.ds-page .ds-field-control:disabled {
+  opacity: 0.45;
+  border-style: dashed;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Transition d'opacité seule, non bouclée ; absente si la réduction des animations est demandée. */
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-field-control {
+    transition: opacity 150ms ease;
   }
 }
