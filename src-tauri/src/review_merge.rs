@@ -411,7 +411,7 @@ pub fn changed_files(worktree: &Path, reviewed_commit: &str) -> Result<Vec<Chang
     Ok(parse_changed_files(&diff))
 }
 
-fn git_stdout(repo: &Path, args: &[&str]) -> Result<String, String> {
+fn git_command(repo: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -421,19 +421,38 @@ fn git_stdout(repo: &Path, args: &[&str]) -> Result<String, String> {
         .stdin(Stdio::null());
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
-    let output = command
+    command
+}
+
+fn git_stdout(repo: &Path, args: &[&str]) -> Result<String, String> {
+    let output = git_command(repo, args)
         .output()
         .map_err(|err| format!("git introuvable : {err}"))?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(stderr
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or("git a échoué sans message.")
-            .to_string());
+        return Err(first_stderr_line(&output.stderr));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn first_stderr_line(stderr: &[u8]) -> String {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("git a échoué sans message.")
+        .to_string()
+}
+
+/// Exit 0 : ancêtre ; exit 1 : pas ancêtre ; autre code (objet absent, dépôt cassé) ou lancement impossible : erreur.
+fn is_ancestor(repo: &Path, ancestor: &str, descendant: &str) -> Result<bool, String> {
+    let output = git_command(repo, &["merge-base", "--is-ancestor", ancestor, descendant])
+        .output()
+        .map_err(|err| format!("git introuvable : {err}"))?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(first_stderr_line(&output.stderr)),
+    }
 }
 
 /// Runs one build or test command in `worktree` through the platform shell.
@@ -550,9 +569,7 @@ pub fn rebase_onto(
 ) -> Result<Result<(), StopReason>, String> {
     // Déjà rebasée sur `new_head` (rejeu après une écriture perdue) : rejouer `cible..HEAD` dupliquerait les commits.
     // Si `new_head` est ancêtre de la cible, la PR a été réécrite et a retiré des commits de la cible : il faut rebaser.
-    if git_stdout(worktree, &["merge-base", "--is-ancestor", new_head, "HEAD"]).is_ok()
-        && git_stdout(worktree, &["merge-base", "--is-ancestor", new_head, cible]).is_err()
-    {
+    if is_ancestor(worktree, new_head, "HEAD")? && !is_ancestor(worktree, new_head, cible)? {
         return Ok(Ok(()));
     }
     let head_before = git_stdout(worktree, &["rev-parse", "HEAD"])?;
@@ -1195,5 +1212,23 @@ deleted file mode 100644\n\
         assert_eq!(git_line(&dir, &["log", "-1", "--format=%s"]), "correction");
         assert_eq!(git_line(&dir, &["rev-list", "--count", &format!("{new_head}..HEAD")]), "1");
         assert!(!dir.join("c.txt").exists());
+    }
+
+    #[test]
+    fn rebase_onto_reports_an_error_when_the_target_is_missing() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("rebase-tests")
+            .join("rebase-missing-target");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        git_stdout(&dir, &["init", "-q"]).unwrap();
+        git_stdout(&dir, &["config", "user.name", "Test"]).unwrap();
+        git_stdout(&dir, &["config", "user.email", "test@example.com"]).unwrap();
+        let new_head = commit_file(&dir, "a.txt", "one", "pr head");
+        commit_file(&dir, "b.txt", "mine", "correction");
+
+        assert!(rebase_onto(&dir, "missing-target", &new_head).is_err());
+        assert_eq!(git_line(&dir, &["log", "-1", "--format=%s"]), "correction");
     }
 }
