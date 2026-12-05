@@ -14,6 +14,7 @@ function plural(count: number, word: string): string {
 
 // Le drapeau vit dans le store du board actif : WorkspaceSwitcher est hors de BoardContext.
 // ActiveSettings reste monté à la fermeture : designSystemOpen est donc remis à faux dans onClose.
+// La clé par workspace (voir le rendu) remet le drapeau à faux quand le store ferme les réglages au changement.
 function ActiveSettings({ store }: { store: BoardStore }) {
   const settingsOpen = useStore(store, (s) => s.settingsOpen);
   const [designSystemOpen, setDesignSystemOpen] = useState(false);
@@ -111,7 +112,7 @@ export function WorkspaceSwitcher({ onOpenHistory }: { onOpenHistory?: () => voi
       >
         Réglages
       </button>
-      {activeStore && <ActiveSettings store={activeStore} />}
+      {activeStore && <ActiveSettings key={activeId} store={activeStore} />}
       {error && <p className="workspace-error" role="alert">{error}</p>}
       {menuOpen && (
         <div className="workspace-menu" role="menu">
