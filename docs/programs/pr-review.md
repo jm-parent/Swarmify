@@ -49,8 +49,9 @@ Une équipe d'agents revoit une pull request :
 | 009 | Briefs et dispatch des reviewers (action, worktree, lecture seule, plafond) | 002, 007, 008 | spécifiée (`specs/009-review-dispatch/`), implémentation sur `agents/pr-review-orchestrator-009` |
 | 010 | Lien PR ↔ groupe : glisser une PR sur l'orchestrateur, mémoire d'équipe | 007, 009 | à spécifier |
 | 011 | Publication automatique des commentaires GitHub | 008, 010 | [specs/011-publication-commentaires-github/](../../specs/011-publication-commentaires-github/) |
+| 012 | Correction des constats et merge automatique (équipe de dev, contrôle, alertes) | 008, 009, 011 | spécifiée en draft (`specs/012-correction-merge-pr/`), à clarifier |
 
-Ordre d'implémentation : 008, puis 009, 010, 011. Les features 008 et 009 peuvent être spécifiées en parallèle, mais la spec 009 doit lire le contrat de dossier de review défini ici.
+Ordre d'implémentation : 008, puis 009, 010, 011, 012. Les features 008 et 009 peuvent être spécifiées en parallèle, mais la spec 009 doit lire le contrat de dossier de review défini ici.
 
 ## Zones de code touchées
 
