@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::github::CREATE_NO_WINDOW;
 use crate::hooks::{now_ms, write_atomic};
-use crate::reviews::{Severity, review_dir};
+use crate::reviews::{PrRef, Severity, review_dir};
 
 const CORRECTION_FILE: &str = "correction.json";
 const CORRECTION_CONFIG_PATH: &str = ".swarmify/correction.json";
@@ -288,11 +288,16 @@ pub(crate) fn parse_correction_config(body: &str) -> Result<CorrectionConfig, St
     Ok(config)
 }
 
+/// Le script `test` placeholder de `npm init` ne compte pas comme un test.
 fn package_has_script(root: &Path, script: &str) -> bool {
     fs::read_to_string(root.join("package.json"))
         .ok()
         .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
-        .is_some_and(|json| json["scripts"][script].is_string())
+        .is_some_and(|json| {
+            json["scripts"][script]
+                .as_str()
+                .is_some_and(|command| !command.contains("no test specified"))
+        })
 }
 
 /// Détecte les commandes dans `root` ; chaque commande fournie par la config remplace la détection.
@@ -306,7 +311,7 @@ pub(crate) fn resolve_correction_settings(
         detected_tests.push("npm test");
     }
     if root.join("src-tauri").join("Cargo.toml").is_file() {
-        detected_tests.push("cargo test");
+        detected_tests.push("cargo test --manifest-path src-tauri/Cargo.toml");
     }
     let detected_test = (!detected_tests.is_empty()).then(|| detected_tests.join(" && "));
     CorrectionSettings {
@@ -323,6 +328,10 @@ pub(crate) fn read_base_correction_config(
     repo: &Path,
     base_ref: &str,
 ) -> Result<Option<CorrectionConfig>, String> {
+    // Une référence commençant par `-` serait lue comme une option de git.
+    if base_ref.starts_with('-') {
+        return Err(format!("référence de base invalide : {base_ref}"));
+    }
     // ls-tree distingue l'absence sans dépendre des messages de git, traduits selon la locale.
     if git_stdout(repo, &["ls-tree", base_ref, "--", CORRECTION_CONFIG_PATH])?
         .trim()
@@ -395,6 +404,33 @@ fn start_record(dir: &Path, review_id: &str) -> Result<CorrectionRecord, String>
     Ok(record)
 }
 
+fn read_pr_ref(dir: &Path) -> Option<PrRef> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct PrRefOnly {
+        pr_ref: PrRef,
+    }
+    let body = fs::read_to_string(dir.join("review.json")).ok()?;
+    serde_json::from_str::<PrRefOnly>(&body)
+        .ok()
+        .map(|only| only.pr_ref)
+}
+
+/// Clé du verrou : l'identité de la PR (FR-033), pour que deux reviews d'une même PR partagent un verrou.
+/// Sans `prRef` lisible, la clé retombe sur la review.
+fn correction_lock_key(dir: &Path, workspace_id: &str, review_id: &str) -> String {
+    read_pr_ref(dir)
+        .map(|pr| {
+            format!(
+                "{}/{}#{}",
+                pr.owner.to_ascii_lowercase(),
+                pr.repo.to_ascii_lowercase(),
+                pr.number
+            )
+        })
+        .unwrap_or_else(|| format!("{workspace_id}/{review_id}"))
+}
+
 fn start_correction_in(
     app: &AppHandle,
     locks: &CorrectionLocks,
@@ -402,12 +438,10 @@ fn start_correction_in(
     review_id: &str,
 ) -> Result<CorrectionRecord, String> {
     let dir = review_dir(app, workspace_id, review_id)?;
-    with_pr_lock(
-        locks,
-        &format!("{workspace_id}/{review_id}"),
-        PR_LOCK_TIMEOUT,
-        || start_record(&dir, review_id),
-    )?
+    let key = correction_lock_key(&dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || {
+        start_record(&dir, review_id)
+    })?
 }
 
 fn read_correction_in(dir: &Path) -> Result<Option<CorrectionRecord>, String> {
@@ -476,8 +510,9 @@ mod tests {
     use super::{
         Alerte, AlerteKind, AlerteOption, CORRECTION_FILE, Constat, ConstatEcarte, ConstatStatus,
         CorrectionLocks, CorrectionRecord, CorrectionSettings, CorrectionState, RETRY_DELAY_MS,
-        Tache, TaskState, check_resume, parse_correction_config, read_correction_record,
-        resolve_correction_settings, with_pr_lock, with_single_retry, write_correction_record,
+        Tache, TaskState, check_resume, correction_lock_key, parse_correction_config,
+        read_base_correction_config, read_correction_record, resolve_correction_settings,
+        with_pr_lock, with_single_retry, write_correction_record,
     };
     use crate::reviews::Severity;
 
@@ -676,14 +711,15 @@ mod tests {
             r#"{"scripts":{"build":"vite build","test":"vitest"}}"#,
         )
         .unwrap();
-        let config =
-            parse_correction_config(r#"{"version":1,"build":"make all","retryDelayMs":500}"#)
-                .unwrap();
+        let config = parse_correction_config(
+            r#"{"version":1,"build":"make all","test":"make test","retryDelayMs":500}"#,
+        )
+        .unwrap();
         assert_eq!(
             resolve_correction_settings(&dir.0, Some(&config)),
             CorrectionSettings {
                 build: Some("make all".into()),
-                test: Some("npm test".into()),
+                test: Some("make test".into()),
                 retry_delay_ms: 500,
             }
         );
@@ -692,7 +728,10 @@ mod tests {
     #[test]
     fn correction_config_with_another_version_is_refused() {
         let err = parse_correction_config(r#"{"version":2}"#).unwrap_err();
-        assert!(err.contains("version"), "{err}");
+        assert_eq!(
+            err,
+            "version de .swarmify/correction.json non prise en charge : 2"
+        );
     }
 
     #[test]
@@ -715,18 +754,68 @@ mod tests {
         fs::write(dir.0.join("src-tauri").join("Cargo.toml"), "[package]\n").unwrap();
         let settings = resolve_correction_settings(&dir.0, None);
         assert_eq!(settings.build.as_deref(), Some("npm run build"));
-        assert_eq!(settings.test.as_deref(), Some("npm test && cargo test"));
+        assert_eq!(
+            settings.test.as_deref(),
+            Some("npm test && cargo test --manifest-path src-tauri/Cargo.toml")
+        );
+
+        let placeholder = TempDir::new("detect-placeholder");
+        fs::write(
+            placeholder.0.join("package.json"),
+            r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_correction_settings(&placeholder.0, None).test, None);
     }
 
     #[test]
-    fn resume_is_refused_unless_the_correction_is_stopped_alert_or_interrupted() {
+    fn resume_is_accepted_only_from_stopped_alert_or_interrupted() {
         let mut record = CorrectionRecord::new("rev-4", "abc", 1);
-        record.state = CorrectionState::Running;
-        assert!(check_resume(&record, &[]).is_err());
-        record.state = CorrectionState::Done;
-        assert!(check_resume(&record, &[]).is_err());
-        record.state = CorrectionState::Stopped;
-        assert!(check_resume(&record, &[]).is_ok());
+        for state in [
+            CorrectionState::Stopped,
+            CorrectionState::Alert,
+            CorrectionState::Interrupted,
+        ] {
+            record.state = state;
+            assert!(check_resume(&record, &[]).is_ok(), "{state:?}");
+        }
+        for state in [
+            CorrectionState::Pending,
+            CorrectionState::Running,
+            CorrectionState::Done,
+        ] {
+            record.state = state;
+            assert!(check_resume(&record, &[]).is_err(), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn correction_lock_is_keyed_on_the_pr_so_two_reviews_of_one_pr_share_it() {
+        let same_pr_first = TempDir::new("lock-key-first");
+        let same_pr_second = TempDir::new("lock-key-second");
+        let other_pr = TempDir::new("lock-key-other");
+        let without_pr_ref = TempDir::new("lock-key-fallback");
+        let review_json = |number: u64| {
+            format!(r#"{{"prRef":{{"owner":"Acme","repo":"App","number":{number}}}}}"#)
+        };
+        fs::write(same_pr_first.0.join("review.json"), review_json(7)).unwrap();
+        fs::write(same_pr_second.0.join("review.json"), review_json(7)).unwrap();
+        fs::write(other_pr.0.join("review.json"), review_json(8)).unwrap();
+        fs::write(without_pr_ref.0.join("review.json"), r#"{"version":1}"#).unwrap();
+
+        let key = correction_lock_key(&same_pr_first.0, "ws", "rev-a");
+        assert_eq!(key, correction_lock_key(&same_pr_second.0, "ws", "rev-b"));
+        assert_ne!(key, correction_lock_key(&other_pr.0, "ws", "rev-c"));
+        assert_eq!(
+            correction_lock_key(&without_pr_ref.0, "ws", "rev-d"),
+            "ws/rev-d"
+        );
+    }
+
+    #[test]
+    fn base_ref_starting_with_a_dash_is_rejected_before_git_runs() {
+        let err = read_base_correction_config(Path::new("."), "--output=x").unwrap_err();
+        assert_eq!(err, "référence de base invalide : --output=x");
     }
 
     #[test]
