@@ -1531,8 +1531,18 @@ fn record_task_result_with(
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
         apply_task_result(&mut record, result, now_ms())?;
+        let nothing_running = !record.tasks.iter().any(|task| task.state == TaskState::Running);
         if cycle_finished(&record) {
             finish_cycle(dir, workspace_id, review_id, &mut record, hooks, &mut emit_updated)?;
+        } else if result.state == TaskState::Failed && nothing_running {
+            stop_with_blocage(
+                dir,
+                &mut record,
+                format!("tâche {} en échec", result.task_id),
+                Some(result.agent.clone()),
+                |updated| emit_updated(updated),
+                |alerte| (hooks.emit_alert)(alerte),
+            )?;
         } else {
             write_correction_record(dir, &record)?;
             log_emit_failure("correction", emit_updated(&record));
@@ -5802,6 +5812,100 @@ mod tests {
         assert!(blocages[0].message.contains("émission refusée"));
         assert_eq!(alerts.borrow().len(), 1);
         assert_eq!(read_correction_record(&review).unwrap(), record);
+    }
+
+    #[test]
+    fn failed_task_with_nothing_else_running_stops_the_correction_as_a_blocage() {
+        let dir = TempDir::new("task-failed-stop");
+        let review = review_in(&dir);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        write_correction_record(&review, &running_with_task()).unwrap();
+        let alerts = RefCell::new(Vec::new());
+        let emit_alert = |alert: &Alerte| {
+            alerts.borrow_mut().push(alert.message.clone());
+            Ok(())
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &no_emit_control,
+            emit_alert: &emit_alert,
+        };
+        let result = TaskResult {
+            task_id: "t1".into(),
+            agent: "dev-1".into(),
+            state: TaskState::Failed,
+            commit_sha: None,
+        };
+
+        let record = record_task_result_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            &result,
+            &hooks,
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(record.state, CorrectionState::Stopped);
+        assert_eq!(record.alertes.len(), 1);
+        assert!(record.alertes[0].kind == AlerteKind::Blocage);
+        assert_eq!(record.alertes[0].agent.as_deref(), Some("dev-1"));
+        assert_eq!(alerts.borrow().len(), 1);
+        assert_eq!(read_correction_record(&review).unwrap(), record);
+    }
+
+    #[test]
+    fn failed_task_waits_while_another_task_still_runs() {
+        let dir = TempDir::new("task-failed-wait");
+        let review = review_in(&dir);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        let mut running = running_with_task();
+        running.tasks.push(Tache {
+            id: "t2".into(),
+            constat_ids: vec!["c2".into()],
+            agent: "dev".into(),
+            state: TaskState::Pending,
+            commit_sha: None,
+            fichiers: vec![],
+            depends_on: vec![],
+        });
+        mark_task_running(&mut running, "t2", 1).unwrap();
+        write_correction_record(&review, &running).unwrap();
+        let alerts = RefCell::new(Vec::new());
+        let emit_alert = |alert: &Alerte| {
+            alerts.borrow_mut().push(alert.message.clone());
+            Ok(())
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &no_emit_control,
+            emit_alert: &emit_alert,
+        };
+        let result = TaskResult {
+            task_id: "t1".into(),
+            agent: "dev-1".into(),
+            state: TaskState::Failed,
+            commit_sha: None,
+        };
+
+        let record = record_task_result_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            &result,
+            &hooks,
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(record.state, CorrectionState::Running);
+        assert_eq!(record.tasks[0].state, TaskState::Failed);
+        assert_eq!(record.tasks[1].state, TaskState::Running);
+        assert!(record.alertes.is_empty());
+        assert!(alerts.borrow().is_empty());
     }
 
     #[test]
