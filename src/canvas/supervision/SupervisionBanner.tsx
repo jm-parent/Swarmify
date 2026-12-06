@@ -19,7 +19,7 @@ const GROUP_TEXT: Record<SupervisionGroup, string> = {
 const COUNTED_GROUPS = ["waiting", "active", "error"] as const;
 
 const GROUP_HINT: Record<(typeof COUNTED_GROUPS)[number], string> = {
-  waiting: "agents ou corrections en attente de votre réponse",
+  waiting: "agents ou corrections en attente de votre réponse ou d'une relance",
   active: "agents en cours d'exécution",
   error: "agents en erreur",
 };
@@ -95,6 +95,7 @@ export function SupervisionBanner() {
               className={`supervision-banner__count ${modifiers}`}
               role="group"
               aria-label={`${GROUP_TEXT[group]} : ${counts[group]}`}
+              aria-describedby={`supervision-hint-${group}`}
               title={`${GROUP_TEXT[group]} : ${GROUP_HINT[group]}`}
               style={{ pointerEvents: "auto" }}
             >
@@ -103,6 +104,11 @@ export function SupervisionBanner() {
             </span>
           );
         })}
+        {COUNTED_GROUPS.map((group) => (
+          <span key={group} id={`supervision-hint-${group}`} hidden>
+            {GROUP_HINT[group]}
+          </span>
+        ))}
       </div>
       {alertes.length > 0 && (
         <ul className="supervision-banner__entries" aria-label="Alertes de correction">

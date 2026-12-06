@@ -36,7 +36,9 @@ type ReportScope = { stopped: boolean; updates: number };
 
 export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProps) {
   const [record, setRecord] = useState<CorrectionRecord | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [resuming, setResuming] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
   const scopeRef = useRef<ReportScope | null>(null);
@@ -47,6 +49,7 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
     scopeRef.current = scope;
     let unlisten: UnlistenFn | undefined;
     setRecord(null);
+    setLoaded(false);
     setReadFailed(false);
     setResumeError(null);
     setResuming(false);
@@ -63,7 +66,9 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
     );
     readCorrection(workspaceId, reviewId).then(
       (next) => {
-        if (!scope.stopped && scope.updates === 0) setRecord(next);
+        if (scope.stopped) return;
+        setLoaded(true);
+        if (scope.updates === 0) setRecord(next);
       },
       (err: unknown) => {
         console.error("Lecture du rapport de correction impossible :", err);
@@ -74,7 +79,7 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
       scope.stopped = true;
       unlisten?.();
     };
-  }, [workspaceId, reviewId]);
+  }, [workspaceId, reviewId, loadAttempt]);
 
   function resume() {
     const scope = scopeRef.current;
@@ -100,11 +105,27 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
   }
 
   if (record === null) {
-    if (!readFailed) return null;
+    if (!readFailed) {
+      return loaded ? null : (
+        <p role="status" className="report-message">
+          Chargement de la correction…
+        </p>
+      );
+    }
     return (
       <section className="correction-report" aria-label="Rapport de correction">
         <div role="alert" className="report-message report-error">
-          Correction illisible
+          <p>Correction illisible.</p>
+          <p>Le fichier de correction ne peut pas être lu.</p>
+        </div>
+        <div className="publication-actions">
+          <button
+            type="button"
+            className="nodrag publication-button"
+            onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+          >
+            Réessayer
+          </button>
         </div>
       </section>
     );
@@ -116,9 +137,46 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
 
   return (
     <section className="correction-report" aria-label="Rapport de correction">
-      <p className="publication-title" aria-live="polite">
+      <p className="confirm-title" aria-live="polite">
         Correction : {record.state}
       </p>
+      {(record.alertes ?? []).map((alerte, index) => (
+        <div
+          key={index}
+          role={alerte.kind === "blocage" ? "alert" : undefined}
+          className={alerte.kind === "blocage" ? "report-message report-error" : "report-message"}
+        >
+          <p>
+            {ALERTE_LABEL[alerte.kind]} : {alerte.message}
+          </p>
+          {alerte.question && <p>{alerte.question}</p>}
+          {alerte.options && alerte.options.length > 0 && (
+            <ul>
+              {alerte.options.map((option) => (
+                <li key={option.id}>{option.libelle}</li>
+              ))}
+            </ul>
+          )}
+          {alerte.reponse ? (
+            <p>Réponse : {alerte.options?.find((option) => option.id === alerte.reponse)?.libelle ?? alerte.reponse}</p>
+          ) : (
+            alerte.kind === "decision" && (
+              <>
+                <p>En attente de réponse : voir la bannière de supervision</p>
+                <button
+                  type="button"
+                  className="nodrag publication-button"
+                  onClick={() =>
+                    window.dispatchEvent(new CustomEvent(DECISION_REOPEN_EVENT, { detail: { reviewId } }))
+                  }
+                >
+                  Répondre
+                </button>
+              </>
+            )
+          )}
+        </div>
+      ))}
       <p className="report-message">Cycles : {record.cycles}</p>
       {canResume && (
         <div className="publication-actions">
@@ -197,43 +255,6 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
           )}
         </>
       )}
-      {(record.alertes ?? []).map((alerte, index) => (
-        <div
-          key={index}
-          role={alerte.kind === "blocage" ? "alert" : undefined}
-          className={alerte.kind === "blocage" ? "report-message report-error" : "report-message"}
-        >
-          <p>
-            {ALERTE_LABEL[alerte.kind]} : {alerte.message}
-          </p>
-          {alerte.question && <p>{alerte.question}</p>}
-          {alerte.options && alerte.options.length > 0 && (
-            <ul>
-              {alerte.options.map((option) => (
-                <li key={option.id}>{option.libelle}</li>
-              ))}
-            </ul>
-          )}
-          {alerte.reponse ? (
-            <p>Réponse : {alerte.options?.find((option) => option.id === alerte.reponse)?.libelle ?? alerte.reponse}</p>
-          ) : (
-            alerte.kind === "decision" && (
-              <>
-                <p>En attente de réponse : voir la bannière de supervision</p>
-                <button
-                  type="button"
-                  className="nodrag publication-button"
-                  onClick={() =>
-                    window.dispatchEvent(new CustomEvent(DECISION_REOPEN_EVENT, { detail: { reviewId } }))
-                  }
-                >
-                  Répondre
-                </button>
-              </>
-            )
-          )}
-        </div>
-      ))}
     </section>
   );
 }

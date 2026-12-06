@@ -80,11 +80,23 @@ describe("SupervisionBanner", () => {
     expect(
       Array.from(container.querySelectorAll(".supervision-banner__count"), (el) => el.getAttribute("title")),
     ).toEqual([
-      "En attente : agents ou corrections en attente de votre réponse",
+      "En attente : agents ou corrections en attente de votre réponse ou d'une relance",
       "Actif : agents en cours d'exécution",
       "Erreur : agents en erreur",
     ]);
     expect(container.querySelector(".supervision-banner__entries")).toBeNull();
+  });
+
+  it("relie chaque compteur à son indice via aria-describedby", () => {
+    const store = createBoardStore("ws-1", "C:\\projet", [agent("idle", "Repos", "idle")]);
+    const container = render(store);
+
+    const waitingCount = container.querySelector(".supervision-banner__count");
+    const hintId = waitingCount?.getAttribute("aria-describedby");
+    expect(hintId).toBe("supervision-hint-waiting");
+    expect(container.querySelector(`#${hintId}`)?.textContent).toBe(
+      "agents ou corrections en attente de votre réponse ou d'une relance",
+    );
   });
 
   it("affiche le compteur en attente quand une carte attend une réponse", () => {

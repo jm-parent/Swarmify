@@ -175,6 +175,9 @@ export function DecisionPopup({ workspaceId, reviewId }: DecisionPopupProps) {
   if (alerte === null) return null;
 
   const options = alerte.options ?? [];
+  const headerSecondaire = [alerte.question ? "Décision demandée" : null, alerte.agent]
+    .filter(Boolean)
+    .join(" · ");
 
   return createPortal(
     <div
@@ -189,15 +192,15 @@ export function DecisionPopup({ workspaceId, reviewId }: DecisionPopupProps) {
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={messageId}
+        aria-describedby={alerte.question ? `${titleId} ${messageId}` : messageId}
         aria-busy={answering}
         tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <h2 id={titleId} className="confirm-title">
-          Décision demandée
+        {headerSecondaire && <p className="report-state">{headerSecondaire}</p>}
+        <h2 id={titleId} className="decision-question">
+          {alerte.question ?? "Décision demandée"}
         </h2>
-        {alerte.question && <p className="decision-question">{alerte.question}</p>}
         <p id={messageId} className="confirm-message">
           {alerte.message}
         </p>

@@ -77,6 +77,18 @@ describe("CorrectionReport", () => {
     expect(container.innerHTML).toBe("");
   });
 
+  it("affiche un texte de chargement tant que la lecture est en cours", async () => {
+    const lecture = deferred<CorrectionRecord | null>();
+    vi.mocked(readCorrection).mockReturnValue(lecture.promise);
+
+    await render();
+
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Chargement de la correction…");
+
+    await act(async () => lecture.resolve(null));
+    expect(container.innerHTML).toBe("");
+  });
+
   it("affiche le triage par statut et une tâche avec son agent", async () => {
     vi.mocked(readCorrection).mockResolvedValue(
       record({
@@ -219,8 +231,27 @@ describe("CorrectionReport", () => {
 
     const alerts = container.querySelectorAll('[role="alert"]');
     expect(alerts).toHaveLength(1);
-    expect(alerts[0].textContent).toBe("Correction illisible");
+    expect(alerts[0].textContent).toContain("Correction illisible");
+    expect(alerts[0].textContent).toContain("Le fichier de correction ne peut pas être lu.");
     expect(consoleError).toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
+  it("relance la lecture avec Réessayer après une erreur", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(readCorrection)
+      .mockRejectedValueOnce(new Error("json invalide"))
+      .mockResolvedValueOnce(record({ state: "en cours" }));
+
+    await render();
+    const bouton = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Réessayer");
+    await act(async () => {
+      bouton?.click();
+    });
+
+    expect(readCorrection).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("Correction : en cours");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
     consoleError.mockRestore();
   });
 
