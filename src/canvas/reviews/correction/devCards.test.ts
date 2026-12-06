@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, it, vi } from "vitest";
-import { observeTurn, recordDevResults, resultsFolder } from "./devCards";
+import { observeTurn, recordDevResults, resultsFolder, turnTimedOut } from "./devCards";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 
@@ -21,6 +21,15 @@ describe("observeTurn", () => {
 
   it("ne termine pas un tour sans running préalable", () => {
     expect(observeTurn(100, undefined, { state: "idle", at: 150 }).ended).toBe(false);
+  });
+});
+
+describe("turnTimedOut", () => {
+  it("expire exactement à la limite du tour, sans attendre au-delà", () => {
+    const limit = 60 * 60 * 1000;
+
+    expect(turnTimedOut(1000, 1000 + limit - 1)).toBe(false);
+    expect(turnTimedOut(1000, 1000 + limit)).toBe(true);
   });
 });
 

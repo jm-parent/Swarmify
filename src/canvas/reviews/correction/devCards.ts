@@ -3,6 +3,7 @@ import type { BoardStore, CardSignal } from "../../boardStore";
 import type { CorrectionRecord, TacheState } from "./types";
 
 const DEV_POLL_MS = 2000;
+export const DEV_TURN_TIMEOUT_MS = 60 * 60 * 1000;
 
 // Forme de `TaskResult` côté Rust (camelCase).
 export interface TaskResultInput {
@@ -34,16 +35,21 @@ export function observeTurn(
   return { runningAt, ended };
 }
 
-// Scrute la carte dev jusqu'à la fin de son tour, ou jusqu'à sa fermeture ou son erreur, puis appelle onEnd une seule fois.
-// ponytail: sans délai max, une carte qui ne passe jamais en `running` est scrutée jusqu'à sa fermeture ; piste : un timeout qui marque ses tâches en échec.
+// Au délai, onEnd relit les résultats : une tâche sans fichier passe en échec, ce qui déclenche le blocage. La carte n'est pas arrêtée.
+export function turnTimedOut(startedAt: number, now: number, timeoutMs: number = DEV_TURN_TIMEOUT_MS): boolean {
+  return now - startedAt >= timeoutMs;
+}
+
+// Scrute la carte dev jusqu'à la fin de son tour, sa fermeture, son erreur ou le délai, puis appelle onEnd une seule fois.
 export function watchDevTurn(store: BoardStore, cardId: string, onEnd: () => Promise<void>): void {
   let runningAt: number | undefined;
+  const startedAt = Date.now();
   const tick = () => {
     const state = store.getState();
     const node = state.nodes.find((n) => n.id === cardId);
     const turn = observeTurn(node?.data.spawnedAt, runningAt, state.signals[cardId]);
     runningAt = turn.runningAt;
-    if (!node || node.data.status === "error" || turn.ended) {
+    if (!node || node.data.status === "error" || turn.ended || turnTimedOut(startedAt, Date.now())) {
       void onEnd();
       return;
     }
