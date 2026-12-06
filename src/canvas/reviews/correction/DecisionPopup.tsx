@@ -4,6 +4,8 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { answerDecision, listenCorrectionAlerts, listenCorrectionUpdated, readCorrection } from "./correctionApi";
 import type { Alerte, AlerteOption, CorrectionRecord } from "./types";
 
+export const DECISION_REOPEN_EVENT = "swarmify:decision-reopen";
+
 // Même mécanisme de focus que ConfirmDialog (non exporté par ce module).
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -115,12 +117,32 @@ export function DecisionPopup({ workspaceId, reviewId }: DecisionPopupProps) {
       (err: unknown) => console.error("Lecture du rapport de correction impossible :", err),
     );
 
+    const onReopen = (e: Event) => {
+      if ((e as CustomEvent<{ reviewId: string }>).detail?.reviewId !== reviewId) return;
+      if (shownRef.current !== null) return;
+      readCorrection(workspaceId, reviewId).then(
+        (record) => {
+          if (scope.stopped || record === null) return;
+          const ouverte = alerteDecisionOuverte(record);
+          if (ouverte !== undefined) display(ouverte);
+        },
+        (err: unknown) => console.error("Relecture de la décision impossible :", err),
+      );
+    };
+    window.addEventListener(DECISION_REOPEN_EVENT, onReopen);
+
     return () => {
       scope.stopped = true;
       unlistenAlerts?.();
       unlistenUpdated?.();
+      window.removeEventListener(DECISION_REOPEN_EVENT, onReopen);
     };
   }, [workspaceId, reviewId, display, close]);
+
+  useEffect(() => () => {
+    const target = returnFocusRef.current;
+    if (target?.isConnected) target.focus();
+  }, []);
 
   useEffect(() => {
     if (alerte === null) return;

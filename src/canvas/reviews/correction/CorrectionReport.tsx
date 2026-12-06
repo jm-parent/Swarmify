@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listenCorrectionUpdated, readCorrection, resumeCorrection } from "./correctionApi";
+import { DECISION_REOPEN_EVENT } from "./DecisionPopup";
 import { type Alerte, type ConstatStatus, type ControlVerdict, type CorrectionRecord, type CorrectionState } from "./types";
 
 // États d'où `resume_correction` accepte la reprise (FR-026) ; `en attente` n'a pas de bouton ici.
@@ -216,7 +217,20 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
           {alerte.reponse ? (
             <p>Réponse : {alerte.options?.find((option) => option.id === alerte.reponse)?.libelle ?? alerte.reponse}</p>
           ) : (
-            alerte.kind === "decision" && <p>En attente de réponse : voir la bannière de supervision</p>
+            alerte.kind === "decision" && (
+              <>
+                <p>En attente de réponse : voir la bannière de supervision</p>
+                <button
+                  type="button"
+                  className="nodrag publication-button"
+                  onClick={() =>
+                    window.dispatchEvent(new CustomEvent(DECISION_REOPEN_EVENT, { detail: { reviewId } }))
+                  }
+                >
+                  Répondre
+                </button>
+              </>
+            )
           )}
         </div>
       ))}

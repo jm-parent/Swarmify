@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listenCorrectionUpdated, readCorrection, resumeCorrection } from "./correctionApi";
+import { DECISION_REOPEN_EVENT } from "./DecisionPopup";
 import { CorrectionReport } from "./CorrectionReport";
 import type { CorrectionRecord } from "./types";
 
@@ -153,6 +154,25 @@ describe("CorrectionReport", () => {
     expect(container.textContent).toContain("Non, garder");
     expect(container.textContent).toContain("En attente de réponse : voir la bannière de supervision");
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("le bouton Répondre émet l'évènement de réouverture pour cette review", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      record({
+        state: "alerte",
+        alertes: [{ kind: "decision", message: "Choix", question: "Migrer ?" }],
+      }),
+    );
+    const dispatch = vi.spyOn(window, "dispatchEvent");
+
+    await render();
+    const answer = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Répondre");
+    expect(answer?.type).toBe("button");
+    await act(async () => answer!.click());
+
+    const event = dispatch.mock.calls.map(([evt]) => evt).find((evt) => evt.type === DECISION_REOPEN_EVENT);
+    expect((event as CustomEvent<{ reviewId: string }> | undefined)?.detail).toEqual({ reviewId: "rev-1" });
+    dispatch.mockRestore();
   });
 
   it("affiche la réponse d'une décision", async () => {

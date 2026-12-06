@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerDecision, listenCorrectionAlerts, listenCorrectionUpdated, readCorrection } from "./correctionApi";
-import { DecisionPopup } from "./DecisionPopup";
+import { DECISION_REOPEN_EVENT, DecisionPopup } from "./DecisionPopup";
 import type { CorrectionAlertPayload, CorrectionRecord } from "./types";
 
 vi.mock("./correctionApi", () => ({
@@ -172,6 +172,24 @@ describe("DecisionPopup", () => {
     expect(buttons.every((button) => button.disabled)).toBe(true);
 
     await act(async () => resolveAnswer(record()));
+  });
+
+  it("rouvre la décision après fermeture, et ignore l'évènement d'une autre review", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(record({ alertes: [DECISION] }));
+    await render();
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(dialog()).toBeNull();
+
+    await act(async () =>
+      window.dispatchEvent(new CustomEvent(DECISION_REOPEN_EVENT, { detail: { reviewId: "autre" } })),
+    );
+    expect(dialog()).toBeNull();
+
+    await act(async () =>
+      window.dispatchEvent(new CustomEvent(DECISION_REOPEN_EVENT, { detail: { reviewId: "rev-1" } })),
+    );
+    expect(dialog()?.textContent).toContain("Migrer la base ?");
+    expect(answerDecision).not.toHaveBeenCalled();
   });
 
   it("donne le focus à la première option à l'ouverture, pas au bouton Fermer", async () => {
