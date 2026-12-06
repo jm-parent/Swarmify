@@ -129,6 +129,30 @@ describe("recordDevResults", () => {
     expect(invoke).not.toHaveBeenCalledWith("record_task_result", expect.anything());
   });
 
+  it("passe la tâche en échec quand la décision ne peut pas être levée", async () => {
+    const decision = {
+      kind: "decision",
+      taskId: "tache-c1",
+      agent: "Dev 1",
+      request: { question: "Quel correctif ?", explication: "", options: [{ id: "a", libelle: "A" }] },
+    };
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "read_task_result") return (args as { taskId: string }).taskId === "tache-c1" ? decision : null;
+      if (cmd === "raise_task_decision") throw new Error("alerte refusée");
+      return null;
+    });
+
+    const failed = await recordDevResults("ws", "rev-1", "Dev 1", ["tache-c1"]);
+
+    expect(failed).toEqual(["tache-c1"]);
+    expect(invoke).toHaveBeenCalledWith("record_dev_failures", {
+      workspaceId: "ws",
+      reviewId: "rev-1",
+      agent: "Dev 1",
+      taskIds: ["tache-c1"],
+    });
+  });
+
   it("renvoie les tâches enregistrées en échec, pour une surveillance d'un commit tardif", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd !== "read_task_result") return null;

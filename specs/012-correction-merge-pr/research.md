@@ -88,6 +88,8 @@ Le choix passe par `answer_decision`, puis l'orchestrateur relance l'agent conce
 
 **Échecs sans résultat** : les tâches d'un dev sans fichier de résultat vérifiable (fin de tour sans fichier, fichier illisible, délai dépassé) partent en un seul appel `record_dev_failures`. Cet appel a lieu avant toute décision levée par le même dev, car une décision arrête les cartes et la correction n'accepte plus de résultat. Un enregistrement tâche par tâche arrêtait la correction au premier échec et laissait les tâches suivantes du dev en cours, sans carte pour les finir.
 
+**Échec d'une tâche avec d'autres en attente** : la correction ne s'arrête que lorsqu'aucune tâche ne tourne (choix humain, option conservée). Les tâches en attente restent en attente. Quand la dernière tâche en cours échoue, la correction passe en `blocage`.
+
 **Commit tardif** : après le délai de 60 min, la carte reste vivante (pas d'arrêt). Les tâches passées en échec au délai sont surveillées jusqu'à ce que la carte devienne idle (ou un second délai de 60 min). Si le fichier de résultat d'une tâche est `terminée` avec un `commitSha`, `report_late_commit` ajoute une alerte `blocage`. La tâche et la correction ne changent pas d'état. Limite : la détection repose sur le fichier de résultat. Un commit sans ce fichier n'est pas signalé.
 
 ## Inconnues restantes

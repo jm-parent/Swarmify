@@ -7103,9 +7103,7 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn late_commit_on_a_failed_task_raises_a_blocage_and_keeps_the_task_failed() {
-
         let dir = TempDir::new("late-commit");
         let review = review_in(&dir);
         let locks = CorrectionLocks::default();
