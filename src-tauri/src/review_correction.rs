@@ -1073,10 +1073,12 @@ fn report_dispatch_with(
         if record.state != CorrectionState::Pending {
             return Err("Dispatch non attendu : la correction n'est pas en attente".to_string());
         }
+        // Tout rapport clôt la tentative de dispatch, démarrée ou refusée : le drapeau est consommé.
+        let continuation = std::mem::take(&mut record.relance_decision);
         match outcome {
             DispatchOutcome::Started => {
                 let head = reviewed_commit(dir)?;
-                let started = if record.relance_decision {
+                let started = if continuation {
                     record.continue_cycle(&head)
                 } else {
                     record.begin_cycle(&head)
@@ -1093,7 +1095,6 @@ fn report_dispatch_with(
                     return Err(cycle_limit_error());
                 }
                 record.state = CorrectionState::Running;
-                record.relance_decision = false;
                 record.updated_at = now_ms();
                 write_correction_record(dir, &record)?;
                 log_emit_failure("correction", emit_updated(&record));
@@ -4023,6 +4024,46 @@ mod tests {
         let mut stopped = read_correction_record(&dir.0).unwrap();
         stopped.state = CorrectionState::Stopped;
         write_correction_record(&dir.0, &stopped).unwrap();
+        resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
+
+        let running = report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Started,
+            None,
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(running.cycles, 2);
+        assert_eq!(running.state, CorrectionState::Running);
+    }
+
+    #[test]
+    fn refused_relaunch_consumes_the_decision_flag_before_the_next_resume() {
+        let dir = TempDir::new("decision-refused-then-resume");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        let mut record = alert_waiting_for_answer();
+        record.cycles = 1;
+        write_correction_record(&dir.0, &record).unwrap();
+        write_brief(&dir.0, "orchestrateur");
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| Ok(())).unwrap();
+        let stopped = report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Refused,
+            None,
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(!stopped.relance_decision);
         resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
 
         let running = report_dispatch_with(
