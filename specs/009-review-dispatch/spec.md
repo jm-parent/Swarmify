@@ -116,7 +116,7 @@ Quand tous les reviewers ont fini, Swarmify demande à l'orchestrateur de rédig
 - **FR-009**: System MUST create one isolated worktree per review, from the branch of the pull request, and MUST share it between all reviewers of that review.
 - **FR-010**: Each reviewer's brief MUST tell it to run at most one build or test command at a time on the shared worktree, and not to start one while another reviewer's build or test is running. Swarmify neither enforces nor verifies this rule; FR-011 only checks tracked-file modifications.
 - **FR-011**: System MUST check once, after all reviewers of a review have finished, whether a tracked file of the worktree was modified, and MUST record any modification on the review with the affected files. Modifications are not attributed to a reviewer. Untracked files are not checked.
-- **FR-012**: System MUST NOT modify the user's repository or the pull request branch as part of a review.
+- **FR-012**: System MUST NOT modify the user's repository or the pull request branch as part of a review. Exception: the fast-forward of spec 012 (`specs/012-correction-merge-pr/`, FR-020) is a correction, not a review, and is allowed only after its gates pass.
 - **FR-013**: System MUST treat a reviewer as finished when its hook reports idle AND `findings/<reviewer>.md` exists. When the hook reports idle and the file is missing, the reviewer MUST be set to `error` immediately, with no waiting period.
 - **FR-014**: System MUST mark the review `error` with a readable reason when the plan is unreadable or refused, or when the worktree cannot be created. In these cases no reviewer is created.
 - **FR-015**: System MUST keep a reviewer that fails as an error on its card, let the other reviewers finish, and end the review in `error` with the list of failed reviewers.
@@ -142,7 +142,7 @@ Quand tous les reviewers ont fini, Swarmify demande à l'orchestrateur de rédig
 - **SC-001**: A pull request dropped on the orchestrator produces its reviewer cards and their briefs without any further user action.
 - **SC-002**: 100% of plans with more than 4 reviewers, or containing an unknown action, are refused with no card created.
 - **SC-003**: 100% of modifications made to tracked files in the worktree during a review are reported on that review.
-- **SC-004**: Zero modifications to the user's repository or the pull request branch come from a review.
+- **SC-004**: Zero modifications to the user's repository or the pull request branch come from a review. Exception: the correction fast-forward of spec 012 (FR-020).
 - **SC-005**: In a test run of 20 concurrent write sequences on `review.json`, no write is lost and `dismissed: true` is never reset.
 - **SC-006**: A review with 4 reviewers ends with a `rapport.md` that the report card of 008 displays without a malformed-report warning.
 
