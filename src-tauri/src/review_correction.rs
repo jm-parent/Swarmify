@@ -222,6 +222,9 @@ pub struct ControlReview {
     pub status: ControlReviewStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<ControlReviewOutcome>,
+    /// Tête de la branche corrigée sur laquelle la passe a été lancée ; absente des records écrits avant ce champ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_sha: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1412,6 +1415,7 @@ fn start_control_review(
     record.control_review = Some(ControlReview {
         status: ControlReviewStatus::Pending,
         outcome: None,
+        head_sha: Some(head_sha.to_string()),
     });
     record.updated_at = now_ms();
     write_correction_record(dir, record)?;
@@ -2378,6 +2382,8 @@ fn resume_correction_with(
     workspace_id: &str,
     review_id: &str,
     locks: &CorrectionLocks,
+    hooks: &ControlReviewHooks,
+    emit_updated: &mut impl FnMut(&CorrectionRecord) -> Result<(), String>,
     emit: impl FnOnce(&DispatchPlan) -> Result<(), String>,
 ) -> Result<CorrectionRecord, String> {
     let key = correction_lock_key(dir, workspace_id, review_id);
@@ -2385,6 +2391,19 @@ fn resume_correction_with(
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
         check_resume(&record, &record.alertes)?;
+        let awaiting_control = record.control_review.as_ref().is_some_and(|control| {
+            control.status == ControlReviewStatus::Pending && control.outcome.is_none()
+        });
+        if awaiting_control {
+            return relaunch_pending_control_review(
+                dir,
+                workspace_id,
+                review_id,
+                record,
+                hooks,
+                emit_updated,
+            );
+        }
         let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
         validate_dispatch_plan(&plan.agents)?;
         let previous = record.clone();
@@ -2412,6 +2431,58 @@ fn resume_correction_with(
         }
         Ok(record)
     })?
+}
+
+/// Reprise d'une passe de contrôle `en attente` sans verdict (FR-031) : la passe est relancée sur sa tête persistée,
+/// sans plan de dev et sans consommer de cycle. L'alerte `blocage` de l'interruption est retirée avant la relance.
+fn relaunch_pending_control_review(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    mut record: CorrectionRecord,
+    hooks: &ControlReviewHooks,
+    emit_updated: &mut impl FnMut(&CorrectionRecord) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    let head = match record
+        .control_review
+        .as_ref()
+        .and_then(|control| control.head_sha.clone())
+    {
+        Some(head) => head,
+        None => last_task_commit(&record)?,
+    };
+    let previous = record.clone();
+    if record.state != CorrectionState::Pending {
+        if !record.state.can_move_to(CorrectionState::Pending) {
+            return Err(
+                "relance de contrôle refusée : la correction ne peut pas être remise en attente"
+                    .to_string(),
+            );
+        }
+        record.state = CorrectionState::Pending;
+    }
+    if !record.state.can_move_to(CorrectionState::Running) {
+        return Err("relance de contrôle refusée : la correction ne peut pas démarrer".to_string());
+    }
+    record.state = CorrectionState::Running;
+    record
+        .alertes
+        .retain(|alerte| alerte.kind != AlerteKind::Blocage);
+    if let Err(err) = start_control_review(
+        dir,
+        workspace_id,
+        review_id,
+        &mut record,
+        &head,
+        hooks,
+        emit_updated,
+    ) {
+        if let Err(restore) = write_correction_record(dir, &previous) {
+            eprintln!("correction non restaurée {} : {restore}", dir.display());
+        }
+        return Err(err);
+    }
+    Ok(record)
 }
 
 /// Fermer une review retire ses alertes `blocage` (FR-028) ;
@@ -2469,10 +2540,27 @@ pub async fn resume_correction(
     tauri::async_runtime::spawn_blocking(move || {
         let dir = review_dir(&app, &workspace_id, &review_id)?;
         let locks = app.state::<CorrectionLocks>();
-        resume_correction_with(&dir, &workspace_id, &review_id, &locks, |plan| {
-            app.emit(CORRECTION_DISPATCH_EVENT, plan)
-                .map_err(|err| err.to_string())
-        })
+        let emit_control = |event: &ControlReviewEvent| emit_control_review(&app, event);
+        let emit_alert = |alerte: &Alerte| emit_correction_alert(&app, &review_id, alerte);
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: resolve_correction_settings(&dir.join(CORRECTION_WORKTREE), None)
+                .retry_delay_ms,
+            emit_control: &emit_control,
+            emit_alert: &emit_alert,
+        };
+        let mut emit_updated = |record: &CorrectionRecord| emit_correction_updated(&app, record);
+        resume_correction_with(
+            &dir,
+            &workspace_id,
+            &review_id,
+            &locks,
+            &hooks,
+            &mut emit_updated,
+            |plan| {
+                app.emit(CORRECTION_DISPATCH_EVENT, plan)
+                    .map_err(|err| err.to_string())
+            },
+        )
     })
     .await
     .map_err(|err| err.to_string())?
@@ -3537,10 +3625,18 @@ mod tests {
         start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(())).unwrap();
         let emitted = Cell::new(0);
 
-        let resumed = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |plan| {
-            emitted.set(plan.agents.len());
-            Ok(())
-        })
+        let resumed = resume_correction_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            &quiet_hooks(),
+            &mut |_| Ok(()),
+            |plan| {
+                emitted.set(plan.agents.len());
+                Ok(())
+            },
+        )
         .unwrap();
 
         assert_eq!(resumed.state, CorrectionState::Pending);
@@ -3661,9 +3757,15 @@ mod tests {
         record.alertes.push(blocage("Terminal perdu"));
         write_correction_record(&dir.0, &record).unwrap();
 
-        let refused = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
-            panic!("une reprise refusée n'émet pas de plan")
-        });
+        let refused = resume_correction_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            &quiet_hooks(),
+            &mut |_| Ok(()),
+            |_| panic!("une reprise refusée n'émet pas de plan"),
+        );
 
         assert!(refused.is_err());
         assert_eq!(
@@ -3674,10 +3776,18 @@ mod tests {
         record.state = CorrectionState::Stopped;
         write_correction_record(&dir.0, &record).unwrap();
         let emits = Cell::new(0);
-        let resumed = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
-            emits.set(emits.get() + 1);
-            Ok(())
-        })
+        let resumed = resume_correction_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            &quiet_hooks(),
+            &mut |_| Ok(()),
+            |_| {
+                emits.set(emits.get() + 1);
+                Ok(())
+            },
+        )
         .unwrap();
 
         assert_eq!(emits.get(), 1);
@@ -3785,10 +3895,18 @@ mod tests {
         write_correction_record(&dir.0, &record).unwrap();
         let plans = RefCell::new(Vec::new());
 
-        let resumed = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |plan| {
-            plans.borrow_mut().push(plan.clone());
-            Ok(())
-        })
+        let resumed = resume_correction_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            &quiet_hooks(),
+            &mut |_| Ok(()),
+            |plan| {
+                plans.borrow_mut().push(plan.clone());
+                Ok(())
+            },
+        )
         .unwrap();
 
         assert_eq!(
@@ -3809,9 +3927,15 @@ mod tests {
         record.alertes.push(blocage("Correction interrompue"));
         write_correction_record(&dir.0, &record).unwrap();
 
-        let resumed = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
-            Err("émission impossible".to_string())
-        });
+        let resumed = resume_correction_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            &quiet_hooks(),
+            &mut |_| Ok(()),
+            |_| Err("émission impossible".to_string()),
+        );
 
         assert!(resumed.is_err());
         assert_eq!(read_correction_record(&dir.0).unwrap(), record);
@@ -3826,12 +3950,145 @@ mod tests {
         record.alertes.push(blocage("Cycles épuisés"));
         write_correction_record(&dir.0, &record).unwrap();
 
-        let resumed = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
-            Err("émission impossible".to_string())
-        });
+        let resumed = resume_correction_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            &quiet_hooks(),
+            &mut |_| Ok(()),
+            |_| Err("émission impossible".to_string()),
+        );
 
         assert!(resumed.is_err());
         assert_eq!(read_correction_record(&dir.0).unwrap(), record);
+    }
+
+    fn interrupted_control_pending_in(review: &Path, head_sha: Option<&str>) -> CorrectionRecord {
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        let mut record = running_with_task();
+        record.tasks[0].state = TaskState::Done;
+        record.tasks[0].commit_sha = Some("def456".into());
+        record.state = CorrectionState::Interrupted;
+        record.control_review = Some(ControlReview {
+            status: ControlReviewStatus::Pending,
+            outcome: None,
+            head_sha: head_sha.map(str::to_string),
+        });
+        record.alertes.push(blocage("Correction interrompue"));
+        write_correction_record(review, &record).unwrap();
+        record
+    }
+
+    #[test]
+    fn resume_relaunches_a_pending_control_review_instead_of_the_dev_plan() {
+        let dir = TempDir::new("resume-control-relaunch");
+        let review = review_in(&dir);
+        let record = interrupted_control_pending_in(&review, Some("abc"));
+        let events = RefCell::new(Vec::new());
+        let emit_control = |event: &ControlReviewEvent| {
+            events.borrow_mut().push(event.clone());
+            Ok(())
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &emit_control,
+            emit_alert: &no_emit_alert,
+        };
+        let plans = Cell::new(0);
+
+        let resumed = resume_correction_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            &hooks,
+            &mut |_| Ok(()),
+            |_| {
+                plans.set(plans.get() + 1);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(plans.get(), 0);
+        let events = events.into_inner();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].control_review_id, "rev-1-control-1");
+        assert_eq!(events[0].head_sha, "abc");
+        assert_eq!(resumed.state, CorrectionState::Running);
+        assert_eq!(resumed.control_runs, 1);
+        assert_eq!(resumed.cycles, record.cycles);
+        assert!(resumed
+            .alertes
+            .iter()
+            .all(|alerte| alerte.kind != AlerteKind::Blocage));
+    }
+
+    #[test]
+    fn resume_control_pass_without_recorded_head_falls_back_to_the_last_task_commit() {
+        let dir = TempDir::new("resume-control-head-fallback");
+        let review = review_in(&dir);
+        interrupted_control_pending_in(&review, None);
+        let heads = RefCell::new(Vec::new());
+        let emit_control = |event: &ControlReviewEvent| {
+            heads.borrow_mut().push(event.head_sha.clone());
+            Ok(())
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &emit_control,
+            emit_alert: &no_emit_alert,
+        };
+
+        resume_correction_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            &hooks,
+            &mut |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(heads.into_inner(), ["def456"]);
+    }
+
+    #[test]
+    fn failed_control_relaunch_stops_with_its_own_blocage() {
+        let dir = TempDir::new("resume-control-relaunch-fails");
+        let review = review_in(&dir);
+        interrupted_control_pending_in(&review, Some("abc"));
+        let emit_control = |_: &ControlReviewEvent| -> Result<(), String> {
+            Err("émission impossible".to_string())
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &emit_control,
+            emit_alert: &no_emit_alert,
+        };
+
+        let stopped = resume_correction_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            &hooks,
+            &mut |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(stopped.state, CorrectionState::Stopped);
+        assert!(stopped.control_review.is_none());
+        let blocages: Vec<&Alerte> = stopped
+            .alertes
+            .iter()
+            .filter(|alerte| alerte.kind == AlerteKind::Blocage)
+            .collect();
+        assert_eq!(blocages.len(), 1);
+        assert!(blocages[0].message.contains("revue de contrôle non lancée"));
     }
 
     #[test]
@@ -3855,9 +4112,15 @@ mod tests {
         record.alertes.push(blocage("Terminal perdu"));
         write_correction_record(&dir.0, &record).unwrap();
 
-        let refused = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
-            panic!("une décision ouverte n'émet pas de plan")
-        });
+        let refused = resume_correction_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            &quiet_hooks(),
+            &mut |_| Ok(()),
+            |_| panic!("une décision ouverte n'émet pas de plan"),
+        );
 
         assert!(refused.unwrap_err().contains("décision"));
         assert_eq!(
@@ -4189,7 +4452,16 @@ mod tests {
         let mut stopped = read_correction_record(&dir.0).unwrap();
         stopped.state = CorrectionState::Stopped;
         write_correction_record(&dir.0, &stopped).unwrap();
-        resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
+        resume_correction_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            &quiet_hooks(),
+            &mut |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
 
         let running = report_dispatch_with(
             &dir.0,
@@ -4229,7 +4501,16 @@ mod tests {
         )
         .unwrap();
         assert!(!stopped.relance_decision);
-        resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
+        resume_correction_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            &quiet_hooks(),
+            &mut |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
 
         let running = report_dispatch_with(
             &dir.0,
@@ -4623,6 +4904,7 @@ mod tests {
             Some(ControlReview {
                 status: ControlReviewStatus::Pending,
                 outcome: None,
+                head_sha: Some("def456".into()),
             })
         );
         assert!(matches!(
@@ -4630,6 +4912,7 @@ mod tests {
             Some(ControlReview {
                 status: ControlReviewStatus::Pending,
                 outcome: None,
+                head_sha: Some(_),
             })
         ));
         let events = events.into_inner();
@@ -4736,6 +5019,7 @@ mod tests {
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
             outcome: None,
+            head_sha: None,
         });
         write_correction_record(&review, &record).unwrap();
         let outcome = ControlReviewOutcome {
@@ -4784,6 +5068,7 @@ mod tests {
         pending.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
             outcome: None,
+            head_sha: None,
         });
         write_correction_record(&review, &pending).unwrap();
 
@@ -4857,6 +5142,7 @@ mod tests {
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
             outcome: None,
+            head_sha: None,
         });
         write_correction_record(&review, &record).unwrap();
 
@@ -4903,6 +5189,7 @@ mod tests {
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
             outcome: None,
+            head_sha: None,
         });
         write_correction_record(&review, &record).unwrap();
         let outcome = |verdict: ControlVerdict, blocking_findings: u32| ControlReviewOutcome {
@@ -4962,6 +5249,7 @@ mod tests {
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
             outcome: None,
+            head_sha: None,
         });
         write_correction_record(&review, &record).unwrap();
         let locks = CorrectionLocks::default();
@@ -5019,6 +5307,7 @@ mod tests {
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
             outcome: None,
+            head_sha: None,
         });
         write_correction_record(&review, &record).unwrap();
         let outcome = ControlReviewOutcome {
@@ -5363,6 +5652,7 @@ mod tests {
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Done,
             outcome: Some(outcome.clone()),
+            head_sha: None,
         });
         write_correction_record(&review, &record).unwrap();
         let updates = Cell::new(0);
@@ -5434,6 +5724,7 @@ mod tests {
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Done,
             outcome: Some(outcome.clone()),
+            head_sha: None,
         });
         write_correction_record(&review, &record).unwrap();
         let dispatched = Cell::new(0);
@@ -5551,6 +5842,7 @@ mod tests {
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
             outcome: None,
+            head_sha: None,
         });
         write_correction_record(&review, &record).unwrap();
         let verdict = |folder: &str| ControlReviewOutcome {
@@ -5601,6 +5893,7 @@ mod tests {
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
             outcome: None,
+            head_sha: None,
         });
         write_correction_record(&review, &record).unwrap();
 
