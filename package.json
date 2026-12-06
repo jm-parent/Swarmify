@@ -1,0 +1,10 @@
+{
+  "name": "swarmify-test-scenarios",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node --check src/calc.mjs && node scripts/guard.mjs",
+    "test": "node --test"
+  }
+}
