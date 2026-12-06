@@ -80,7 +80,7 @@ describe("SupervisionBanner", () => {
     expect(
       Array.from(container.querySelectorAll(".supervision-banner__count"), (el) => el.getAttribute("title")),
     ).toEqual([
-      "En attente : un agent attend votre réponse",
+      "En attente : agents ou corrections en attente de votre réponse",
       "Actif : agents en cours d'exécution",
       "Erreur : agents en erreur",
     ]);
@@ -146,8 +146,8 @@ describe("SupervisionBanner", () => {
       Array.from(row.querySelectorAll("span"), (span) => span.textContent),
     );
     expect(rows).toEqual([
-      ["Décision", "reviewer-1", "Choisir A ou B ?"],
       ["Blocage", "fixer", "Tests rouges"],
+      ["Décision", "reviewer-1", "Choisir A ou B ?"],
     ]);
   });
 
@@ -174,5 +174,49 @@ describe("SupervisionBanner", () => {
     expect(rows[0].querySelector(".supervision-banner__entry-kind")?.textContent).toBe("Blocage");
     expect(rows[0].querySelector(".supervision-banner__entry-agent")).toBeNull();
     expect(rows[0].querySelector(".supervision-banner__entry-message")?.textContent).toBe("Build cassé");
+  });
+
+  it("affiche les blocages avant les décisions", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      correction("rev-1", [
+        { kind: "decision", message: "Choisir A ou B ?", agent: "reviewer-1" },
+        { kind: "blocage", message: "Build cassé" },
+      ]),
+    );
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
+    const container = render(store);
+    await act(async () => {});
+
+    const rows = Array.from(container.querySelectorAll(".supervision-banner__entry"));
+    expect(rows.map((row) => row.querySelector(".supervision-banner__entry-kind")?.textContent)).toEqual([
+      "Blocage",
+      "Décision",
+    ]);
+    expect(rows[0].classList.contains("supervision-banner__entry--blocage")).toBe(true);
+    expect(rows[1].classList.contains("supervision-banner__entry--blocage")).toBe(false);
+  });
+
+  it("nomme la liste des alertes", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(correction("rev-1", [{ kind: "blocage", message: "Build cassé" }]));
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
+    const container = render(store);
+    await act(async () => {});
+
+    expect(container.querySelector(".supervision-banner__entries")?.getAttribute("aria-label")).toBe(
+      "Alertes de correction",
+    );
+  });
+
+  it("affiche une ligne d'état quand la lecture des corrections échoue", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(readCorrection).mockRejectedValue(new Error("illisible"));
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
+    const container = render(store);
+    await act(async () => {});
+
+    const status = container.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Lecture des alertes de correction impossible");
+    expect(container.querySelector(".supervision-banner__entries")).toBeNull();
+    consoleError.mockRestore();
   });
 });

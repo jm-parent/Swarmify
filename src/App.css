@@ -1510,10 +1510,23 @@ body,
   max-width: 100%;
   padding: 4px 10px;
   border: 1px solid var(--warn);
+  /* --r-card et non --r-pill : le message peut tenir sur plusieurs lignes, une pilule s'y déformerait. */
   border-radius: var(--r-card);
   background: var(--bg-surface);
   backdrop-filter: blur(20px);
   color: var(--text-primary);
+}
+
+.supervision-banner__entry--blocage {
+  border-color: var(--danger);
+}
+
+.supervision-banner__entry--blocage .supervision-banner__entry-kind {
+  color: #EE6A5D;
+}
+
+.supervision-banner__entry--failure {
+  margin: 0;
 }
 
 .supervision-banner__entry-kind {

@@ -1,7 +1,7 @@
 import { Panel } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
 import { cardStateView, type CardStateView } from "./cardStateView";
-import { deriveSupervision, type SupervisionGroup } from "./deriveSupervision";
+import { deriveSupervision, type SupervisionEntry, type SupervisionGroup } from "./deriveSupervision";
 import { useCorrectionRecords } from "./useCorrectionRecords";
 import { useHooksEnabled } from "./useHooksEnabled";
 
@@ -19,10 +19,15 @@ const GROUP_TEXT: Record<SupervisionGroup, string> = {
 const COUNTED_GROUPS = ["waiting", "active", "error"] as const;
 
 const GROUP_HINT: Record<(typeof COUNTED_GROUPS)[number], string> = {
-  waiting: "un agent attend votre réponse",
+  waiting: "agents ou corrections en attente de votre réponse",
   active: "agents en cours d'exécution",
   error: "agents en erreur",
 };
+
+// Une alerte bloquante passe avant une décision ; à rang égal, l'ordre du texte départage.
+function rangAlerte(entry: SupervisionEntry): number {
+  return entry.alerte?.kind === "blocage" ? 0 : 1;
+}
 
 // Mêmes forme et couleur que l'indicateur d'état de la carte (cardStateView), pour que le bandeau et la carte se lisent pareil.
 const GROUP_STATE: Record<SupervisionGroup, CardStateView> = {
@@ -48,7 +53,7 @@ export function SupervisionBanner() {
   const setSettingsOpen = useBoardStore((s) => s.setSettingsOpen);
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
-  const corrections = useCorrectionRecords();
+  const { records: corrections, readError } = useCorrectionRecords();
   const { counts, entries } = deriveSupervision(
     nodes,
     signals,
@@ -56,7 +61,9 @@ export function SupervisionBanner() {
     hooksEnabled !== false,
     Object.values(corrections),
   );
-  const alertes = entries.filter((entry) => entry.alerte !== undefined);
+  const alertes = entries
+    .filter((entry) => entry.alerte !== undefined)
+    .sort((a, b) => rangAlerte(a) - rangAlerte(b) || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
 
   return (
     <Panel
@@ -90,12 +97,16 @@ export function SupervisionBanner() {
         })}
       </div>
       {alertes.length > 0 && (
-        <ul className="supervision-banner__entries">
-          {alertes.map((entry, index) => {
+        <ul className="supervision-banner__entries" aria-label="Alertes de correction">
+          {alertes.map((entry) => {
             const alerte = entry.alerte;
             if (!alerte) return null;
+            const modifier = alerte.kind === "blocage" ? " supervision-banner__entry--blocage" : "";
             return (
-              <li key={`${alerte.reviewId}-${index}`} className="supervision-banner__entry">
+              <li
+                key={`${alerte.kind}-${alerte.reviewId}-${entry.title}`}
+                className={`supervision-banner__entry${modifier}`}
+              >
                 <span className="supervision-banner__entry-kind">{ALERTE_LABEL[alerte.kind]}</span>
                 {alerte.agent && <span className="supervision-banner__entry-agent">{alerte.agent}</span>}
                 <span className="supervision-banner__entry-message">{entry.title}</span>
@@ -103,6 +114,11 @@ export function SupervisionBanner() {
             );
           })}
         </ul>
+      )}
+      {readError && (
+        <div role="status" className="supervision-banner__entry supervision-banner__entry--failure">
+          Lecture des alertes de correction impossible
+        </div>
       )}
       {hooksEnabled === false && (
         <button
