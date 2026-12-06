@@ -767,7 +767,7 @@ pub(crate) fn dev_agents_for(
     }
     let known: HashSet<&str> = outcome.tasks.iter().map(|task| task.id.as_str()).collect();
     let mut devs = HashSet::new();
-    let mut assigned = HashSet::new();
+    let mut assigned = HashMap::new();
     let mut agents = Vec::new();
     for action in &plan.actions {
         let DevPlanAction::AddCorrectionAgent(args) = action;
@@ -784,7 +784,7 @@ pub(crate) fn dev_agents_for(
             if !known.contains(id.as_str()) {
                 return Err(format!("tâche inconnue pour {} : {id}", args.dev));
             }
-            if !assigned.insert(id.as_str()) {
+            if assigned.insert(id.as_str(), args.dev.as_str()).is_some() {
                 return Err(format!("tâche portée par plusieurs devs : {id}"));
             }
         }
@@ -794,8 +794,15 @@ pub(crate) fn dev_agents_for(
         }
         agents.push(agent);
     }
-    if let Some(task) = outcome.tasks.iter().find(|task| !assigned.contains(task.id.as_str())) {
+    if let Some(task) = outcome.tasks.iter().find(|task| !assigned.contains_key(task.id.as_str())) {
         return Err(format!("tâche sans dev : {}", task.id));
+    }
+    // Les tâches liées s'exécutent en série dans le tour d'un même dev (FR-007).
+    for task in &outcome.tasks {
+        let dev = assigned[task.id.as_str()];
+        if let Some(dep) = task.depends_on.iter().find(|dep| assigned.get(dep.as_str()) != Some(&dev)) {
+            return Err(format!("tâches liées réparties entre devs : {} et {dep}", task.id));
+        }
     }
     validate_dispatch_plan(&agents)?;
     Ok(agents)
@@ -1416,18 +1423,24 @@ pub(crate) fn mark_task_running(
     if record.state != CorrectionState::Running {
         return Err("démarrage de tâche refusé : la correction n'est pas en cours".to_string());
     }
-    let task = record
+    let index = record
         .tasks
-        .iter_mut()
-        .find(|task| task.id == task_id)
+        .iter()
+        .position(|task| task.id == task_id)
         .ok_or_else(|| format!("tâche inconnue : {task_id}"))?;
-    match task.state {
+    match record.tasks[index].state {
         TaskState::Pending => {}
         TaskState::Running => return Err(format!("tâche déjà en cours : {task_id}")),
         TaskState::Done => return Err(format!("tâche déjà terminée : {task_id}")),
         TaskState::Failed => return Err(format!("tâche déjà en échec : {task_id}")),
     }
-    task.state = TaskState::Running;
+    // Une dépendance encore `en attente` n'a pas encore été démarrée : la tâche ne peut pas passer devant.
+    if let Some(dep) = record.tasks[index].depends_on.iter().find(|dep| {
+        record.tasks.iter().any(|other| &other.id == *dep && other.state == TaskState::Pending)
+    }) {
+        return Err(format!("tâche {task_id} bloquée : la dépendance {dep} n'a pas démarré"));
+    }
+    record.tasks[index].state = TaskState::Running;
     record.updated_at = now;
     Ok(())
 }
@@ -4040,6 +4053,44 @@ mod tests {
     }
 
     #[test]
+    fn dev_plan_keeps_dependent_tasks_with_the_same_dev() {
+        let root = TempDir::new("dev-plan-deps");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["dev-1", "dev-2"]);
+        let constats = vec![
+            constat("c1", Some(Severity::Majeur), "src/a.ts"),
+            constat("c2", Some(Severity::Majeur), "src/a.ts"),
+        ];
+        let triage = parse_triage(
+            r#"{"decisions":[
+                {"constatId":"c1","decision":"retenu"},
+                {"constatId":"c2","decision":"retenu"}
+            ]}"#,
+        )
+        .unwrap();
+        let outcome = triage_constats(&constats, &triage).unwrap();
+        let plan = |first: &str, second: &str| {
+            parse_dev_plan(&format!(
+                r#"{{"version":1,"actions":[
+                    {{"name":"add_correction_agent","args":{{"dev":"{first}","taskIds":["tache-c1"]}}}},
+                    {{"name":"add_correction_agent","args":{{"dev":"{second}","taskIds":["tache-c2"]}}}}
+                ]}}"#
+            ))
+            .unwrap()
+        };
+
+        let split = dev_agents_for(&dir, &outcome, &plan("dev-1", "dev-2")).unwrap_err();
+        assert!(split.contains("réparties entre devs"), "{split}");
+        let together = parse_dev_plan(
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-c1","tache-c2"]}}
+            ]}"#,
+        )
+        .unwrap();
+        assert!(dev_agents_for(&dir, &outcome, &together).is_ok());
+    }
+
+    #[test]
     fn dev_plan_refuses_unknown_actions_and_versions() {
         assert!(parse_dev_plan(
             r#"{"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"x"}}]}"#
@@ -5468,6 +5519,28 @@ mod tests {
         idle.state = CorrectionState::Pending;
         assert!(mark_task_running(&mut idle, "t1", 42).is_err());
         assert_eq!(idle.tasks[0].state, TaskState::Pending);
+    }
+
+    #[test]
+    fn start_task_waits_for_a_pending_dependency_to_start() {
+        let mut record = pending_task_in_running_correction();
+        record.tasks.push(Tache {
+            id: "t2".into(),
+            constat_ids: vec!["c2".into()],
+            agent: "dev".into(),
+            state: TaskState::Pending,
+            commit_sha: None,
+            fichiers: vec![],
+            depends_on: vec!["t1".into()],
+        });
+
+        let refused = mark_task_running(&mut record, "t2", 1).unwrap_err();
+        assert!(refused.contains("t1"), "{refused}");
+        assert_eq!(record.tasks[1].state, TaskState::Pending);
+
+        mark_task_running(&mut record, "t1", 1).unwrap();
+        mark_task_running(&mut record, "t2", 1).unwrap();
+        assert_eq!(record.tasks[1].state, TaskState::Running);
     }
 
     #[test]
