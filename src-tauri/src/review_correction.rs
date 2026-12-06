@@ -771,6 +771,11 @@ pub(crate) fn dev_agents_for(
         return Err(format!("plan.json : version {} non prise en charge", plan.version));
     }
     let known: HashSet<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
+    // Une tâche terminée (reprise après interruption) n'a plus besoin de dev.
+    let open: Vec<&Tache> = tasks
+        .iter()
+        .filter(|task| matches!(task.state, TaskState::Pending | TaskState::Running))
+        .collect();
     let mut devs = HashSet::new();
     let mut assigned = HashMap::new();
     let mut agents = Vec::new();
@@ -789,6 +794,9 @@ pub(crate) fn dev_agents_for(
             if !known.contains(id.as_str()) {
                 return Err(format!("tâche inconnue pour {} : {id}", args.dev));
             }
+            if !open.iter().any(|task| task.id == *id) {
+                return Err(format!("tâche déjà terminée pour {} : {id}", args.dev));
+            }
             if assigned.insert(id.as_str(), args.dev.as_str()).is_some() {
                 return Err(format!("tâche portée par plusieurs devs : {id}"));
             }
@@ -799,13 +807,18 @@ pub(crate) fn dev_agents_for(
         }
         agents.push(agent);
     }
-    if let Some(task) = tasks.iter().find(|task| !assigned.contains_key(task.id.as_str())) {
+    if let Some(task) = open.iter().find(|task| !assigned.contains_key(task.id.as_str())) {
         return Err(format!("tâche sans dev : {}", task.id));
     }
+    let open_ids: HashSet<&str> = open.iter().map(|task| task.id.as_str()).collect();
     // Les tâches liées s'exécutent en série dans le tour d'un même dev (FR-007).
-    for task in tasks {
+    for task in &open {
         let dev = assigned[task.id.as_str()];
-        if let Some(dep) = task.depends_on.iter().find(|dep| assigned.get(dep.as_str()) != Some(&dev)) {
+        if let Some(dep) = task
+            .depends_on
+            .iter()
+            .find(|dep| open_ids.contains(dep.as_str()) && assigned.get(dep.as_str()) != Some(&dev))
+        {
             return Err(format!("tâches liées réparties entre devs : {} et {dep}", task.id));
         }
     }
@@ -4251,6 +4264,35 @@ mod tests {
         )
         .unwrap();
         assert!(dev_agents_for(&dir, &outcome.tasks, &together).is_ok());
+    }
+
+    #[test]
+    fn dev_plan_leaves_finished_tasks_out_of_the_open_ones() {
+        let root = TempDir::new("dev-plan-finished");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["dev-1", "dev-2"]);
+        let mut tasks = dev_plan_outcome().tasks;
+        tasks.iter_mut().find(|task| task.id == "tache-c1").unwrap().state = TaskState::Done;
+        tasks.iter_mut().find(|task| task.id == "tache-c2").unwrap().depends_on = vec!["tache-c1".into()];
+
+        let only_open = parse_dev_plan(
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-2","taskIds":["tache-c2"]}}
+            ]}"#,
+        )
+        .unwrap();
+        let agents = dev_agents_for(&dir, &tasks, &only_open).unwrap();
+        assert_eq!(agents.iter().map(|agent| agent.name.as_str()).collect::<Vec<_>>(), ["dev-2"]);
+
+        let lists_finished = parse_dev_plan(
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-c1"]}},
+                {"name":"add_correction_agent","args":{"dev":"dev-2","taskIds":["tache-c2"]}}
+            ]}"#,
+        )
+        .unwrap();
+        let refused = dev_agents_for(&dir, &tasks, &lists_finished).unwrap_err();
+        assert!(refused.contains("déjà terminée"), "{refused}");
     }
 
     #[test]
