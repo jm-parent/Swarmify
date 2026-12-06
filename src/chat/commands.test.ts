@@ -250,6 +250,19 @@ describe("commande add_reviewer, chemin du brief", () => {
   });
 });
 
+describe("commande add_correction_agent, brief du dev", () => {
+  it("décrit le dépôt de décision et le commit signé dans la commande de démarrage", () => {
+    const { store, ctx } = contextFor([]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+    const args = { name: "Dev1", role: "dev", brief: "C:/rev/briefs/Dev1.md", workdir: "C:/worktree", tasks: "T1,T2" };
+    const { cardId } = add.run(args, ctx);
+    const startCommand = store.getState().nodes.find((n) => n.id === cardId)?.data.startCommand as string;
+    expect(startCommand).toContain('state "décision"');
+    expect(startCommand).toContain("[dev: Dev1]");
+    expect(startCommand).toContain("partagé avec les autres devs");
+  });
+});
+
 function reviewerArgs(overrides: Record<string, string> = {}): Record<string, string> {
   return {
     reviewer: "Sec",

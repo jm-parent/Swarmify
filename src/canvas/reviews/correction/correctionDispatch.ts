@@ -5,7 +5,7 @@ import { getChatContext, onChatContextSet } from "../../../chat/chatRegistry";
 import { planLot, runLot, type LotAction, type PlannedAction } from "../../../chat/executor";
 import type { ActionResult } from "../../../chat/registry";
 import { readCorrection } from "./correctionApi";
-import { devTasks, recordDevResults, watchDevTurn } from "./devCards";
+import { devTasks, watchDevCard } from "./devCards";
 import {
   CORRECTION_DISPATCH_EVENT,
   type DispatchOutcome,
@@ -116,9 +116,7 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
   ctx.reorganize();
   plan.agents.forEach((agent, i) => {
     const cardId = run.results[i]?.cardId;
-    if (cardId) {
-      watchDevTurn(ctx.store, cardId, () => recordDevResults(plan.workspaceId, plan.reviewId, agent.name, tasksByAgent[i]));
-    }
+    if (cardId) watchDevCard(ctx.store, plan.workspaceId, plan.reviewId, agent.name, cardId, tasksByAgent[i]);
   });
 }
 

@@ -405,9 +405,10 @@ const UNSAFE_TEXT = /\p{Cc}|["$`\u00AB\u00BB\u2018-\u201F\u2033\u2036]/u;
 const TASK_IDS = /^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$/;
 
 // Le dev committe une fois dans son worktree, puis dépose un résultat par tâche (cf. read_task_result).
+// Si une tâche demande un choix humain, il dépose une décision à la place (cf. TASK_DECISION_STATE).
 function devStartCommand(name: string, brief: string, tasks: string): string {
   const results = resultsFolder(brief);
-  return `Tu es l'agent dev de la correction. Lis le brief puis applique-le : "${brief}". Tes tâches : ${tasks}. Travaille dans ton worktree de correction, puis fais un seul commit dont le sujet commence par [dev: ${name}] . Ensuite, pour chaque tâche, crée le dossier "${results}" si besoin et écris dedans un fichier <id de la tâche>.json contenant les champs taskId (l'id de la tâche), agent (${name}), state (terminée ou échec) et commitSha (le SHA complet de ce commit, ou null si la tâche a échoué). Ne laisse rien non commité, puis termine ton tour.`;
+  return `Tu es l'agent dev de la correction. Lis le brief puis applique-le : "${brief}". Tes tâches : ${tasks}. Travaille dans ton worktree de correction, partagé avec les autres devs : ne modifie que les fichiers de tes tâches. Avant toute édition, vérifie qu'aucune décision n'est requise : si une tâche suppose un choix que le brief ne tranche pas (par exemple une décision d'architecture), n'édite aucun fichier, ne committe pas : écris dans le dossier "${results}" un fichier <id de la tâche>.json contenant taskId, agent (${name}), state "décision" et decision { question, explication, options }, où options est une liste d'au moins deux { id, libelle } aux identifiants distincts, puis termine ton tour. Sinon, fais un seul commit dont le sujet commence par [dev: ${name}] . Ensuite, pour chaque tâche, crée le dossier "${results}" si besoin et écris dedans un fichier <id de la tâche>.json contenant les champs taskId (l'id de la tâche), agent (${name}), state (terminée ou échec) et commitSha (le SHA complet de ce commit, ou null si la tâche a échoué). Ne laisse rien non commité, puis termine ton tour.`;
 }
 
 // Commande interne du dispatch de correction : brief, nom et worktree sont validés comme dans checkBriefPath.

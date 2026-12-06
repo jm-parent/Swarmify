@@ -140,6 +140,11 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
       <p className="confirm-title" aria-live="polite">
         Correction : {record.state}
       </p>
+      {record.state === "terminée" && record.tasks.length === 0 && (
+        <p role="status" className="report-message">
+          Rien à corriger : aucun constat bloquant n'a été retenu.
+        </p>
+      )}
       {(record.alertes ?? []).map((alerte, index) => (
         <div
           key={index}

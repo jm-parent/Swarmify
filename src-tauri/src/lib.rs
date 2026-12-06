@@ -90,12 +90,15 @@ pub fn run() {
             review_correction::record_control_review_outcome,
             review_correction::report_control_review_failure,
             review_correction::record_task_result,
+            review_correction::record_dev_failures,
             review_correction::read_task_result,
+            review_correction::raise_task_decision,
             review_correction::start_task,
             review_correction::read_review_blocking_count,
             review_correction::answer_decision,
             review_correction::report_correction_dispatch,
             review_correction::report_dev_dispatch_refusal,
+            review_correction::report_late_commit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

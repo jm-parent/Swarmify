@@ -1201,10 +1201,26 @@ fn dev_dispatch_plan_with(
             return Err("Plan dev non attendu : la correction n'est pas en cours".to_string());
         }
         let folder = cycle_folder(dir, review_id, &record);
-        let (agents, assignments) = match apply_triage(&folder, &mut record)
-            .and_then(|()| dev_assignments(&folder, &record))
-        {
-            Ok(planned) => planned,
+        let planned = apply_triage(&folder, &mut record).and_then(|()| {
+            if record.tasks.is_empty() {
+                Ok(None)
+            } else {
+                dev_assignments(&folder, &record).map(Some)
+            }
+        });
+        let (agents, assignments) = match planned {
+            Ok(Some(planned)) => planned,
+            // Aucun constat retenu : rien à corriger, la correction se termine sans dev ni branche.
+            Ok(None) => {
+                complete_record(dir, record, emit_updated)?;
+                return Ok(DispatchPlan {
+                    kind: DispatchKind::Dev,
+                    workspace_id: workspace_id.into(),
+                    review_id: review_id.into(),
+                    agents: Vec::new(),
+                    worktree: None,
+                });
+            }
             Err(refus) => {
                 let message = format!("Plan dev refusé : {refus}");
                 let lead = orchestrator_name(workspace_id, review_id, dir);
@@ -1468,6 +1484,50 @@ fn report_dev_dispatch_refusal_with(
     })?
 }
 
+/// Commit tardif d'une tâche déjà mise en échec au délai : le commit reste dans la branche, un blocage le signale sans changer la tâche ni l'état de la correction.
+fn report_late_commit_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    task_id: &str,
+    commit_sha: &str,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    if commit_sha.is_empty() || !commit_sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("commit tardif invalide : {commit_sha}"));
+    }
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        let task = record
+            .tasks
+            .iter()
+            .find(|task| task.id == task_id)
+            .ok_or_else(|| format!("tâche absente de la correction : {task_id}"))?;
+        if task.state != TaskState::Failed {
+            return Err(format!("commit tardif non attendu : la tâche {task_id} n'est pas en échec"));
+        }
+        let alerte = Alerte {
+            kind: AlerteKind::Blocage,
+            message: format!("Commit tardif sur la tâche {task_id} ({commit_sha}) : conservé dans la branche, à vérifier."),
+            agent: Some(task.agent.clone()),
+            question: None,
+            options: Vec::new(),
+            reponse: None,
+            id: None,
+        };
+        record.updated_at = now_ms();
+        record.alertes.push(alerte.clone());
+        write_correction_record(dir, &record)?;
+        log_emit_failure("correction", emit_updated(&record));
+        log_emit_failure("alerte de commit tardif", emit_alert(&alerte));
+        Ok(record)
+    })?
+}
+
 /// Nom de l'orchestrateur du plan initial : l'agent qui porte une alerte `blocage` levée par la correction (U10).
 fn orchestrator_name(workspace_id: &str, review_id: &str, dir: &Path) -> Option<String> {
     initial_dispatch_plan(workspace_id, review_id, dir)
@@ -1599,6 +1659,54 @@ pub(crate) fn apply_task_result(
     Ok(())
 }
 
+/// Passe en échec les tâches ouvertes d'un dev qui n'a déposé aucun résultat vérifiable.
+/// Les tâches déjà terminées ou en échec restent telles quelles. Renvoie les tâches passées en échec.
+pub(crate) fn apply_dev_failures(
+    record: &mut CorrectionRecord,
+    agent: &str,
+    task_ids: &[String],
+    now: u64,
+) -> Result<Vec<String>, String> {
+    if record.state != CorrectionState::Running {
+        return Err("échecs de tâches refusés : la correction n'est pas en cours".to_string());
+    }
+    if !is_valid_reviewer_name(agent) {
+        return Err(format!("nom d'agent de dev invalide : {agent}"));
+    }
+    for task_id in task_ids {
+        let task = record
+            .tasks
+            .iter()
+            .find(|task| &task.id == task_id)
+            .ok_or_else(|| format!("tâche inconnue : {task_id}"))?;
+        if task.agent != agent {
+            return Err(format!("tâche {task_id} n'appartient pas à l'agent {agent}"));
+        }
+    }
+    let mut failed = Vec::new();
+    for task in record.tasks.iter_mut().filter(|task| {
+        task_ids.contains(&task.id) && matches!(task.state, TaskState::Pending | TaskState::Running)
+    }) {
+        task.state = TaskState::Failed;
+        failed.push(task.id.clone());
+    }
+    let covered: Vec<String> = record
+        .tasks
+        .iter()
+        .filter(|task| failed.contains(&task.id))
+        .flat_map(|task| task.constat_ids.clone())
+        .collect();
+    for constat in record
+        .triage
+        .iter_mut()
+        .filter(|constat| covered.contains(&constat.id))
+    {
+        constat.status = ConstatStatus::Failed;
+    }
+    record.updated_at = now;
+    Ok(failed)
+}
+
 /// Enregistre le résultat d'une tâche sous le verrou de la PR, puis émet le record une seule fois.
 /// Quand le cycle est fini, la correction passe à `terminée` et la revue de contrôle est lancée (FR-011).
 fn record_task_result_with(
@@ -1635,13 +1743,74 @@ fn record_task_result_with(
     })?
 }
 
+/// Enregistre en échec les tâches ouvertes d'un dev sans résultat, sous le verrou de la PR, en une seule écriture.
+/// Un seul blocage couvre le dev : ses tâches restantes ne sont plus refusées une à une après le premier échec.
+fn record_dev_failures_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    agent: &str,
+    task_ids: &[String],
+    hooks: &ControlReviewHooks,
+    mut emit_updated: impl FnMut(&CorrectionRecord) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        let failed = apply_dev_failures(&mut record, agent, task_ids, now_ms())?;
+        let nothing_running = !record.tasks.iter().any(|task| task.state == TaskState::Running);
+        if cycle_finished(&record) {
+            finish_cycle(dir, workspace_id, review_id, &mut record, hooks, &mut emit_updated)?;
+        } else if !failed.is_empty() && nothing_running {
+            stop_with_blocage(
+                dir,
+                &mut record,
+                format!("tâches sans résultat en échec : {}", failed.join(", ")),
+                Some(agent.to_string()),
+                |updated| emit_updated(updated),
+                |alerte| (hooks.emit_alert)(alerte),
+            )?;
+        } else {
+            write_correction_record(dir, &record)?;
+            log_emit_failure("correction", emit_updated(&record));
+        }
+        Ok(record)
+    })?
+}
+
 /// Dossier, sous la revue, où chaque agent dev dépose le résultat de sa tâche (`<taskId>.json`).
 const RESULTS_DIR: &str = "results";
 
-/// Lit le résultat déposé par l'agent dev pour une tâche et le vérifie dans le worktree avant de
-/// l'accepter : un `terminée` doit être le HEAD du worktree, sous `[dev: <agent>]`, worktree propre.
+/// État d'un fichier de tâche qui porte une décision au lieu d'un résultat (research.md section 8).
+const TASK_DECISION_STATE: &str = "décision";
+
+/// Ce que l'agent dev a déposé pour une tâche : un résultat final, ou une décision à trancher (FR-026).
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum TaskOutcome {
+    Result(TaskResult),
+    #[serde(rename_all = "camelCase")]
+    Decision {
+        task_id: String,
+        agent: String,
+        request: DecisionRequest,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskDecisionFile {
+    task_id: String,
+    agent: String,
+    decision: DecisionBlock,
+}
+
+/// Lit ce que l'agent dev a déposé pour une tâche et le vérifie dans le worktree avant de l'accepter :
+/// un `terminée` doit être le HEAD du worktree, sous `[dev: <agent>]`, worktree propre.
 /// Renvoie `None` tant que l'agent n'a rien déposé.
-pub(crate) fn read_task_result_in(dir: &Path, task_id: &str) -> Result<Option<TaskResult>, String> {
+pub(crate) fn read_task_result_in(dir: &Path, task_id: &str) -> Result<Option<TaskOutcome>, String> {
     if task_id.is_empty()
         || !task_id
             .chars()
@@ -1655,15 +1824,30 @@ pub(crate) fn read_task_result_in(dir: &Path, task_id: &str) -> Result<Option<Ta
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(format!("résultat de tâche illisible : {err}")),
     };
-    let result: TaskResult =
+    let value: serde_json::Value =
         serde_json::from_str(&text).map_err(|err| format!("résultat de tâche invalide : {err}"))?;
+    if value.get("state").and_then(serde_json::Value::as_str) == Some(TASK_DECISION_STATE) {
+        let file: TaskDecisionFile = serde_json::from_value(value)
+            .map_err(|err| format!("décision de tâche invalide : {err}"))?;
+        if file.task_id != task_id {
+            return Err(format!("décision de tâche mal rangée : {}", file.task_id));
+        }
+        let request = validate_decision_block(file.decision)?;
+        return Ok(Some(TaskOutcome::Decision {
+            task_id: file.task_id,
+            agent: file.agent,
+            request,
+        }));
+    }
+    let result: TaskResult =
+        serde_json::from_value(value).map_err(|err| format!("résultat de tâche invalide : {err}"))?;
     if result.task_id != task_id {
         return Err(format!("résultat de tâche mal rangé : {}", result.task_id));
     }
     if result.state == TaskState::Done {
         verify_dev_commit(&dir.join(CORRECTION_WORKTREE), &result)?;
     }
-    Ok(Some(result))
+    Ok(Some(TaskOutcome::Result(result)))
 }
 
 /// Le commit déclaré doit être le HEAD du worktree, signé par l'agent, et rien ne doit traîner à côté.
@@ -1694,10 +1878,42 @@ pub async fn read_task_result(
     workspace_id: String,
     review_id: String,
     task_id: String,
-) -> Result<Option<TaskResult>, String> {
+) -> Result<Option<TaskOutcome>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dir = review_dir(&app, &workspace_id, &review_id)?;
         read_task_result_in(&dir, &task_id)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// Ouvre la décision déposée par l'agent dev pour une de ses tâches (FR-026). La commande relit le
+/// fichier elle-même : le front ne fournit ni la question ni l'agent décideur.
+#[tauri::command]
+pub async fn raise_task_decision(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    task_id: String,
+) -> Result<CorrectionRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let (agent, request) = match read_task_result_in(&dir, &task_id)? {
+            Some(TaskOutcome::Decision { agent, request, .. }) => (agent, request),
+            _ => return Err(format!("aucune décision déposée pour la tâche {task_id}")),
+        };
+        let locks = app.state::<CorrectionLocks>();
+        raise_task_decision_with(
+            &dir,
+            &workspace_id,
+            &review_id,
+            &locks,
+            &task_id,
+            request,
+            &agent,
+            |record| emit_correction_updated(&app, record),
+            |alerte| emit_correction_alert(&app, &review_id, alerte),
+        )
     })
     .await
     .map_err(|err| err.to_string())?
@@ -2374,7 +2590,7 @@ fn thread_blocage(failure: &ThreadFailure, agent: Option<String>) -> Alerte {
     }
 }
 
-/// Passe le record à `terminée` après la fusion, puis émet `updated`.
+/// Passe le record à `terminée` (fusion faite, ou rien à corriger), puis émet `updated`.
 fn complete_record(
     dir: &Path,
     mut record: CorrectionRecord,
@@ -2586,7 +2802,7 @@ const DECISION_OPEN: &str = "[[swarmify:decision]]";
 const DECISION_CLOSE: &str = "[[/swarmify:decision]]";
 
 /// Demande de décision lue dans la sortie d'un agent (research.md section 8).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct DecisionRequest {
     pub question: String,
     pub explication: String,
@@ -2647,6 +2863,10 @@ pub(crate) fn parse_decision_block(body: &str) -> Result<Option<DecisionRequest>
 fn parse_decision_json(body: &str) -> Result<DecisionRequest, String> {
     let block: DecisionBlock = serde_json::from_str(body)
         .map_err(|err| format!("bloc de décision invalide : {err}"))?;
+    validate_decision_block(block)
+}
+
+fn validate_decision_block(block: DecisionBlock) -> Result<DecisionRequest, String> {
     let question = block.question.trim();
     if question.is_empty() {
         return Err("bloc de décision invalide : question vide".to_string());
@@ -2719,12 +2939,35 @@ pub(crate) fn raise_decision(
     Ok(alerte)
 }
 
-/// Persiste l'alerte `decision` sous le verrou de la PR, puis émet le record et l'alerte.
-fn raise_decision_with(
+/// Ouvre la décision levée par l'agent sur une de ses tâches `en cours` ; la tâche reste `en cours` (FR-026).
+pub(crate) fn open_task_decision(
+    record: &mut CorrectionRecord,
+    task_id: &str,
+    request: DecisionRequest,
+    agent: &str,
+    now: u64,
+) -> Result<Alerte, String> {
+    let task = record
+        .tasks
+        .iter()
+        .find(|task| task.id == task_id)
+        .ok_or_else(|| format!("tâche inconnue : {task_id}"))?;
+    if task.state != TaskState::Running {
+        return Err(format!("décision refusée : la tâche n'est pas en cours : {task_id}"));
+    }
+    if task.agent != agent {
+        return Err(format!("décision refusée : la tâche n'appartient pas à {agent}"));
+    }
+    raise_decision(record, request, agent, now)
+}
+
+/// Persiste l'alerte `decision` d'une tâche sous le verrou de la PR, puis émet le record et l'alerte.
+fn raise_task_decision_with(
     dir: &Path,
     workspace_id: &str,
     review_id: &str,
     locks: &CorrectionLocks,
+    task_id: &str,
     request: DecisionRequest,
     agent: &str,
     emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
@@ -2734,7 +2977,7 @@ fn raise_decision_with(
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
-        let alerte = raise_decision(&mut record, request, agent, now_ms())?;
+        let alerte = open_task_decision(&mut record, task_id, request, agent, now_ms())?;
         write_correction_record(dir, &record)?;
         log_emit_failure("correction", emit_updated(&record));
         log_emit_failure("alerte de décision", emit_alert(&alerte));
@@ -3149,6 +3392,32 @@ pub async fn report_dev_dispatch_refusal(
 }
 
 #[tauri::command]
+pub async fn report_late_commit(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    task_id: String,
+    commit_sha: String,
+) -> Result<CorrectionRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let locks = app.state::<CorrectionLocks>();
+        report_late_commit_with(
+            &dir,
+            &workspace_id,
+            &review_id,
+            &locks,
+            &task_id,
+            &commit_sha,
+            |record| emit_correction_updated(&app, record),
+            |alerte| emit_correction_alert(&app, &review_id, alerte),
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
 pub async fn record_control_review_outcome(
     app: AppHandle,
     workspace_id: String,
@@ -3260,6 +3529,53 @@ pub async fn record_task_result(
 }
 
 #[tauri::command]
+pub async fn record_dev_failures(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    agent: String,
+    task_ids: Vec<String>,
+) -> Result<CorrectionRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let locks = app.state::<CorrectionLocks>();
+        let emit_control = |event: &ControlReviewEvent| emit_control_review(&app, event);
+        let emit_alert = |alerte: &Alerte| emit_correction_alert(&app, &review_id, alerte);
+        let settings = match workspace_dir(&app, &workspace_id).and_then(|root| launch_settings(&dir, &root)) {
+            Ok(settings) => settings,
+            Err(message) => {
+                return stop_launch_with_blocage(
+                    &dir,
+                    &workspace_id,
+                    &review_id,
+                    &locks,
+                    message,
+                    |record| emit_correction_updated(&app, record),
+                    &emit_alert,
+                );
+            }
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: settings.retry_delay_ms,
+            emit_control: &emit_control,
+            emit_alert: &emit_alert,
+        };
+        record_dev_failures_with(
+            &dir,
+            &workspace_id,
+            &review_id,
+            &locks,
+            &agent,
+            &task_ids,
+            &hooks,
+            |record| emit_correction_updated(&app, record),
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
 pub async fn report_control_review_failure(
     app: AppHandle,
     workspace_id: String,
@@ -3358,10 +3674,10 @@ mod tests {
         parse_correction_config,
         parse_triage, pr_pre_merge_stop, read_base_correction_config, read_correction_record,
         read_triage, record_control_review_outcome_with,
-        record_task_result_with, read_task_result_in, report_control_review_failure_with, stop_with_blocage,
-        report_dev_dispatch_refusal_with,
+        record_task_result_with, read_task_result_in, record_dev_failures_with, report_control_review_failure_with, stop_with_blocage,
+        report_dev_dispatch_refusal_with, report_late_commit_with,
         report_dispatch_with, answer_decision_with, apply_control_gate_decision, parse_decision_block,
-        raise_decision,
+        raise_decision, open_task_decision, TaskOutcome,
         resume_correction_with,
         retry_with_pause, start_correction_with, start_control_review, mark_task_running, start_task_with, triage_constats,
         update_review_json_locked, validate_dispatch_plan, with_pr_lock,
@@ -4293,6 +4609,51 @@ mod tests {
         .unwrap();
         let refused = dev_agents_for(&dir, &tasks, &lists_finished).unwrap_err();
         assert!(refused.contains("déjà terminée"), "{refused}");
+    }
+
+    #[test]
+    fn dev_plan_with_nothing_retained_finishes_the_correction_without_agents() {
+        let root = TempDir::new("dev-plan-nothing-retained");
+        let dir = review_in(&root);
+        fs::write(
+            dir.join(TRIAGE_FILE),
+            r#"{"decisions":[
+                {"constatId":"c1","decision":"ecarte","justification":"hors périmètre"}
+            ]}"#,
+        )
+        .unwrap();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.triage = vec![constat("c1", Some(Severity::Majeur), "src/a.ts")];
+        write_correction_record(&dir, &record).unwrap();
+
+        let mut emitted = 0;
+        let mut updated = 0;
+        let plan = dev_dispatch_plan_with(
+            &dir,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            |_| {
+                emitted += 1;
+                Ok(())
+            },
+            |_| {
+                updated += 1;
+                Ok(())
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert!(plan.agents.is_empty());
+        assert!(plan.worktree.is_none());
+        assert_eq!(emitted, 0);
+        assert_eq!(updated, 1);
+        let saved = read_correction_record(&dir).unwrap();
+        assert_eq!(saved.state, CorrectionState::Done);
+        assert!(saved.tasks.is_empty());
+        assert!(saved.alertes.is_empty());
     }
 
     #[test]
@@ -5943,7 +6304,10 @@ mod tests {
         assert_eq!(read_task_result_in(&dir.0, "tache-c1").unwrap(), None);
 
         write_task_result(&dir.0, &done("dev-1", &sha));
-        assert_eq!(read_task_result_in(&dir.0, "tache-c1").unwrap(), Some(done("dev-1", &sha)));
+        assert_eq!(
+            read_task_result_in(&dir.0, "tache-c1").unwrap(),
+            Some(TaskOutcome::Result(done("dev-1", &sha)))
+        );
 
         fs::write(worktree.join("b.txt"), "sale\n").unwrap();
         assert!(read_task_result_in(&dir.0, "tache-c1").unwrap_err().contains("non propre"));
@@ -5971,8 +6335,55 @@ mod tests {
             },
         );
 
-        let result = read_task_result_in(&dir.0, "tache-c2").unwrap().unwrap();
-        assert_eq!(result.state, TaskState::Failed);
+        let outcome = read_task_result_in(&dir.0, "tache-c2").unwrap();
+        assert!(matches!(
+            outcome,
+            Some(TaskOutcome::Result(TaskResult { state: TaskState::Failed, .. }))
+        ));
+    }
+
+    fn write_task_decision(dir: &Path, task_id: &str, decision: &str) {
+        fs::create_dir_all(dir.join(RESULTS_DIR)).unwrap();
+        let json = format!(
+            r#"{{"taskId":"{task_id}","agent":"dev-1","state":"décision","decision":{decision}}}"#
+        );
+        fs::write(dir.join(RESULTS_DIR).join(format!("{task_id}.json")), json).unwrap();
+    }
+
+    #[test]
+    fn a_decision_file_reads_as_a_decision_and_is_validated() {
+        let dir = TempDir::new("read-task-decision");
+        write_task_decision(&dir.0, "tache-c3", DECISION_BODY);
+        assert_eq!(
+            read_task_result_in(&dir.0, "tache-c3").unwrap(),
+            Some(TaskOutcome::Decision {
+                task_id: "tache-c3".into(),
+                agent: "dev-1".into(),
+                request: decision_request(),
+            })
+        );
+
+        write_task_decision(
+            &dir.0,
+            "tache-c3",
+            r#"{"question":"Q","explication":"","options":[{"id":"a","libelle":"A"}]}"#,
+        );
+        assert!(read_task_result_in(&dir.0, "tache-c3").is_err());
+    }
+
+    #[test]
+    fn a_task_decision_needs_a_running_task_of_the_same_agent() {
+        let mut record = pending_task_in_running_correction();
+        assert!(open_task_decision(&mut record, "t1", decision_request(), "dev", 3).is_err());
+        mark_task_running(&mut record, "t1", 1).unwrap();
+        assert!(open_task_decision(&mut record, "t1", decision_request(), "autre", 3).is_err());
+        assert!(open_task_decision(&mut record, "inconnue", decision_request(), "dev", 3).is_err());
+        assert!(record.alertes.is_empty());
+
+        let alerte = open_task_decision(&mut record, "t1", decision_request(), "dev", 3).unwrap();
+        assert_eq!(record.state, CorrectionState::Alert);
+        assert_eq!(record.tasks[0].state, TaskState::Running);
+        assert_eq!(alerte.agent.as_deref(), Some("dev"));
     }
 
     #[test]
@@ -6589,6 +7000,173 @@ mod tests {
             "rev-1",
             &locks,
             "motif".into(),
+            |_| Ok(()),
+            |_| Ok(()),
+        );
+
+        assert!(refused.is_err());
+        assert_eq!(read_correction_record(&review).unwrap(), record);
+    }
+
+    fn dev_task(id: &str, agent: &str, state: TaskState) -> Tache {
+        Tache {
+            id: id.into(),
+            constat_ids: Vec::new(),
+            agent: agent.into(),
+            state,
+            commit_sha: None,
+            fichiers: Vec::new(),
+            depends_on: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn dev_failures_fail_every_open_task_of_the_dev_with_one_blocage() {
+        let dir = TempDir::new("dev-failures");
+        let review = review_in(&dir);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.tasks = vec![
+            dev_task("t1", "dev-a", TaskState::Running),
+            dev_task("t2", "dev-a", TaskState::Pending),
+            dev_task("t3", "dev-a", TaskState::Done),
+        ];
+        write_correction_record(&review, &record).unwrap();
+
+        let stopped = record_dev_failures_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            "dev-a",
+            &["t1".to_string(), "t2".to_string(), "t3".to_string()],
+            &quiet_hooks(),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        let states: Vec<TaskState> = stopped.tasks.iter().map(|task| task.state.clone()).collect();
+        assert_eq!(states, vec![TaskState::Failed, TaskState::Failed, TaskState::Done]);
+        assert_eq!(stopped.state, CorrectionState::Stopped);
+        assert_eq!(stopped.alertes.len(), 1);
+        assert_eq!(stopped.alertes[0].kind, AlerteKind::Blocage);
+        assert_eq!(stopped.alertes[0].agent.as_deref(), Some("dev-a"));
+        assert_eq!(read_correction_record(&review).unwrap(), stopped);
+    }
+
+    #[test]
+    fn dev_failures_are_refused_when_the_correction_is_not_running_and_write_nothing() {
+        let dir = TempDir::new("dev-failures-stopped");
+        let review = review_in(&dir);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Stopped;
+        record.tasks = vec![dev_task("t1", "dev-a", TaskState::Running)];
+        write_correction_record(&review, &record).unwrap();
+
+        let refused = record_dev_failures_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            "dev-a",
+            &["t1".to_string()],
+            &quiet_hooks(),
+            |_| Ok(()),
+        );
+
+        assert!(refused.is_err());
+        assert_eq!(read_correction_record(&review).unwrap(), record);
+    }
+
+    #[test]
+    fn dev_failures_refuse_a_task_of_another_dev_and_write_nothing() {
+        let dir = TempDir::new("dev-failures-foreign");
+        let review = review_in(&dir);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.tasks = vec![dev_task("t1", "dev-b", TaskState::Running)];
+        write_correction_record(&review, &record).unwrap();
+
+        let refused = record_dev_failures_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            "dev-a",
+            &["t1".to_string()],
+            &quiet_hooks(),
+            |_| Ok(()),
+        );
+
+        assert!(refused.is_err());
+        assert_eq!(read_correction_record(&review).unwrap(), record);
+    }
+
+    #[test]
+    #[test]
+    fn late_commit_on_a_failed_task_raises_a_blocage_and_keeps_the_task_failed() {
+
+        let dir = TempDir::new("late-commit");
+        let review = review_in(&dir);
+        let locks = CorrectionLocks::default();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Stopped;
+        record.tasks.push(Tache {
+            id: "t1".into(),
+            constat_ids: Vec::new(),
+            agent: "dev-a".into(),
+            state: TaskState::Failed,
+            commit_sha: None,
+            fichiers: Vec::new(),
+            depends_on: Vec::new(),
+        });
+        write_correction_record(&review, &record).unwrap();
+
+        let reported = report_late_commit_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &locks,
+            "t1",
+            "abcdef1",
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(reported.state, CorrectionState::Stopped);
+        assert_eq!(reported.tasks[0].state, TaskState::Failed);
+        let alerte = reported.alertes.last().unwrap();
+        assert_eq!(alerte.kind, AlerteKind::Blocage);
+        assert_eq!(alerte.agent.as_deref(), Some("dev-a"));
+        assert_eq!(read_correction_record(&review).unwrap(), reported);
+    }
+
+    #[test]
+    fn late_commit_on_a_task_that_is_not_failed_is_refused_and_writes_nothing() {
+        let dir = TempDir::new("late-commit-refused");
+        let review = review_in(&dir);
+        let locks = CorrectionLocks::default();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.tasks.push(Tache {
+            id: "t1".into(),
+            constat_ids: Vec::new(),
+            agent: "dev-a".into(),
+            state: TaskState::Done,
+            commit_sha: Some("abcdef1".into()),
+            fichiers: Vec::new(),
+            depends_on: Vec::new(),
+        });
+        write_correction_record(&review, &record).unwrap();
+
+        let refused = report_late_commit_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &locks,
+            "t1",
+            "abcdef1",
             |_| Ok(()),
             |_| Ok(()),
         );

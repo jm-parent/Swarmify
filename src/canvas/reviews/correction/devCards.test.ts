@@ -1,8 +1,24 @@
 import { invoke } from "@tauri-apps/api/core";
-import { describe, expect, it, vi } from "vitest";
-import { observeTurn, recordDevResults, resultsFolder, turnTimedOut } from "./devCards";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { BoardStore } from "../../boardStore";
+import { observeTurn, recordDevResults, reportLateCommits, resultsFolder, trackDevCard, turnTimedOut, type TaskOutcome } from "./devCards";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+
+// Répond `outcome` à read_task_result, et null aux autres commandes.
+function readsOutcome(outcome: TaskOutcome | null) {
+  vi.mocked(invoke).mockImplementation(async (cmd: string) => (cmd === "read_task_result" ? outcome : null));
+}
+
+function fakeCard() {
+  const removeCard = vi.fn();
+  return { removeCard, store: { getState: () => ({ removeCard }) } as unknown as BoardStore };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  readsOutcome(null);
+});
 
 describe("observeTurn", () => {
   it("ignore les signaux antérieurs au dernier lancement de la carte", () => {
@@ -43,10 +59,110 @@ describe("recordDevResults", () => {
   it("enregistre un échec sans commit quand l'agent n'a pas écrit de résultat vérifiable", async () => {
     await recordDevResults("ws", "rev-1", "Dev 1", ["tache-c1"]);
 
+    expect(invoke).toHaveBeenCalledWith("record_dev_failures", {
+      workspaceId: "ws",
+      reviewId: "rev-1",
+      agent: "Dev 1",
+      taskIds: ["tache-c1"],
+    });
+    expect(invoke).not.toHaveBeenCalledWith("record_task_result", expect.anything());
+  });
+
+  it("regroupe en un seul appel les échecs sans résultat, avant la décision d'une autre tâche", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd !== "read_task_result") return null;
+      const { taskId } = args as { taskId: string };
+      return taskId === "tache-c2"
+        ? {
+            kind: "decision",
+            taskId,
+            agent: "Dev 1",
+            request: { question: "Quel correctif ?", explication: "Deux options.", options: [{ id: "a", libelle: "A" }] },
+          }
+        : null;
+    });
+
+    await recordDevResults("ws", "rev-1", "Dev 1", ["tache-c1", "tache-c2", "tache-c3"]);
+
+    const calls = vi.mocked(invoke).mock.calls;
+    const batch = calls.filter(([cmd]) => cmd === "record_dev_failures");
+    expect(batch).toEqual([["record_dev_failures", { workspaceId: "ws", reviewId: "rev-1", agent: "Dev 1", taskIds: ["tache-c1"] }]]);
+    const order = vi.mocked(invoke).mock.invocationCallOrder;
+    const batchAt = calls.findIndex(([cmd]) => cmd === "record_dev_failures");
+    const decisionAt = calls.findIndex(([cmd]) => cmd === "raise_task_decision");
+    expect(order[batchAt]).toBeLessThan(order[decisionAt]);
+  });
+
+  it("enregistre le résultat déposé par l'agent, sans son tag kind", async () => {
+    readsOutcome({ kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123" });
+
+    await recordDevResults("ws", "rev-1", "Dev 1", ["tache-c1"]);
+
     expect(invoke).toHaveBeenCalledWith("record_task_result", {
       workspaceId: "ws",
       reviewId: "rev-1",
-      result: { taskId: "tache-c1", agent: "Dev 1", state: "échec", commitSha: null },
+      result: { taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123" },
     });
+  });
+
+  it("lève une décision, arrête les autres cartes de la revue et n'enregistre aucun résultat", async () => {
+    const other = fakeCard();
+    trackDevCard("ws", "rev-1", "carte-2", other.store);
+    readsOutcome({
+      kind: "decision",
+      taskId: "tache-c1",
+      agent: "Dev 1",
+      request: {
+        question: "Quel correctif ?",
+        explication: "Deux options.",
+        options: [
+          { id: "a", libelle: "A" },
+          { id: "b", libelle: "B" },
+        ],
+      },
+    });
+
+    await recordDevResults("ws", "rev-1", "Dev 1", ["tache-c1", "tache-c2"]);
+
+    expect(invoke).toHaveBeenCalledWith("raise_task_decision", { workspaceId: "ws", reviewId: "rev-1", taskId: "tache-c1" });
+    expect(other.removeCard).toHaveBeenCalledWith("carte-2");
+    expect(invoke).not.toHaveBeenCalledWith("record_task_result", expect.anything());
+  });
+
+  it("renvoie les tâches enregistrées en échec, pour une surveillance d'un commit tardif", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd !== "read_task_result") return null;
+      const { taskId } = args as { taskId: string };
+      return taskId === "tache-c1"
+        ? { kind: "result", taskId, agent: "Dev 1", state: "terminée", commitSha: "abc123" }
+        : null;
+    });
+
+    const failed = await recordDevResults("ws", "rev-1", "Dev 1", ["tache-c1", "tache-c2"]);
+
+    expect(failed).toEqual(["tache-c2"]);
+  });
+});
+
+describe("reportLateCommits", () => {
+  it("signale seulement les tâches dont le fichier déposé a un commit terminé", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd !== "read_task_result") return null;
+      const { taskId } = args as { taskId: string };
+      if (taskId === "tache-c1") {
+        return { kind: "result", taskId, agent: "Dev 1", state: "terminée", commitSha: "abc123" };
+      }
+      return { kind: "result", taskId, agent: "Dev 1", state: "échec", commitSha: null };
+    });
+
+    await reportLateCommits("ws", "rev-1", ["tache-c1", "tache-c2"]);
+
+    expect(invoke).toHaveBeenCalledWith("report_late_commit", {
+      workspaceId: "ws",
+      reviewId: "rev-1",
+      taskId: "tache-c1",
+      commitSha: "abc123",
+    });
+    expect(invoke).not.toHaveBeenCalledWith("report_late_commit", expect.objectContaining({ taskId: "tache-c2" }));
   });
 });

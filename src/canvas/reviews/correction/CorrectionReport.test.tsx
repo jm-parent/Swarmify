@@ -141,6 +141,15 @@ describe("CorrectionReport", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("annonce « rien à corriger » pour une correction terminée sans tâche", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(record({ state: "terminée", tasks: [] }));
+
+    await render();
+
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("Rien à corriger");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("affiche la question, les options et l'attente d'une décision sans réponse", async () => {
     vi.mocked(readCorrection).mockResolvedValue(
       record({

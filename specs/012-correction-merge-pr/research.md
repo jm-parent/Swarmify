@@ -72,11 +72,23 @@ Chaque clé est optionnelle. `build` et `test` remplacent la détection automati
 
 ## 8. Signalement de décision (FR-026)
 
-**Décision** : un agent de dev ou l'orchestrateur signale un besoin de décision par un bloc structuré dans sa sortie : question, explication et options (identifiant et libellé, au moins deux). Swarmify crée une alerte `decision` avec ces champs, émet `correction://alert`, et ouvre une popup avec un bouton par option. Le bandeau garde l'alerte tant qu'elle n'a pas de réponse, donc fermer la popup sans choisir ne la fait pas disparaître (FR-028). Le choix passe par `answer_decision`, puis l'orchestrateur relance l'agent concerné avec ce choix. La correction repasse à `en cours`.
+**Décision** : un agent de dev signale un besoin de décision en écrivant son fichier de résultat `results/<tâche>.json` avec `state: "décision"` et un objet `decision` (question, explication, options `{ id, libelle }`, au moins deux, identifiants uniques). À la fin du tour, Swarmify lit ce fichier (`read_task_result`) et appelle `raise_task_decision`. Ce canal est celui du résultat, donc il n'ajoute pas de bloc à parser dans la sortie de l'agent. La tâche reste `en cours`, la correction passe à `alerte` avec une alerte `decision`, et la popup affiche un bouton par option. Le bandeau garde l'alerte tant qu'elle n'a pas de réponse, donc fermer la popup sans choisir ne la fait pas disparaître (FR-028).
 
-**Pourquoi** : l'humain décide, mais c'est l'orchestrateur qui conduit la suite, comme pour le reste de la correction. Les options viennent de l'agent, car lui seul connaît les alternatives réelles.
+**Arrêt des autres agents** : l'agent qui décide s'arrête (FR-026). Les autres cartes de dev vivantes de la même correction sont aussi arrêtées, car un résultat n'est accepté que pendant `en cours`. Sans cet arrêt, leur travail serait perdu ou doublé à la relance. Le choix humain relance ensuite l'orchestrateur, qui replanifie.
 
-**Point à confirmer** : le format exact du bloc émis par l'agent. Il est défini en T036 et reste modifiable sans changer l'architecture.
+Le choix passe par `answer_decision`, puis l'orchestrateur relance l'agent concerné avec ce choix. La correction repasse à `en cours`.
+
+**Pourquoi** : l'humain décide, mais c'est l'orchestrateur qui conduit la suite, comme pour le reste de la correction. Les options viennent de l'agent, car lui seul connaît les alternatives réelles. Passer par le fichier de résultat évite un second format de sortie à parser.
+
+**Point à confirmer** : le brief des agents de dev doit décrire ce format `décision`. Le brief n'est pas encore branché.
+
+**Brief des devs** (`devStartCommand`) : il décrit le format `décision`, le commit `[dev: <agent>]` puis un fichier de résultat par tâche, et la règle « ne rien laisser non commité ». Les devs partagent `CORRECTION_WORKTREE` : chacun ne touche que ses fichiers, et n'édite ni ne commit rien s'il doit décider. Cette règle est une consigne au prompt, pas une garantie technique. Le risque résiduel est qu'un dev modifie le worktree malgré la consigne.
+
+**Aucune tâche retenue** : si le triage ne retient aucun constat bloquant ou majeur, la correction passe à `Done` au dispatch, sans branche de dev ni contrôle. Aucun agent n'est lancé.
+
+**Échecs sans résultat** : les tâches d'un dev sans fichier de résultat vérifiable (fin de tour sans fichier, fichier illisible, délai dépassé) partent en un seul appel `record_dev_failures`. Cet appel a lieu avant toute décision levée par le même dev, car une décision arrête les cartes et la correction n'accepte plus de résultat. Un enregistrement tâche par tâche arrêtait la correction au premier échec et laissait les tâches suivantes du dev en cours, sans carte pour les finir.
+
+**Commit tardif** : après le délai de 60 min, la carte reste vivante (pas d'arrêt). Les tâches passées en échec au délai sont surveillées jusqu'à ce que la carte devienne idle (ou un second délai de 60 min). Si le fichier de résultat d'une tâche est `terminée` avec un `commitSha`, `report_late_commit` ajoute une alerte `blocage`. La tâche et la correction ne changent pas d'état. Limite : la détection repose sur le fichier de résultat. Un commit sans ce fichier n'est pas signalé.
 
 ## Inconnues restantes
 
