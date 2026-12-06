@@ -15,6 +15,8 @@ vi.mock("../cards/CardFrame", () => ({ CardFrame: ({ children }: { children: unk
 vi.mock("../reviews/correction/correctionApi", () => ({
   readCorrection: vi.fn(async () => null),
   listenCorrectionUpdated: vi.fn(async () => () => {}),
+  listenCorrectionAlerts: vi.fn(async () => () => {}),
+  answerDecision: vi.fn(),
 }));
 vi.mock("./reportOps", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./reportOps")>()),
