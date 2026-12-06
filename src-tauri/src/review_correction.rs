@@ -208,6 +208,9 @@ pub struct CorrectionRecord {
     /// Nombre de revues de contrôle lancées sur ce cycle ; sert à distinguer chaque relance (U18).
     #[serde(default)]
     pub control_runs: u32,
+    /// Relance issue d'une décision : elle poursuit le cycle interrompu au lieu d'en ouvrir un (FR-016).
+    #[serde(default)]
+    pub relance_decision: bool,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -279,6 +282,7 @@ impl CorrectionRecord {
             control_review: None,
             target_head: None,
             control_runs: 0,
+            relance_decision: false,
             created_at: now,
             updated_at: now,
         }
@@ -287,15 +291,20 @@ impl CorrectionRecord {
     /// Ouvre un cycle sur `head_sha` ; un nouveau head remet le compteur à zéro (FR-032).
     /// Renvoie `false` au-delà de la limite : l'appelant passe alors à `arrêtée` avec une alerte `blocage` (FR-025).
     pub fn begin_cycle(&mut self, head_sha: &str) -> bool {
-        if self.head_sha != head_sha {
-            self.head_sha = head_sha.into();
-            self.cycles = 0;
-        }
-        if self.cycles >= CYCLE_LIMIT {
+        if !self.continue_cycle(head_sha) {
             return false;
         }
         self.cycles += 1;
         true
+    }
+
+    /// Poursuit le cycle en cours sur `head_sha` sans le compter (relance après décision, FR-016) ; même reset de tête que `begin_cycle`.
+    pub fn continue_cycle(&mut self, head_sha: &str) -> bool {
+        if self.head_sha != head_sha {
+            self.head_sha = head_sha.into();
+            self.cycles = 0;
+        }
+        self.cycles < CYCLE_LIMIT
     }
 }
 
@@ -1066,7 +1075,13 @@ fn report_dispatch_with(
         }
         match outcome {
             DispatchOutcome::Started => {
-                if !record.begin_cycle(&reviewed_commit(dir)?) {
+                let head = reviewed_commit(dir)?;
+                let started = if record.relance_decision {
+                    record.continue_cycle(&head)
+                } else {
+                    record.begin_cycle(&head)
+                };
+                if !started {
                     stop_with_blocage(
                         dir,
                         &mut record,
@@ -1078,6 +1093,7 @@ fn report_dispatch_with(
                     return Err(cycle_limit_error());
                 }
                 record.state = CorrectionState::Running;
+                record.relance_decision = false;
                 record.updated_at = now_ms();
                 write_correction_record(dir, &record)?;
                 log_emit_failure("correction", emit_updated(&record));
@@ -2242,6 +2258,7 @@ pub(crate) fn apply_decision_answer(
     let agent = alerte.agent.clone();
     alerte.reponse = Some(option_id.into());
     record.state = CorrectionState::Pending;
+    record.relance_decision = true;
     record.updated_at = now;
     Ok((agent, section))
 }
@@ -3952,6 +3969,111 @@ mod tests {
         let stored = read_correction_record(&dir.0).unwrap();
         assert_eq!(stored.state, CorrectionState::Alert);
         assert_eq!(stored.alertes[0].reponse, None);
+    }
+
+    #[test]
+    fn decision_relaunch_on_the_same_head_continues_the_cycle() {
+        let dir = TempDir::new("decision-continue");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        let mut record = alert_waiting_for_answer();
+        record.cycles = 1;
+        write_correction_record(&dir.0, &record).unwrap();
+        write_brief(&dir.0, "orchestrateur");
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| Ok(())).unwrap();
+
+        let running = report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Started,
+            None,
+            |_| Ok(()),
+            |_| panic!("un dispatch démarré n'émet pas d'alerte"),
+        )
+        .unwrap();
+
+        assert_eq!(running.cycles, 1);
+        assert_eq!(running.state, CorrectionState::Running);
+        assert!(!running.relance_decision);
+    }
+
+    #[test]
+    fn normal_resume_after_the_decision_relaunch_consumes_a_cycle() {
+        let dir = TempDir::new("decision-then-resume");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        let mut record = alert_waiting_for_answer();
+        record.cycles = 1;
+        write_correction_record(&dir.0, &record).unwrap();
+        write_brief(&dir.0, "orchestrateur");
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| Ok(())).unwrap();
+        report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Started,
+            None,
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+        let mut stopped = read_correction_record(&dir.0).unwrap();
+        stopped.state = CorrectionState::Stopped;
+        write_correction_record(&dir.0, &stopped).unwrap();
+        resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(())).unwrap();
+
+        let running = report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Started,
+            None,
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(running.cycles, 2);
+        assert_eq!(running.state, CorrectionState::Running);
+    }
+
+    #[test]
+    fn decision_relaunch_on_a_new_head_resets_the_count_without_counting_the_cycle() {
+        let dir = TempDir::new("decision-new-head");
+        let locks = CorrectionLocks::default();
+        let mut record = alert_waiting_for_answer();
+        record.cycles = 1;
+        write_correction_record(&dir.0, &record).unwrap();
+        write_brief(&dir.0, "orchestrateur");
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| Ok(())).unwrap();
+        fs::write(
+            dir.0.join("review.json"),
+            REVIEW_JSON.replace(
+                "\"dismissed\": false",
+                "\"dismissed\": false,\n  \"reviewedCommit\": \"def456\"",
+            ),
+        )
+        .unwrap();
+
+        let running = report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Started,
+            None,
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(running.head_sha, "def456");
+        assert_eq!(running.cycles, 0);
+        assert_eq!(running.state, CorrectionState::Running);
     }
 
     #[test]
