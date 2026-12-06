@@ -1204,6 +1204,11 @@ fn dev_dispatch_plan_with(
                 return Err(message);
             }
         };
+        // Une tâche `en cours` au moment d'un plan dev n'a plus de carte : un démarrage partiel l'a laissée ainsi. Elle repasse en attente pour être relancée.
+        for task in record.tasks.iter_mut().filter(|task| task.state == TaskState::Running) {
+            task.state = TaskState::Pending;
+            record.updated_at = now_ms();
+        }
         for (id, dev) in assignments {
             if let Some(task) = record.tasks.iter_mut().find(|task| task.id == id) {
                 task.agent = dev;
@@ -4053,6 +4058,51 @@ mod tests {
         assert_eq!(saved.state, CorrectionState::Stopped);
         assert!(matches!(saved.alertes.as_slice(), [alerte] if matches!(alerte.kind, AlerteKind::Blocage)));
         assert_eq!(saved.tasks[0].agent, "");
+    }
+
+    #[test]
+    fn dev_plan_relaunches_tasks_left_running_by_a_partial_start() {
+        let root = TempDir::new("dev-plan-orphan");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["dev-1"]);
+        fs::write(
+            dir.join(TRIAGE_FILE),
+            r#"{"decisions":[{"constatId":"c1","decision":"retenu"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join(DEV_PLAN_FILE),
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-c1"]}}
+            ]}"#,
+        )
+        .unwrap();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.triage = vec![constat("c1", Some(Severity::Bloquant), "src/a.ts")];
+        record.tasks = vec![Tache {
+            id: "tache-c1".into(),
+            constat_ids: vec!["c1".into()],
+            agent: "dev-1".into(),
+            state: TaskState::Running,
+            commit_sha: None,
+            fichiers: vec![],
+            depends_on: vec![],
+        }];
+        write_correction_record(&dir, &record).unwrap();
+        let locks = CorrectionLocks::default();
+
+        let plan = dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(()))
+            .unwrap();
+
+        assert_eq!(plan.kind, DispatchKind::Dev);
+        assert_eq!(
+            plan.agents.iter().map(|agent| agent.name.as_str()).collect::<Vec<_>>(),
+            ["dev-1"]
+        );
+        let saved = read_correction_record(&dir).unwrap();
+        assert_eq!(saved.tasks[0].state, TaskState::Pending);
+        assert_eq!(saved.tasks[0].agent, "dev-1");
     }
 
     #[test]
