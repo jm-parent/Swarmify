@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node --check src/calc.mjs && node scripts/guard.mjs",
+    "lint": "node --check src/*.mjs",
     "test": "node --test"
   }
 }
