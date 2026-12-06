@@ -1575,6 +1575,47 @@ fn base_correction_config(cache: &str, base_ref: &str) -> Result<Option<Correcti
     read_base_correction_config(cache, fetched.trim())
 }
 
+fn base_settings_for_launch(
+    cache: &str,
+    base_ref: &str,
+    worktree: &Path,
+) -> Result<CorrectionSettings, String> {
+    let config = base_correction_config(cache, base_ref)?;
+    Ok(resolve_correction_settings(worktree, config.as_ref()))
+}
+
+/// Réglages d'un lancement : la branche de base vient de gh, comme pour la porte de fusion.
+fn launch_settings(dir: &Path, workspace_root: &Path) -> Result<CorrectionSettings, String> {
+    let pr = read_pr_ref(dir).ok_or_else(|| "prRef absent de review.json".to_string())?;
+    validate_pr_ref(&pr.owner, &pr.repo, pr.number)?;
+    let state = fetch_pr_state(&pr)?;
+    let cache = bare_cache_path(workspace_root, &pr.owner, &pr.repo);
+    base_settings_for_launch(
+        path_str(&cache)?,
+        &state.base_ref_name,
+        &dir.join(CORRECTION_WORKTREE),
+    )
+}
+
+/// Arrête le lancement quand ses réglages ne se lisent pas (fail closed, comme la porte de fusion).
+fn stop_launch_with_blocage(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    message: String,
+    emit_updated: impl Fn(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl Fn(&Alerte) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        stop_with_blocage(dir, &mut record, message, None, &emit_updated, &emit_alert)?;
+        Ok(record)
+    })?
+}
+
 /// Porte de fusion (FR-010 à FR-012, T045) : contrôle de la PR, puis tête de la PR (U18), puis build, tests, zones sensibles et constats.
 /// Une PR déjà à la tête de la correction (FR-018) est fusionnée sans rejouer la porte.
 /// La décision voyage avec la tête de correction qu'elle a vérifiée (M2).
@@ -2556,9 +2597,22 @@ pub async fn resume_correction(
         let locks = app.state::<CorrectionLocks>();
         let emit_control = |event: &ControlReviewEvent| emit_control_review(&app, event);
         let emit_alert = |alerte: &Alerte| emit_correction_alert(&app, &review_id, alerte);
+        let settings = match workspace_dir(&app, &workspace_id).and_then(|root| launch_settings(&dir, &root)) {
+            Ok(settings) => settings,
+            Err(message) => {
+                return stop_launch_with_blocage(
+                    &dir,
+                    &workspace_id,
+                    &review_id,
+                    &locks,
+                    message,
+                    |record| emit_correction_updated(&app, record),
+                    &emit_alert,
+                );
+            }
+        };
         let hooks = ControlReviewHooks {
-            retry_delay_ms: resolve_correction_settings(&dir.join(CORRECTION_WORKTREE), None)
-                .retry_delay_ms,
+            retry_delay_ms: settings.retry_delay_ms,
             emit_control: &emit_control,
             emit_alert: &emit_alert,
         };
@@ -2630,6 +2684,20 @@ pub async fn record_control_review_outcome(
         if !fresh && !is_still_gated(&record, &gated) {
             return Ok(record);
         }
+        let settings = match workspace_dir(&app, &workspace_id).and_then(|root| launch_settings(&dir, &root)) {
+            Ok(settings) => settings,
+            Err(message) => {
+                return stop_launch_with_blocage(
+                    &dir,
+                    &workspace_id,
+                    &review_id,
+                    &locks,
+                    message,
+                    |record| emit_correction_updated(&app, record),
+                    &emit_alert,
+                );
+            }
+        };
         let decision = workspace_dir(&app, &workspace_id)
             .and_then(|root| control_merge_gate(&dir, &root, &gated));
         let emit_dispatch = |plan: &DispatchPlan| {
@@ -2642,7 +2710,7 @@ pub async fn record_control_review_outcome(
             alert: &emit_alert,
             control: &emit_control,
             dispatch: &emit_dispatch,
-            retry_delay_ms: RETRY_DELAY_MS,
+            retry_delay_ms: settings.retry_delay_ms,
         };
         apply_control_gate_decision(
             &dir,
@@ -2670,9 +2738,22 @@ pub async fn record_task_result(
         let locks = app.state::<CorrectionLocks>();
         let emit_control = |event: &ControlReviewEvent| emit_control_review(&app, event);
         let emit_alert = |alerte: &Alerte| emit_correction_alert(&app, &review_id, alerte);
+        let settings = match workspace_dir(&app, &workspace_id).and_then(|root| launch_settings(&dir, &root)) {
+            Ok(settings) => settings,
+            Err(message) => {
+                return stop_launch_with_blocage(
+                    &dir,
+                    &workspace_id,
+                    &review_id,
+                    &locks,
+                    message,
+                    |record| emit_correction_updated(&app, record),
+                    &emit_alert,
+                );
+            }
+        };
         let hooks = ControlReviewHooks {
-            retry_delay_ms: resolve_correction_settings(&dir.join(CORRECTION_WORKTREE), None)
-                .retry_delay_ms,
+            retry_delay_ms: settings.retry_delay_ms,
             emit_control: &emit_control,
             emit_alert: &emit_alert,
         };
@@ -2787,8 +2868,8 @@ mod tests {
         record_task_result_with, report_control_review_failure_with, stop_with_blocage,
         report_dispatch_with, answer_decision_with, apply_control_gate_decision, parse_decision_block,
         raise_decision,
-        resolve_correction_settings, resume_correction_with, retry_with_pause,
-        start_correction_with, start_control_review, start_task, start_task_with, triage_constats,
+        base_settings_for_launch, resolve_correction_settings, resume_correction_with,
+        retry_with_pause, start_correction_with, start_control_review, start_task, start_task_with, triage_constats,
         update_review_json_locked, validate_dispatch_plan, with_pr_lock,
         with_single_retry, write_correction_record,
     };
@@ -5837,40 +5918,74 @@ mod tests {
         assert!(!CorrectionState::Done.can_move_to(CorrectionState::Pending));
     }
 
-    #[test]
-    fn base_correction_config_is_read_from_the_base_branch_not_the_pr_branch() {
-        let dir = TempDir::new("base-config");
+    fn base_pr_cache(dir: &TempDir, base_files: &[(&str, &str)], pr_files: &[(&str, &str)]) -> String {
         let source = dir.0.join("source");
-        fs::create_dir_all(source.join(".swarmify")).unwrap();
+        fs::create_dir_all(&source).unwrap();
         git_stdout(&source, &["init", "-q"]).unwrap();
         git_stdout(&source, &["config", "user.email", "dev@example.com"]).unwrap();
         git_stdout(&source, &["config", "user.name", "Dev"]).unwrap();
         git_stdout(&source, &["checkout", "-q", "-b", "base"]).unwrap();
-        fs::write(
-            source.join(CORRECTION_CONFIG_PATH),
-            r#"{"version":1,"build":"base-build"}"#,
-        )
-        .unwrap();
+        write_repo_files(&source, base_files);
         git_stdout(&source, &["add", "-A"]).unwrap();
-        git_stdout(&source, &["commit", "-q", "-m", "base"]).unwrap();
+        git_stdout(&source, &["commit", "-q", "--allow-empty", "-m", "base"]).unwrap();
         git_stdout(&source, &["checkout", "-q", "-b", "pr"]).unwrap();
-        fs::write(
-            source.join(CORRECTION_CONFIG_PATH),
-            r#"{"version":1,"build":"pr-build"}"#,
-        )
-        .unwrap();
-        git_stdout(&source, &["commit", "-q", "-am", "pr"]).unwrap();
+        write_repo_files(&source, pr_files);
+        git_stdout(&source, &["add", "-A"]).unwrap();
+        git_stdout(&source, &["commit", "-q", "--allow-empty", "-m", "pr"]).unwrap();
         let cache = dir.0.join("cache.git");
         git_stdout(
             &source,
             &["clone", "-q", "--bare", ".", cache.to_str().unwrap()],
         )
         .unwrap();
-        let cache = cache.to_str().unwrap();
+        cache.to_str().unwrap().to_string()
+    }
 
-        let base = base_correction_config(cache, "base").unwrap().unwrap();
+    fn write_repo_files(root: &Path, files: &[(&str, &str)]) {
+        for (path, body) in files {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, body).unwrap();
+        }
+    }
+
+    #[test]
+    fn base_correction_config_is_read_from_the_base_branch_not_the_pr_branch() {
+        let dir = TempDir::new("base-config");
+        let cache = base_pr_cache(
+            &dir,
+            &[(CORRECTION_CONFIG_PATH, r#"{"version":1,"build":"base-build"}"#)],
+            &[(CORRECTION_CONFIG_PATH, r#"{"version":1,"build":"pr-build"}"#)],
+        );
+
+        let base = base_correction_config(&cache, "base").unwrap().unwrap();
         assert_eq!(base.build.as_deref(), Some("base-build"));
-        assert!(base_correction_config(cache, "feat/x").is_err());
+        assert!(base_correction_config(&cache, "feat/x").is_err());
+    }
+
+    #[test]
+    fn launch_settings_take_the_retry_delay_from_the_base_config() {
+        let dir = TempDir::new("base-retry");
+        let cache = base_pr_cache(
+            &dir,
+            &[(CORRECTION_CONFIG_PATH, r#"{"version":1,"retryDelayMs":7}"#)],
+            &[],
+        );
+        let worktree = dir.0.join(CORRECTION_WORKTREE);
+        assert_eq!(
+            base_settings_for_launch(&cache, "base", &worktree)
+                .unwrap()
+                .retry_delay_ms,
+            7
+        );
+
+        let invalid = TempDir::new("base-retry-invalid");
+        let cache = base_pr_cache(
+            &invalid,
+            &[(CORRECTION_CONFIG_PATH, "{not json")],
+            &[],
+        );
+        assert!(base_settings_for_launch(&cache, "base", &worktree).is_err());
     }
 
     #[test]
