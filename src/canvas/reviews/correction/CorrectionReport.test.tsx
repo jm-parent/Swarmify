@@ -30,6 +30,14 @@ function record(overrides: Partial<CorrectionRecord> = {}): CorrectionRecord {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 describe("CorrectionReport", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -262,6 +270,57 @@ describe("CorrectionReport", () => {
     expect(alerts).toHaveLength(1);
     expect(alerts[0].className).toContain("report-error");
     expect(alerts[0].textContent).toContain("Reprise refusée : une décision attend une réponse");
+  });
+
+  it("ignore la reprise périmée quand la review change pendant la reprise", async () => {
+    vi.mocked(readCorrection).mockImplementation(async (_workspaceId, id) =>
+      id === "rev-1" ? record({ state: "arrêtée" }) : record({ reviewId: "rev-2", state: "interrompue" }),
+    );
+    const pending = deferred<CorrectionRecord>();
+    vi.mocked(resumeCorrection).mockReturnValue(pending.promise);
+
+    await render();
+    await act(async () => relanceButton()!.click());
+    await act(async () =>
+      root.render(createElement(CorrectionReport, { workspaceId: "ws-1", reviewId: "rev-2" })),
+    );
+    await act(async () => pending.resolve(record({ state: "en cours" })));
+
+    expect(container.textContent).toContain("Correction : interrompue");
+    expect(container.textContent).not.toContain("Correction : en cours");
+    expect(relanceButton()?.disabled).toBe(false);
+  });
+
+  it("ignore la reprise périmée quand une mise à jour arrive pendant la reprise", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(record({ state: "arrêtée" }));
+    const pending = deferred<CorrectionRecord>();
+    vi.mocked(resumeCorrection).mockReturnValue(pending.promise);
+
+    await render();
+    await act(async () => relanceButton()!.click());
+    await act(async () => emit(record({ state: "en cours", cycles: 3 })));
+    await act(async () => pending.resolve(record({ state: "alerte", cycles: 2 })));
+
+    expect(container.textContent).toContain("Correction : en cours");
+    expect(container.textContent).toContain("Cycles : 3");
+    expect(container.textContent).not.toContain("Correction : alerte");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("affiche Relance… et désactive le bouton pendant la reprise", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(record({ state: "arrêtée" }));
+    const pending = deferred<CorrectionRecord>();
+    vi.mocked(resumeCorrection).mockReturnValue(pending.promise);
+
+    await render();
+    await act(async () => relanceButton()!.click());
+
+    expect(relanceButton()).toBeUndefined();
+    const busy = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Relance…");
+    expect(busy?.disabled).toBe(true);
+
+    await act(async () => pending.resolve(record({ state: "arrêtée" })));
+    expect(relanceButton()?.disabled).toBe(false);
   });
 
   it("ignore les mises à jour d'une autre review et se désabonne au démontage", async () => {

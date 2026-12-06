@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listenCorrectionUpdated, readCorrection, resumeCorrection } from "./correctionApi";
 import { type Alerte, type ConstatStatus, type ControlVerdict, type CorrectionRecord, type CorrectionState } from "./types";
@@ -30,55 +30,72 @@ type CorrectionReportProps = {
   reviewId: string;
 };
 
+// `stopped` passe à vrai au démontage ou au changement de review/workspace ; `updates` compte les mises à jour reçues.
+type ReportScope = { stopped: boolean; updates: number };
+
 export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProps) {
   const [record, setRecord] = useState<CorrectionRecord | null>(null);
   const [readFailed, setReadFailed] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
+  const scopeRef = useRef<ReportScope | null>(null);
 
   useEffect(() => {
-    let stopped = false;
     // Une mise à jour reçue avant la lecture initiale est plus récente que le résultat de la lecture.
-    let received = false;
+    const scope: ReportScope = { stopped: false, updates: 0 };
+    scopeRef.current = scope;
     let unlisten: UnlistenFn | undefined;
     setRecord(null);
     setReadFailed(false);
     setResumeError(null);
+    setResuming(false);
     listenCorrectionUpdated((next) => {
-      if (stopped || next.reviewId !== reviewId) return;
-      received = true;
+      if (scope.stopped || next.reviewId !== reviewId) return;
+      scope.updates += 1;
       setRecord(next);
     }).then(
       (fn) => {
-        if (stopped) fn();
+        if (scope.stopped) fn();
         else unlisten = fn;
       },
       (err: unknown) => console.error("Écoute du rapport de correction impossible :", err),
     );
     readCorrection(workspaceId, reviewId).then(
       (next) => {
-        if (!stopped && !received) setRecord(next);
+        if (!scope.stopped && scope.updates === 0) setRecord(next);
       },
       (err: unknown) => {
         console.error("Lecture du rapport de correction impossible :", err);
-        if (!stopped && !received) setReadFailed(true);
+        if (!scope.stopped && scope.updates === 0) setReadFailed(true);
       },
     );
     return () => {
-      stopped = true;
+      scope.stopped = true;
       unlisten?.();
     };
   }, [workspaceId, reviewId]);
 
   function resume() {
+    const scope = scopeRef.current;
+    if (scope === null) return;
+    const updatesAtClick = scope.updates;
+    // Le résultat d'une reprise est périmé si la review a changé ou si une mise à jour est arrivée depuis le clic.
+    const superseded = () => scope.stopped || scope.updates !== updatesAtClick;
     setResuming(true);
     setResumeError(null);
     resumeCorrection(workspaceId, reviewId)
-      .then(setRecord, (err: unknown) => {
-        console.error("Reprise de la correction impossible :", err);
-        setResumeError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => setResuming(false));
+      .then(
+        (next) => {
+          if (!superseded()) setRecord(next);
+        },
+        (err: unknown) => {
+          console.error("Reprise de la correction impossible :", err);
+          if (!superseded()) setResumeError(err instanceof Error ? err.message : String(err));
+        },
+      )
+      .finally(() => {
+        if (!scope.stopped) setResuming(false);
+      });
   }
 
   if (record === null) {
@@ -98,7 +115,9 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
 
   return (
     <section className="correction-report" aria-label="Rapport de correction">
-      <p className="publication-title">Correction : {record.state}</p>
+      <p className="publication-title" aria-live="polite">
+        Correction : {record.state}
+      </p>
       <p className="report-message">Cycles : {record.cycles}</p>
       {canResume && (
         <div className="publication-actions">
@@ -109,7 +128,7 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
             aria-busy={resuming}
             onClick={resume}
           >
-            Relancer
+            {resuming ? "Relance…" : "Relancer"}
           </button>
         </div>
       )}
