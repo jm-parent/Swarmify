@@ -330,15 +330,24 @@ fn dismiss_review_in(locks: &ReviewLocks, review_id: &str, dir: &Path) -> Result
 }
 
 #[tauri::command]
-pub fn close_review(app: AppHandle, workspace_id: String, review_id: String) -> Result<(), String> {
-    let dir = review_dir(&app, &workspace_id, &review_id)?;
-    let locks = app.state::<ReviewLocks>();
-    close_review_in(&locks, &review_id, &dir)?;
-    let correction_locks = app.state::<CorrectionLocks>();
-    if let Err(err) = clear_blocage_on_close(&dir, &workspace_id, &review_id, &correction_locks) {
-        eprintln!("blocage non retiré pour {review_id} : {err}");
-    }
-    Ok(())
+pub async fn close_review(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let locks = app.state::<ReviewLocks>();
+        close_review_in(&locks, &review_id, &dir)?;
+        let correction_locks = app.state::<CorrectionLocks>();
+        if let Err(err) = clear_blocage_on_close(&dir, &workspace_id, &review_id, &correction_locks)
+        {
+            eprintln!("blocage non retiré pour {review_id} : {err}");
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 fn close_review_in(locks: &ReviewLocks, review_id: &str, dir: &Path) -> Result<(), String> {
