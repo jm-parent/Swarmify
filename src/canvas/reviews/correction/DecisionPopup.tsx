@@ -120,9 +120,10 @@ export function DecisionPopup({ workspaceId, reviewId }: DecisionPopupProps) {
     const onReopen = (e: Event) => {
       if ((e as CustomEvent<{ reviewId: string }>).detail?.reviewId !== reviewId) return;
       if (shownRef.current !== null) return;
+      const eventsAvant = scope.events;
       readCorrection(workspaceId, reviewId).then(
         (record) => {
-          if (scope.stopped || record === null) return;
+          if (scope.stopped || scope.events !== eventsAvant || record === null) return;
           const ouverte = alerteDecisionOuverte(record);
           if (ouverte !== undefined) display(ouverte);
         },

@@ -192,6 +192,37 @@ describe("DecisionPopup", () => {
     expect(answerDecision).not.toHaveBeenCalled();
   });
 
+  it("n'écrase pas une popup reçue pendant la relecture", async () => {
+    vi.mocked(readCorrection).mockResolvedValueOnce(record());
+    let resolveReopen: (value: CorrectionRecord) => void = () => {};
+    vi.mocked(readCorrection).mockReturnValueOnce(
+      new Promise<CorrectionRecord>((resolve) => {
+        resolveReopen = resolve;
+      }),
+    );
+    await render();
+
+    await act(async () =>
+      window.dispatchEvent(new CustomEvent(DECISION_REOPEN_EVENT, { detail: { reviewId: "rev-1" } })),
+    );
+    expect(readCorrection).toHaveBeenCalledTimes(2);
+
+    await act(async () =>
+      emitAlert({ ...DECISION, message: "Alerte A", reviewId: "rev-1" }),
+    );
+    expect(dialog()?.textContent).toContain("Alerte A");
+
+    await act(async () =>
+      resolveReopen(
+        record({ alertes: [{ ...DECISION, message: "Décision B", question: "Autre question ?" }] }),
+      ),
+    );
+
+    expect(dialog()?.textContent).toContain("Alerte A");
+    expect(dialog()?.textContent).not.toContain("Décision B");
+    expect(dialog()?.textContent).not.toContain("Autre question ?");
+  });
+
   it("donne le focus à la première option à l'ouverture, pas au bouton Fermer", async () => {
     vi.mocked(readCorrection).mockResolvedValue(record({ alertes: [DECISION] }));
 
