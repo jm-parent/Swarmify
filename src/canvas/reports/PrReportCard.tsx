@@ -13,7 +13,6 @@ import type { BoardNode, PrRef, ReportContent, ReviewState } from "../types";
 import { closeReview, ReviewReloadError } from "./reportOps";
 import { PublicationList } from "./PublicationList";
 import { CorrectionReport } from "../reviews/correction/CorrectionReport";
-import { DecisionPopup } from "../reviews/correction/DecisionPopup";
 
 const STATE_LABEL: Record<ReviewState, string> = {
   running: "review en cours",
@@ -276,7 +275,6 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
               />
             )}
             <CorrectionReport workspaceId={store.getState().workspaceId} reviewId={review.reviewId} />
-            <DecisionPopup workspaceId={store.getState().workspaceId} reviewId={review.reviewId} />
           </div>
         </>
       )}

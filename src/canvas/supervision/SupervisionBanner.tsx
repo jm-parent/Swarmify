@@ -1,5 +1,6 @@
 import { Panel } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
+import { DECISION_REOPEN_EVENT, DecisionPopup } from "../reviews/correction/DecisionPopup";
 import { cardStateView, type CardStateView } from "./cardStateView";
 import { deriveSupervision, type SupervisionEntry, type SupervisionGroup } from "./deriveSupervision";
 import { useCorrectionRecords } from "./useCorrectionRecords";
@@ -50,6 +51,7 @@ export function SupervisionBanner() {
   const nodes = useBoardStore((s) => s.nodes);
   const signals = useBoardStore((s) => s.signals);
   const launchedAt = useBoardStore((s) => s.launchedAt);
+  const workspaceId = useBoardStore((s) => s.workspaceId);
   const setSettingsOpen = useBoardStore((s) => s.setSettingsOpen);
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
@@ -72,6 +74,13 @@ export function SupervisionBanner() {
     occurrences.set(base, occurrence + 1);
     return { entry, key: `${base}-${occurrence}` };
   });
+  const reviewIdsDecision = Array.from(
+    new Set(
+      alertesAvecClé.flatMap(({ entry }) =>
+        entry.alerte?.kind === "decision" ? [entry.alerte.reviewId] : [],
+      ),
+    ),
+  );
 
   return (
     <Panel
@@ -122,6 +131,20 @@ export function SupervisionBanner() {
                 <span className="supervision-banner__entry-kind">{ALERTE_LABEL[alerte.kind]}</span>
                 {alerte.agent && <span className="supervision-banner__entry-agent">{alerte.agent}</span>}
                 <span className="supervision-banner__entry-message">{entry.title}</span>
+                {alerte.kind === "decision" && (
+                  <button
+                    type="button"
+                    className="supervision-banner__reply"
+                    style={{ pointerEvents: "auto" }}
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent(DECISION_REOPEN_EVENT, { detail: { reviewId: alerte.reviewId } }),
+                      )
+                    }
+                  >
+                    Répondre
+                  </button>
+                )}
               </li>
             );
           })}
@@ -142,6 +165,9 @@ export function SupervisionBanner() {
           Hooks désactivés — ouvrir les réglages
         </button>
       )}
+      {reviewIdsDecision.map((reviewId) => (
+        <DecisionPopup key={reviewId} workspaceId={workspaceId} reviewId={reviewId} />
+      ))}
     </Panel>
   );
 }

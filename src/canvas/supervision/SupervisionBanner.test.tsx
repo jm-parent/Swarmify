@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardContext, createBoardStore, type BoardStore } from "../boardStore";
 import { listenCorrectionUpdated, readCorrection } from "../reviews/correction/correctionApi";
+import { DECISION_REOPEN_EVENT } from "../reviews/correction/DecisionPopup";
 import type { Alerte, CorrectionRecord } from "../reviews/correction/types";
 import type { BoardNode, CardStatus, ReviewData } from "../types";
 import { hooksStatus } from "./hookConfig";
@@ -260,5 +261,47 @@ describe("SupervisionBanner", () => {
 
     expect(container.querySelector('[role="status"]')?.textContent).toBe("Lecture des alertes de correction impossible");
     consoleError.mockRestore();
+  });
+
+  it("ouvre la popup de décision depuis le bandeau, sans passer par la carte", async () => {
+    vi.mocked(readCorrection).mockImplementation(async (_workspaceId, reviewId) =>
+      correction(reviewId, [
+        {
+          kind: "decision",
+          message: "Choisir A ou B ?",
+          agent: "reviewer-1",
+          question: "Quelle option ?",
+          options: [
+            { id: "a", libelle: "A" },
+            { id: "b", libelle: "B" },
+          ],
+        },
+      ]),
+    );
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
+    render(store);
+    await act(async () => {});
+    await act(async () => {});
+
+    const dialog = document.body.querySelector('[role="alertdialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.querySelector(".decision-question")?.textContent).toBe("Quelle option ?");
+  });
+
+  it("« Répondre » émet DECISION_REOPEN_EVENT avec la revue de la décision", async () => {
+    vi.mocked(readCorrection).mockImplementation(async (_workspaceId, reviewId) =>
+      correction(reviewId, [{ kind: "decision", message: "Choisir A ou B ?", agent: "reviewer-1" }]),
+    );
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
+    const container = render(store);
+    await act(async () => {});
+
+    const received: string[] = [];
+    const onReopen = (e: Event) => received.push((e as CustomEvent<{ reviewId: string }>).detail.reviewId);
+    window.addEventListener(DECISION_REOPEN_EVENT, onReopen);
+    act(() => container.querySelector<HTMLButtonElement>(".supervision-banner__reply")!.click());
+    window.removeEventListener(DECISION_REOPEN_EVENT, onReopen);
+
+    expect(received).toEqual(["rev-1"]);
   });
 });
