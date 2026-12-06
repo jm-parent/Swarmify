@@ -439,11 +439,16 @@ pub(crate) fn parse_correction_config(body: &str) -> Result<CorrectionConfig, St
     Ok(config)
 }
 
+/// Fichiers de détection lus dans la branche de base (FR-008) ; un fichier absent vaut `None` ou `false`.
+pub(crate) struct DetectionFiles {
+    pub(crate) package_json: Option<String>,
+    pub(crate) tauri_cargo: bool,
+}
+
 /// Le script `test` placeholder de `npm init` ne compte pas comme un test.
-fn package_has_script(root: &Path, script: &str) -> bool {
-    fs::read_to_string(root.join("package.json"))
-        .ok()
-        .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+fn package_has_script(package_json: Option<&str>, script: &str) -> bool {
+    package_json
+        .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
         .is_some_and(|json| {
             json["scripts"][script]
                 .as_str()
@@ -451,17 +456,19 @@ fn package_has_script(root: &Path, script: &str) -> bool {
         })
 }
 
-/// Détecte les commandes dans `root` ; chaque commande fournie par la config remplace la détection.
+/// Détecte les commandes depuis `detected` ; chaque commande fournie par la config remplace la détection.
 pub(crate) fn resolve_correction_settings(
-    root: &Path,
+    detected: &DetectionFiles,
     config: Option<&CorrectionConfig>,
 ) -> CorrectionSettings {
-    let detected_build = package_has_script(root, "build").then(|| "npm run build".to_string());
+    let package_json = detected.package_json.as_deref();
+    let detected_build =
+        package_has_script(package_json, "build").then(|| "npm run build".to_string());
     let mut detected_tests = Vec::new();
-    if package_has_script(root, "test") {
+    if package_has_script(package_json, "test") {
         detected_tests.push("npm test");
     }
-    if root.join("src-tauri").join("Cargo.toml").is_file() {
+    if detected.tauri_cargo {
         detected_tests.push("cargo test --manifest-path src-tauri/Cargo.toml");
     }
     let detected_test = (!detected_tests.is_empty()).then(|| detected_tests.join(" && "));
@@ -480,23 +487,34 @@ pub(crate) fn read_base_correction_config(
     git_dir: &str,
     base_ref: &str,
 ) -> Result<Option<CorrectionConfig>, String> {
+    read_base_file(git_dir, base_ref, CORRECTION_CONFIG_PATH)?
+        .map(|body| parse_correction_config(&body))
+        .transpose()
+}
+
+/// Détection lue dans la base : `package.json` et `src-tauri/Cargo.toml` (FR-008), jamais dans le worktree de la PR.
+fn read_base_detection_files(git_dir: &str, base_ref: &str) -> Result<DetectionFiles, String> {
+    Ok(DetectionFiles {
+        package_json: read_base_file(git_dir, base_ref, "package.json")?,
+        tauri_cargo: read_base_file(git_dir, base_ref, "src-tauri/Cargo.toml")?.is_some(),
+    })
+}
+
+/// Contenu de `path` à `base_ref` ; fichier absent = `Ok(None)`.
+fn read_base_file(git_dir: &str, base_ref: &str, path: &str) -> Result<Option<String>, String> {
     // Une référence commençant par `-` serait lue comme une option de git.
     if base_ref.starts_with('-') {
         return Err(format!("référence de base invalide : {base_ref}"));
     }
     let scope = ["--git-dir", git_dir];
     // ls-tree distingue l'absence sans dépendre des messages de git, traduits selon la locale.
-    if run_git_scoped(&scope, &["ls-tree", base_ref, "--", CORRECTION_CONFIG_PATH])?
+    if run_git_scoped(&scope, &["ls-tree", base_ref, "--", path])?
         .trim()
         .is_empty()
     {
         return Ok(None);
     }
-    let body = run_git_scoped(
-        &scope,
-        &["show", &format!("{base_ref}:{CORRECTION_CONFIG_PATH}")],
-    )?;
-    parse_correction_config(&body).map(Some)
+    run_git_scoped(&scope, &["show", &format!("{base_ref}:{path}")]).map(Some)
 }
 
 fn git_stdout(repo: &Path, args: &[&str]) -> Result<String, String> {
@@ -1562,9 +1580,12 @@ fn pr_pre_merge_stop(pr: &PrState) -> Option<String> {
     None
 }
 
-/// Config de correction de la branche de base (FR-008), lue après `fetch` sous `CACHE_LOCK`.
+/// Config et détection de la branche de base, après `fetch` sous `CACHE_LOCK`.
 /// Un nom hors `is_valid_name` (dont ceux qui contiennent `/`) arrête la correction : il n'est pas lu.
-fn base_correction_config(cache: &str, base_ref: &str) -> Result<Option<CorrectionConfig>, String> {
+fn base_correction_inputs(
+    cache: &str,
+    base_ref: &str,
+) -> Result<(Option<CorrectionConfig>, DetectionFiles), String> {
     if !is_valid_name(base_ref) || base_ref.starts_with('-') {
         return Err(format!("branche de base invalide : {base_ref}"));
     }
@@ -1572,16 +1593,17 @@ fn base_correction_config(cache: &str, base_ref: &str) -> Result<Option<Correcti
     let _guard = CACHE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     run_git_scoped(&scope, &["fetch", "origin", base_ref])?;
     let fetched = run_git_scoped(&scope, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?;
-    read_base_correction_config(cache, fetched.trim())
+    let commit = fetched.trim();
+    Ok((
+        read_base_correction_config(cache, commit)?,
+        read_base_detection_files(cache, commit)?,
+    ))
 }
 
-fn base_settings_for_launch(
-    cache: &str,
-    base_ref: &str,
-    worktree: &Path,
-) -> Result<CorrectionSettings, String> {
-    let config = base_correction_config(cache, base_ref)?;
-    Ok(resolve_correction_settings(worktree, config.as_ref()))
+/// Réglages lus dans la branche de base (FR-008) ; la config y prime sur la détection.
+fn base_correction_settings(cache: &str, base_ref: &str) -> Result<CorrectionSettings, String> {
+    let (config, detected) = base_correction_inputs(cache, base_ref)?;
+    Ok(resolve_correction_settings(&detected, config.as_ref()))
 }
 
 /// Réglages d'un lancement : la branche de base vient de gh, comme pour la porte de fusion.
@@ -1590,11 +1612,7 @@ fn launch_settings(dir: &Path, workspace_root: &Path) -> Result<CorrectionSettin
     validate_pr_ref(&pr.owner, &pr.repo, pr.number)?;
     let state = fetch_pr_state(&pr)?;
     let cache = bare_cache_path(workspace_root, &pr.owner, &pr.repo);
-    base_settings_for_launch(
-        path_str(&cache)?,
-        &state.base_ref_name,
-        &dir.join(CORRECTION_WORKTREE),
-    )
+    base_correction_settings(path_str(&cache)?, &state.base_ref_name)
 }
 
 /// Arrête le lancement quand ses réglages ne se lisent pas (fail closed, comme la porte de fusion).
@@ -1654,8 +1672,7 @@ fn control_merge_gate(
         }
     }
     let cache = bare_cache_path(workspace_root, &snapshot.pr.owner, &snapshot.pr.repo);
-    let base_config = base_correction_config(path_str(&cache)?, &snapshot.state.base_ref_name)?;
-    let settings = resolve_correction_settings(&worktree, base_config.as_ref());
+    let settings = base_correction_settings(path_str(&cache)?, &snapshot.state.base_ref_name)?;
     let decision = merge_decision_for(
         &settings,
         |command| run_step(&worktree, command),
@@ -2854,7 +2871,8 @@ mod tests {
         ControlReviewOutcome, ControlReviewStatus, ControlVerdict, DispatchAgent, DispatchOutcome,
         DispatchPlan,
         PrState, RETRY_DELAY_MS, Tache, TaskState,
-        TaskResult, apply_task_result, base_correction_config, check_resume, clear_blocage_on_close,
+        TaskResult, apply_task_result, base_correction_inputs, base_correction_settings,
+        check_resume, clear_blocage_on_close,
         commit_dev_task,
         correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
         control_review_event, control_review_id, correction_branch,
@@ -2868,7 +2886,7 @@ mod tests {
         record_task_result_with, report_control_review_failure_with, stop_with_blocage,
         report_dispatch_with, answer_decision_with, apply_control_gate_decision, parse_decision_block,
         raise_decision,
-        base_settings_for_launch, resolve_correction_settings, resume_correction_with,
+        resume_correction_with,
         retry_with_pause, start_correction_with, start_control_review, start_task, start_task_with, triage_constats,
         update_review_json_locked, validate_dispatch_plan, with_pr_lock,
         with_single_retry, write_correction_record,
@@ -3197,17 +3215,22 @@ mod tests {
     #[test]
     fn config_commands_and_delay_override_the_detected_ones() {
         let dir = TempDir::new("config-override");
-        fs::write(
-            dir.0.join("package.json"),
-            r#"{"scripts":{"build":"vite build","test":"vitest"}}"#,
-        )
-        .unwrap();
-        let config = parse_correction_config(
-            r#"{"version":1,"build":"make all","test":"make test","retryDelayMs":500}"#,
-        )
-        .unwrap();
+        let cache = base_pr_cache(
+            &dir,
+            &[
+                (
+                    "package.json",
+                    r#"{"scripts":{"build":"vite build","test":"vitest"}}"#,
+                ),
+                (
+                    CORRECTION_CONFIG_PATH,
+                    r#"{"version":1,"build":"make all","test":"make test","retryDelayMs":500}"#,
+                ),
+            ],
+            &[],
+        );
         assert_eq!(
-            resolve_correction_settings(&dir.0, Some(&config)),
+            base_correction_settings(&cache, "base").unwrap(),
             CorrectionSettings {
                 build: Some("make all".into()),
                 test: Some("make test".into()),
@@ -3226,24 +3249,31 @@ mod tests {
     }
 
     #[test]
-    fn commands_are_detected_from_package_json_and_src_tauri() {
+    fn commands_are_detected_from_the_base_branch() {
         let dir = TempDir::new("detect");
+        let cache = base_pr_cache(&dir, &[], &[]);
         assert_eq!(
-            resolve_correction_settings(&dir.0, None),
+            base_correction_settings(&cache, "base").unwrap(),
             CorrectionSettings {
                 build: None,
                 test: None,
                 retry_delay_ms: RETRY_DELAY_MS,
             }
         );
-        fs::write(
-            dir.0.join("package.json"),
-            r#"{"scripts":{"build":"vite build","test":"vitest"}}"#,
-        )
-        .unwrap();
-        fs::create_dir_all(dir.0.join("src-tauri")).unwrap();
-        fs::write(dir.0.join("src-tauri").join("Cargo.toml"), "[package]\n").unwrap();
-        let settings = resolve_correction_settings(&dir.0, None);
+
+        let detected = TempDir::new("detect-base");
+        let cache = base_pr_cache(
+            &detected,
+            &[
+                (
+                    "package.json",
+                    r#"{"scripts":{"build":"vite build","test":"vitest"}}"#,
+                ),
+                ("src-tauri/Cargo.toml", "[package]\n"),
+            ],
+            &[],
+        );
+        let settings = base_correction_settings(&cache, "base").unwrap();
         assert_eq!(settings.build.as_deref(), Some("npm run build"));
         assert_eq!(
             settings.test.as_deref(),
@@ -3251,13 +3281,41 @@ mod tests {
         );
 
         let placeholder = TempDir::new("detect-placeholder");
-        fs::write(
-            placeholder.0.join("package.json"),
-            r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}"#,
-        )
-        .unwrap();
-        assert_eq!(resolve_correction_settings(&placeholder.0, None).test, None);
+        let cache = base_pr_cache(
+            &placeholder,
+            &[(
+                "package.json",
+                r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}"#,
+            )],
+            &[],
+        );
+        assert_eq!(base_correction_settings(&cache, "base").unwrap().test, None);
     }
+
+    #[test]
+    fn detection_ignores_files_that_only_the_pr_branch_has() {
+        let dir = TempDir::new("detect-pr-only");
+        let cache = base_pr_cache(
+            &dir,
+            &[],
+            &[
+                (
+                    "package.json",
+                    r#"{"scripts":{"build":"vite build","test":"vitest"}}"#,
+                ),
+                ("src-tauri/Cargo.toml", "[package]\n"),
+            ],
+        );
+        assert_eq!(
+            base_correction_settings(&cache, "base").unwrap(),
+            CorrectionSettings {
+                build: None,
+                test: None,
+                retry_delay_ms: RETRY_DELAY_MS,
+            }
+        );
+    }
+
 
     #[test]
     fn persisted_alerts_round_trip_in_camel_case() {
@@ -5954,13 +6012,19 @@ mod tests {
         let dir = TempDir::new("base-config");
         let cache = base_pr_cache(
             &dir,
-            &[(CORRECTION_CONFIG_PATH, r#"{"version":1,"build":"base-build"}"#)],
-            &[(CORRECTION_CONFIG_PATH, r#"{"version":1,"build":"pr-build"}"#)],
+            &[(
+                CORRECTION_CONFIG_PATH,
+                r#"{"version":1,"build":"base-build"}"#,
+            )],
+            &[(
+                CORRECTION_CONFIG_PATH,
+                r#"{"version":1,"build":"pr-build"}"#,
+            )],
         );
 
-        let base = base_correction_config(&cache, "base").unwrap().unwrap();
+        let base = base_correction_inputs(&cache, "base").unwrap().0.unwrap();
         assert_eq!(base.build.as_deref(), Some("base-build"));
-        assert!(base_correction_config(&cache, "feat/x").is_err());
+        assert!(base_correction_inputs(&cache, "feat/x").is_err());
     }
 
     #[test]
@@ -5971,21 +6035,16 @@ mod tests {
             &[(CORRECTION_CONFIG_PATH, r#"{"version":1,"retryDelayMs":7}"#)],
             &[],
         );
-        let worktree = dir.0.join(CORRECTION_WORKTREE);
         assert_eq!(
-            base_settings_for_launch(&cache, "base", &worktree)
+            base_correction_settings(&cache, "base")
                 .unwrap()
                 .retry_delay_ms,
             7
         );
 
         let invalid = TempDir::new("base-retry-invalid");
-        let cache = base_pr_cache(
-            &invalid,
-            &[(CORRECTION_CONFIG_PATH, "{not json")],
-            &[],
-        );
-        assert!(base_settings_for_launch(&cache, "base", &worktree).is_err());
+        let cache = base_pr_cache(&invalid, &[(CORRECTION_CONFIG_PATH, "{not json")], &[]);
+        assert!(base_correction_settings(&cache, "base").is_err());
     }
 
     #[test]
