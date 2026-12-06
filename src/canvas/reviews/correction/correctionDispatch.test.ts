@@ -94,6 +94,12 @@ describe("dispatch de correction", () => {
     await vi.waitFor(() => expect(console.error).toHaveBeenCalled());
     expect(agentCards(ctx)).toHaveLength(0);
     expect(invoke).not.toHaveBeenCalledWith("start_task", expect.anything());
+    expect(invoke).toHaveBeenCalledWith("report_dev_dispatch_refusal", {
+      workspaceId: "ws-correction",
+      reviewId: "rev-1",
+      motif: expect.stringContaining("Dev 4"),
+    });
+    expect(reports()).toEqual([]);
   });
 
   it("refuse 4 agents dev sans créer de carte et signale le refus avec son motif", () => {

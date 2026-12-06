@@ -1146,11 +1146,12 @@ fn dev_dispatch_plan_with(
             Ok(planned) => planned,
             Err(refus) => {
                 let message = format!("Plan dev refusé : {refus}");
+                let lead = orchestrator_name(workspace_id, review_id, dir);
                 stop_with_blocage(
                     dir,
                     &mut record,
                     message.clone(),
-                    None,
+                    lead,
                     emit_updated,
                     emit_alert,
                 )?;
@@ -1363,6 +1364,29 @@ fn report_dispatch_with(
                 Ok(record)
             }
         }
+    })?
+}
+
+/// Refus d'un plan dev constaté par le front après son émission : une correction `en cours` s'arrête sur un blocage nommant l'orchestrateur.
+fn report_dev_dispatch_refusal_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    motif: String,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        if record.state != CorrectionState::Running {
+            return Err("Refus dev non attendu : la correction n'est pas en cours".to_string());
+        }
+        let lead = orchestrator_name(workspace_id, review_id, dir);
+        stop_with_blocage(dir, &mut record, motif, lead, emit_updated, emit_alert)?;
+        Ok(record)
     })?
 }
 
@@ -2792,17 +2816,23 @@ fn resume_correction_with(
         }
         let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
         validate_dispatch_plan(&plan.agents)?;
-        let previous = record.clone();
         if record.state != CorrectionState::Pending {
             record.state = CorrectionState::Pending;
             record.updated_at = now_ms();
             write_correction_record(dir, &record)?;
         }
         if let Err(err) = emit(&plan) {
-            if let Err(restore) = write_correction_record(dir, &previous) {
-                eprintln!("correction non restaurée {} : {restore}", dir.display());
-            }
-            return Err(err);
+            // La reprise a déjà écrit `en attente` : l'échec d'émission arrête la correction sur un blocage nommant l'orchestrateur.
+            let lead = orchestrator_name(workspace_id, review_id, dir);
+            stop_with_blocage(
+                dir,
+                &mut record,
+                format!("Reprise impossible : {err}"),
+                lead,
+                |updated| emit_updated(updated),
+                |alerte| (hooks.emit_alert)(alerte),
+            )?;
+            return Ok(record);
         }
         if record
             .alertes
@@ -2984,6 +3014,30 @@ pub async fn report_correction_dispatch(
             &locks,
             outcome,
             message,
+            |record| emit_correction_updated(&app, record),
+            |alerte| emit_correction_alert(&app, &review_id, alerte),
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn report_dev_dispatch_refusal(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    motif: String,
+) -> Result<CorrectionRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let locks = app.state::<CorrectionLocks>();
+        report_dev_dispatch_refusal_with(
+            &dir,
+            &workspace_id,
+            &review_id,
+            &locks,
+            motif,
             |record| emit_correction_updated(&app, record),
             |alerte| emit_correction_alert(&app, &review_id, alerte),
         )
@@ -3201,6 +3255,7 @@ mod tests {
         parse_triage, pr_pre_merge_stop, read_base_correction_config, read_correction_record,
         read_triage, record_control_review_outcome_with,
         record_task_result_with, read_task_result_in, report_control_review_failure_with, stop_with_blocage,
+        report_dev_dispatch_refusal_with,
         report_dispatch_with, answer_decision_with, apply_control_gate_decision, parse_decision_block,
         raise_decision,
         resume_correction_with,
@@ -3909,6 +3964,7 @@ mod tests {
             |alerte| {
                 if matches!(alerte.kind, AlerteKind::Blocage) {
                     blocages += 1;
+                    assert!(alerte.agent.is_some());
                 }
                 Ok(())
             },
@@ -4625,7 +4681,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_plan_emit_restores_the_previous_interrupted_record() {
+    fn failed_plan_emit_stops_the_interrupted_record_as_a_blocage() {
         let dir = TempDir::new("resume-emit-failure");
         let locks = CorrectionLocks::default();
         let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
@@ -4643,8 +4699,14 @@ mod tests {
             |_| Err("émission impossible".to_string()),
         );
 
-        assert!(resumed.is_err());
-        assert_eq!(read_correction_record(&dir.0).unwrap(), record);
+        let stopped = resumed.unwrap();
+        assert_eq!(stopped.state, CorrectionState::Stopped);
+        let stored = read_correction_record(&dir.0).unwrap();
+        assert_eq!(stored, stopped);
+        let alerte = stored.alertes.last().unwrap();
+        assert_eq!(alerte.kind, AlerteKind::Blocage);
+        assert_eq!(alerte.message, "Reprise impossible : émission impossible");
+        assert!(alerte.agent.is_some());
     }
 
     #[test]
@@ -4664,10 +4726,14 @@ mod tests {
             &quiet_hooks(),
             &mut |_| Ok(()),
             |_| Err("émission impossible".to_string()),
-        );
+        )
+        .unwrap();
 
-        assert!(resumed.is_err());
-        assert_eq!(read_correction_record(&dir.0).unwrap(), record);
+        assert_eq!(resumed.state, CorrectionState::Stopped);
+        assert_eq!(resumed.alertes.len(), 2);
+        assert_eq!(resumed.alertes[0].message, "Cycles épuisés");
+        assert_eq!(resumed.alertes[1].kind, AlerteKind::Blocage);
+        assert_eq!(read_correction_record(&dir.0).unwrap(), resumed);
     }
 
     fn interrupted_control_pending_in(review: &Path, head_sha: Option<&str>) -> CorrectionRecord {
@@ -5981,6 +6047,57 @@ mod tests {
             |_| Ok(()),
         );
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn dev_refusal_stops_the_running_correction_as_a_blocage_naming_the_orchestrator() {
+        let dir = TempDir::new("dev-refusal");
+        let review = review_in(&dir);
+        let locks = CorrectionLocks::default();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        write_correction_record(&review, &record).unwrap();
+
+        let stopped = report_dev_dispatch_refusal_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &locks,
+            "Plan de correction refusé : aucune tâche".into(),
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(stopped.state, CorrectionState::Stopped);
+        let alerte = stopped.alertes.last().unwrap();
+        assert_eq!(alerte.kind, AlerteKind::Blocage);
+        assert_eq!(alerte.message, "Plan de correction refusé : aucune tâche");
+        assert!(alerte.agent.is_some());
+        assert_eq!(read_correction_record(&review).unwrap(), stopped);
+    }
+
+    #[test]
+    fn dev_refusal_outside_a_running_correction_is_refused_and_writes_nothing() {
+        let dir = TempDir::new("dev-refusal-pending");
+        let review = review_in(&dir);
+        let locks = CorrectionLocks::default();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Pending;
+        write_correction_record(&review, &record).unwrap();
+
+        let refused = report_dev_dispatch_refusal_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &locks,
+            "motif".into(),
+            |_| Ok(()),
+            |_| Ok(()),
+        );
+
+        assert!(refused.is_err());
+        assert_eq!(read_correction_record(&review).unwrap(), record);
     }
 
     #[test]

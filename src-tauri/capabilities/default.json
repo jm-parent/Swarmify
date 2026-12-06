@@ -61,6 +61,7 @@
     "allow-record-task-result",
     "allow-read-review-blocking-count",
     "allow-answer-decision",
-    "allow-report-correction-dispatch"
+    "allow-report-correction-dispatch",
+    "allow-report-dev-dispatch-refusal"
   ]
 }

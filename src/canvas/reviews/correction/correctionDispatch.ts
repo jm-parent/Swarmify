@@ -138,7 +138,13 @@ function runCards(ctx: ChatContext, plan: PlannedAction<ChatContext>[]): RunOutc
 
 function refuse(plan: DispatchPlan, motif: string) {
   console.error(motif);
-  if (plan.kind === "review") report(plan, "refused", motif);
+  if (plan.kind === "review") {
+    report(plan, "refused", motif);
+    return;
+  }
+  invoke("report_dev_dispatch_refusal", { workspaceId: plan.workspaceId, reviewId: plan.reviewId, motif }).catch((err) =>
+    console.error(`Refus dev non signalé : ${err}`),
+  );
 }
 
 function report(plan: DispatchPlan, outcome: DispatchOutcome, message?: string) {

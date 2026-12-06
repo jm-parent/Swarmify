@@ -55,6 +55,7 @@ fn main() {
             "read_review_blocking_count",
             "answer_decision",
             "report_correction_dispatch",
+            "report_dev_dispatch_refusal",
         ])),
     )
     .expect("échec de la génération des permissions Tauri");

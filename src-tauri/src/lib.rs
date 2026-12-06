@@ -94,6 +94,7 @@ pub fn run() {
             review_correction::read_review_blocking_count,
             review_correction::answer_decision,
             review_correction::report_correction_dispatch,
+            review_correction::report_dev_dispatch_refusal,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
