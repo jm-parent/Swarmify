@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 function reviewPlan(workspaceId: string, reviewId: string, ...agents: DispatchPlan["agents"]): DispatchPlan {
-  return { workspaceId, reviewId, agents };
+  return { kind: "review", workspaceId, reviewId, agents };
 }
 
 function plan(...agents: DispatchPlan["agents"]): DispatchPlan {
@@ -64,6 +64,16 @@ function agentCards(ctx: ChatContext) {
 }
 
 describe("dispatch de correction", () => {
+  it("crée les cartes d'un plan dev sans rapporter, la correction étant déjà en cours", () => {
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: { ...plan(DEV(1), DEV(2)), kind: "dev" } });
+
+    expect(agentCards(ctx)).toHaveLength(2);
+    expect(reports()).toEqual([]);
+  });
+
   it("accepte un plan de 5 agents (3 dev, 1 architecte, orchestrateur exclu) et le signale démarré", () => {
     const ctx = context();
     setChatContext("ws-correction", ctx);

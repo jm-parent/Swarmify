@@ -68,12 +68,12 @@ function dispatch(plan: DispatchPlan, ctx: ChatContext) {
     return;
   }
   ctx.reorganize();
-  report(plan, "started");
+  if (plan.kind === "review") report(plan, "started");
 }
 
 function refuse(plan: DispatchPlan, motif: string) {
   console.error(motif);
-  report(plan, "refused", motif);
+  if (plan.kind === "review") report(plan, "refused", motif);
 }
 
 function report(plan: DispatchPlan, outcome: DispatchOutcome, message?: string) {

@@ -583,10 +583,20 @@ pub struct DispatchAgent {
     pub brief: String,
 }
 
+/// `review` : plan initial, rapporté par le front (`report_correction_dispatch`).
+/// `dev` : plan des devs, émis en `en cours` : aucun rapport n'est attendu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DispatchKind {
+    Review,
+    Dev,
+}
+
 /// Payload de `correction://dispatch` : le front ouvre les cartes des agents décidés ici.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatchPlan {
+    pub kind: DispatchKind,
     pub workspace_id: String,
     pub review_id: String,
     pub agents: Vec<DispatchAgent>,
@@ -611,6 +621,7 @@ pub(crate) fn initial_dispatch_plan(
     dir: &Path,
 ) -> DispatchPlan {
     DispatchPlan {
+        kind: DispatchKind::Review,
         workspace_id: workspace_id.into(),
         review_id: review_id.into(),
         agents: vec![
@@ -1099,23 +1110,40 @@ fn dev_dispatch_plan_with(
     review_id: &str,
     locks: &CorrectionLocks,
     emit: impl FnOnce(&DispatchPlan) -> Result<(), String>,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
 ) -> Result<DispatchPlan, String> {
     let key = correction_lock_key(dir, workspace_id, review_id);
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<DispatchPlan, String> {
-        let record = read_correction_in(dir)?
+        let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
         if record.state != CorrectionState::Running {
             return Err("Plan dev non attendu : la correction n'est pas en cours".to_string());
         }
         let folder = cycle_folder(dir, review_id, &record);
-        let triage = read_triage(&folder)?;
-        let outcome = triage_constats(&record.triage, &triage)?;
-        let plan = read_dev_plan(&folder)?;
-        let agents = dev_agents_for(&folder, &outcome, &plan)?;
-        if agents.is_empty() {
-            return Err("plan.json ne déclare aucun dev".to_string());
+        let (agents, assignments) = match dev_assignments(&folder, &record) {
+            Ok(planned) => planned,
+            Err(refus) => {
+                let message = format!("Plan dev refusé : {refus}");
+                stop_with_blocage(
+                    dir,
+                    &mut record,
+                    message.clone(),
+                    None,
+                    emit_updated,
+                    emit_alert,
+                )?;
+                return Err(message);
+            }
+        };
+        for (id, dev) in assignments {
+            if let Some(task) = record.tasks.iter_mut().find(|task| task.id == id) {
+                task.agent = dev;
+            }
         }
+        write_correction_record(dir, &record)?;
         let dispatch = DispatchPlan {
+            kind: DispatchKind::Dev,
             workspace_id: workspace_id.into(),
             review_id: review_id.into(),
             agents,
@@ -1125,6 +1153,31 @@ fn dev_dispatch_plan_with(
     })?
 }
 
+/// Agents dev et affectation tâche → dev d'un plan dev, validés sans rien écrire.
+fn dev_assignments(
+    folder: &Path,
+    record: &CorrectionRecord,
+) -> Result<(Vec<DispatchAgent>, Vec<(String, String)>), String> {
+    let triage = read_triage(folder)?;
+    let outcome = triage_constats(&record.triage, &triage)?;
+    let plan = read_dev_plan(folder)?;
+    let agents = dev_agents_for(folder, &outcome, &plan)?;
+    if agents.is_empty() {
+        return Err("plan.json ne déclare aucun dev".to_string());
+    }
+    let mut assignments = Vec::new();
+    for action in &plan.actions {
+        let DevPlanAction::AddCorrectionAgent(args) = action;
+        for id in &args.task_ids {
+            if !record.tasks.iter().any(|task| &task.id == id) {
+                return Err(format!("tâche absente de la correction : {id}"));
+            }
+            assignments.push((id.clone(), args.dev.clone()));
+        }
+    }
+    Ok((agents, assignments))
+}
+
 pub(crate) fn dispatch_dev_plan_in(
     app: &AppHandle,
     locks: &CorrectionLocks,
@@ -1132,10 +1185,18 @@ pub(crate) fn dispatch_dev_plan_in(
     review_id: &str,
 ) -> Result<DispatchPlan, String> {
     let dir = review_dir(app, workspace_id, review_id)?;
-    dev_dispatch_plan_with(&dir, workspace_id, review_id, locks, |plan| {
-        app.emit(CORRECTION_DISPATCH_EVENT, plan)
-            .map_err(|err| err.to_string())
-    })
+    dev_dispatch_plan_with(
+        &dir,
+        workspace_id,
+        review_id,
+        locks,
+        |plan| {
+            app.emit(CORRECTION_DISPATCH_EVENT, plan)
+                .map_err(|err| err.to_string())
+        },
+        |record| emit_correction_updated(app, record),
+        |alerte| emit_correction_alert(app, review_id, alerte),
+    )
 }
 
 #[tauri::command]
@@ -3013,8 +3074,8 @@ mod tests {
         ConstatEcarte, ConstatStatus, CorrectionEmitters, CorrectionLocks, CorrectionRecord,
         CorrectionSettings, CorrectionState, ControlReview, ControlReviewEvent, ControlReviewHooks,
         ControlReviewOutcome, ControlReviewStatus, ControlVerdict, DispatchAgent, DispatchOutcome,
-        DispatchPlan,
-        PrState, RETRY_DELAY_MS, Tache, TaskState,
+        DEV_PLAN_FILE, DispatchKind, DispatchPlan,
+        PrState, RETRY_DELAY_MS, TRIAGE_FILE, Tache, TaskState,
         TaskResult, apply_task_result, base_correction_inputs, base_correction_settings,
         check_resume, clear_blocage_on_close,
         commit_dev_task,
@@ -3022,7 +3083,7 @@ mod tests {
         control_review_event, control_review_id, correction_branch,
         complete_record, dev_commit_message, finish_merge, git_stdout, head_step, GateStep,
         HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
-        dev_agents_for, parse_dev_plan, TriageOutcome,
+        dev_agents_for, dev_dispatch_plan_with, parse_dev_plan, TriageOutcome,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
         merge_target, MergeSnapshot, MergeTarget, order_tasks, push_fast_forward,
         parse_correction_config,
@@ -3613,6 +3674,139 @@ mod tests {
         for name in names {
             fs::write(dir.join("briefs").join(format!("{name}.md")), "brief").unwrap();
         }
+    }
+
+    #[test]
+    fn dev_plan_persists_each_tasks_dev_and_emits_a_dev_dispatch() {
+        let root = TempDir::new("dev-plan-dispatch");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["dev-1", "dev-2"]);
+        fs::write(
+            dir.join(TRIAGE_FILE),
+            r#"{"decisions":[
+                {"constatId":"c1","decision":"retenu"},
+                {"constatId":"c2","decision":"retenu"}
+            ]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join(DEV_PLAN_FILE),
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-c1"]}},
+                {"name":"add_correction_agent","args":{"dev":"dev-2","taskIds":["tache-c2"]}}
+            ]}"#,
+        )
+        .unwrap();
+        let task = |constat: &str| Tache {
+            id: format!("tache-{constat}"),
+            constat_ids: vec![constat.into()],
+            agent: String::new(),
+            state: TaskState::Pending,
+            commit_sha: None,
+            fichiers: vec![],
+            depends_on: vec![],
+        };
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.triage = vec![
+            constat("c1", Some(Severity::Bloquant), "src/a.ts"),
+            constat("c2", Some(Severity::Majeur), "src/b.ts"),
+        ];
+        record.tasks = vec![task("c1"), task("c2")];
+        write_correction_record(&dir, &record).unwrap();
+        let locks = CorrectionLocks::default();
+
+        let mut emitted = Vec::new();
+        let plan = dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, |plan| {
+            emitted.push(plan.kind);
+            Ok(())
+        }, |_| Ok(()), |_| Ok(()))
+        .unwrap();
+
+        assert_eq!(plan.kind, DispatchKind::Dev);
+        assert_eq!(emitted, [DispatchKind::Dev]);
+        assert_eq!(
+            plan.agents.iter().map(|agent| agent.name.as_str()).collect::<Vec<_>>(),
+            ["dev-1", "dev-2"]
+        );
+        let saved = read_correction_record(&dir).unwrap();
+        assert_eq!(
+            saved.tasks.iter().map(|task| task.agent.as_str()).collect::<Vec<_>>(),
+            ["dev-1", "dev-2"]
+        );
+
+        record.state = CorrectionState::Pending;
+        write_correction_record(&dir, &record).unwrap();
+        let mut refused_emits = 0;
+        let err = dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, |_| {
+            refused_emits += 1;
+            Ok(())
+        }, |_| Ok(()), |_| Ok(()))
+        .unwrap_err();
+        assert!(err.contains("non attendu"), "{err}");
+        assert_eq!(refused_emits, 0);
+    }
+
+    #[test]
+    fn refused_dev_plan_stops_the_correction_with_a_visible_blocage() {
+        let root = TempDir::new("dev-plan-refused");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["dev-1"]);
+        fs::write(
+            dir.join(TRIAGE_FILE),
+            r#"{"decisions":[{"constatId":"c1","decision":"retenu"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join(DEV_PLAN_FILE),
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-inconnue"]}}
+            ]}"#,
+        )
+        .unwrap();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.triage = vec![constat("c1", Some(Severity::Bloquant), "src/a.ts")];
+        record.tasks = vec![Tache {
+            id: "tache-c1".into(),
+            constat_ids: vec!["c1".into()],
+            agent: String::new(),
+            state: TaskState::Pending,
+            commit_sha: None,
+            fichiers: vec![],
+            depends_on: vec![],
+        }];
+        write_correction_record(&dir, &record).unwrap();
+        let locks = CorrectionLocks::default();
+
+        let mut emitted = 0;
+        let mut blocages = 0;
+        let err = dev_dispatch_plan_with(
+            &dir,
+            "ws-1",
+            "rev-1",
+            &locks,
+            |_| {
+                emitted += 1;
+                Ok(())
+            },
+            |_| Ok(()),
+            |alerte| {
+                if matches!(alerte.kind, AlerteKind::Blocage) {
+                    blocages += 1;
+                }
+                Ok(())
+            },
+        )
+        .unwrap_err();
+
+        assert!(err.contains("Plan dev refusé"), "{err}");
+        assert_eq!(emitted, 0);
+        assert_eq!(blocages, 1);
+        let saved = read_correction_record(&dir).unwrap();
+        assert_eq!(saved.state, CorrectionState::Stopped);
+        assert!(matches!(saved.alertes.as_slice(), [alerte] if matches!(alerte.kind, AlerteKind::Blocage)));
+        assert_eq!(saved.tasks[0].agent, "");
     }
 
     #[test]

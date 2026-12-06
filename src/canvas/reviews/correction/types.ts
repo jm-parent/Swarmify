@@ -102,6 +102,7 @@ export interface DispatchAgent {
 }
 
 export interface DispatchPlan {
+  kind: "review" | "dev";
   workspaceId: string;
   reviewId: string;
   agents: DispatchAgent[];
