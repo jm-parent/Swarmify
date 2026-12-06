@@ -2,13 +2,14 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { listenCorrectionUpdated, readCorrection } from "./correctionApi";
+import { listenCorrectionUpdated, readCorrection, resumeCorrection } from "./correctionApi";
 import { CorrectionReport } from "./CorrectionReport";
 import type { CorrectionRecord } from "./types";
 
 vi.mock("./correctionApi", () => ({
   readCorrection: vi.fn(),
   listenCorrectionUpdated: vi.fn(),
+  resumeCorrection: vi.fn(),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -37,6 +38,7 @@ describe("CorrectionReport", () => {
 
   beforeEach(() => {
     vi.mocked(readCorrection).mockReset();
+    vi.mocked(resumeCorrection).mockReset();
     vi.mocked(listenCorrectionUpdated).mockReset();
     unlisten.mockClear();
     vi.mocked(listenCorrectionUpdated).mockImplementation(async (handler) => {
@@ -209,6 +211,57 @@ describe("CorrectionReport", () => {
 
     expect(container.textContent).toContain("Verdict : rouge · points bloquants : 2");
     expect(container.textContent).not.toContain("red");
+  });
+
+  function relanceButton(): HTMLButtonElement | undefined {
+    return Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Relancer");
+  }
+
+  it("affiche Relancer pour une correction arrêtée et relance avec les identifiants", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(record({ state: "arrêtée" }));
+    vi.mocked(resumeCorrection).mockResolvedValue(record({ state: "en cours", cycles: 2 }));
+
+    await render();
+    const button = relanceButton();
+    expect(button).toBeDefined();
+    await act(async () => button!.click());
+
+    expect(resumeCorrection).toHaveBeenCalledWith("ws-1", "rev-1");
+    expect(container.textContent).toContain("Correction : en cours");
+  });
+
+  it("masque Relancer tant qu'une décision attend une réponse", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      record({
+        state: "alerte",
+        alertes: [{ kind: "decision", message: "Choix", question: "Migrer ?" }],
+      }),
+    );
+
+    await render();
+
+    expect(relanceButton()).toBeUndefined();
+  });
+
+  it("masque Relancer pour une correction en attente", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(record({ state: "en attente" }));
+
+    await render();
+
+    expect(relanceButton()).toBeUndefined();
+  });
+
+  it("affiche le refus de reprise dans un role alert", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(record({ state: "interrompue" }));
+    vi.mocked(resumeCorrection).mockRejectedValue("Reprise refusée : une décision attend une réponse");
+
+    await render();
+    await act(async () => relanceButton()!.click());
+
+    const alerts = container.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].className).toContain("report-error");
+    expect(alerts[0].textContent).toContain("Reprise refusée : une décision attend une réponse");
   });
 
   it("ignore les mises à jour d'une autre review et se désabonne au démontage", async () => {

@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { listenCorrectionUpdated, readCorrection } from "./correctionApi";
-import { type Alerte, type ConstatStatus, type ControlVerdict, type CorrectionRecord } from "./types";
+import { listenCorrectionUpdated, readCorrection, resumeCorrection } from "./correctionApi";
+import { type Alerte, type ConstatStatus, type ControlVerdict, type CorrectionRecord, type CorrectionState } from "./types";
+
+// États d'où `resume_correction` accepte la reprise (FR-026) ; `en attente` n'a pas de bouton ici.
+const RESUMABLE_STATES: CorrectionState[] = ["arrêtée", "alerte", "interrompue"];
 
 const STATUS_LABEL: Record<ConstatStatus, string> = {
   a_traiter: "à traiter",
@@ -30,6 +33,8 @@ type CorrectionReportProps = {
 export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProps) {
   const [record, setRecord] = useState<CorrectionRecord | null>(null);
   const [readFailed, setReadFailed] = useState(false);
+  const [resuming, setResuming] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
 
   useEffect(() => {
     let stopped = false;
@@ -38,6 +43,7 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
     let unlisten: UnlistenFn | undefined;
     setRecord(null);
     setReadFailed(false);
+    setResumeError(null);
     listenCorrectionUpdated((next) => {
       if (stopped || next.reviewId !== reviewId) return;
       received = true;
@@ -64,6 +70,17 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
     };
   }, [workspaceId, reviewId]);
 
+  function resume() {
+    setResuming(true);
+    setResumeError(null);
+    resumeCorrection(workspaceId, reviewId)
+      .then(setRecord, (err: unknown) => {
+        console.error("Reprise de la correction impossible :", err);
+        setResumeError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => setResuming(false));
+  }
+
   if (record === null) {
     if (!readFailed) return null;
     return (
@@ -75,10 +92,32 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
     );
   }
 
+  const canResume =
+    RESUMABLE_STATES.includes(record.state) &&
+    !(record.alertes ?? []).some((alerte) => alerte.kind === "decision" && !alerte.reponse);
+
   return (
     <section className="correction-report" aria-label="Rapport de correction">
       <p className="publication-title">Correction : {record.state}</p>
       <p className="report-message">Cycles : {record.cycles}</p>
+      {canResume && (
+        <div className="publication-actions">
+          <button
+            type="button"
+            className="nodrag publication-button"
+            disabled={resuming}
+            aria-busy={resuming}
+            onClick={resume}
+          >
+            Relancer
+          </button>
+        </div>
+      )}
+      {resumeError && (
+        <div role="alert" className="report-message report-error">
+          {resumeError}
+        </div>
+      )}
       {record.triage.length > 0 && (
         <>
           <p className="publication-title">Triage</p>

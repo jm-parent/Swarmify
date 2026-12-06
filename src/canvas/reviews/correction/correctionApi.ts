@@ -11,6 +11,10 @@ export function readCorrection(workspaceId: string, reviewId: string): Promise<C
   return invoke<CorrectionRecord | null>("read_correction", { workspaceId, reviewId });
 }
 
+export function resumeCorrection(workspaceId: string, reviewId: string): Promise<CorrectionRecord> {
+  return invoke<CorrectionRecord>("resume_correction", { workspaceId, reviewId });
+}
+
 export function listenCorrectionUpdated(handler: (record: CorrectionRecord) => void): Promise<UnlistenFn> {
   return listen<CorrectionRecord>(CORRECTION_UPDATED_EVENT, (event) => handler(event.payload));
 }
