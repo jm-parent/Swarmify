@@ -2214,13 +2214,13 @@ fn raise_decision_with(
     })?
 }
 
-/// Enregistre le choix sur l'alerte `decision` ouverte et repasse la correction `en cours` (T057).
-/// La relance de l'agent avec ce choix revient au pipeline.
+/// Enregistre le choix sur l'alerte `decision` ouverte et repasse la correction en `pending` (T057) :
+/// la relance passe par le plan de dispatch. Renvoie l'agent décideur et la section de brief à ajouter.
 pub(crate) fn apply_decision_answer(
     record: &mut CorrectionRecord,
     option_id: &str,
     now: u64,
-) -> Result<(), String> {
+) -> Result<(Option<String>, String), String> {
     if record.state != CorrectionState::Alert {
         return Err("réponse refusée : la correction n'est pas en alerte".to_string());
     }
@@ -2229,16 +2229,39 @@ pub(crate) fn apply_decision_answer(
         .iter_mut()
         .find(|alerte| alerte.kind == AlerteKind::Decision && alerte.reponse.is_none())
         .ok_or_else(|| "réponse refusée : aucune décision ouverte".to_string())?;
-    if !alerte.options.iter().any(|option| option.id == option_id) {
-        return Err(format!("option inconnue : {option_id}"));
-    }
+    let option = alerte
+        .options
+        .iter()
+        .find(|option| option.id == option_id)
+        .ok_or_else(|| format!("option inconnue : {option_id}"))?;
+    let section = format!(
+        "\n## Décision de l'utilisateur\nQuestion : {}\nChoix : {}\n",
+        alerte.question.as_deref().unwrap_or(alerte.message.as_str()),
+        option.libelle
+    );
+    let agent = alerte.agent.clone();
     alerte.reponse = Some(option_id.into());
-    record.state = CorrectionState::Running;
+    record.state = CorrectionState::Pending;
     record.updated_at = now;
-    Ok(())
+    Ok((agent, section))
 }
 
-/// Enregistre la réponse sous le verrou de la PR, puis émet le record.
+/// Brief de l'agent décideur, dans le dossier `briefs/` du plan (l'orchestrateur à défaut).
+fn decision_brief_path(plan: &DispatchPlan, agent: Option<&str>) -> Result<PathBuf, String> {
+    let name = agent.unwrap_or("orchestrateur");
+    if !is_valid_reviewer_name(name) {
+        return Err(format!("nom d'agent invalide : {name}"));
+    }
+    let orchestrator = plan
+        .agents
+        .iter()
+        .find(|agent| agent.role == AgentRole::Orchestrateur)
+        .ok_or_else(|| "plan sans orchestrateur".to_string())?;
+    Ok(Path::new(&orchestrator.brief).with_file_name(format!("{name}.md")))
+}
+
+/// Enregistre la réponse sous le verrou de la PR, ajoute le choix au brief de l'agent décideur,
+/// puis émet le plan de relance et le record (T057).
 pub(crate) fn answer_decision_with(
     dir: &Path,
     workspace_id: &str,
@@ -2246,13 +2269,26 @@ pub(crate) fn answer_decision_with(
     locks: &CorrectionLocks,
     option_id: &str,
     emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_dispatch: impl FnOnce(&DispatchPlan) -> Result<(), String>,
 ) -> Result<CorrectionRecord, String> {
     let key = correction_lock_key(dir, workspace_id, review_id);
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
-        apply_decision_answer(&mut record, option_id, now_ms())?;
-        write_correction_record(dir, &record)?;
+        let (agent, section) = apply_decision_answer(&mut record, option_id, now_ms())?;
+        let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
+        validate_dispatch_plan(&plan.agents)?;
+        let brief = decision_brief_path(&plan, agent.as_deref())?;
+        let original = fs::read_to_string(&brief)
+            .map_err(|err| format!("brief de l'agent illisible : {err}"))?;
+        write_atomic(&brief, &format!("{original}{section}"))?;
+        if let Err(err) = write_correction_record(dir, &record) {
+            if let Err(restore) = write_atomic(&brief, &original) {
+                eprintln!("brief non restauré {} : {restore}", brief.display());
+            }
+            return Err(err);
+        }
+        log_emit_failure("plan de dispatch", emit_dispatch(&plan));
         log_emit_failure("correction", emit_updated(&record));
         Ok(record)
     })?
@@ -2535,9 +2571,18 @@ pub async fn answer_decision(
     tauri::async_runtime::spawn_blocking(move || {
         let dir = review_dir(&app, &workspace_id, &review_id)?;
         let locks = app.state::<CorrectionLocks>();
-        answer_decision_with(&dir, &workspace_id, &review_id, &locks, &option_id, |record| {
-            emit_correction_updated(&app, record)
-        })
+        answer_decision_with(
+            &dir,
+            &workspace_id,
+            &review_id,
+            &locks,
+            &option_id,
+            |record| emit_correction_updated(&app, record),
+            |plan| {
+                app.emit(CORRECTION_DISPATCH_EVENT, plan)
+                    .map_err(|err| err.to_string())
+            },
+        )
     })
     .await
     .map_err(|err| err.to_string())?
@@ -3769,13 +3814,26 @@ mod tests {
         record
     }
 
+    fn write_brief(dir: &Path, agent: &str) -> PathBuf {
+        let briefs = dir.join("briefs");
+        fs::create_dir_all(&briefs).unwrap();
+        let brief = briefs.join(format!("{agent}.md"));
+        fs::write(&brief, "# Brief\n").unwrap();
+        brief
+    }
+
+    const DECISION_SECTION: &str =
+        "\n## Décision de l'utilisateur\nQuestion : Quelle option ?\nChoix : Option B\n";
+
     #[test]
     fn answer_refuses_an_unknown_option_then_records_one_answer() {
         let dir = TempDir::new("decision-answer");
         let locks = CorrectionLocks::default();
         write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
+        write_brief(&dir.0, "orchestrateur");
 
-        let unknown = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "z", |_| Ok(()));
+        let unknown =
+            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "z", |_| Ok(()), |_| Ok(()));
         assert!(unknown.unwrap_err().contains("option inconnue"));
         assert_eq!(
             read_correction_record(&dir.0).unwrap().state,
@@ -3783,17 +3841,26 @@ mod tests {
         );
 
         let emitted = Cell::new(0);
-        let answered = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| {
-            emitted.set(emitted.get() + 1);
-            Ok(())
-        })
+        let answered = answer_decision_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            "b",
+            |_| Ok(()),
+            |_| {
+                emitted.set(emitted.get() + 1);
+                Ok(())
+            },
+        )
         .unwrap();
         assert_eq!(emitted.get(), 1);
-        assert_eq!(answered.state, CorrectionState::Running);
+        assert_eq!(answered.state, CorrectionState::Pending);
         assert_eq!(answered.alertes[0].reponse.as_deref(), Some("b"));
         assert_eq!(read_correction_record(&dir.0).unwrap(), answered);
 
-        let second = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "a", |_| Ok(()));
+        let second =
+            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "a", |_| Ok(()), |_| Ok(()));
         assert!(second.is_err());
         assert_eq!(
             read_correction_record(&dir.0).unwrap().alertes[0].reponse.as_deref(),
@@ -3802,12 +3869,99 @@ mod tests {
     }
 
     #[test]
+    fn valid_answer_relaunches_the_decider_with_the_choice_in_its_brief() {
+        let dir = TempDir::new("decision-relaunch");
+        let locks = CorrectionLocks::default();
+        write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
+        let brief = write_brief(&dir.0, "orchestrateur");
+        let plans = RefCell::new(Vec::new());
+
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |plan| {
+            plans.borrow_mut().push(plan.clone());
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(plans.borrow().len(), 1);
+        assert_eq!(
+            plans.borrow()[0],
+            initial_dispatch_plan("ws-1", "rev-1", &dir.0)
+        );
+        assert_eq!(
+            fs::read_to_string(&brief).unwrap(),
+            format!("# Brief\n{DECISION_SECTION}")
+        );
+    }
+
+    #[test]
+    fn unknown_option_leaves_the_record_and_the_brief_unchanged() {
+        let dir = TempDir::new("decision-bad-option");
+        let locks = CorrectionLocks::default();
+        write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
+        let brief = write_brief(&dir.0, "orchestrateur");
+        let emitted = Cell::new(0);
+
+        let refused = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "z", |_| Ok(()), |_| {
+            emitted.set(emitted.get() + 1);
+            Ok(())
+        });
+        assert!(refused.unwrap_err().contains("option inconnue"));
+        assert_eq!(emitted.get(), 0);
+        assert_eq!(
+            read_correction_record(&dir.0).unwrap(),
+            alert_waiting_for_answer()
+        );
+        assert_eq!(fs::read_to_string(&brief).unwrap(), "# Brief\n");
+    }
+
+    #[test]
+    fn second_answer_after_a_valid_one_is_refused_and_adds_no_section() {
+        let dir = TempDir::new("decision-second");
+        let locks = CorrectionLocks::default();
+        write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
+        let brief = write_brief(&dir.0, "orchestrateur");
+        let first =
+            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| Ok(()))
+                .unwrap();
+        let brief_after_first = fs::read_to_string(&brief).unwrap();
+        let emitted = Cell::new(0);
+
+        let second = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "a", |_| Ok(()), |_| {
+            emitted.set(emitted.get() + 1);
+            Ok(())
+        });
+        assert!(second.unwrap_err().contains("n'est pas en alerte"));
+        assert_eq!(emitted.get(), 0);
+        assert_eq!(fs::read_to_string(&brief).unwrap(), brief_after_first);
+        assert_eq!(read_correction_record(&dir.0).unwrap(), first);
+    }
+
+    #[test]
+    fn answer_fails_without_the_decider_brief_and_keeps_the_alert_open() {
+        let dir = TempDir::new("decision-no-brief");
+        let locks = CorrectionLocks::default();
+        write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
+        let emitted = Cell::new(0);
+
+        let refused = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| {
+            emitted.set(emitted.get() + 1);
+            Ok(())
+        });
+        assert!(refused.is_err());
+        assert_eq!(emitted.get(), 0);
+        let stored = read_correction_record(&dir.0).unwrap();
+        assert_eq!(stored.state, CorrectionState::Alert);
+        assert_eq!(stored.alertes[0].reponse, None);
+    }
+
+    #[test]
     fn answer_is_refused_without_an_open_decision() {
         let dir = TempDir::new("decision-none");
         let locks = CorrectionLocks::default();
         write_correction_record(&dir.0, &running_with_task()).unwrap();
 
-        let refused = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "a", |_| Ok(()));
+        let refused =
+            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "a", |_| Ok(()), |_| Ok(()));
         assert!(refused.is_err());
         assert!(read_correction_record(&dir.0).unwrap().alertes.is_empty());
     }
