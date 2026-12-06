@@ -110,6 +110,8 @@ export interface DispatchPlan {
   agents: DispatchAgent[];
   /** Worktree de correction, cwd des agents dev. `null` pour un plan review. */
   worktree: string | null;
+  /** Délai avant la relance unique d'un dev en échec (FR-035). Absent pour un plan review. */
+  retryDelayMs?: number;
 }
 
 export type DispatchOutcome = "started" | "refused";

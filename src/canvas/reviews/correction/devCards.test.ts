@@ -1,9 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardStore } from "../../boardStore";
-import { observeTurn, recordDevResults, reportLateCommits, resultsFolder, trackDevCard, turnTimedOut, type TaskOutcome } from "./devCards";
+import { ptySubmitConfirmed } from "../../terminal/submit";
+import { sessionForCard } from "../../terminal/ptyBridge";
+import {
+  failedTasks,
+  observeTurn,
+  recordDevResults,
+  relaunchFailedTasks,
+  reportLateCommits,
+  resultsFolder,
+  trackDevCard,
+  turnTimedOut,
+  type TaskOutcome,
+} from "./devCards";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+vi.mock("../../terminal/submit", () => ({ ptySubmitConfirmed: vi.fn(async () => undefined) }));
+vi.mock("../../terminal/ptyBridge", () => ({ sessionForCard: vi.fn(() => "session-1") }));
 
 // Répond `outcome` à read_task_result, et null aux autres commandes.
 function readsOutcome(outcome: TaskOutcome | null) {
@@ -167,6 +181,96 @@ describe("recordDevResults", () => {
     expect(failed).toEqual(["tache-c2"]);
   });
 });
+
+describe("failedTasks", () => {
+  it("retient les tâches sans résultat vérifiable ou en échec, pas celles terminées", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd !== "read_task_result") return null;
+      const { taskId } = args as { taskId: string };
+      if (taskId === "tache-c1") return { kind: "result", taskId, agent: "Dev 1", state: "terminée", commitSha: "abc" };
+      if (taskId === "tache-c2") return { kind: "result", taskId, agent: "Dev 1", state: "échec", commitSha: null };
+      return null;
+    });
+
+    expect(await failedTasks("ws", "rev-1", ["tache-c1", "tache-c2", "tache-c3"])).toEqual(["tache-c2", "tache-c3"]);
+  });
+
+  it("ne relance rien quand une décision est en attente", async () => {
+    readsOutcome({
+      kind: "decision",
+      taskId: "tache-c1",
+      agent: "Dev 1",
+      request: { question: "Quel correctif ?", explication: "", options: [{ id: "a", libelle: "A" }] },
+    });
+
+    expect(await failedTasks("ws", "rev-1", ["tache-c1"])).toEqual([]);
+  });
+});
+
+describe("relaunchFailedTasks", () => {
+  function liveCard(status: string = "running") {
+    const store = {
+      getState: () => ({
+        nodes: [{ id: "carte-1", data: { status, spawnedAt: 0 } }],
+        signals: {},
+        removeCard: vi.fn(),
+      }),
+    } as unknown as BoardStore;
+    trackDevCard("ws", "rev-1", "carte-1", store);
+    return store;
+  }
+
+  it("ne relance rien quand toutes les tâches ont un résultat terminé", async () => {
+    readsOutcome({ kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc" });
+
+    const sent = await relaunchFailedTasks(liveCard(), "ws", "rev-1", "carte-1", ["tache-c1"], 0);
+
+    expect(sent).toBeUndefined();
+    expect(ptySubmitConfirmed).not.toHaveBeenCalled();
+  });
+
+  it("n'envoie aucune relance quand une décision est en attente", async () => {
+    readsOutcome({
+      kind: "decision",
+      taskId: "tache-c1",
+      agent: "Dev 1",
+      request: { question: "Quel correctif ?", explication: "", options: [{ id: "a", libelle: "A" }] },
+    });
+
+    const sent = await relaunchFailedTasks(liveCard(), "ws", "rev-1", "carte-1", ["tache-c1"], 0);
+
+    expect(sent).toBeUndefined();
+    expect(ptySubmitConfirmed).not.toHaveBeenCalled();
+  });
+
+  it("relance une seule fois les tâches sans résultat dans la session de la carte", async () => {
+    const store = liveCard();
+
+    const sent = await relaunchFailedTasks(store, "ws", "rev-1", "carte-1", ["tache-c1"], 0);
+
+    expect(sessionForCard).toHaveBeenCalledWith("carte-1");
+    expect(ptySubmitConfirmed).toHaveBeenCalledTimes(1);
+    const [session, text] = vi.mocked(ptySubmitConfirmed).mock.calls[0];
+    expect(session).toBe("session-1");
+    expect(text).toContain("tache-c1");
+    expect(typeof sent).toBe("number");
+  });
+
+  it("ne relance pas une carte qui n'est plus suivie", async () => {
+    const sent = await relaunchFailedTasks(
+      { getState: () => ({ nodes: [], signals: {}, removeCard: vi.fn() }) } as unknown as BoardStore,
+      "ws",
+      "rev-1",
+      "carte-absente",
+      ["tache-c1"],
+      0,
+    );
+
+    expect(sent).toBeUndefined();
+    expect(ptySubmitConfirmed).not.toHaveBeenCalled();
+  });
+});
+
 
 describe("reportLateCommits", () => {
   it("signale seulement les tâches dont le fichier déposé a un commit terminé", async () => {

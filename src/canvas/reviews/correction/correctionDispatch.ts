@@ -116,7 +116,7 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
   ctx.reorganize();
   plan.agents.forEach((agent, i) => {
     const cardId = run.results[i]?.cardId;
-    if (cardId) watchDevCard(ctx.store, plan.workspaceId, plan.reviewId, agent.name, cardId, tasksByAgent[i]);
+    if (cardId) watchDevCard(ctx.store, plan.workspaceId, plan.reviewId, agent.name, cardId, tasksByAgent[i], plan.retryDelayMs);
   });
 }
 

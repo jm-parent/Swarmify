@@ -30,7 +30,7 @@ Après la review (008, 009, 011), une équipe de dev dirigée par un orchestrate
 
 **Performance Goals**: Pas d'objectif au-delà de SC-001 à SC-006 de la spec
 
-**Constraints**: Fast-forward uniquement, jamais de force-push (FR-018). Compte Git `jm-parent` (AGENTS.md). Config build/tests lue depuis la branche de base (FR-008). Une correction à la fois par PR (FR-033). Au plus 4 agents, dont 3 de dev (FR-005).
+**Constraints**: Fast-forward uniquement, jamais de force-push (FR-018). Compte Git `jm-parent` (AGENTS.md). Config build/tests lue depuis la branche de base (FR-008). Une correction à la fois par PR (FR-033). Au plus 4 agents hors orchestrateur, dont 3 de dev (FR-005).
 
 **Scale/Scope**: Une PR corrigée à la fois par verrou ; deux cycles max par tête de branche (FR-032) ; 3 agents de dev max.
 

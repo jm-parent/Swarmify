@@ -150,7 +150,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 - **FR-002**: Chaque constat écrit par un reviewer DOIT porter une gravité parmi bloquant, majeur, mineur et information. Le contrat de constat de 008 et de 009 est étendu en conséquence.
 - **FR-003**: L'orchestrateur de dev DOIT retenir les constats bloquants et majeurs jugés valides, écrire une tâche de correction pour chacun, et lister les autres dans le rapport de correction. L'orchestrateur DOIT justifier clairement chaque constat écarté dans le rapport. Un constat écarté ne crée pas d'alerte.
 - **FR-004**: L'orchestrateur PEUT consulter l'Architecte pendant le triage. L'avis de l'Architecte est consigné dans le rapport et n'est pas contraignant.
-- **FR-005**: Le nombre total d'agents actifs d'une correction ne DOIT pas dépasser 4, Architecte compris. Cela donne au plus 3 agents de dev.
+- **FR-005**: Le nombre total d'agents actifs d'une correction ne DOIT pas dépasser 4, Architecte compris. L'orchestrateur n'est pas compté. Une équipe de correction comprend toujours l'orchestrateur, l'Architecte et de 1 à 3 agents de dev. Cela donne au plus 3 agents de dev.
 
 **Correction**
 
@@ -216,7 +216,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 - **SC-002**: 100 % des arrêts produisent à la fois une alerte visible dans le bandeau et une raison écrite dans le rapport. Aucun arrêt n'est silencieux.
 - **SC-003**: Sur une PR de test sans zone sensible, avec des tests et un constat bloquant, la correction se termine par un merge sans aucune action de l'utilisateur.
 - **SC-004**: Zéro force-push sur la branche de la PR.
-- **SC-005**: Un cycle de correction n'utilise jamais plus de 4 agents actifs en même temps, Architecte compris.
+- **SC-005**: Un cycle de correction n'utilise jamais plus de 4 agents actifs en même temps, Architecte compris, orchestrateur non compté.
 - **SC-006**: Chaque constat corrigé a un fil répondu et résolu, ou un échec écrit dans le rapport.
 
 ## Out of Scope

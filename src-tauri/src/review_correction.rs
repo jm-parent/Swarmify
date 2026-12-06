@@ -26,8 +26,7 @@ use crate::review_merge::{
     resolve_corrected_threads, run_step, sensitive_files, should_merge, verify,
 };
 use crate::reviews::{
-    PrRef, ReviewLocks, ReviewRecord, Severity, is_valid_review_id, is_valid_reviewer_name,
-    read_review_record, review_dir, update_review_checked,
+    PrRef, Severity, is_valid_reviewer_name, read_review_record, review_dir,
 };
 use crate::workspaces::workspace_dir;
 
@@ -336,19 +335,6 @@ pub(crate) fn write_correction_record(dir: &Path, record: &CorrectionRecord) -> 
     write_atomic(&dir.join(CORRECTION_FILE), &body)
 }
 
-/// Seul point d'écriture de review.json par la correction : sous le verrou de review (FR-030), pas celui de la PR.
-pub(crate) fn update_review_json_locked(
-    locks: &ReviewLocks,
-    review_id: &str,
-    dir: &Path,
-    f: impl FnOnce(&mut ReviewRecord) -> Result<(), String>,
-) -> Result<ReviewRecord, String> {
-    if !is_valid_review_id(review_id) {
-        return Err("Identifiant de review invalide".to_string());
-    }
-    update_review_checked(locks, review_id, dir, f)
-}
-
 /// Relance une fois après un échec (`is_failure`), après `delay_ms`. Au second échec, le résultat est renvoyé tel quel.
 pub(crate) fn with_single_retry<T>(
     delay_ms: u64,
@@ -607,6 +593,9 @@ pub struct DispatchPlan {
     pub agents: Vec<DispatchAgent>,
     /// Worktree de correction, cwd des agents dev. Absent pour un plan review.
     pub worktree: Option<String>,
+    /// Délai avant la relance d'une tâche dev en échec (FR-035). Absent pour un plan review.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_delay_ms: Option<u64>,
 }
 
 fn dispatch_agent(dir: &Path, role: AgentRole, name: &str) -> DispatchAgent {
@@ -636,6 +625,7 @@ pub(crate) fn initial_dispatch_plan(
             dispatch_agent(dir, AgentRole::Architecte, "architecte"),
         ],
         worktree: None,
+        retry_delay_ms: None,
     }
 }
 
@@ -1050,41 +1040,6 @@ pub(crate) fn create_correction_worktree(
     Ok(path_str(&worktree)?.to_string())
 }
 
-/// Message de commit d'une tâche de dev (FR-034) : `[dev: <agent>] <résumé>`.
-pub(crate) fn dev_commit_message(agent: &str, summary: &str) -> Result<String, String> {
-    if !is_valid_reviewer_name(agent) {
-        return Err(format!("nom d'agent de dev invalide : {agent}"));
-    }
-    let summary = summary.trim();
-    if summary.is_empty() {
-        return Err("résumé de commit vide".to_string());
-    }
-    if summary.contains(['\r', '\n']) {
-        return Err("résumé de commit sur plusieurs lignes".to_string());
-    }
-    Ok(format!("[dev: {agent}] {summary}"))
-}
-
-/// Commit d'une tâche dans le worktree de correction, avec la config Git de l'utilisateur. Renvoie le sha.
-pub(crate) fn commit_dev_task(
-    worktree: &Path,
-    agent: &str,
-    summary: &str,
-) -> Result<String, String> {
-    let message = dev_commit_message(agent, summary)?;
-    git_stdout(worktree, &["add", "-A"])?;
-    if git_stdout(worktree, &["status", "--porcelain"])?
-        .trim()
-        .is_empty()
-    {
-        return Err("rien à committer dans le worktree de correction".to_string());
-    }
-    git_stdout(worktree, &["commit", "-m", &message])?;
-    Ok(git_stdout(worktree, &["rev-parse", "HEAD"])?
-        .trim()
-        .to_string())
-}
-
 // Constats de départ : toutes les propositions valides de la review, sauf celles qu'un humain a déjà rejetées.
 // Le tri Retenu/Écarté revient ensuite à l'orchestrateur (`triage.json`).
 fn constats_from_review(dir: &Path) -> Result<Vec<Constat>, String> {
@@ -1189,6 +1144,7 @@ fn dev_dispatch_plan_with(
     workspace_id: &str,
     review_id: &str,
     locks: &CorrectionLocks,
+    retry_delay_ms: u64,
     emit: impl FnOnce(&DispatchPlan) -> Result<(), String>,
     emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
     emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
@@ -1219,6 +1175,7 @@ fn dev_dispatch_plan_with(
                     review_id: review_id.into(),
                     agents: Vec::new(),
                     worktree: None,
+                    retry_delay_ms: Some(retry_delay_ms),
                 });
             }
             Err(refus) => {
@@ -1246,12 +1203,14 @@ fn dev_dispatch_plan_with(
             }
         }
         write_correction_record(dir, &record)?;
+        log_emit_failure("correction", emit_updated(&record));
         let dispatch = DispatchPlan {
             kind: DispatchKind::Dev,
             workspace_id: workspace_id.into(),
             review_id: review_id.into(),
             agents,
             worktree: Some(dir.join(CORRECTION_WORKTREE).to_string_lossy().into_owned()),
+            retry_delay_ms: Some(retry_delay_ms),
         };
         emit(&dispatch)?;
         Ok(dispatch)
@@ -1301,11 +1260,27 @@ pub(crate) fn dispatch_dev_plan_in(
     review_id: &str,
 ) -> Result<DispatchPlan, String> {
     let dir = review_dir(app, workspace_id, review_id)?;
+    let settings = match workspace_dir(app, workspace_id).and_then(|root| launch_settings(&dir, &root)) {
+        Ok(settings) => settings,
+        Err(message) => {
+            stop_launch_with_blocage(
+                &dir,
+                workspace_id,
+                review_id,
+                locks,
+                message.clone(),
+                |record| emit_correction_updated(app, record),
+                |alerte| emit_correction_alert(app, review_id, alerte),
+            )?;
+            return Err(message);
+        }
+    };
     dev_dispatch_plan_with(
         &dir,
         workspace_id,
         review_id,
         locks,
+        settings.retry_delay_ms,
         |plan| {
             app.emit(CORRECTION_DISPATCH_EVENT, plan)
                 .map_err(|err| err.to_string())
@@ -2798,10 +2773,7 @@ fn control_blocking_count(dir: &Path, control_review_id: &str) -> Result<u32, St
     crate::review_comments::blocking_comment_count(&control_folder(dir, control_review_id))
 }
 
-const DECISION_OPEN: &str = "[[swarmify:decision]]";
-const DECISION_CLOSE: &str = "[[/swarmify:decision]]";
-
-/// Demande de décision lue dans la sortie d'un agent (research.md section 8).
+/// Demande de décision d'un agent, validée depuis son fichier de résultat (research.md section 8).
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct DecisionRequest {
     pub question: String,
@@ -2822,48 +2794,6 @@ struct DecisionBlock {
 struct DecisionOptionBlock {
     id: String,
     libelle: String,
-}
-
-/// Lit l'unique bloc de décision d'une sortie d'agent. Sans bloc, il n'y a pas de décision (`None`).
-pub(crate) fn parse_decision_block(body: &str) -> Result<Option<DecisionRequest>, String> {
-    let mut blocks: Vec<String> = Vec::new();
-    let mut open: Option<String> = None;
-    for line in body.lines() {
-        match line.trim() {
-            DECISION_OPEN => {
-                if open.is_some() {
-                    return Err("bloc de décision imbriqué".to_string());
-                }
-                open = Some(String::new());
-            }
-            DECISION_CLOSE => {
-                let content = open
-                    .take()
-                    .ok_or_else(|| "fin de bloc de décision sans début".to_string())?;
-                blocks.push(content);
-            }
-            _ => {
-                if let Some(content) = open.as_mut() {
-                    content.push_str(line);
-                    content.push('\n');
-                }
-            }
-        }
-    }
-    if open.is_some() {
-        return Err("bloc de décision non fermé".to_string());
-    }
-    match blocks.as_slice() {
-        [] => Ok(None),
-        [content] => parse_decision_json(content).map(Some),
-        _ => Err(format!("{} blocs de décision, un seul attendu", blocks.len())),
-    }
-}
-
-fn parse_decision_json(body: &str) -> Result<DecisionRequest, String> {
-    let block: DecisionBlock = serde_json::from_str(body)
-        .map_err(|err| format!("bloc de décision invalide : {err}"))?;
-    validate_decision_block(block)
 }
 
 fn validate_decision_block(block: DecisionBlock) -> Result<DecisionRequest, String> {
@@ -3648,7 +3578,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use serde_json::Value;
 
@@ -3662,11 +3592,10 @@ mod tests {
         PrState, RETRY_DELAY_MS, TRIAGE_FILE, Tache, TaskState,
         TaskResult, apply_task_result, base_correction_inputs, base_correction_settings,
         check_resume, clear_blocage_on_close,
-        commit_dev_task,
         correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
         ensure_correction_worktree,
-        control_review_event, control_review_id, correction_branch,
-        complete_record, dev_commit_message, finish_merge, git_stdout, head_step, GateStep,
+        control_review_id, correction_branch,
+        complete_record, finish_merge, git_stdout, head_step, GateStep,
         HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
         dev_agents_for, dev_dispatch_plan_with, parse_dev_plan, TriageOutcome,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
@@ -3676,17 +3605,17 @@ mod tests {
         read_triage, record_control_review_outcome_with,
         record_task_result_with, read_task_result_in, record_dev_failures_with, report_control_review_failure_with, stop_with_blocage,
         report_dev_dispatch_refusal_with, report_late_commit_with,
-        report_dispatch_with, answer_decision_with, apply_control_gate_decision, parse_decision_block,
+        report_dispatch_with, answer_decision_with, apply_control_gate_decision,
         raise_decision, open_task_decision, TaskOutcome,
         resume_correction_with,
         retry_with_pause, start_correction_with, start_control_review, mark_task_running, start_task_with, triage_constats,
-        update_review_json_locked, validate_dispatch_plan, with_pr_lock,
+        validate_dispatch_plan, with_pr_lock,
         with_single_retry, write_correction_record,
     };
     use crate::review_comments::write_control_publication_source;
     use crate::review_merge::{MergeDecision, StepOutcome, StopReason};
 
-    use crate::reviews::{PrRef, ReviewLocks, Severity, read_review_record, with_review_lock};
+    use crate::reviews::{PrRef, Severity};
 
     struct TempDir(PathBuf);
 
@@ -3769,70 +3698,6 @@ mod tests {
   "failedReviewers": [],
   "dismissed": false
 }"#;
-
-    #[test]
-    fn review_json_update_applies_closure_and_persists_it() {
-        let dir = TempDir::new("review-update");
-        fs::write(dir.0.join("review.json"), REVIEW_JSON).unwrap();
-        let locks = ReviewLocks::default();
-
-        let record = update_review_json_locked(&locks, "rev-1", &dir.0, |record| {
-            record.reviewed_commit = Some("abc123".into());
-            Ok(())
-        })
-        .unwrap();
-
-        assert_eq!(record.reviewed_commit.as_deref(), Some("abc123"));
-        let persisted = read_review_record(&dir.0).unwrap();
-        assert_eq!(persisted.reviewed_commit.as_deref(), Some("abc123"));
-    }
-
-    #[test]
-    fn review_json_update_waits_for_the_review_lock_holder() {
-        let hold = Duration::from_millis(100);
-        let dir = TempDir::new("review-update-lock");
-        fs::write(dir.0.join("review.json"), REVIEW_JSON).unwrap();
-        let locks = ReviewLocks::default();
-        let (held_tx, held_rx) = mpsc::channel();
-
-        thread::scope(|scope| {
-            let holder = scope.spawn(|| {
-                with_review_lock(&locks, "rev-1", || {
-                    held_tx.send(()).unwrap();
-                    thread::sleep(hold);
-                    Instant::now()
-                })
-            });
-            held_rx.recv().unwrap();
-            let started = Instant::now();
-            update_review_json_locked(&locks, "rev-1", &dir.0, |record| {
-                record.dismissed = true;
-                Ok(())
-            })
-            .unwrap();
-            let finished = Instant::now();
-            let released = holder.join().unwrap();
-
-            assert!(finished >= released);
-            assert!(started.elapsed() >= hold - Duration::from_millis(20));
-        });
-    }
-
-    #[test]
-    fn review_json_update_refuses_invalid_id_before_locking() {
-        let dir = TempDir::new("review-update-invalid");
-        let locks = ReviewLocks::default();
-        let called = Cell::new(false);
-
-        let result = update_review_json_locked(&locks, "../escape", &dir.0, |_| {
-            called.set(true);
-            Ok(())
-        });
-
-        assert!(result.is_err());
-        assert!(!called.get());
-        assert!(!dir.0.join("review.json").exists());
-    }
 
     #[test]
     fn correction_record_round_trips_with_camel_case_and_french_states() {
@@ -4305,7 +4170,7 @@ mod tests {
         let locks = CorrectionLocks::default();
 
         let mut emitted = Vec::new();
-        let plan = dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, |plan| {
+        let plan = dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, RETRY_DELAY_MS, |plan| {
             emitted.push(plan.kind);
             Ok(())
         }, |_| Ok(()), |_| Ok(()))
@@ -4330,7 +4195,7 @@ mod tests {
         record.state = CorrectionState::Pending;
         write_correction_record(&dir, &record).unwrap();
         let mut refused_emits = 0;
-        let err = dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, |_| {
+        let err = dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, RETRY_DELAY_MS, |_| {
             refused_emits += 1;
             Ok(())
         }, |_| Ok(()), |_| Ok(()))
@@ -4372,6 +4237,7 @@ mod tests {
             "ws-1",
             "rev-1",
             &CorrectionLocks::default(),
+            RETRY_DELAY_MS,
             |_| Ok(()),
             |_| Ok(()),
             |_| Ok(()),
@@ -4426,6 +4292,7 @@ mod tests {
             "ws-1",
             "rev-1",
             &locks,
+            RETRY_DELAY_MS,
             |_| {
                 emitted += 1;
                 Ok(())
@@ -4482,9 +4349,23 @@ mod tests {
         write_correction_record(&dir, &record).unwrap();
         let locks = CorrectionLocks::default();
 
-        let plan = dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(()))
-            .unwrap();
+        let mut updated = 0;
+        let plan = dev_dispatch_plan_with(
+            &dir,
+            "ws-1",
+            "rev-1",
+            &locks,
+            RETRY_DELAY_MS,
+            |_| Ok(()),
+            |_| {
+                updated += 1;
+                Ok(())
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
 
+        assert_eq!(updated, 1);
         assert_eq!(plan.kind, DispatchKind::Dev);
         assert_eq!(
             plan.agents.iter().map(|agent| agent.name.as_str()).collect::<Vec<_>>(),
@@ -4634,6 +4515,7 @@ mod tests {
             "ws-1",
             "rev-1",
             &CorrectionLocks::default(),
+            RETRY_DELAY_MS,
             |_| {
                 emitted += 1;
                 Ok(())
@@ -5633,39 +5515,32 @@ mod tests {
   ]
 }"#;
 
-    fn decision_output(body: &str) -> String {
-        format!("sortie de l'agent\n[[swarmify:decision]]\n{body}\n[[/swarmify:decision]]\nfin\n")
+    fn decision_from(body: &str) -> Result<super::DecisionRequest, String> {
+        let block: super::DecisionBlock =
+            serde_json::from_str(body).map_err(|err| err.to_string())?;
+        super::validate_decision_block(block)
     }
 
     fn decision_request() -> super::DecisionRequest {
-        parse_decision_block(&decision_output(DECISION_BODY))
-            .unwrap()
-            .unwrap()
+        decision_from(DECISION_BODY).unwrap()
     }
 
     #[test]
-    fn decision_block_parses_one_block_and_reads_none_without_it() {
+    fn decision_block_validates_the_agent_payload() {
         let request = decision_request();
         assert_eq!(request.question, "Quelle option ?");
         assert_eq!(request.explication, "Deux correctifs possibles.");
         assert_eq!(request.options.len(), 2);
-        assert_eq!(parse_decision_block("aucun bloc").unwrap(), None);
     }
 
     #[test]
     fn malformed_decision_blocks_are_refused() {
         let one_option = r#"{"question":"Q","explication":"","options":[{"id":"a","libelle":"A"}]}"#;
-        assert!(parse_decision_block(&decision_output(one_option)).is_err());
+        assert!(decision_from(one_option).is_err());
         let duplicate = r#"{"question":"Q","explication":"","options":[{"id":"a","libelle":"A"},{"id":" a ","libelle":"B"}]}"#;
-        assert!(parse_decision_block(&decision_output(duplicate)).is_err());
+        assert!(decision_from(duplicate).is_err());
         let unknown_key = r#"{"question":"Q","explication":"","options":[{"id":"a","libelle":"A"},{"id":"b","libelle":"B"}],"extra":1}"#;
-        assert!(parse_decision_block(&decision_output(unknown_key)).is_err());
-        let two_blocks = format!(
-            "{}{}",
-            decision_output(DECISION_BODY),
-            decision_output(DECISION_BODY)
-        );
-        assert!(parse_decision_block(&two_blocks).is_err());
+        assert!(decision_from(unknown_key).is_err());
     }
 
     #[test]
@@ -6247,37 +6122,6 @@ mod tests {
         assert_eq!(record.triage[0].status, ConstatStatus::Fixed);
     }
 
-    #[test]
-    fn dev_commit_message_uses_the_agent_prefix_and_refuses_bad_input() {
-        assert_eq!(
-            dev_commit_message("dev-1", "  corrige la marge  ").unwrap(),
-            "[dev: dev-1] corrige la marge"
-        );
-        assert!(dev_commit_message("dev 1", "corrige").is_err());
-        assert!(dev_commit_message("dev-1", "   ").is_err());
-        assert!(dev_commit_message("dev-1", "corrige\nencore").is_err());
-    }
-
-    #[test]
-    fn commit_dev_task_commits_the_worktree_and_refuses_an_empty_change() {
-        let dir = TempDir::new("commit-dev-task");
-        git_stdout(&dir.0, &["init", "-q"]).unwrap();
-        git_stdout(&dir.0, &["config", "user.email", "dev@example.com"]).unwrap();
-        git_stdout(&dir.0, &["config", "user.name", "Dev"]).unwrap();
-        fs::write(dir.0.join("a.txt"), "un\n").unwrap();
-
-        let sha = commit_dev_task(&dir.0, "dev-1", "corrige la marge").unwrap();
-        assert_eq!(git_stdout(&dir.0, &["rev-parse", "HEAD"]).unwrap().trim(), sha);
-        assert_eq!(
-            git_stdout(&dir.0, &["log", "-1", "--format=%s"]).unwrap().trim(),
-            "[dev: dev-1] corrige la marge"
-        );
-        assert_eq!(
-            commit_dev_task(&dir.0, "dev-1", "rien de neuf").unwrap_err(),
-            "rien à committer dans le worktree de correction"
-        );
-    }
-
     fn write_task_result(dir: &Path, result: &TaskResult) {
         fs::create_dir_all(dir.join(RESULTS_DIR)).unwrap();
         let json = serde_json::to_string(result).unwrap();
@@ -6293,7 +6137,9 @@ mod tests {
         git_stdout(&worktree, &["config", "user.email", "dev@example.com"]).unwrap();
         git_stdout(&worktree, &["config", "user.name", "Dev"]).unwrap();
         fs::write(worktree.join("a.txt"), "un\n").unwrap();
-        let sha = commit_dev_task(&worktree, "dev-1", "corrige la marge").unwrap();
+        git_stdout(&worktree, &["add", "-A"]).unwrap();
+        git_stdout(&worktree, &["commit", "-q", "-m", "[dev: dev-1] corrige la marge"]).unwrap();
+        let sha = git_stdout(&worktree, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
         let done = |agent: &str, commit: &str| TaskResult {
             task_id: "tache-c1".into(),
             agent: agent.into(),

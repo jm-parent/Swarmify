@@ -1,9 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BoardStore, CardSignal } from "../../boardStore";
+import { sessionForCard } from "../../terminal/ptyBridge";
+import { ptySubmitConfirmed } from "../../terminal/submit";
 import type { AlerteOption, CorrectionRecord, TacheState } from "./types";
 
 const DEV_POLL_MS = 2000;
 export const DEV_TURN_TIMEOUT_MS = 60 * 60 * 1000;
+// Délai par défaut avant la relance unique d'un dev (FR-035), quand le plan n'en porte pas.
+export const DEV_RETRY_DELAY_MS = 2000;
 
 // Forme de `TaskResult` côté Rust (camelCase).
 export interface TaskResultInput {
@@ -83,8 +87,9 @@ export function turnTimedOut(startedAt: number, now: number, timeoutMs: number =
 
 // Scrute la carte dev jusqu'à la fin de son tour, sa fermeture, son erreur ou le délai, puis appelle onEnd une seule fois.
 // onEnd reçoit `true` seulement au délai : la carte est alors encore vivante.
-export function watchDevTurn(store: BoardStore, cardId: string, onEnd: (timedOut: boolean) => Promise<void>): void {
-  let runningAt: number | undefined;
+// `since` : instant d'envoi d'une relance, pour ne pas manquer un tour plus court que le premier poll.
+export function watchDevTurn(store: BoardStore, cardId: string, onEnd: (timedOut: boolean) => Promise<void>, since?: number): void {
+  let runningAt: number | undefined = since;
   const startedAt = Date.now();
   const tick = () => {
     const state = store.getState();
@@ -104,7 +109,64 @@ export function watchDevTurn(store: BoardStore, cardId: string, onEnd: (timedOut
   setTimeout(tick, DEV_POLL_MS);
 }
 
+// Une carte encore suivie n'a pas été arrêtée par une décision entre-temps.
+function isTracked(workspaceId: string, reviewId: string, cardId: string): boolean {
+  return liveCards.get(reviewKey(workspaceId, reviewId))?.has(cardId) ?? false;
+}
+
+async function readOutcome(workspaceId: string, reviewId: string, taskId: string): Promise<TaskOutcome | null> {
+  return invoke<TaskOutcome | null>("read_task_result", { workspaceId, reviewId, taskId }).catch(() => null);
+}
+
+// Tâches sans résultat vérifiable ou en échec. Une décision en attente ne se relance pas : elle arrête la correction.
+export async function failedTasks(workspaceId: string, reviewId: string, taskIds: string[]): Promise<string[]> {
+  const failed: string[] = [];
+  for (const taskId of taskIds) {
+    const outcome = await readOutcome(workspaceId, reviewId, taskId);
+    if (outcome?.kind === "decision") return [];
+    if (outcome?.kind !== "result" || outcome.state === "échec") failed.push(taskId);
+  }
+  return failed;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function retryLine(taskIds: string[]): string {
+  return `Relance : la tâche ${taskIds.join(", ")} n'a pas de résultat vérifiable. Reprends-la, puis écris son résultat comme le demande ton brief.`;
+}
+
+// Relance unique (FR-035) : les tâches sans résultat vérifiable repartent après retryDelayMs.
+// Renvoie l'instant d'envoi, ou undefined si rien n'est relancé (rien à relancer, carte arrêtée ou morte, envoi refusé).
+export async function relaunchFailedTasks(
+  store: BoardStore,
+  workspaceId: string,
+  reviewId: string,
+  cardId: string,
+  taskIds: string[],
+  retryDelayMs: number,
+): Promise<number | undefined> {
+  const failed = await failedTasks(workspaceId, reviewId, taskIds);
+  if (failed.length === 0) return undefined;
+  await sleep(retryDelayMs);
+  const node = store.getState().nodes.find((n) => n.id === cardId);
+  const session = sessionForCard(cardId);
+  if (!isTracked(workspaceId, reviewId, cardId) || !node || node.data.status === "error" || !session) return undefined;
+  const sentAt = Date.now();
+  const taken = (since: number) => {
+    const signal = store.getState().signals[cardId];
+    return signal?.state === "running" && signal.at >= since;
+  };
+  try {
+    await ptySubmitConfirmed(session, retryLine(failed), taken);
+    return sentAt;
+  } catch (err) {
+    console.error(`Relance de ${cardId} non envoyée : ${err}`);
+    return undefined;
+  }
+}
+
 // Suit le tour d'une carte dev et enregistre ses résultats à la fin, sauf si une décision l'a arrêtée entre-temps.
+// Un tour sans résultat vérifiable est relancé une fois ; un délai n'est pas relancé.
 // Après un délai, la carte reste vivante : on la suit jusqu'à son arrêt pour signaler un commit tardif.
 export function watchDevCard(
   store: BoardStore,
@@ -113,15 +175,25 @@ export function watchDevCard(
   agent: string,
   cardId: string,
   taskIds: string[],
+  retryDelayMs: number = DEV_RETRY_DELAY_MS,
 ): void {
   trackDevCard(workspaceId, reviewId, cardId, store);
-  watchDevTurn(store, cardId, async (timedOut) => {
+  const onTurnEnd = async (timedOut: boolean, relaunchedAt?: number): Promise<void> => {
+    if (!isTracked(workspaceId, reviewId, cardId)) return;
+    if (!timedOut && relaunchedAt === undefined) {
+      const sentAt = await relaunchFailedTasks(store, workspaceId, reviewId, cardId, taskIds, retryDelayMs);
+      if (sentAt !== undefined) {
+        watchDevTurn(store, cardId, (again) => onTurnEnd(again, sentAt), sentAt);
+        return;
+      }
+    }
     if (!untrackDevCard(workspaceId, reviewId, cardId)) return;
     const failed = await recordDevResults(workspaceId, reviewId, agent, taskIds);
     if (timedOut && failed.length > 0) {
       watchDevTurn(store, cardId, () => reportLateCommits(workspaceId, reviewId, failed));
     }
-  });
+  };
+  watchDevTurn(store, cardId, (timedOut) => onTurnEnd(timedOut));
 }
 
 // Enregistre en une fois les échecs sans résultat vérifiable : un tour terminé sans fichier ne prouve rien.
