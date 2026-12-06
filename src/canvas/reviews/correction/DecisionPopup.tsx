@@ -10,14 +10,19 @@ const FOCUSABLE =
 
 function trapTab(e: KeyboardEvent, card: HTMLElement) {
   const focusables = card.querySelectorAll<HTMLElement>(FOCUSABLE);
-  if (focusables.length === 0) return;
+  if (focusables.length === 0) {
+    e.preventDefault();
+    card.focus();
+    return;
+  }
   const first = focusables[0];
   const last = focusables[focusables.length - 1];
   const active = document.activeElement;
-  if (e.shiftKey && (active === first || !card.contains(active))) {
+  const outside = active === card || !card.contains(active);
+  if (e.shiftKey && (active === first || outside)) {
     e.preventDefault();
     last.focus();
-  } else if (!e.shiftKey && (active === last || !card.contains(active))) {
+  } else if (!e.shiftKey && (active === last || outside)) {
     e.preventDefault();
     first.focus();
   }
@@ -38,19 +43,37 @@ type DecisionScope = { stopped: boolean; events: number };
 // Rendu dans le body : les nœuds du canvas sont transformés, ce qui casserait un positionnement fixe.
 export function DecisionPopup({ workspaceId, reviewId }: DecisionPopupProps) {
   const [alerte, setAlerte] = useState<Alerte | null>(null);
-  const [answering, setAnswering] = useState(false);
+  const [pendingOptionId, setPendingOptionId] = useState<string | null>(null);
   const [answerError, setAnswerError] = useState<string | null>(null);
   const shownRef = useRef<Alerte | null>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const messageId = useId();
+  const answering = pendingOptionId !== null;
 
   // Une réponse en vol ne doit pas toucher une popup ouverte depuis (identité de l'alerte comparée).
   const display = useCallback((next: Alerte | null) => {
+    if (next !== null && shownRef.current === null) {
+      const active = document.activeElement;
+      returnFocusRef.current = active instanceof HTMLElement ? active : null;
+    }
     shownRef.current = next;
     setAlerte(next);
-    setAnswering(false);
+    setPendingOptionId(null);
     setAnswerError(null);
   }, []);
+
+  const close = useCallback(() => {
+    const target = returnFocusRef.current;
+    returnFocusRef.current = null;
+    display(null);
+    if (target?.isConnected) target.focus();
+  }, [display]);
+
+  useEffect(() => {
+    if (answering) cardRef.current?.focus();
+  }, [answering]);
 
   useEffect(() => {
     const scope: DecisionScope = { stopped: false, events: 0 };
@@ -73,7 +96,7 @@ export function DecisionPopup({ workspaceId, reviewId }: DecisionPopupProps) {
     listenCorrectionUpdated((next) => {
       if (scope.stopped || next.reviewId !== reviewId) return;
       scope.events += 1;
-      if (alerteDecisionOuverte(next) === undefined) display(null);
+      if (alerteDecisionOuverte(next) === undefined) close();
     }).then(
       (fn) => {
         if (scope.stopped) fn();
@@ -97,71 +120,89 @@ export function DecisionPopup({ workspaceId, reviewId }: DecisionPopupProps) {
       unlistenAlerts?.();
       unlistenUpdated?.();
     };
-  }, [workspaceId, reviewId, display]);
+  }, [workspaceId, reviewId, display, close]);
 
   useEffect(() => {
     if (alerte === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") display(null);
+      if (e.key === "Escape" && !answering) close();
       if (e.key === "Tab" && cardRef.current) trapTab(e, cardRef.current);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [alerte, display]);
+  }, [alerte, answering, close]);
 
   function choose(target: Alerte, option: AlerteOption) {
     if (answering) return;
-    setAnswering(true);
+    setPendingOptionId(option.id);
     setAnswerError(null);
     answerDecision(workspaceId, reviewId, option.id).then(
       () => {
-        if (shownRef.current === target) display(null);
+        if (shownRef.current === target) close();
       },
       (err: unknown) => {
         console.error("Réponse à la décision impossible :", err);
         if (shownRef.current !== target) return;
-        setAnswering(false);
-        setAnswerError(err instanceof Error ? err.message : String(err));
+        setPendingOptionId(null);
+        setAnswerError(`Réponse impossible : ${err instanceof Error ? err.message : String(err)}`);
       },
     );
   }
 
   if (alerte === null) return null;
 
+  const options = alerte.options ?? [];
+
   return createPortal(
-    <div className="confirm-veil" onMouseDown={() => display(null)}>
+    <div
+      className="confirm-veil"
+      onMouseDown={() => {
+        if (!answering) close();
+      }}
+    >
       <div
         ref={cardRef}
-        className="confirm-card"
-        role="dialog"
+        className="confirm-card decision-card"
+        role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={messageId}
         aria-busy={answering}
+        tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()}
       >
         <h2 id={titleId} className="confirm-title">
           Décision demandée
         </h2>
-        <p className="confirm-message">{alerte.message}</p>
-        {alerte.question && <p className="confirm-message">{alerte.question}</p>}
+        {alerte.question && <p className="decision-question">{alerte.question}</p>}
+        <p id={messageId} className="confirm-message">
+          {alerte.message}
+        </p>
         {answerError && (
           <p role="alert" className="report-message report-error">
             {answerError}
           </p>
         )}
-        <div className="confirm-actions">
-          {(alerte.options ?? []).map((option) => (
+        <div className="confirm-actions decision-actions">
+          {options.map((option, index) => (
             <button
               key={option.id}
               type="button"
               className="confirm-secondary"
               disabled={answering}
+              autoFocus={index === 0}
               onClick={() => choose(alerte, option)}
             >
-              {option.libelle}
+              {pendingOptionId === option.id ? "Envoi…" : option.libelle}
             </button>
           ))}
-          <button type="button" className="confirm-cancel" disabled={answering} onClick={() => display(null)} autoFocus>
+          <button
+            type="button"
+            className="confirm-cancel"
+            disabled={answering}
+            autoFocus={options.length === 0}
+            onClick={() => close()}
+          >
             Fermer
           </button>
         </div>

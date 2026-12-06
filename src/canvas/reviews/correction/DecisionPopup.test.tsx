@@ -74,7 +74,7 @@ describe("DecisionPopup", () => {
   }
 
   function dialog(): HTMLElement | null {
-    return document.body.querySelector<HTMLElement>('[role="dialog"]');
+    return document.body.querySelector<HTMLElement>('[role="alertdialog"]');
   }
 
   function buttonLabelled(label: string): HTMLButtonElement {
@@ -138,7 +138,7 @@ describe("DecisionPopup", () => {
     await act(async () => buttonLabelled("Non").click());
 
     const alert = document.body.querySelector('[role="alert"]');
-    expect(alert?.textContent).toBe("Décision déjà tranchée");
+    expect(alert?.textContent).toBe("Réponse impossible : Décision déjà tranchée");
     expect(dialog()).not.toBeNull();
     expect(buttonLabelled("Oui, migrer").disabled).toBe(false);
     expect(buttonLabelled("Non").disabled).toBe(false);
@@ -150,5 +150,35 @@ describe("DecisionPopup", () => {
     await render();
 
     expect(dialog()).toBeNull();
+  });
+
+  it("pendant un envoi, Échap ne ferme pas la popup et les boutons sont désactivés", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(record({ alertes: [DECISION] }));
+    let resolveAnswer: (value: CorrectionRecord) => void = () => {};
+    vi.mocked(answerDecision).mockReturnValue(
+      new Promise<CorrectionRecord>((resolve) => {
+        resolveAnswer = resolve;
+      }),
+    );
+    await render();
+
+    await act(async () => buttonLabelled("Oui, migrer").click());
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+
+    const card = dialog();
+    expect(card).not.toBeNull();
+    const buttons = Array.from(card?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+    expect(buttons.length).toBeGreaterThan(0);
+    expect(buttons.every((button) => button.disabled)).toBe(true);
+
+    await act(async () => resolveAnswer(record()));
+  });
+
+  it("donne le focus à la première option à l'ouverture, pas au bouton Fermer", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(record({ alertes: [DECISION] }));
+
+    await render();
+
+    expect(document.activeElement).toBe(buttonLabelled("Oui, migrer"));
   });
 });

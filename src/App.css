@@ -2130,6 +2130,36 @@ body,
   grid-column: 1 / -1;
 }
 
+/* Popup de décision : question en premier, une option par ligne, libellés qui se retournent à la ligne. */
+.confirm-card.decision-card {
+  width: min(375px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.decision-question {
+  margin: 0 0 8px;
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.confirm-actions.decision-actions {
+  flex-direction: column;
+}
+
+.confirm-actions.decision-actions button {
+  flex: none;
+  white-space: normal;
+  text-align: center;
+}
+
+.decision-card button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .provider-tip code {
   font-family: var(--font-mono);
   font-size: 11px;
