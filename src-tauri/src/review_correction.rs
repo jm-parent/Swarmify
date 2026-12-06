@@ -291,20 +291,20 @@ impl CorrectionRecord {
     /// Ouvre un cycle sur `head_sha` ; un nouveau head remet le compteur à zéro (FR-032).
     /// Renvoie `false` au-delà de la limite : l'appelant passe alors à `arrêtée` avec une alerte `blocage` (FR-025).
     pub fn begin_cycle(&mut self, head_sha: &str) -> bool {
-        if !self.continue_cycle(head_sha) {
+        self.continue_cycle(head_sha);
+        if self.cycles >= CYCLE_LIMIT {
             return false;
         }
         self.cycles += 1;
         true
     }
 
-    /// Poursuit le cycle en cours sur `head_sha` sans le compter (relance après décision, FR-016) ; même reset de tête que `begin_cycle`.
-    pub fn continue_cycle(&mut self, head_sha: &str) -> bool {
+    /// Poursuit le cycle ouvert sur `head_sha` sans le compter (relance après décision, FR-016) ; un nouveau head remet le compteur à zéro.
+    pub fn continue_cycle(&mut self, head_sha: &str) {
         if self.head_sha != head_sha {
             self.head_sha = head_sha.into();
             self.cycles = 0;
         }
-        self.cycles < CYCLE_LIMIT
     }
 }
 
@@ -1079,7 +1079,8 @@ fn report_dispatch_with(
             DispatchOutcome::Started => {
                 let head = reviewed_commit(dir)?;
                 let started = if continuation {
-                    record.continue_cycle(&head)
+                    record.continue_cycle(&head);
+                    true
                 } else {
                     record.begin_cycle(&head)
                 };
@@ -2293,6 +2294,8 @@ pub(crate) fn answer_decision_with(
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        let original_record = fs::read_to_string(dir.join(CORRECTION_FILE))
+            .map_err(|err| format!("correction.json illisible : {err}"))?;
         let (agent, section) = apply_decision_answer(&mut record, option_id, now_ms())?;
         let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
         validate_dispatch_plan(&plan.agents)?;
@@ -2301,15 +2304,26 @@ pub(crate) fn answer_decision_with(
             .map_err(|err| format!("brief de l'agent illisible : {err}"))?;
         write_atomic(&brief, &format!("{original}{section}"))?;
         if let Err(err) = write_correction_record(dir, &record) {
-            if let Err(restore) = write_atomic(&brief, &original) {
-                eprintln!("brief non restauré {} : {restore}", brief.display());
+            restore_brief(&brief, &original);
+            return Err(err);
+        }
+        if let Err(err) = emit_dispatch(&plan) {
+            restore_brief(&brief, &original);
+            if let Err(restore) = write_atomic(&dir.join(CORRECTION_FILE), &original_record) {
+                eprintln!("correction non restaurée {} : {restore}", dir.display());
             }
             return Err(err);
         }
-        log_emit_failure("plan de dispatch", emit_dispatch(&plan));
         log_emit_failure("correction", emit_updated(&record));
         Ok(record)
     })?
+}
+
+/// Remet le brief de l'agent décideur dans son état d'avant la réponse.
+fn restore_brief(brief: &Path, original: &str) {
+    if let Err(restore) = write_atomic(brief, original) {
+        eprintln!("brief non restauré {} : {restore}", brief.display());
+    }
 }
 
 fn read_correction_in(dir: &Path) -> Result<Option<CorrectionRecord>, String> {
@@ -3965,11 +3979,31 @@ mod tests {
             emitted.set(emitted.get() + 1);
             Ok(())
         });
-        assert!(refused.is_err());
+        assert!(refused.unwrap_err().contains("brief de l'agent illisible"));
         assert_eq!(emitted.get(), 0);
         let stored = read_correction_record(&dir.0).unwrap();
         assert_eq!(stored.state, CorrectionState::Alert);
         assert_eq!(stored.alertes[0].reponse, None);
+    }
+
+    #[test]
+    fn answer_rolls_back_when_the_dispatch_emit_fails() {
+        let dir = TempDir::new("decision-emit-fails");
+        let locks = CorrectionLocks::default();
+        write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
+        let brief = write_brief(&dir.0, "orchestrateur");
+
+        let refused = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| {
+            Err("émission refusée".into())
+        });
+
+        assert_eq!(refused.unwrap_err(), "émission refusée");
+        let stored = read_correction_record(&dir.0).unwrap();
+        assert_eq!(stored.state, CorrectionState::Alert);
+        assert_eq!(stored.alertes[0].reponse, None);
+        assert!(!stored.relance_decision);
+        assert_eq!(stored, alert_waiting_for_answer());
+        assert_eq!(fs::read_to_string(&brief).unwrap(), "# Brief\n");
     }
 
     #[test]
@@ -3998,6 +4032,37 @@ mod tests {
         assert_eq!(running.cycles, 1);
         assert_eq!(running.state, CorrectionState::Running);
         assert!(!running.relance_decision);
+    }
+
+    #[test]
+    fn decision_relaunch_at_the_cycle_limit_continues_the_cycle() {
+        let dir = TempDir::new("decision-continue-limit");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        let mut record = alert_waiting_for_answer();
+        record.cycles = CYCLE_LIMIT;
+        write_correction_record(&dir.0, &record).unwrap();
+        write_brief(&dir.0, "orchestrateur");
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| Ok(())).unwrap();
+
+        let running = report_dispatch_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DispatchOutcome::Started,
+            None,
+            |_| Ok(()),
+            |_| panic!("une relance de décision à la limite n'ouvre pas de blocage"),
+        )
+        .unwrap();
+
+        assert_eq!(running.state, CorrectionState::Running);
+        assert_eq!(running.cycles, CYCLE_LIMIT);
+        assert!(running
+            .alertes
+            .iter()
+            .all(|alerte| alerte.kind != AlerteKind::Blocage));
     }
 
     #[test]
