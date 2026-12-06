@@ -38,6 +38,7 @@ fn main() {
             "close_review",
             "create_review",
             "read_review_plan",
+            "record_review_reviewers",
             "review_files_exist",
             "prepare_review_worktree",
             "check_review_worktree",

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::windows::process::CommandExt;
@@ -5,14 +6,17 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::github::{
     CREATE_NO_WINDOW, GithubError, GithubErrorKind, classify_gh_error, is_valid_name, origin_url,
     parse_github_remote, run_gh,
 };
-use crate::reviews::{ReviewLocks, record_reviewed_commit, review_dir};
+use crate::hooks::write_atomic;
+use crate::reviews::{
+    ReviewLocks, record_reviewed_commit, review_dir, is_valid_reviewer_name,
+};
 use crate::workspaces::workspace_dir;
 
 #[tauri::command]
@@ -32,6 +36,69 @@ fn read_review_plan_in(dir: &Path) -> Result<Option<String>, String> {
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
         Err(err) => Err(format!("plan.json illisible : {err}")),
     }
+}
+
+const REVIEWERS_FILE: &str = "reviewers.json";
+const REVIEWERS_VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+struct ReviewersFile {
+    version: u32,
+    reviewers: Vec<String>,
+}
+
+// Écrit par le front une fois le plan des reviewers validé, avant le lancement de la revue : la correction
+// s'en sert pour accepter ou refuser les commentaires de `commentaires.json`.
+#[tauri::command]
+pub fn record_review_reviewers(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    reviewers: Vec<String>,
+) -> Result<(), String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    record_review_reviewers_in(&dir, &reviewers)
+}
+
+fn record_review_reviewers_in(dir: &Path, reviewers: &[String]) -> Result<(), String> {
+    if reviewers.is_empty() {
+        return Err("Aucun reviewer à enregistrer.".into());
+    }
+    let mut seen = HashSet::new();
+    for name in reviewers {
+        if !is_valid_reviewer_name(name) {
+            return Err(format!("Nom de reviewer invalide : {name}"));
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(format!("Reviewer en double : {name}"));
+        }
+    }
+    let file = ReviewersFile {
+        version: REVIEWERS_VERSION,
+        reviewers: reviewers.to_vec(),
+    };
+    let body = serde_json::to_string_pretty(&file).map_err(|err| err.to_string())?;
+    write_atomic(&dir.join(REVIEWERS_FILE), &body)
+}
+
+// Une liste absente ou illisible est une erreur : sans elle, les commentaires ne peuvent pas être vérifiés.
+pub(crate) fn read_review_reviewers(dir: &Path) -> Result<Vec<String>, String> {
+    let raw = match fs::read_to_string(dir.join(REVIEWERS_FILE)) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            return Err("reviewers.json absent : liste des reviewers inconnue.".into());
+        }
+        Err(err) => return Err(format!("reviewers.json illisible : {err}")),
+    };
+    let file: ReviewersFile =
+        serde_json::from_str(&raw).map_err(|err| format!("reviewers.json invalide : {err}"))?;
+    if file.version != REVIEWERS_VERSION {
+        return Err(format!(
+            "version de reviewers.json non prise en charge : {}",
+            file.version
+        ));
+    }
+    Ok(file.reviewers)
 }
 
 #[tauri::command]
@@ -438,8 +505,8 @@ mod tests {
 
     use super::{
         PrHead, bare_cache_path, check_worktree_in, parse_porcelain_paths, parse_pr_head,
-        partial_cache_path, pr_markdown, read_review_plan_in, remote_points_to,
-        review_files_exist_in, validate_pr_ref,
+        partial_cache_path, pr_markdown, read_review_plan_in, read_review_reviewers,
+        record_review_reviewers_in, remote_points_to, review_files_exist_in, validate_pr_ref,
     };
     use serde_json::{Value, json};
     use std::process::Command;
@@ -475,6 +542,31 @@ mod tests {
         let body = "{\"version\":";
         fs::write(dir.0.join("plan.json"), body).unwrap();
         assert_eq!(read_review_plan_in(&dir.0), Ok(Some(body.to_string())));
+    }
+
+    #[test]
+    fn reviewers_round_trip_through_reviewers_file() {
+        let dir = TempDir::new("reviewers-round-trip");
+        let names = vec!["securite".to_string(), "perf".to_string()];
+        record_review_reviewers_in(&dir.0, &names).unwrap();
+        assert_eq!(read_review_reviewers(&dir.0), Ok(names));
+    }
+
+    #[test]
+    fn reviewers_are_refused_when_empty_duplicated_or_invalid() {
+        let dir = TempDir::new("reviewers-refused");
+        assert!(record_review_reviewers_in(&dir.0, &[]).is_err());
+        let duplicated = vec!["perf".to_string(), "perf".to_string()];
+        assert!(record_review_reviewers_in(&dir.0, &duplicated).is_err());
+        let invalid = vec!["../evil".to_string()];
+        assert!(record_review_reviewers_in(&dir.0, &invalid).is_err());
+        assert!(!dir.0.join("reviewers.json").exists());
+    }
+
+    #[test]
+    fn reading_reviewers_fails_when_the_file_is_missing() {
+        let dir = TempDir::new("reviewers-missing");
+        assert!(read_review_reviewers(&dir.0).unwrap_err().contains("absent"));
     }
 
     #[test]

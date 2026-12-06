@@ -12,7 +12,9 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::github::{is_valid_name, run_gh, run_gh_stdin};
 use crate::hooks::{now_ms, write_atomic};
-use crate::review_dispatch::{gh_failure, is_confined_relative, validate_pr_ref};
+use crate::review_dispatch::{
+    gh_failure, is_confined_relative, read_review_reviewers, validate_pr_ref,
+};
 use crate::reviews::{
     PrRef, ReviewLocks, ReviewState, Severity, read_review_record, review_dir, with_review_lock,
 };
@@ -619,6 +621,24 @@ fn comments_view(
         proposals,
         rejected,
         warnings,
+    }
+}
+
+// Propositions valides d'une review, lues sans effet de bord (pas de `settle_publications`) : la correction
+// s'en sert à son démarrage. Un `commentaires.json` absent donne zéro proposition ; illisible, c'est une erreur.
+pub(crate) fn validated_proposals(dir: &Path) -> Result<Vec<Proposal>, String> {
+    if let CommentsFile::Absent = read_comments_file(dir) {
+        return Ok(Vec::new());
+    }
+    let known = read_review_reviewers(dir)?;
+    let publications = read_publications(dir)?;
+    let view = comments_view(dir, &known, &publications, Vec::new());
+    match view.status {
+        CommentsStatus::Ok => Ok(view.proposals),
+        CommentsStatus::Absent => Ok(Vec::new()),
+        CommentsStatus::Illisible => Err(view
+            .status_reason
+            .unwrap_or_else(|| "commentaires.json illisible.".into())),
     }
 }
 

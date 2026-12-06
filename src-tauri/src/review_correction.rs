@@ -14,7 +14,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::github::{CREATE_NO_WINDOW, is_valid_name, run_gh};
 use crate::hooks::{now_ms, write_atomic};
-use crate::review_comments::{control_reviewed_commit, write_control_publication_source};
+use crate::review_comments::{
+    ProposalState, control_reviewed_commit, validated_proposals, write_control_publication_source,
+};
 use crate::review_dispatch::{
     CACHE_LOCK, add_detached_worktree, bare_cache_path, gh_failure, path_str,
     remove_detached_worktree, run_git_scoped, validate_pr_ref,
@@ -1070,6 +1072,27 @@ pub(crate) fn commit_dev_task(
         .to_string())
 }
 
+// Constats de départ : toutes les propositions valides de la review, sauf celles qu'un humain a déjà rejetées.
+// Le tri Retenu/Écarté revient ensuite à l'orchestrateur (`triage.json`).
+fn constats_from_review(dir: &Path) -> Result<Vec<Constat>, String> {
+    let mut seen = HashSet::new();
+    let mut constats = Vec::new();
+    for proposal in validated_proposals(dir)? {
+        if proposal.state == ProposalState::Rejected || !seen.insert(proposal.id.clone()) {
+            continue;
+        }
+        constats.push(Constat {
+            id: proposal.id,
+            severity: proposal.severity,
+            path: proposal.path,
+            line: proposal.line,
+            comment_id: proposal.comment_id,
+            status: ConstatStatus::ToProcess,
+        });
+    }
+    Ok(constats)
+}
+
 /// Émet le plan initial sans rien persister de plus : la correction reste `en attente` jusqu'au
 /// rapport du front. Le cycle n'est compté qu'à `started` (`report_dispatch_with`).
 fn start_correction_with(
@@ -1088,7 +1111,20 @@ fn start_correction_with(
         if record.state != CorrectionState::Pending {
             return Ok(record);
         }
+        if record.triage.is_empty() {
+            match constats_from_review(dir) {
+                Ok(constats) => {
+                    record.triage = constats;
+                    write_correction_record(dir, &record)?;
+                }
+                Err(err) => {
+                    stop_with_blocage(dir, &mut record, err.clone(), None, emit_updated, emit_alert)?;
+                    return Err(err);
+                }
+            }
+        }
         let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
+
         validate_dispatch_plan(&plan.agents)?;
         let mut probe = record.clone();
         if !probe.begin_cycle(&reviewed_commit(dir)?) {
@@ -4325,6 +4361,100 @@ mod tests {
         assert_eq!(started.state, CorrectionState::Pending);
         assert_eq!(started.cycles, 0);
         assert_eq!(read_correction_record(&dir.0).unwrap(), started);
+    }
+
+    fn write_comments(dir: &Path, entries: &[serde_json::Value]) {
+        let body = serde_json::json!({ "version": 1, "comments": entries });
+        fs::write(dir.join("commentaires.json"), body.to_string()).unwrap();
+    }
+
+    fn comment(reviewer: &str, line: u64, body: &str, severity: &str) -> serde_json::Value {
+        serde_json::json!({
+            "reviewer": reviewer,
+            "path": "src/lib.rs",
+            "line": line,
+            "body": body,
+            "severity": severity,
+        })
+    }
+
+    #[test]
+    fn start_builds_constats_from_valid_comments_without_duplicates_or_unknown_reviewers() {
+        let dir = TempDir::new("start-constats");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        fs::write(
+            dir.0.join("reviewers.json"),
+            serde_json::json!({ "version": 1, "reviewers": ["securite", "perf"] }).to_string(),
+        )
+        .unwrap();
+        let blocking = comment("securite", 3, "faille", "bloquant");
+        write_comments(
+            &dir.0,
+            &[
+                blocking.clone(),
+                comment("perf", 9, "lent", "mineur"),
+                blocking,
+                comment("intrus", 4, "hors liste", "mineur"),
+            ],
+        );
+        let locks = CorrectionLocks::default();
+
+        let record = start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(()), || Ok(()))
+            .unwrap();
+
+        let security = crate::review_comments::proposal_id("securite", "src/lib.rs", 3, "faille");
+        let perf = crate::review_comments::proposal_id("perf", "src/lib.rs", 9, "lent");
+        let ids: Vec<&str> = record.triage.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec![security.as_str(), perf.as_str()]);
+        assert_eq!(record.triage[0].severity, Some(Severity::Bloquant));
+        assert!(record.triage.iter().all(|c| c.status == ConstatStatus::ToProcess));
+        assert_eq!(read_correction_record(&dir.0).unwrap().triage, record.triage);
+    }
+
+    #[test]
+    fn start_leaves_out_comments_a_human_rejected() {
+        let dir = TempDir::new("start-rejected");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        fs::write(
+            dir.0.join("reviewers.json"),
+            serde_json::json!({ "version": 1, "reviewers": ["securite"] }).to_string(),
+        )
+        .unwrap();
+        write_comments(
+            &dir.0,
+            &[comment("securite", 3, "faille", "bloquant"), comment("securite", 5, "style", "mineur")],
+        );
+        let rejected_id = crate::review_comments::proposal_id("securite", "src/lib.rs", 5, "style");
+        let publications = serde_json::json!({
+            "version": 1,
+            "publications": {
+                rejected_id: { "state": "rejetée", "reviewedCommit": "", "updatedAt": 1 }
+            }
+        });
+        fs::write(dir.0.join("publications.json"), publications.to_string()).unwrap();
+        let locks = CorrectionLocks::default();
+
+        let record = start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(()), || Ok(()))
+            .unwrap();
+
+        assert_eq!(record.triage.len(), 1);
+        assert_eq!(record.triage[0].line, 3);
+    }
+
+    #[test]
+    fn start_blocks_when_comments_exist_but_the_reviewers_list_is_missing() {
+        let dir = TempDir::new("start-no-reviewers");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        write_comments(&dir.0, &[comment("securite", 3, "faille", "bloquant")]);
+        let locks = CorrectionLocks::default();
+
+        let err = start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(()), || Ok(()))
+            .unwrap_err();
+
+        assert!(err.contains("reviewers.json absent"), "{err}");
+        let saved = read_correction_record(&dir.0).unwrap();
+        assert_eq!(saved.state, CorrectionState::Stopped);
+        assert!(saved.alertes.iter().any(|a| a.kind == AlerteKind::Blocage));
     }
 
     #[test]

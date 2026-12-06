@@ -472,6 +472,11 @@ async function handlePlan(d: Dispatch, raw: string) {
       fail(d, `Plan refusé : brief absent (${missing.join(", ")}).`);
       return;
     }
+    await invoke("record_review_reviewers", {
+      workspaceId: d.workspaceId,
+      reviewId: d.reviewId,
+      reviewers: validation.reviewers.map((r) => r.reviewer),
+    });
     const ctx = getChatContext(d.workspaceId);
     if (!ctx) throw new Error("le board de ce workspace n'est pas ouvert.");
     const lot: LotAction[] = validation.reviewers.map((r) => ({

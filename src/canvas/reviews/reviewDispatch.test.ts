@@ -218,6 +218,34 @@ describe("startReviewDispatch : plan valide", () => {
     expect(first).toContain(reviewFolder(reviewId));
     expect(first).toContain("acme/app#42");
   });
+
+  it("enregistre la liste des reviewers validés avant de créer les cartes", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+
+    const [[, args]] = calls("record_review_reviewers");
+    expect(args).toEqual({ workspaceId: "ws-dispatch", reviewId, reviewers: ["securite", "perf"] });
+    expect(agentCards(store, reviewId)).toHaveLength(2);
+  });
+
+  it("un échec d'enregistrement des reviewers passe la review en erreur sans carte", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "record_review_reviewers") throw new Error("disque plein");
+      return base(command, args);
+    });
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+
+    expect(outcomes()).toEqual([
+      expect.objectContaining({ state: "error", errorReason: expect.stringContaining("disque plein") }),
+    ]);
+    expect(agentCards(store, reviewId)).toHaveLength(0);
+  });
 });
 
 describe("startReviewDispatch : plan refusé ou déjà dispatché", () => {
