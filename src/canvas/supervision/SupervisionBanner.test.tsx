@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardContext, createBoardStore, type BoardStore } from "../boardStore";
-import { readCorrection } from "../reviews/correction/correctionApi";
+import { listenCorrectionUpdated, readCorrection } from "../reviews/correction/correctionApi";
 import type { Alerte, CorrectionRecord } from "../reviews/correction/types";
 import type { BoardNode, CardStatus, ReviewData } from "../types";
 import { hooksStatus } from "./hookConfig";
@@ -151,16 +151,20 @@ describe("SupervisionBanner", () => {
     ]);
   });
 
-  it("n'affiche pas une décision déjà répondue", async () => {
+  it("n'affiche pas une décision déjà répondue, mais affiche la décision ouverte de la même revue", async () => {
     vi.mocked(readCorrection).mockResolvedValue(
-      correction("rev-1", [{ kind: "decision", message: "Déjà tranché", agent: "reviewer-1", reponse: "A" }]),
+      correction("rev-1", [
+        { kind: "decision", message: "Déjà tranché", agent: "reviewer-1", reponse: "A" },
+        { kind: "decision", message: "Reste à trancher", agent: "reviewer-2" },
+      ]),
     );
     const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
     const container = render(store);
     await act(async () => {});
 
-    expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 0");
-    expect(container.querySelector(".supervision-banner__entries")).toBeNull();
+    expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 1");
+    const messages = Array.from(container.querySelectorAll(".supervision-banner__entry-message"), (el) => el.textContent);
+    expect(messages).toEqual(["Reste à trancher"]);
   });
 
   it("affiche un blocage sans agent avec son message", async () => {
@@ -217,6 +221,32 @@ describe("SupervisionBanner", () => {
     const status = container.querySelector('[role="status"]');
     expect(status?.textContent).toBe("Lecture des alertes de correction impossible");
     expect(container.querySelector(".supervision-banner__entries")).toBeNull();
+    consoleError.mockRestore();
+  });
+
+  it("garde la ligne d'état tant qu'une lecture échoue, même si une autre lecture réussit", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(readCorrection).mockImplementation(async (_workspaceId, reviewId) => {
+      if (reviewId === "rev-a") throw new Error("illisible");
+      return correction("rev-b", [{ kind: "blocage", message: "Build cassé" }]);
+    });
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-a", "rev-a"), report("pr-b", "rev-b")]);
+    const container = render(store);
+    await act(async () => {});
+
+    expect(container.querySelector(".supervision-banner__entry-message")?.textContent).toBe("Build cassé");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Lecture des alertes de correction impossible");
+    consoleError.mockRestore();
+  });
+
+  it("affiche la ligne d'état quand l'écoute des corrections échoue", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(listenCorrectionUpdated).mockRejectedValueOnce(new Error("écoute refusée"));
+    const store = createBoardStore("ws-1", "C:\\projet", [agent("w1", "Relecture", "running")]);
+    const container = render(store);
+    await act(async () => {});
+
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Lecture des alertes de correction impossible");
     consoleError.mockRestore();
   });
 });

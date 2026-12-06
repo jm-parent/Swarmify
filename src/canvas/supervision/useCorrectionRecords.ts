@@ -8,17 +8,28 @@ import type { BoardNode } from "../types";
 export interface CorrectionRecords {
   // Enregistrements de correction indexés par reviewId. Seules les revues portées par un rapport du canevas sont suivies.
   records: Record<string, CorrectionRecord>;
-  // Vrai tant que la dernière lecture de cet espace de travail a échoué ; repasse à faux à la lecture suivante réussie.
+  // Vrai tant qu'une lecture d'un rapport suivi, ou une écoute, a échoué dans cet espace de travail et n'a pas été rétablie.
   readError: boolean;
+}
+
+// Par espace de travail, la liste des éléments en échec (identifiants de revue ou noms d'écoute).
+type FailureMap = Record<string, readonly string[]>;
+
+function setFailure(prev: FailureMap, workspaceId: string, item: string, failed: boolean): FailureMap {
+  const current = prev[workspaceId] ?? [];
+  if (current.includes(item) === failed) return prev;
+  return { ...prev, [workspaceId]: failed ? [...current, item] : current.filter((x) => x !== item) };
 }
 
 export function useCorrectionRecords(): CorrectionRecords {
   const workspaceId = useBoardStore((s) => s.workspaceId);
   const nodes = useBoardStore((s) => s.nodes);
-  const idsKey = useMemo(() => reportReviewIds(nodes).join("\n"), [nodes]);
+  const reviewIds = useMemo(() => reportReviewIds(nodes), [nodes]);
+  const watchedIds = useMemo(() => new Set(reviewIds), [reviewIds]);
+  const idsKey = reviewIds.join("\n");
   const [records, setRecords] = useState<Record<string, CorrectionRecord>>({});
-  // Espace de travail dont la dernière lecture a échoué : l'indicateur ne vaut que pour lui.
-  const [readErrorWorkspaceId, setReadErrorWorkspaceId] = useState<string | null>(null);
+  const [readFailures, setReadFailures] = useState<FailureMap>({});
+  const [listenFailures, setListenFailures] = useState<FailureMap>({});
   const watchedRef = useRef<Set<string>>(new Set());
   const loadedRef = useRef<Set<string>>(new Set());
 
@@ -34,31 +45,41 @@ export function useCorrectionRecords(): CorrectionRecords {
       setRecords((prev) => ({ ...prev, [next.reviewId]: next }));
     }).then(
       (fn) => {
+        setListenFailures((prev) => setFailure(prev, workspaceId, "updated", false));
         if (stopped) fn();
         else unlistenUpdated = fn;
       },
-      (err: unknown) => console.error("Écoute des corrections impossible :", err),
+      (err: unknown) => {
+        console.error("Écoute des corrections impossible :", err);
+        setListenFailures((prev) => setFailure(prev, workspaceId, "updated", true));
+      },
     );
     listenCorrectionAlerts(({ reviewId }) => {
       if (stopped || !watchedRef.current.has(reviewId)) return;
       readCorrection(workspaceId, reviewId).then(
         (next) => {
-          setReadErrorWorkspaceId((prev) => (prev === workspaceId ? null : prev));
+          setReadFailures((prev) => setFailure(prev, workspaceId, reviewId, false));
           if (!stopped && next && watchedRef.current.has(reviewId)) {
             setRecords((prev) => ({ ...prev, [reviewId]: next }));
           }
         },
         (err: unknown) => {
           console.error("Lecture de la correction impossible :", err);
-          if (!stopped && watchedRef.current.has(reviewId)) setReadErrorWorkspaceId(workspaceId);
+          if (!stopped && watchedRef.current.has(reviewId)) {
+            setReadFailures((prev) => setFailure(prev, workspaceId, reviewId, true));
+          }
         },
       );
     }).then(
       (fn) => {
+        setListenFailures((prev) => setFailure(prev, workspaceId, "alerts", false));
         if (stopped) fn();
         else unlistenAlerts = fn;
       },
-      (err: unknown) => console.error("Écoute des alertes de correction impossible :", err),
+      (err: unknown) => {
+        console.error("Écoute des alertes de correction impossible :", err);
+        setListenFailures((prev) => setFailure(prev, workspaceId, "alerts", true));
+      },
     );
     return () => {
       stopped = true;
@@ -83,20 +104,22 @@ export function useCorrectionRecords(): CorrectionRecords {
       if (loadedRef.current.has(id)) continue;
       readCorrection(workspaceId, id).then(
         (next) => {
-          setReadErrorWorkspaceId((prev) => (prev === workspaceId ? null : prev));
+          setReadFailures((prev) => setFailure(prev, workspaceId, id, false));
           if (!watchedRef.current.has(id)) return;
           loadedRef.current.add(id);
           if (next) setRecords((prev) => (id in prev ? prev : { ...prev, [id]: next }));
         },
         (err: unknown) => {
           console.error("Lecture de la correction impossible :", err);
-          if (watchedRef.current.has(id)) setReadErrorWorkspaceId(workspaceId);
+          if (watchedRef.current.has(id)) setReadFailures((prev) => setFailure(prev, workspaceId, id, true));
         },
       );
     }
   }, [workspaceId, idsKey]);
 
-  return { records, readError: readErrorWorkspaceId === workspaceId };
+  const readError =
+    (readFailures[workspaceId] ?? []).some((id) => watchedIds.has(id)) || (listenFailures[workspaceId] ?? []).length > 0;
+  return { records, readError };
 }
 
 function reportReviewIds(nodes: BoardNode[]): string[] {

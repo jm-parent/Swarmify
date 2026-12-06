@@ -64,6 +64,14 @@ export function SupervisionBanner() {
   const alertes = entries
     .filter((entry) => entry.alerte !== undefined)
     .sort((a, b) => rangAlerte(a) - rangAlerte(b) || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
+  // La clé reste stable au tri ; l'occurrence distingue deux alertes identiques (même type, revue et message).
+  const occurrences = new Map<string, number>();
+  const alertesAvecClé = alertes.map((entry) => {
+    const base = `${entry.alerte?.kind}-${entry.alerte?.reviewId}-${entry.title}`;
+    const occurrence = occurrences.get(base) ?? 0;
+    occurrences.set(base, occurrence + 1);
+    return { entry, key: `${base}-${occurrence}` };
+  });
 
   return (
     <Panel
@@ -98,15 +106,13 @@ export function SupervisionBanner() {
       </div>
       {alertes.length > 0 && (
         <ul className="supervision-banner__entries" aria-label="Alertes de correction">
-          {alertes.map((entry) => {
+          {alertesAvecClé.map(({ entry, key }) => {
             const alerte = entry.alerte;
             if (!alerte) return null;
             const modifier = alerte.kind === "blocage" ? " supervision-banner__entry--blocage" : "";
             return (
-              <li
-                key={`${alerte.kind}-${alerte.reviewId}-${entry.title}`}
-                className={`supervision-banner__entry${modifier}`}
-              >
+              <li key={key} className={`supervision-banner__entry${modifier}`}>
+
                 <span className="supervision-banner__entry-kind">{ALERTE_LABEL[alerte.kind]}</span>
                 {alerte.agent && <span className="supervision-banner__entry-agent">{alerte.agent}</span>}
                 <span className="supervision-banner__entry-message">{entry.title}</span>
