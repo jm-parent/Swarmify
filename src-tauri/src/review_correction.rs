@@ -764,13 +764,13 @@ pub(crate) fn read_dev_plan(dir: &Path) -> Result<DevPlanFile, String> {
 /// et le brief se dérive du nom (`briefs/<dev>.md`), jamais d'un chemin écrit dans le plan.
 pub(crate) fn dev_agents_for(
     dir: &Path,
-    outcome: &TriageOutcome,
+    tasks: &[Tache],
     plan: &DevPlanFile,
 ) -> Result<Vec<DispatchAgent>, String> {
     if plan.version != 1 {
         return Err(format!("plan.json : version {} non prise en charge", plan.version));
     }
-    let known: HashSet<&str> = outcome.tasks.iter().map(|task| task.id.as_str()).collect();
+    let known: HashSet<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
     let mut devs = HashSet::new();
     let mut assigned = HashMap::new();
     let mut agents = Vec::new();
@@ -799,11 +799,11 @@ pub(crate) fn dev_agents_for(
         }
         agents.push(agent);
     }
-    if let Some(task) = outcome.tasks.iter().find(|task| !assigned.contains_key(task.id.as_str())) {
+    if let Some(task) = tasks.iter().find(|task| !assigned.contains_key(task.id.as_str())) {
         return Err(format!("tâche sans dev : {}", task.id));
     }
     // Les tâches liées s'exécutent en série dans le tour d'un même dev (FR-007).
-    for task in &outcome.tasks {
+    for task in tasks {
         let dev = assigned[task.id.as_str()];
         if let Some(dep) = task.depends_on.iter().find(|dep| assigned.get(dep.as_str()) != Some(&dev)) {
             return Err(format!("tâches liées réparties entre devs : {} et {dep}", task.id));
@@ -1188,7 +1188,9 @@ fn dev_dispatch_plan_with(
             return Err("Plan dev non attendu : la correction n'est pas en cours".to_string());
         }
         let folder = cycle_folder(dir, review_id, &record);
-        let (agents, assignments) = match dev_assignments(&folder, &record) {
+        let (agents, assignments) = match apply_triage(&folder, &mut record)
+            .and_then(|()| dev_assignments(&folder, &record))
+        {
             Ok(planned) => planned,
             Err(refus) => {
                 let message = format!("Plan dev refusé : {refus}");
@@ -1228,14 +1230,25 @@ fn dev_dispatch_plan_with(
 }
 
 /// Agents dev et affectation tâche → dev d'un plan dev, validés sans rien écrire.
+/// Applique le triage du cycle au record : tâches, constats écartés et statuts. Sans effet si des tâches existent déjà, pour ne pas écraser leur avancement à la reprise.
+fn apply_triage(folder: &Path, record: &mut CorrectionRecord) -> Result<(), String> {
+    if !record.tasks.is_empty() {
+        return Ok(());
+    }
+    let triage = read_triage(folder)?;
+    let outcome = triage_constats(&record.triage, &triage)?;
+    record.triage = outcome.constats;
+    record.rejected = outcome.rejected;
+    record.tasks = outcome.tasks;
+    Ok(())
+}
+
 fn dev_assignments(
     folder: &Path,
     record: &CorrectionRecord,
 ) -> Result<(Vec<DispatchAgent>, Vec<(String, String)>), String> {
-    let triage = read_triage(folder)?;
-    let outcome = triage_constats(&record.triage, &triage)?;
     let plan = read_dev_plan(folder)?;
-    let agents = dev_agents_for(folder, &outcome, &plan)?;
+    let agents = dev_agents_for(folder, &record.tasks, &plan)?;
     if agents.is_empty() {
         return Err("plan.json ne déclare aucun dev".to_string());
     }
@@ -3998,6 +4011,54 @@ mod tests {
     }
 
     #[test]
+    fn dev_plan_creates_the_tasks_from_the_triage_when_none_exist() {
+        let root = TempDir::new("dev-plan-apply-triage");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["dev-1"]);
+        fs::write(
+            dir.join(TRIAGE_FILE),
+            r#"{"decisions":[
+                {"constatId":"c1","decision":"retenu"},
+                {"constatId":"c2","decision":"ecarte","justification":"hors périmètre"}
+            ]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join(DEV_PLAN_FILE),
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-c1"]}}
+            ]}"#,
+        )
+        .unwrap();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.triage = vec![
+            constat("c1", Some(Severity::Bloquant), "src/a.ts"),
+            constat("c2", Some(Severity::Majeur), "src/b.ts"),
+        ];
+        write_correction_record(&dir, &record).unwrap();
+
+        dev_dispatch_plan_with(
+            &dir,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            |_| Ok(()),
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        let saved = read_correction_record(&dir).unwrap();
+        assert_eq!(saved.tasks.len(), 1);
+        assert_eq!(saved.tasks[0].id, "tache-c1");
+        assert_eq!(saved.tasks[0].agent, "dev-1");
+        assert_eq!(saved.rejected.len(), 1);
+        assert_eq!(saved.rejected[0].constat_id, "c2");
+        assert_eq!(saved.triage[1].status, ConstatStatus::Rejected);
+    }
+
+    #[test]
     fn refused_dev_plan_stops_the_correction_with_a_visible_blocage() {
         let root = TempDir::new("dev-plan-refused");
         let dir = review_in(&root);
@@ -4112,12 +4173,12 @@ mod tests {
         write_briefs(&dir, &["dev-1", "dev-2"]);
         let outcome = dev_plan_outcome();
         let refused = |body: &str| {
-            dev_agents_for(&dir, &outcome, &parse_dev_plan(body).unwrap()).unwrap_err()
+            dev_agents_for(&dir, &outcome.tasks, &parse_dev_plan(body).unwrap()).unwrap_err()
         };
 
         let agents = dev_agents_for(
             &dir,
-            &outcome,
+            &outcome.tasks,
             &parse_dev_plan(
                 r#"{"version":1,"actions":[
                     {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-c1"]}},
@@ -4181,7 +4242,7 @@ mod tests {
             .unwrap()
         };
 
-        let split = dev_agents_for(&dir, &outcome, &plan("dev-1", "dev-2")).unwrap_err();
+        let split = dev_agents_for(&dir, &outcome.tasks, &plan("dev-1", "dev-2")).unwrap_err();
         assert!(split.contains("réparties entre devs"), "{split}");
         let together = parse_dev_plan(
             r#"{"version":1,"actions":[
@@ -4189,7 +4250,7 @@ mod tests {
             ]}"#,
         )
         .unwrap();
-        assert!(dev_agents_for(&dir, &outcome, &together).is_ok());
+        assert!(dev_agents_for(&dir, &outcome.tasks, &together).is_ok());
     }
 
     #[test]
@@ -4199,7 +4260,7 @@ mod tests {
         )
         .is_err());
         let plan = parse_dev_plan(r#"{"version":2,"actions":[]}"#).unwrap();
-        assert!(dev_agents_for(Path::new("."), &dev_plan_outcome(), &plan)
+        assert!(dev_agents_for(Path::new("."), &dev_plan_outcome().tasks, &plan)
             .unwrap_err()
             .contains("version"));
     }
@@ -4214,7 +4275,7 @@ mod tests {
             ]}"#,
         )
         .unwrap();
-        assert!(dev_agents_for(&dir, &dev_plan_outcome(), &plan)
+        assert!(dev_agents_for(&dir, &dev_plan_outcome().tasks, &plan)
             .unwrap_err()
             .contains("nom de dev invalide"));
     }
