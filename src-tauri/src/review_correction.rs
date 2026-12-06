@@ -2333,7 +2333,8 @@ fn read_correction_in(dir: &Path) -> Result<Option<CorrectionRecord>, String> {
     read_correction_record(dir).map(Some)
 }
 
-/// Au démarrage, aucun processus ne tient de correction : chaque `en cours` devient `interrompue` (FR-025).
+/// Au démarrage, aucun processus ne tient de correction : chaque `en cours` ou `en attente`
+/// devient `interrompue` (FR-025).
 /// Chaque échec est journalisé sans bloquer le démarrage ni les autres reviews.
 pub(crate) fn interrupt_running_corrections(workspaces_root: &Path) {
     let Ok(workspaces) = fs::read_dir(workspaces_root) else {
@@ -2356,7 +2357,7 @@ fn interrupt_running_in(dir: &Path) -> Result<(), String> {
     let Some(mut record) = read_correction_in(dir)? else {
         return Ok(());
     };
-    if record.state != CorrectionState::Running {
+    if !matches!(record.state, CorrectionState::Running | CorrectionState::Pending) {
         return Ok(());
     }
     record.state = CorrectionState::Interrupted;
@@ -2386,12 +2387,18 @@ fn resume_correction_with(
         check_resume(&record, &record.alertes)?;
         let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
         validate_dispatch_plan(&plan.agents)?;
+        let previous = record.clone();
         if record.state != CorrectionState::Pending {
             record.state = CorrectionState::Pending;
             record.updated_at = now_ms();
             write_correction_record(dir, &record)?;
         }
-        emit(&plan)?;
+        if let Err(err) = emit(&plan) {
+            if let Err(restore) = write_correction_record(dir, &previous) {
+                eprintln!("correction non restaurée {} : {restore}", dir.display());
+            }
+            return Err(err);
+        }
         if record
             .alertes
             .iter()
@@ -2404,6 +2411,29 @@ fn resume_correction_with(
             write_correction_record(dir, &record)?;
         }
         Ok(record)
+    })?
+}
+
+/// Fermer une review retire ses alertes `blocage` (FR-028) ;
+/// les décisions restent ouvertes jusqu'à réponse.
+pub(crate) fn clear_blocage_on_close(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+) -> Result<(), String> {
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<(), String> {
+        let Some(mut record) = read_correction_in(dir)? else {
+            return Ok(());
+        };
+        let before = record.alertes.len();
+        record.alertes.retain(|alerte| alerte.kind != AlerteKind::Blocage);
+        if record.alertes.len() == before {
+            return Ok(());
+        }
+        record.updated_at = now_ms();
+        write_correction_record(dir, &record)
     })?
 }
 
@@ -2635,13 +2665,14 @@ mod tests {
 
     use super::{
         Alerte, AlerteKind, AlerteOption, AgentRole, CORRECTION_CONFIG_PATH, CORRECTION_FILE,
-        CORRECTION_WORKTREE, CYCLE_LIMIT, Constat,
+        CORRECTION_WORKTREE, CYCLE_LIMIT, Constat, INTERRUPTED_MESSAGE,
         ConstatEcarte, ConstatStatus, CorrectionEmitters, CorrectionLocks, CorrectionRecord,
         CorrectionSettings, CorrectionState, ControlReview, ControlReviewEvent, ControlReviewHooks,
         ControlReviewOutcome, ControlReviewStatus, ControlVerdict, DispatchAgent, DispatchOutcome,
         DispatchPlan,
         PrState, RETRY_DELAY_MS, Tache, TaskState,
-        TaskResult, apply_task_result, base_correction_config, check_resume, commit_dev_task,
+        TaskResult, apply_task_result, base_correction_config, check_resume, clear_blocage_on_close,
+        commit_dev_task,
         correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
         control_review_event, control_review_id, correction_branch,
         complete_record, dev_commit_message, finish_merge, git_stdout, head_step, GateStep,
@@ -3691,6 +3722,60 @@ mod tests {
     }
 
     #[test]
+    fn startup_sweep_interrupts_a_pending_correction_without_relaunching() {
+        let root = TempDir::new("startup-sweep-pending");
+        let pending_dir = root.0.join("ws-1").join("reviews").join("rev-1");
+        fs::create_dir_all(&pending_dir).unwrap();
+        let pending = CorrectionRecord::new("rev-1", "abc123", 1);
+        write_correction_record(&pending_dir, &pending).unwrap();
+
+        interrupt_running_corrections(&root.0);
+
+        let swept = read_correction_record(&pending_dir).unwrap();
+        assert_eq!(swept.state, CorrectionState::Interrupted);
+        assert_eq!(swept.alertes.len(), 1);
+        assert_eq!(swept.alertes[0].kind, AlerteKind::Blocage);
+        assert_eq!(swept.alertes[0].message, INTERRUPTED_MESSAGE);
+    }
+
+    #[test]
+    fn closing_a_review_clears_its_blocage_and_keeps_the_open_decision() {
+        let dir = TempDir::new("close-clears-blocage");
+        let locks = CorrectionLocks::default();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Alert;
+        let decision = Alerte {
+            kind: AlerteKind::Decision,
+            message: "Choisir une option".into(),
+            agent: None,
+            question: Some("Quelle option ?".into()),
+            options: vec![AlerteOption {
+                id: "a".into(),
+                libelle: "Option A".into(),
+            }],
+            reponse: None,
+        };
+        record.alertes.push(blocage("Terminal perdu"));
+        record.alertes.push(decision.clone());
+        write_correction_record(&dir.0, &record).unwrap();
+
+        clear_blocage_on_close(&dir.0, "ws-1", "rev-1", &locks).unwrap();
+
+        let closed = read_correction_record(&dir.0).unwrap();
+        assert_eq!(closed.alertes, vec![decision]);
+        assert_ne!(closed.updated_at, record.updated_at);
+    }
+
+    #[test]
+    fn closing_a_review_without_correction_is_a_no_op() {
+        let dir = TempDir::new("close-without-correction");
+
+        clear_blocage_on_close(&dir.0, "ws-1", "rev-1", &CorrectionLocks::default()).unwrap();
+
+        assert!(!dir.0.join(CORRECTION_FILE).exists());
+    }
+
+    #[test]
     fn resume_from_interrupted_emits_the_plan_once_and_removes_the_blocage() {
         let dir = TempDir::new("resume-interrupted");
         let locks = CorrectionLocks::default();
@@ -3716,7 +3801,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_plan_emit_leaves_the_resume_pending_with_its_blocage() {
+    fn failed_plan_emit_restores_the_previous_interrupted_record() {
         let dir = TempDir::new("resume-emit-failure");
         let locks = CorrectionLocks::default();
         let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
@@ -3729,9 +3814,24 @@ mod tests {
         });
 
         assert!(resumed.is_err());
-        let stored = read_correction_record(&dir.0).unwrap();
-        assert_eq!(stored.state, CorrectionState::Pending);
-        assert_eq!(stored.alertes, record.alertes);
+        assert_eq!(read_correction_record(&dir.0).unwrap(), record);
+    }
+
+    #[test]
+    fn failed_plan_emit_keeps_a_stopped_record_stopped_with_its_alerts() {
+        let dir = TempDir::new("resume-stopped-emit-failure");
+        let locks = CorrectionLocks::default();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Stopped;
+        record.alertes.push(blocage("Cycles épuisés"));
+        write_correction_record(&dir.0, &record).unwrap();
+
+        let resumed = resume_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
+            Err("émission impossible".to_string())
+        });
+
+        assert!(resumed.is_err());
+        assert_eq!(read_correction_record(&dir.0).unwrap(), record);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::github::is_valid_name;
 use crate::hooks::{now_ms, write_atomic};
-use crate::review_correction::{start_correction_in, CorrectionLocks};
+use crate::review_correction::{clear_blocage_on_close, start_correction_in, CorrectionLocks};
 use crate::workspaces::workspace_dir;
 
 const REVIEW_VERSION: u32 = 1;
@@ -333,7 +333,12 @@ fn dismiss_review_in(locks: &ReviewLocks, review_id: &str, dir: &Path) -> Result
 pub fn close_review(app: AppHandle, workspace_id: String, review_id: String) -> Result<(), String> {
     let dir = review_dir(&app, &workspace_id, &review_id)?;
     let locks = app.state::<ReviewLocks>();
-    close_review_in(&locks, &review_id, &dir)
+    close_review_in(&locks, &review_id, &dir)?;
+    let correction_locks = app.state::<CorrectionLocks>();
+    if let Err(err) = clear_blocage_on_close(&dir, &workspace_id, &review_id, &correction_locks) {
+        eprintln!("blocage non retiré pour {review_id} : {err}");
+    }
+    Ok(())
 }
 
 fn close_review_in(locks: &ReviewLocks, review_id: &str, dir: &Path) -> Result<(), String> {
