@@ -1,6 +1,7 @@
 import type { XYPosition } from "@xyflow/react";
 import type { BoardStore } from "../canvas/boardStore";
 import { DEFAULT_GROUP_NAME, DEFAULT_GROUP_SIZE, GROUP_ROLES, listGroups } from "../canvas/groups/groupOps";
+import { resultsFolder } from "../canvas/reviews/correction/devCards";
 import type { AgentPreset } from "../canvas/terminal/launch";
 import type { GroupRole } from "../canvas/types";
 import { getCommand, registerCommand, type CommandDefinition, type Target } from "./registry";
@@ -390,12 +391,26 @@ interface AddCorrectionAgentArgs {
   name: string;
   role: CorrectionRole;
   brief: string;
+  workdir?: string;
+  tasks?: string;
 }
 
 const CORRECTION_ROLES = ["orchestrateur", "dev", "architecte"] as const;
 type CorrectionRole = (typeof CORRECTION_ROLES)[number];
 
-// Commande interne du dispatch de correction : même garde-fou que checkBriefPath, car le brief finit dans une commande PowerShell.
+const ABSOLUTE_PATH = /^([A-Za-z]:)?[\\/]/;
+// Même jeu de caractères refusés que checkBriefPath : le chemin et le nom finissent dans le startCommand.
+const UNSAFE_TEXT = /\p{Cc}|["$`\u00AB\u00BB\u2018-\u201F\u2033\u2036]/u;
+// Identifiants de tâches séparés par des virgules, ex. « tache-c1,tache-c2 ».
+const TASK_IDS = /^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$/;
+
+// Le dev committe une fois dans son worktree, puis dépose un résultat par tâche (cf. read_task_result).
+function devStartCommand(name: string, brief: string, tasks: string): string {
+  const results = resultsFolder(brief);
+  return `Tu es l'agent dev de la correction. Lis le brief puis applique-le : "${brief}". Tes tâches : ${tasks}. Travaille dans ton worktree de correction, puis fais un seul commit dont le sujet commence par [dev: ${name}] . Ensuite, pour chaque tâche, crée le dossier "${results}" si besoin et écris dedans un fichier <id de la tâche>.json contenant les champs taskId (l'id de la tâche), agent (${name}), state (terminée ou échec) et commitSha (le SHA complet de ce commit, ou null si la tâche a échoué). Ne laisse rien non commité, puis termine ton tour.`;
+}
+
+// Commande interne du dispatch de correction : brief, nom et worktree sont validés comme dans checkBriefPath.
 register<AddCorrectionAgentArgs, ChatContext>({
   name: "add_correction_agent",
   description: "Crée la carte d'un agent de correction. Commande interne du dispatch : ne pas l'appeler directement.",
@@ -404,19 +419,31 @@ register<AddCorrectionAgentArgs, ChatContext>({
     { name: "name", type: "string", required: true, description: "Nom de l'agent" },
     { name: "role", type: "enum", required: true, values: CORRECTION_ROLES, description: "Rôle de l'agent" },
     { name: "brief", type: "string", required: true, description: "Chemin absolu du brief de l'agent" },
+    { name: "workdir", type: "string", required: false, description: "Worktree de correction (rôle dev)" },
+    { name: "tasks", type: "string", required: false, description: "Identifiants des tâches, séparés par des virgules (rôle dev)" },
   ],
-  resolve: ({ brief }) => {
-    if (!/^([A-Za-z]:)?[\\/]/.test(brief) || /\p{Cc}|["$`]/u.test(brief)) {
+  resolve: ({ name, brief, role, workdir, tasks }) => {
+    if (UNSAFE_TEXT.test(name)) throw new Error(`Nom d'agent invalide : « ${name} ».`);
+    if (!ABSOLUTE_PATH.test(brief) || UNSAFE_TEXT.test(brief)) {
       throw new Error(`Chemin de brief invalide : « ${brief} ».`);
+    }
+    if (role === "dev") {
+      if (!workdir || !tasks) throw new Error("Un agent dev a besoin de son worktree et de ses tâches.");
+      if (!ABSOLUTE_PATH.test(workdir) || UNSAFE_TEXT.test(workdir)) {
+        throw new Error(`Chemin de worktree invalide : « ${workdir} ».`);
+      }
+      if (!TASK_IDS.test(tasks)) throw new Error(`Identifiants de tâches invalides : « ${tasks} ».`);
     }
     return { ok: true };
   },
-  run: ({ name, role, brief }, ctx) => {
+  run: ({ name, role, brief, workdir, tasks }, ctx) => {
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
+    const dev = role === "dev" && workdir && tasks ? { workdir, startCommand: devStartCommand(name, brief, tasks) } : null;
     ctx.store.getState().updateCard(id, {
       title: name,
       terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: crypto.randomUUID() },
-      startCommand: `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".`,
+      startCommand: dev?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".`,
+      ...(dev ? { workdir: dev.workdir } : {}),
     });
     return { name: "add_correction_agent", status: "done", message: `Agent ${name} créé.`, cardId: id };
   },

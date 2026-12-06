@@ -123,9 +123,9 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           if (failed) setError(`Processus terminé (code ${code})`);
         }),
       ];
-      const cwd = folder;
-      // Orchestrateur ou reviewer de revue : écriture limitée au dossier de revue (cf. copilotScopeFlags).
       const node = boardApi.getState().nodes.find((n) => n.id === id)?.data;
+      const cwd = node?.workdir ?? folder;
+      // Orchestrateur ou reviewer de revue : écriture limitée au dossier de revue (cf. copilotScopeFlags).
       const reviewDir = node?.orchestrator?.reviewFolder ?? node?.reviewFolder;
       const scope = reviewDir ? { reviewFolder: reviewDir, repoFolder: folder } : undefined;
       const spec = buildLaunch(cfg, resume, scope);

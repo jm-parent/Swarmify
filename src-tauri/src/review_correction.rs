@@ -600,6 +600,8 @@ pub struct DispatchPlan {
     pub workspace_id: String,
     pub review_id: String,
     pub agents: Vec<DispatchAgent>,
+    /// Worktree de correction, cwd des agents dev. Absent pour un plan review.
+    pub worktree: Option<String>,
 }
 
 fn dispatch_agent(dir: &Path, role: AgentRole, name: &str) -> DispatchAgent {
@@ -628,6 +630,7 @@ pub(crate) fn initial_dispatch_plan(
             dispatch_agent(dir, AgentRole::Orchestrateur, "orchestrateur"),
             dispatch_agent(dir, AgentRole::Architecte, "architecte"),
         ],
+        worktree: None,
     }
 }
 
@@ -1165,6 +1168,7 @@ fn dev_dispatch_plan_with(
             workspace_id: workspace_id.into(),
             review_id: review_id.into(),
             agents,
+            worktree: Some(dir.join(CORRECTION_WORKTREE).to_string_lossy().into_owned()),
         };
         emit(&dispatch)?;
         Ok(dispatch)
@@ -1380,7 +1384,7 @@ fn log_emit_failure(what: &str, emitted: Result<(), String>) {
 
 /// Passe une tâche `en attente` à `en cours` avant que le pipeline ne lance son dev (data-model.md).
 /// Seule une correction `en cours` démarre une tâche, et une tâche déjà démarrée ou finie ne redémarre pas.
-pub(crate) fn start_task(
+pub(crate) fn mark_task_running(
     record: &mut CorrectionRecord,
     task_id: &str,
     now: u64,
@@ -1417,7 +1421,7 @@ fn start_task_with(
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
-        start_task(&mut record, task_id, now_ms())?;
+        mark_task_running(&mut record, task_id, now_ms())?;
         write_correction_record(dir, &record)?;
         log_emit_failure("correction", emit_updated(&record));
         Ok(record)
@@ -1425,7 +1429,7 @@ fn start_task_with(
 }
 
 /// Résultat final d'une tâche, rapporté par le pipeline une fois son commit fait ou son échec constaté.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TaskResult {
     pub task_id: String,
@@ -1511,6 +1515,93 @@ fn record_task_result_with(
         }
         Ok(record)
     })?
+}
+
+/// Dossier, sous la revue, où chaque agent dev dépose le résultat de sa tâche (`<taskId>.json`).
+const RESULTS_DIR: &str = "results";
+
+/// Lit le résultat déposé par l'agent dev pour une tâche et le vérifie dans le worktree avant de
+/// l'accepter : un `terminée` doit être le HEAD du worktree, sous `[dev: <agent>]`, worktree propre.
+/// Renvoie `None` tant que l'agent n'a rien déposé.
+pub(crate) fn read_task_result_in(dir: &Path, task_id: &str) -> Result<Option<TaskResult>, String> {
+    if task_id.is_empty()
+        || !task_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(format!("identifiant de tâche invalide : {task_id}"));
+    }
+    let path = dir.join(RESULTS_DIR).join(format!("{task_id}.json"));
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("résultat de tâche illisible : {err}")),
+    };
+    let result: TaskResult =
+        serde_json::from_str(&text).map_err(|err| format!("résultat de tâche invalide : {err}"))?;
+    if result.task_id != task_id {
+        return Err(format!("résultat de tâche mal rangé : {}", result.task_id));
+    }
+    if result.state == TaskState::Done {
+        verify_dev_commit(&dir.join(CORRECTION_WORKTREE), &result)?;
+    }
+    Ok(Some(result))
+}
+
+/// Le commit déclaré doit être le HEAD du worktree, signé par l'agent, et rien ne doit traîner à côté.
+fn verify_dev_commit(worktree: &Path, result: &TaskResult) -> Result<(), String> {
+    let sha = result
+        .commit_sha
+        .as_deref()
+        .map(str::trim)
+        .filter(|sha| !sha.is_empty())
+        .ok_or_else(|| "tâche terminée sans commit".to_string())?;
+    let head = git_stdout(worktree, &["rev-parse", "HEAD"])?.trim().to_string();
+    if sha != head {
+        return Err(format!("le commit {sha} n'est pas en tête du worktree de correction"));
+    }
+    let subject = git_stdout(worktree, &["log", "-1", "--format=%s", "HEAD"])?;
+    if !subject.starts_with(&format!("[dev: {}] ", result.agent)) {
+        return Err(format!("le commit n'est pas sous le nom de l'agent {}", result.agent));
+    }
+    if !git_stdout(worktree, &["status", "--porcelain"])?.trim().is_empty() {
+        return Err("worktree de correction non propre après la tâche".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn read_task_result(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    task_id: String,
+) -> Result<Option<TaskResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        read_task_result_in(&dir, &task_id)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// Passe une tâche `en attente` à `en cours` avant le lancement de son dev.
+#[tauri::command]
+pub async fn start_task(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    task_id: String,
+) -> Result<CorrectionRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let locks = app.state::<CorrectionLocks>();
+        start_task_with(&dir, &workspace_id, &review_id, &locks, &task_id, |record| {
+            emit_correction_updated(&app, record)
+        })
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 /// Un cycle est fini quand toutes ses tâches sont terminées ; une tâche en échec ne le termine pas.
@@ -3089,7 +3180,7 @@ mod tests {
 
     use super::{
         Alerte, AlerteKind, AlerteOption, AgentRole, CORRECTION_CONFIG_PATH, CORRECTION_FILE,
-        CORRECTION_WORKTREE, CYCLE_LIMIT, Constat, INTERRUPTED_MESSAGE,
+        CORRECTION_WORKTREE, CYCLE_LIMIT, Constat, INTERRUPTED_MESSAGE, RESULTS_DIR,
         ConstatEcarte, ConstatStatus, CorrectionEmitters, CorrectionLocks, CorrectionRecord,
         CorrectionSettings, CorrectionState, ControlReview, ControlReviewEvent, ControlReviewHooks,
         ControlReviewOutcome, ControlReviewStatus, ControlVerdict, DispatchAgent, DispatchOutcome,
@@ -3109,11 +3200,11 @@ mod tests {
         parse_correction_config,
         parse_triage, pr_pre_merge_stop, read_base_correction_config, read_correction_record,
         read_triage, record_control_review_outcome_with,
-        record_task_result_with, report_control_review_failure_with, stop_with_blocage,
+        record_task_result_with, read_task_result_in, report_control_review_failure_with, stop_with_blocage,
         report_dispatch_with, answer_decision_with, apply_control_gate_decision, parse_decision_block,
         raise_decision,
         resume_correction_with,
-        retry_with_pause, start_correction_with, start_control_review, start_task, start_task_with, triage_constats,
+        retry_with_pause, start_correction_with, start_control_review, mark_task_running, start_task_with, triage_constats,
         update_review_json_locked, validate_dispatch_plan, with_pr_lock,
         with_single_retry, write_correction_record,
     };
@@ -3745,6 +3836,10 @@ mod tests {
 
         assert_eq!(plan.kind, DispatchKind::Dev);
         assert_eq!(emitted, [DispatchKind::Dev]);
+        assert_eq!(
+            plan.worktree.as_deref(),
+            Some(dir.join("correction").to_string_lossy().as_ref())
+        );
         assert_eq!(
             plan.agents.iter().map(|agent| agent.name.as_str()).collect::<Vec<_>>(),
             ["dev-1", "dev-2"]
@@ -5261,7 +5356,7 @@ mod tests {
 
     fn running_with_task() -> CorrectionRecord {
         let mut record = pending_task_in_running_correction();
-        start_task(&mut record, "t1", 1).unwrap();
+        mark_task_running(&mut record, "t1", 1).unwrap();
         record
     }
 
@@ -5288,14 +5383,14 @@ mod tests {
         for state in [TaskState::Running, TaskState::Done, TaskState::Failed] {
             let mut record = running_with_task();
             record.tasks[0].state = state;
-            assert!(start_task(&mut record, "t1", 42).is_err(), "{state:?}");
+            assert!(mark_task_running(&mut record, "t1", 42).is_err(), "{state:?}");
             assert_eq!(record.tasks[0].state, state);
             assert_eq!(record.updated_at, 1);
         }
 
         let mut idle = pending_task_in_running_correction();
         idle.state = CorrectionState::Pending;
-        assert!(start_task(&mut idle, "t1", 42).is_err());
+        assert!(mark_task_running(&mut idle, "t1", 42).is_err());
         assert_eq!(idle.tasks[0].state, TaskState::Pending);
     }
 
@@ -5351,6 +5446,64 @@ mod tests {
             commit_dev_task(&dir.0, "dev-1", "rien de neuf").unwrap_err(),
             "rien à committer dans le worktree de correction"
         );
+    }
+
+    fn write_task_result(dir: &Path, result: &TaskResult) {
+        fs::create_dir_all(dir.join(RESULTS_DIR)).unwrap();
+        let json = serde_json::to_string(result).unwrap();
+        fs::write(dir.join(RESULTS_DIR).join(format!("{}.json", result.task_id)), json).unwrap();
+    }
+
+    #[test]
+    fn read_task_result_accepts_a_verified_commit_and_refuses_the_rest() {
+        let dir = TempDir::new("read-task-result");
+        let worktree = dir.0.join(CORRECTION_WORKTREE);
+        fs::create_dir_all(&worktree).unwrap();
+        git_stdout(&worktree, &["init", "-q"]).unwrap();
+        git_stdout(&worktree, &["config", "user.email", "dev@example.com"]).unwrap();
+        git_stdout(&worktree, &["config", "user.name", "Dev"]).unwrap();
+        fs::write(worktree.join("a.txt"), "un\n").unwrap();
+        let sha = commit_dev_task(&worktree, "dev-1", "corrige la marge").unwrap();
+        let done = |agent: &str, commit: &str| TaskResult {
+            task_id: "tache-c1".into(),
+            agent: agent.into(),
+            state: TaskState::Done,
+            commit_sha: Some(commit.into()),
+        };
+
+        assert_eq!(read_task_result_in(&dir.0, "tache-c1").unwrap(), None);
+
+        write_task_result(&dir.0, &done("dev-1", &sha));
+        assert_eq!(read_task_result_in(&dir.0, "tache-c1").unwrap(), Some(done("dev-1", &sha)));
+
+        fs::write(worktree.join("b.txt"), "sale\n").unwrap();
+        assert!(read_task_result_in(&dir.0, "tache-c1").unwrap_err().contains("non propre"));
+        fs::remove_file(worktree.join("b.txt")).unwrap();
+
+        write_task_result(&dir.0, &done("dev-1", "deadbeef"));
+        assert!(read_task_result_in(&dir.0, "tache-c1").unwrap_err().contains("en tête"));
+
+        write_task_result(&dir.0, &done("dev-2", &sha));
+        assert!(read_task_result_in(&dir.0, "tache-c1").unwrap_err().contains("nom de l'agent dev-2"));
+
+        assert!(read_task_result_in(&dir.0, "../x").unwrap_err().contains("invalide"));
+    }
+
+    #[test]
+    fn a_failed_task_result_needs_no_commit() {
+        let dir = TempDir::new("read-failed-result");
+        write_task_result(
+            &dir.0,
+            &TaskResult {
+                task_id: "tache-c2".into(),
+                agent: "dev-1".into(),
+                state: TaskState::Failed,
+                commit_sha: None,
+            },
+        );
+
+        let result = read_task_result_in(&dir.0, "tache-c2").unwrap().unwrap();
+        assert_eq!(result.state, TaskState::Failed);
     }
 
     #[test]

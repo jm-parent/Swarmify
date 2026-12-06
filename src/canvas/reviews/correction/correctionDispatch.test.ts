@@ -6,7 +6,7 @@ import type { ChatContext } from "../../../chat/commands";
 import { forgetChat, setChatContext } from "../../../chat/chatRegistry";
 import { createBoardStore } from "../../boardStore";
 import { startCorrectionDispatch } from "./correctionDispatch";
-import { CORRECTION_DISPATCH_EVENT, type DispatchPlan } from "./types";
+import { CORRECTION_DISPATCH_EVENT, type CorrectionRecord, type DispatchPlan } from "./types";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined) }));
@@ -22,6 +22,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.mocked(invoke).mockClear();
+  vi.mocked(invoke).mockImplementation(async () => undefined);
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -30,7 +31,7 @@ afterEach(() => {
 });
 
 function reviewPlan(workspaceId: string, reviewId: string, ...agents: DispatchPlan["agents"]): DispatchPlan {
-  return { kind: "review", workspaceId, reviewId, agents };
+  return { kind: "review", workspaceId, reviewId, agents, worktree: null };
 }
 
 function plan(...agents: DispatchPlan["agents"]): DispatchPlan {
@@ -63,28 +64,36 @@ function agentCards(ctx: ChatContext) {
   return ctx.store.getState().nodes.filter((node) => node.type === "agent");
 }
 
+// Seules les tâches et leur agent comptent pour le dispatch dev ; le reste du record n'est pas lu ici.
+function devRecord(): CorrectionRecord {
+  const task = (n: number) => ({ id: `tache-c${n}`, constatIds: [`c${n}`], agent: `Dev ${n}`, state: "en attente" as const });
+  return { tasks: [task(1), task(2), task(3)] } as unknown as CorrectionRecord;
+}
+
 describe("dispatch de correction", () => {
-  it("crée les cartes d'un plan dev sans rapporter, la correction étant déjà en cours", () => {
+  it("lance les tâches d'un plan dev, crée ses cartes dans le worktree, sans rapporter", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => (command === "read_correction" ? devRecord() : undefined));
     const ctx = context();
     setChatContext("ws-correction", ctx);
 
-    handler({ payload: { ...plan(DEV(1), DEV(2)), kind: "dev" } });
+    handler({ payload: { ...plan(DEV(1), DEV(2), DEV(3)), kind: "dev", worktree: "C:\\projet\\correction" } });
 
-    expect(agentCards(ctx)).toHaveLength(2);
+    await vi.waitFor(() => expect(agentCards(ctx)).toHaveLength(3));
+    expect(agentCards(ctx).every((node) => node.data.workdir === "C:\\projet\\correction")).toBe(true);
+    expect(invoke).toHaveBeenCalledWith("start_task", { workspaceId: "ws-correction", reviewId: "rev-1", taskId: "tache-c1" });
     expect(reports()).toEqual([]);
   });
 
-  it("accepte un plan de 5 agents (3 dev, 1 architecte, orchestrateur exclu) et le signale démarré", () => {
+  it("refuse un plan dev dont un agent n'a plus de tâche en attente, sans créer de carte", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => (command === "read_correction" ? devRecord() : undefined));
     const ctx = context();
     setChatContext("ws-correction", ctx);
 
-    handler({ payload: plan(ORCH, ARCHI, DEV(1), DEV(2), DEV(3)) });
+    handler({ payload: { ...plan(DEV(1), DEV(4)), kind: "dev", worktree: "C:\\projet\\correction" } });
 
-    expect(agentCards(ctx)).toHaveLength(5);
-    expect(ctx.reorganize).toHaveBeenCalledOnce();
-    expect(reports()).toEqual([
-      ["report_correction_dispatch", { workspaceId: "ws-correction", reviewId: "rev-1", outcome: "started" }],
-    ]);
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalled());
+    expect(agentCards(ctx)).toHaveLength(0);
+    expect(invoke).not.toHaveBeenCalledWith("start_task", expect.anything());
   });
 
   it("refuse 4 agents dev sans créer de carte et signale le refus avec son motif", () => {
@@ -121,6 +130,9 @@ describe("dispatch de correction", () => {
 
     expect(agentCards(ctx).map((node) => node.data.title)).toEqual(["Orchestrateur", "Architecte"]);
     expect(ctx.reorganize).toHaveBeenCalledOnce();
+    expect(reports()).toEqual([
+      ["report_correction_dispatch", { workspaceId: "ws-correction", reviewId: "rev-1", outcome: "started" }],
+    ]);
   });
 
   it("diffère le plan tant que le board du workspace n'est pas ouvert, sans rien signaler", () => {

@@ -106,6 +106,8 @@ export interface DispatchPlan {
   workspaceId: string;
   reviewId: string;
   agents: DispatchAgent[];
+  /** Worktree de correction, cwd des agents dev. `null` pour un plan review. */
+  worktree: string | null;
 }
 
 export type DispatchOutcome = "started" | "refused";
