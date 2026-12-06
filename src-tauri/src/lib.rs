@@ -83,6 +83,7 @@ pub fn run() {
             review_comments::reject_review_comment,
             review_comments::check_review_target,
             review_correction::start_correction,
+            review_correction::dispatch_dev_plan,
             review_correction::read_correction,
             review_correction::resume_correction,
             review_correction::record_control_review_outcome,

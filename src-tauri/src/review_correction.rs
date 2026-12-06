@@ -33,6 +33,7 @@ const CORRECTION_FILE: &str = "correction.json";
 /// Dossier du worktree de correction, à côté de `worktree` (la revue) dans le dossier de la review.
 const CORRECTION_WORKTREE: &str = "correction";
 const TRIAGE_FILE: &str = "triage.json";
+const DEV_PLAN_FILE: &str = "plan.json";
 const CORRECTION_DISPATCH_EVENT: &str = "correction://dispatch";
 const CORRECTION_UPDATED_EVENT: &str = "correction://updated";
 const CORRECTION_ALERT_EVENT: &str = "correction://alert";
@@ -619,26 +620,32 @@ pub(crate) fn initial_dispatch_plan(
     }
 }
 
-/// Plan du cycle en cours : après une revue de contrôle rouge, le triage lit les constats de cette revue
-/// (son dossier porte les briefs de l'orchestrateur), sinon ceux de la revue source.
-fn dispatch_plan_for(
-    dir: &Path,
-    workspace_id: &str,
-    review_id: &str,
-    record: &CorrectionRecord,
-) -> DispatchPlan {
+/// Dossier du cycle en cours : après une revue de contrôle rouge, celui de cette revue (ses briefs et son triage),
+/// sinon celui de la revue source.
+fn cycle_folder(dir: &Path, review_id: &str, record: &CorrectionRecord) -> PathBuf {
     let red_control = record
         .control_review
         .as_ref()
         .and_then(|control| control.outcome.as_ref())
         .filter(|outcome| outcome.verdict == ControlVerdict::Red);
     match red_control {
-        Some(_) => {
-            let folder = control_folder(dir, &control_review_id(review_id, record.control_runs));
-            initial_dispatch_plan(workspace_id, review_id, &folder)
-        }
-        None => initial_dispatch_plan(workspace_id, review_id, dir),
+        Some(_) => control_folder(dir, &control_review_id(review_id, record.control_runs)),
+        None => dir.to_path_buf(),
     }
+}
+
+/// Plan du cycle en cours : l'orchestrateur et l'architecte, dans le dossier du cycle.
+fn dispatch_plan_for(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    record: &CorrectionRecord,
+) -> DispatchPlan {
+    initial_dispatch_plan(
+        workspace_id,
+        review_id,
+        &cycle_folder(dir, review_id, record),
+    )
 }
 
 /// Émetteurs de la porte de contrôle : état, alerte, revue de contrôle relancée après rebase et plan de dispatch du cycle suivant.
@@ -701,6 +708,83 @@ pub(crate) fn read_triage(dir: &Path) -> Result<TriageFile, String> {
     let body = fs::read_to_string(dir.join(TRIAGE_FILE))
         .map_err(|err| format!("triage.json illisible : {err}"))?;
     parse_triage(&body)
+}
+
+/// Contenu de `plan.json`, écrit par l'orchestrateur à côté de `triage.json` : les devs du cycle et les tâches que chacun porte.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DevPlanFile {
+    pub version: u32,
+    pub actions: Vec<DevPlanAction>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "name", content = "args", rename_all = "snake_case")]
+pub(crate) enum DevPlanAction {
+    AddCorrectionAgent(AddCorrectionAgentArgs),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AddCorrectionAgentArgs {
+    pub dev: String,
+    pub task_ids: Vec<String>,
+}
+
+pub(crate) fn parse_dev_plan(body: &str) -> Result<DevPlanFile, String> {
+    serde_json::from_str(body).map_err(|err| format!("plan.json invalide : {err}"))
+}
+
+pub(crate) fn read_dev_plan(dir: &Path) -> Result<DevPlanFile, String> {
+    let body = fs::read_to_string(dir.join(DEV_PLAN_FILE))
+        .map_err(|err| format!("plan.json illisible : {err}"))?;
+    parse_dev_plan(&body)
+}
+
+/// Agents dev du plan, validés contre les tâches triées : chaque tâche a exactement un dev,
+/// et le brief se dérive du nom (`briefs/<dev>.md`), jamais d'un chemin écrit dans le plan.
+pub(crate) fn dev_agents_for(
+    dir: &Path,
+    outcome: &TriageOutcome,
+    plan: &DevPlanFile,
+) -> Result<Vec<DispatchAgent>, String> {
+    if plan.version != 1 {
+        return Err(format!("plan.json : version {} non prise en charge", plan.version));
+    }
+    let known: HashSet<&str> = outcome.tasks.iter().map(|task| task.id.as_str()).collect();
+    let mut devs = HashSet::new();
+    let mut assigned = HashSet::new();
+    let mut agents = Vec::new();
+    for action in &plan.actions {
+        let DevPlanAction::AddCorrectionAgent(args) = action;
+        if !is_valid_name(&args.dev) {
+            return Err(format!("nom de dev invalide : {}", args.dev));
+        }
+        if !devs.insert(args.dev.as_str()) {
+            return Err(format!("dev en double : {}", args.dev));
+        }
+        if args.task_ids.is_empty() {
+            return Err(format!("dev sans tâche : {}", args.dev));
+        }
+        for id in &args.task_ids {
+            if !known.contains(id.as_str()) {
+                return Err(format!("tâche inconnue pour {} : {id}", args.dev));
+            }
+            if !assigned.insert(id.as_str()) {
+                return Err(format!("tâche portée par plusieurs devs : {id}"));
+            }
+        }
+        let agent = dispatch_agent(dir, AgentRole::Dev, &args.dev);
+        if !Path::new(&agent.brief).is_file() {
+            return Err(format!("brief manquant pour {} : {}", args.dev, agent.brief));
+        }
+        agents.push(agent);
+    }
+    if let Some(task) = outcome.tasks.iter().find(|task| !assigned.contains(task.id.as_str())) {
+        return Err(format!("tâche sans dev : {}", task.id));
+    }
+    validate_dispatch_plan(&agents)?;
+    Ok(agents)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1006,6 +1090,66 @@ pub(crate) fn start_correction_in(
         |record| emit_correction_updated(app, record),
         |alerte| emit_correction_alert(app, review_id, alerte),
     )
+}
+
+/// Plan des devs, lu après le triage : `triage.json` et `plan.json` du dossier du cycle, validés puis émis sous le verrou de la PR.
+fn dev_dispatch_plan_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    emit: impl FnOnce(&DispatchPlan) -> Result<(), String>,
+) -> Result<DispatchPlan, String> {
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<DispatchPlan, String> {
+        let record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        if record.state != CorrectionState::Running {
+            return Err("Plan dev non attendu : la correction n'est pas en cours".to_string());
+        }
+        let folder = cycle_folder(dir, review_id, &record);
+        let triage = read_triage(&folder)?;
+        let outcome = triage_constats(&record.triage, &triage)?;
+        let plan = read_dev_plan(&folder)?;
+        let agents = dev_agents_for(&folder, &outcome, &plan)?;
+        if agents.is_empty() {
+            return Err("plan.json ne déclare aucun dev".to_string());
+        }
+        let dispatch = DispatchPlan {
+            workspace_id: workspace_id.into(),
+            review_id: review_id.into(),
+            agents,
+        };
+        emit(&dispatch)?;
+        Ok(dispatch)
+    })?
+}
+
+pub(crate) fn dispatch_dev_plan_in(
+    app: &AppHandle,
+    locks: &CorrectionLocks,
+    workspace_id: &str,
+    review_id: &str,
+) -> Result<DispatchPlan, String> {
+    let dir = review_dir(app, workspace_id, review_id)?;
+    dev_dispatch_plan_with(&dir, workspace_id, review_id, locks, |plan| {
+        app.emit(CORRECTION_DISPATCH_EVENT, plan)
+            .map_err(|err| err.to_string())
+    })
+}
+
+#[tauri::command]
+pub async fn dispatch_dev_plan(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<DispatchPlan, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let locks = app.state::<CorrectionLocks>();
+        dispatch_dev_plan_in(&app, &locks, &workspace_id, &review_id)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 /// Émetteur unique de `correction://updated` : chaque changement d'état ou de tâche passe par ici (FR-024).
@@ -2878,6 +3022,7 @@ mod tests {
         control_review_event, control_review_id, correction_branch,
         complete_record, dev_commit_message, finish_merge, git_stdout, head_step, GateStep,
         HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
+        dev_agents_for, parse_dev_plan, TriageOutcome,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
         merge_target, MergeSnapshot, MergeTarget, order_tasks, push_fast_forward,
         parse_correction_config,
@@ -3446,6 +3591,104 @@ mod tests {
             name: name.into(),
             brief: format!("briefs/{name}.md"),
         }
+    }
+
+    fn dev_plan_outcome() -> TriageOutcome {
+        let constats = vec![
+            constat("c1", Some(Severity::Bloquant), "src/a.ts"),
+            constat("c2", Some(Severity::Majeur), "src/b.ts"),
+        ];
+        let triage = parse_triage(
+            r#"{"decisions":[
+                {"constatId":"c1","decision":"retenu"},
+                {"constatId":"c2","decision":"retenu"}
+            ]}"#,
+        )
+        .unwrap();
+        triage_constats(&constats, &triage).unwrap()
+    }
+
+    fn write_briefs(dir: &Path, names: &[&str]) {
+        fs::create_dir_all(dir.join("briefs")).unwrap();
+        for name in names {
+            fs::write(dir.join("briefs").join(format!("{name}.md")), "brief").unwrap();
+        }
+    }
+
+    #[test]
+    fn dev_plan_gives_each_task_to_exactly_one_dev_with_a_brief() {
+        let root = TempDir::new("dev-plan-tasks");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["dev-1", "dev-2"]);
+        let outcome = dev_plan_outcome();
+        let refused = |body: &str| {
+            dev_agents_for(&dir, &outcome, &parse_dev_plan(body).unwrap()).unwrap_err()
+        };
+
+        let agents = dev_agents_for(
+            &dir,
+            &outcome,
+            &parse_dev_plan(
+                r#"{"version":1,"actions":[
+                    {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-c1"]}},
+                    {"name":"add_correction_agent","args":{"dev":"dev-2","taskIds":["tache-c2"]}}
+                ]}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            agents.iter().map(|agent| agent.name.as_str()).collect::<Vec<_>>(),
+            ["dev-1", "dev-2"]
+        );
+        assert!(agents.iter().all(|agent| agent.role == AgentRole::Dev));
+
+        assert!(refused(
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-c1"]}}
+            ]}"#
+        )
+        .contains("sans dev"));
+        assert!(refused(
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-c1","tache-c2"]}},
+                {"name":"add_correction_agent","args":{"dev":"dev-2","taskIds":["tache-c2"]}}
+            ]}"#
+        )
+        .contains("plusieurs devs"));
+        assert!(refused(
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-3","taskIds":["tache-c1","tache-c2"]}}
+            ]}"#
+        )
+        .contains("brief manquant"));
+    }
+
+    #[test]
+    fn dev_plan_refuses_unknown_actions_and_versions() {
+        assert!(parse_dev_plan(
+            r#"{"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"x"}}]}"#
+        )
+        .is_err());
+        let plan = parse_dev_plan(r#"{"version":2,"actions":[]}"#).unwrap();
+        assert!(dev_agents_for(Path::new("."), &dev_plan_outcome(), &plan)
+            .unwrap_err()
+            .contains("version"));
+    }
+
+    #[test]
+    fn dev_plan_refuses_invalid_dev_names() {
+        let root = TempDir::new("dev-plan-names");
+        let dir = review_in(&root);
+        let plan = parse_dev_plan(
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"../dev","taskIds":["tache-c1","tache-c2"]}}
+            ]}"#,
+        )
+        .unwrap();
+        assert!(dev_agents_for(&dir, &dev_plan_outcome(), &plan)
+            .unwrap_err()
+            .contains("nom de dev invalide"));
     }
 
     #[test]
