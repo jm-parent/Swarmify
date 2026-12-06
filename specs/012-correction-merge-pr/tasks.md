@@ -176,8 +176,8 @@
 
 - [x] T051 [P] Documenter l'exception FR-020 (fast-forward de merge) dans `specs/009-review-dispatch/spec.md` (FR-012, SC-004) et `specs/007-github-issues-prs/spec.md` (FR-014)
 - [x] T052 [P] Mettre à jour la ligne 012 de `docs/programs/pr-review.md` avec l'état d'avancement de la feature
-- [ ] T053 Passe `impeccable` sur `src/canvas/reviews/correction/`, `src/canvas/reports/PrReportCard.tsx` et `src/canvas/supervision/`, après exécution et avant la revue de code (constitution)
-- [ ] T054 Lancer `npm run build`, `npm test` et `cargo test` dans `src-tauri/`, et corriger les échecs liés à cette feature
+- [x] T053 Passe `impeccable` sur `src/canvas/reviews/correction/`, `src/canvas/reports/PrReportCard.tsx` et `src/canvas/supervision/`, après exécution et avant la revue de code (constitution)
+- [x] T054 Lancer `npm run build`, `npm test` et `cargo test` dans `src-tauri/`, et corriger les échecs liés à cette feature
 - [ ] T055 Jouer les cinq scénarios de `specs/012-correction-merge-pr/quickstart.md` et consigner le résultat
 
 ---
