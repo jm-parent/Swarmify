@@ -67,7 +67,7 @@
 - [ ] T014 [US1] Déclencher `start_correction` automatiquement quand une review passe à `done` (FR-001), au point de passage d'état dans `src-tauri/src/reviews.rs`. Dépend de T010
 - [ ] T015 [US1] Dispatcher l'orchestrateur de dev et l'Architecte consultatif via `src-tauri/src/review_dispatch.rs`, avec au plus 4 agents actifs dont 3 agents de dev (FR-004, FR-005), dans `src-tauri/src/review_correction.rs`. Dépend de T010
 - [ ] T016 [US1] Trier les constats : une tâche par constat bloquant ou majeur retenu, et les constats écartés listés avec leur justification dans `src-tauri/src/review_correction.rs` (FR-003). Dépend de T012, T015
-- [ ] T017 [US1] Créer le worktree de correction depuis le head de la PR au moment de la review, en réutilisant `prepare_worktree` de `src-tauri/src/review_dispatch.rs:103` (FR-006). Dépend de T016
+- [x] T017 [US1] Créer le worktree de correction depuis le head de la PR au moment de la review, en réutilisant `prepare_worktree` de `src-tauri/src/review_dispatch.rs:103` (FR-006). Dépend de T016
 - [ ] T018 [US1] Ordonnancer les tâches selon T013 dans `src-tauri/src/review_correction.rs` (FR-007). Dépend de T013, T016
 - [ ] T019 [US1] Faire travailler les agents de dev dans le worktree, avec un commit par tâche au format `[dev: <agent>] <résumé>` (FR-034, research.md section 6), dans `src-tauri/src/review_correction.rs`. Dépend de T017, T018
 - [ ] T020 [US1] Écrire le rapport de correction (triage, tâches, résultats) dans `correction.json` du dossier de review, dans `src-tauri/src/review_correction.rs` (FR-023). Dépend de T005, T019

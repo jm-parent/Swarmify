@@ -973,6 +973,17 @@ pub(crate) fn correction_branch(review_id: &str) -> String {
     format!("swarmify/correction-{review_id}")
 }
 
+/// Crée le worktree de correction au premier cycle et le réutilise ensuite : un cycle suivant repart des commits du précédent.
+fn ensure_correction_worktree(workspace_root: &Path, dir: &Path, review_id: &str) -> Result<(), String> {
+    if dir.join(CORRECTION_WORKTREE).exists() {
+        return Ok(());
+    }
+    let pr = read_pr_ref(dir).ok_or_else(|| "prRef absent de review.json".to_string())?;
+    create_correction_worktree(workspace_root, dir, review_id, &pr)
+        .map(|_| ())
+        .map_err(|err| format!("worktree de correction impossible : {err}"))
+}
+
 /// Worktree de correction sur la branche `swarmify/correction-<review_id>`, au commit relu (`reviewedCommit`), dans `<review>/correction`.
 /// Ne touche ni à `review.json` ni aux preuves (`pr.md`, `pr.diff`) : ce n'est pas une review. Le cache bare doit déjà contenir le commit.
 /// Ne touche pas à `correction.json` : un échec laisse le record tel quel, sans cycle `en cours` orphelin.
@@ -1056,6 +1067,7 @@ fn start_correction_with(
     emit: impl FnOnce(&DispatchPlan) -> Result<(), String>,
     emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
     emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
+    prepare_worktree: impl FnOnce() -> Result<(), String>,
 ) -> Result<CorrectionRecord, String> {
     let key = correction_lock_key(dir, workspace_id, review_id);
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
@@ -1077,6 +1089,10 @@ fn start_correction_with(
             )?;
             return Err(cycle_limit_error());
         }
+        if let Err(err) = prepare_worktree() {
+            stop_with_blocage(dir, &mut record, err.clone(), None, emit_updated, emit_alert)?;
+            return Err(err);
+        }
         emit(&plan)?;
         Ok(record)
     })?
@@ -1089,6 +1105,7 @@ pub(crate) fn start_correction_in(
     review_id: &str,
 ) -> Result<CorrectionRecord, String> {
     let dir = review_dir(app, workspace_id, review_id)?;
+    let root = workspace_dir(app, workspace_id)?;
     start_correction_with(
         &dir,
         workspace_id,
@@ -1100,6 +1117,7 @@ pub(crate) fn start_correction_in(
         },
         |record| emit_correction_updated(app, record),
         |alerte| emit_correction_alert(app, review_id, alerte),
+        || ensure_correction_worktree(&root, &dir, review_id),
     )
 }
 
@@ -2847,6 +2865,7 @@ pub async fn resume_correction(
             &hooks,
             &mut emit_updated,
             |plan| {
+                ensure_correction_worktree(&workspace_dir(&app, &workspace_id)?, &dir, &review_id)?;
                 app.emit(CORRECTION_DISPATCH_EVENT, plan)
                     .map_err(|err| err.to_string())
             },
@@ -3080,6 +3099,7 @@ mod tests {
         check_resume, clear_blocage_on_close,
         commit_dev_task,
         correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
+        ensure_correction_worktree,
         control_review_event, control_review_id, correction_branch,
         complete_record, dev_commit_message, finish_merge, git_stdout, head_step, GateStep,
         HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
@@ -4058,7 +4078,7 @@ mod tests {
 
         let failed = start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| {
             Err("boom".into())
-        }, |_| Ok(()), |_| Ok(()));
+        }, |_| Ok(()), |_| Ok(()), || Ok(()));
 
         assert!(failed.unwrap_err().contains("boom"));
         let pending = read_correction_record(&dir.0).unwrap();
@@ -4070,7 +4090,7 @@ mod tests {
         let started = start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |plan| {
             emitted_agents.set(plan.agents.len());
             Ok(())
-        }, |_| Ok(()), |_| Ok(()))
+        }, |_| Ok(()), |_| Ok(()), || Ok(()))
         .unwrap();
 
         assert_eq!(emitted_agents.get(), 2);
@@ -4084,7 +4104,7 @@ mod tests {
         let dir = TempDir::new("report-started");
         fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
         let locks = CorrectionLocks::default();
-        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(())).unwrap();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(()), || Ok(())).unwrap();
 
         let running = report_dispatch_with(
             &dir.0,
@@ -4120,7 +4140,7 @@ mod tests {
         let dir = TempDir::new("report-refused");
         fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
         let locks = CorrectionLocks::default();
-        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(())).unwrap();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(()), || Ok(())).unwrap();
         let alerts = RefCell::new(Vec::new());
         let updates = Cell::new(0);
 
@@ -4158,7 +4178,7 @@ mod tests {
         let dir = TempDir::new("report-refused-agent");
         fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
         let locks = CorrectionLocks::default();
-        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(())).unwrap();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(()), || Ok(())).unwrap();
         let alerted_agent = RefCell::new(None);
 
         report_dispatch_with(
@@ -4186,7 +4206,7 @@ mod tests {
         let dir = TempDir::new("report-refused-default");
         fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
         let locks = CorrectionLocks::default();
-        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(())).unwrap();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(()), || Ok(())).unwrap();
         let message = RefCell::new(String::new());
 
         report_dispatch_with(
@@ -4212,7 +4232,7 @@ mod tests {
         let dir = TempDir::new("resume-pending");
         fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
         let locks = CorrectionLocks::default();
-        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(())).unwrap();
+        start_correction_with(&dir.0, "ws-1", "rev-1", &locks, |_| Ok(()), |_| Ok(()), |_| Ok(()), || Ok(())).unwrap();
         let emitted = Cell::new(0);
 
         let resumed = resume_correction_with(
@@ -4259,6 +4279,7 @@ mod tests {
                 alerts.borrow_mut().push((alerte.kind, alerte.message.clone()));
                 Ok(())
             },
+            || Ok(()),
         );
 
         let error = refused.unwrap_err();
@@ -6820,5 +6841,47 @@ mod tests {
 
         assert!(err.contains("reviewedCommit absent"));
         assert!(!review.join(CORRECTION_WORKTREE).exists());
+    }
+
+    #[test]
+    fn ensure_correction_worktree_creates_it_once_and_reuses_it_on_later_cycles() {
+        let dir = TempDir::new("correction-ensure");
+        let (ws, reviewed) = cache_with_two_commits(&dir.0);
+        let review = write_review(&dir.0, &reviewed);
+
+        ensure_correction_worktree(&ws, &review, "rev-1").unwrap();
+        assert!(review.join(CORRECTION_WORKTREE).join("a.txt").exists());
+
+        ensure_correction_worktree(&ws, &review, "rev-1").unwrap();
+    }
+
+    #[test]
+    fn a_failed_worktree_at_start_stops_the_correction_with_a_visible_blocage() {
+        let dir = TempDir::new("start-worktree-failure");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        let alerts = RefCell::new(Vec::new());
+
+        let err = start_correction_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            |_| panic!("pas de plan dev sans worktree de correction"),
+            |_| Ok(()),
+            |alerte| {
+                alerts.borrow_mut().push((alerte.kind, alerte.message.clone()));
+                Ok(())
+            },
+            || ensure_correction_worktree(&dir.0, &dir.0, "rev-1"),
+        )
+        .unwrap_err();
+
+        assert!(err.contains("worktree de correction impossible"));
+        let stored = read_correction_record(&dir.0).unwrap();
+        assert_eq!(stored.state, CorrectionState::Stopped);
+        assert_eq!(stored.alertes.len(), 1);
+        assert_eq!(stored.alertes[0].kind, AlerteKind::Blocage);
+        assert_eq!(alerts.borrow().len(), 1);
     }
 }
