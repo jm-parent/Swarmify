@@ -159,7 +159,7 @@ export function DecisionPopup({ workspaceId, reviewId }: DecisionPopupProps) {
     if (answering) return;
     setPendingOptionId(option.id);
     setAnswerError(null);
-    answerDecision(workspaceId, reviewId, option.id).then(
+    answerDecision(workspaceId, reviewId, target.id ?? "", option.id).then(
       () => {
         if (shownRef.current === target) close();
       },

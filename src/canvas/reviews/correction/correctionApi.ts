@@ -15,8 +15,13 @@ export function resumeCorrection(workspaceId: string, reviewId: string): Promise
   return invoke<CorrectionRecord>("resume_correction", { workspaceId, reviewId });
 }
 
-export function answerDecision(workspaceId: string, reviewId: string, optionId: string): Promise<CorrectionRecord> {
-  return invoke<CorrectionRecord>("answer_decision", { workspaceId, reviewId, optionId });
+export function answerDecision(
+  workspaceId: string,
+  reviewId: string,
+  alerteId: string,
+  optionId: string,
+): Promise<CorrectionRecord> {
+  return invoke<CorrectionRecord>("answer_decision", { workspaceId, reviewId, alerteId, optionId });
 }
 
 export function listenCorrectionUpdated(handler: (record: CorrectionRecord) => void): Promise<UnlistenFn> {

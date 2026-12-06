@@ -39,6 +39,8 @@ export type AlerteKind = "decision" | "blocage";
 
 export interface Alerte {
   kind: AlerteKind;
+  // Jeton d'une décision ouverte, renvoyé à answer_decision pour refuser une réponse périmée.
+  id?: string;
   message: string;
   agent?: string;
   question?: string;

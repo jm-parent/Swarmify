@@ -17,6 +17,7 @@ vi.mock("./correctionApi", () => ({
 
 const DECISION = {
   kind: "decision" as const,
+  id: "decision-2-0",
   message: "Choix d'architecture",
   question: "Migrer la base ?",
   options: [
@@ -103,7 +104,7 @@ describe("DecisionPopup", () => {
 
     await act(async () => buttonLabelled("Oui, migrer").click());
 
-    expect(answerDecision).toHaveBeenCalledWith("ws-1", "rev-1", "oui");
+    expect(answerDecision).toHaveBeenCalledWith("ws-1", "rev-1", "decision-2-0", "oui");
     expect(dialog()).toBeNull();
   });
 

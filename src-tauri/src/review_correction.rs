@@ -184,6 +184,9 @@ pub struct Alerte {
     /// Décision seulement : `id` d'une option, renseigné une seule fois.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reponse: Option<String>,
+    /// Décision seulement : jeton qui identifie la décision ouverte, pour refuser une réponse tardive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1281,6 +1284,7 @@ fn stop_with_blocage(
         question: None,
         options: Vec::new(),
         reponse: None,
+        id: None,
     };
     if !record.state.can_move_to(CorrectionState::Stopped) {
         return Err("arrêt refusé : la correction ne peut pas être arrêtée dans cet état".to_string());
@@ -2299,6 +2303,7 @@ fn thread_blocage(failure: &ThreadFailure, agent: Option<String>) -> Alerte {
         question: None,
         options: Vec::new(),
         reponse: None,
+        id: None,
     }
 }
 
@@ -2639,6 +2644,7 @@ pub(crate) fn raise_decision(
         question: Some(request.question),
         options: request.options,
         reponse: None,
+        id: Some(format!("decision-{now}-{}", record.alertes.len())),
     };
     record.state = CorrectionState::Alert;
     record.updated_at = now;
@@ -2673,6 +2679,7 @@ fn raise_decision_with(
 /// la relance passe par le plan de dispatch. Renvoie l'agent décideur et la section de brief à ajouter.
 pub(crate) fn apply_decision_answer(
     record: &mut CorrectionRecord,
+    alerte_id: &str,
     option_id: &str,
     now: u64,
 ) -> Result<(Option<String>, String), String> {
@@ -2684,6 +2691,9 @@ pub(crate) fn apply_decision_answer(
         .iter_mut()
         .find(|alerte| alerte.kind == AlerteKind::Decision && alerte.reponse.is_none())
         .ok_or_else(|| "réponse refusée : aucune décision ouverte".to_string())?;
+    if alerte.id.as_deref() != Some(alerte_id) {
+        return Err("réponse refusée : cette décision n'est plus ouverte".to_string());
+    }
     let option = alerte
         .options
         .iter()
@@ -2723,6 +2733,7 @@ pub(crate) fn answer_decision_with(
     workspace_id: &str,
     review_id: &str,
     locks: &CorrectionLocks,
+    alerte_id: &str,
     option_id: &str,
     emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
     emit_dispatch: impl FnOnce(&DispatchPlan) -> Result<(), String>,
@@ -2733,7 +2744,7 @@ pub(crate) fn answer_decision_with(
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
         let original_record = fs::read_to_string(dir.join(CORRECTION_FILE))
             .map_err(|err| format!("correction.json illisible : {err}"))?;
-        let (agent, section) = apply_decision_answer(&mut record, option_id, now_ms())?;
+        let (agent, section) = apply_decision_answer(&mut record, alerte_id, option_id, now_ms())?;
         let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
         validate_dispatch_plan(&plan.agents)?;
         let brief = decision_brief_path(&plan, agent.as_deref())?;
@@ -2806,6 +2817,7 @@ fn interrupt_running_in(dir: &Path) -> Result<(), String> {
         question: None,
         options: Vec::new(),
         reponse: None,
+        id: None,
     });
     write_correction_record(dir, &record)
 }
@@ -3220,6 +3232,7 @@ pub async fn answer_decision(
     app: AppHandle,
     workspace_id: String,
     review_id: String,
+    alerte_id: String,
     option_id: String,
 ) -> Result<CorrectionRecord, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -3230,6 +3243,7 @@ pub async fn answer_decision(
             &workspace_id,
             &review_id,
             &locks,
+            &alerte_id,
             &option_id,
             |record| emit_correction_updated(&app, record),
             |plan| {
@@ -3724,6 +3738,7 @@ mod tests {
             question: None,
             options: Vec::new(),
             reponse: None,
+            id: None,
         });
 
         write_correction_record(&dir.0, &record).unwrap();
@@ -3808,6 +3823,7 @@ mod tests {
                 libelle: "Option A".into(),
             }],
             reponse: None,
+            id: None,
         };
         assert!(check_resume(&record, std::slice::from_ref(&open)).is_err());
         let answered = Alerte {
@@ -4687,6 +4703,7 @@ mod tests {
                 libelle: "Option A".into(),
             }],
             reponse: None,
+            id: None,
         };
         record.alertes.push(blocage("Terminal perdu"));
         record.alertes.push(decision.clone());
@@ -4941,6 +4958,7 @@ mod tests {
                 libelle: "Option A".into(),
             }],
             reponse: None,
+            id: None,
         });
         record.alertes.push(blocage("Terminal perdu"));
         write_correction_record(&dir.0, &record).unwrap();
@@ -5050,6 +5068,7 @@ mod tests {
         brief
     }
 
+    const DECISION_ID: &str = "decision-2-0";
     const DECISION_SECTION: &str =
         "\n## Décision de l'utilisateur\nQuestion : Quelle option ?\nChoix : Option B\n";
 
@@ -5061,7 +5080,7 @@ mod tests {
         write_brief(&dir.0, "orchestrateur");
 
         let unknown =
-            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "z", |_| Ok(()), |_| Ok(()));
+            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "z", |_| Ok(()), |_| Ok(()));
         assert!(unknown.unwrap_err().contains("option inconnue"));
         assert_eq!(
             read_correction_record(&dir.0).unwrap().state,
@@ -5074,6 +5093,7 @@ mod tests {
             "ws-1",
             "rev-1",
             &locks,
+            DECISION_ID,
             "b",
             |_| Ok(()),
             |_| {
@@ -5088,7 +5108,7 @@ mod tests {
         assert_eq!(read_correction_record(&dir.0).unwrap(), answered);
 
         let second =
-            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "a", |_| Ok(()), |_| Ok(()));
+            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "a", |_| Ok(()), |_| Ok(()));
         assert!(second.is_err());
         assert_eq!(
             read_correction_record(&dir.0).unwrap().alertes[0].reponse.as_deref(),
@@ -5104,7 +5124,7 @@ mod tests {
         let brief = write_brief(&dir.0, "orchestrateur");
         let plans = RefCell::new(Vec::new());
 
-        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |plan| {
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "b", |_| Ok(()), |plan| {
             plans.borrow_mut().push(plan.clone());
             Ok(())
         })
@@ -5129,7 +5149,7 @@ mod tests {
         let brief = write_brief(&dir.0, "orchestrateur");
         let emitted = Cell::new(0);
 
-        let refused = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "z", |_| Ok(()), |_| {
+        let refused = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "z", |_| Ok(()), |_| {
             emitted.set(emitted.get() + 1);
             Ok(())
         });
@@ -5143,18 +5163,34 @@ mod tests {
     }
 
     #[test]
+    fn answer_with_a_stale_decision_id_is_refused_and_changes_nothing() {
+        let dir = TempDir::new("decision-stale-id");
+        let locks = CorrectionLocks::default();
+        write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
+        let brief = write_brief(&dir.0, "orchestrateur");
+
+        let refused =
+            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "decision-1-0", "b", |_| Ok(()), |_| {
+                panic!("une réponse refusée n'émet pas de plan")
+            });
+        assert!(refused.unwrap_err().contains("n'est plus ouverte"));
+        assert_eq!(read_correction_record(&dir.0).unwrap(), alert_waiting_for_answer());
+        assert_eq!(fs::read_to_string(&brief).unwrap(), "# Brief\n");
+    }
+
+    #[test]
     fn second_answer_after_a_valid_one_is_refused_and_adds_no_section() {
         let dir = TempDir::new("decision-second");
         let locks = CorrectionLocks::default();
         write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
         let brief = write_brief(&dir.0, "orchestrateur");
         let first =
-            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| Ok(()))
+            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "b", |_| Ok(()), |_| Ok(()))
                 .unwrap();
         let brief_after_first = fs::read_to_string(&brief).unwrap();
         let emitted = Cell::new(0);
 
-        let second = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "a", |_| Ok(()), |_| {
+        let second = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "a", |_| Ok(()), |_| {
             emitted.set(emitted.get() + 1);
             Ok(())
         });
@@ -5171,7 +5207,7 @@ mod tests {
         write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
         let emitted = Cell::new(0);
 
-        let refused = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| {
+        let refused = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "b", |_| Ok(()), |_| {
             emitted.set(emitted.get() + 1);
             Ok(())
         });
@@ -5189,7 +5225,7 @@ mod tests {
         write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
         let brief = write_brief(&dir.0, "orchestrateur");
 
-        let refused = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| {
+        let refused = answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "b", |_| Ok(()), |_| {
             Err("émission refusée".into())
         });
 
@@ -5211,7 +5247,7 @@ mod tests {
         record.cycles = 1;
         write_correction_record(&dir.0, &record).unwrap();
         write_brief(&dir.0, "orchestrateur");
-        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| Ok(())).unwrap();
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "b", |_| Ok(()), |_| Ok(())).unwrap();
 
         let running = report_dispatch_with(
             &dir.0,
@@ -5239,7 +5275,7 @@ mod tests {
         record.cycles = CYCLE_LIMIT;
         write_correction_record(&dir.0, &record).unwrap();
         write_brief(&dir.0, "orchestrateur");
-        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| Ok(())).unwrap();
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "b", |_| Ok(()), |_| Ok(())).unwrap();
 
         let running = report_dispatch_with(
             &dir.0,
@@ -5270,7 +5306,7 @@ mod tests {
         record.cycles = 1;
         write_correction_record(&dir.0, &record).unwrap();
         write_brief(&dir.0, "orchestrateur");
-        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| Ok(())).unwrap();
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "b", |_| Ok(()), |_| Ok(())).unwrap();
         report_dispatch_with(
             &dir.0,
             "ws-1",
@@ -5321,7 +5357,7 @@ mod tests {
         record.cycles = 1;
         write_correction_record(&dir.0, &record).unwrap();
         write_brief(&dir.0, "orchestrateur");
-        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| Ok(())).unwrap();
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "b", |_| Ok(()), |_| Ok(())).unwrap();
         let stopped = report_dispatch_with(
             &dir.0,
             "ws-1",
@@ -5369,7 +5405,7 @@ mod tests {
         record.cycles = 1;
         write_correction_record(&dir.0, &record).unwrap();
         write_brief(&dir.0, "orchestrateur");
-        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "b", |_| Ok(()), |_| Ok(())).unwrap();
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "b", |_| Ok(()), |_| Ok(())).unwrap();
         fs::write(
             dir.0.join("review.json"),
             REVIEW_JSON.replace(
@@ -5403,7 +5439,7 @@ mod tests {
         write_correction_record(&dir.0, &running_with_task()).unwrap();
 
         let refused =
-            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, "a", |_| Ok(()), |_| Ok(()));
+            answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "a", |_| Ok(()), |_| Ok(()));
         assert!(refused.is_err());
         assert!(read_correction_record(&dir.0).unwrap().alertes.is_empty());
     }
@@ -5451,6 +5487,7 @@ mod tests {
             question: None,
             options: Vec::new(),
             reponse: None,
+            id: None,
         }
     }
 
