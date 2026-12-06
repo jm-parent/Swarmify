@@ -615,8 +615,9 @@ fn dispatch_plan_for(
         .and_then(|control| control.outcome.as_ref())
         .filter(|outcome| outcome.verdict == ControlVerdict::Red);
     match red_control {
-        Some(outcome) => {
-            initial_dispatch_plan(workspace_id, review_id, Path::new(&outcome.review_folder))
+        Some(_) => {
+            let folder = control_folder(dir, &control_review_id(review_id, record.control_runs));
+            initial_dispatch_plan(workspace_id, review_id, &folder)
         }
         None => initial_dispatch_plan(workspace_id, review_id, dir),
     }
@@ -1288,11 +1289,11 @@ fn control_folder(dir: &Path, control_review_id: &str) -> PathBuf {
 
 /// Un verdict ne vaut que pour la passe en cours : son dossier est celui de `control_runs`, et cette passe a relu la tête de la correction.
 fn check_control_pass(dir: &Path, review_id: &str, runs: u32, review_folder: &str) -> Result<(), String> {
-    let expected = control_review_id(review_id, runs);
-    if Path::new(review_folder).file_name().and_then(|name| name.to_str()) != Some(expected.as_str()) {
+    let folder = control_folder(dir, &control_review_id(review_id, runs));
+    if Path::new(review_folder) != folder {
         return Err("verdict d'une autre passe de revue de contrôle".to_string());
     }
-    let reviewed = control_reviewed_commit(&control_folder(dir, &expected))?;
+    let reviewed = control_reviewed_commit(&folder)?;
     let head = git_stdout(&dir.join(CORRECTION_WORKTREE), &["rev-parse", "HEAD"])?;
     if !reviewed.eq_ignore_ascii_case(head.trim()) {
         return Err("verdict sur une tête de correction qui n'est pas celle relue".to_string());
@@ -1418,7 +1419,20 @@ fn start_control_review(
         head_sha: Some(head_sha.to_string()),
     });
     record.updated_at = now_ms();
-    write_correction_record(dir, record)?;
+    if let Err(err) = write_correction_record(dir, record) {
+        if let Err(stop_err) = stop_control_review(
+            dir,
+            workspace_id,
+            review_id,
+            record,
+            format!("écriture de la correction impossible : {err}"),
+            hooks.emit_alert,
+            emit_updated,
+        ) {
+            eprintln!("arrêt impossible après échec d'écriture de la correction : {stop_err}");
+        }
+        return Err(err);
+    }
     log_emit_failure("correction", emit_updated(record));
     let launched = retry_failed_step(
         hooks.retry_delay_ms,
@@ -4975,6 +4989,44 @@ mod tests {
     }
 
     #[test]
+    fn control_launch_whose_record_cannot_be_written_still_stops_the_correction() {
+        let dir = TempDir::new("control-write-fails");
+        let review = review_in(&dir);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        let mut record = running_with_task();
+        write_correction_record(&review, &record).unwrap();
+        fs::remove_file(review.join(CORRECTION_FILE)).unwrap();
+        fs::create_dir(review.join(CORRECTION_FILE)).unwrap();
+        let alerts = RefCell::new(Vec::new());
+        let emit_alert = |alert: &Alerte| {
+            alerts.borrow_mut().push(alert.message.clone());
+            Ok(())
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &no_emit_control,
+            emit_alert: &emit_alert,
+        };
+        let mut emit = |_: &CorrectionRecord| -> Result<(), String> { Ok(()) };
+
+        let launched = start_control_review(
+            &review,
+            "ws-1",
+            "rev-1",
+            &mut record,
+            "abc123",
+            &hooks,
+            &mut emit,
+        );
+
+        assert!(launched.is_err());
+        assert_eq!(record.state, CorrectionState::Stopped);
+        assert!(record.control_review.is_none());
+        assert!(record.alertes.iter().any(|alert| alert.kind == AlerteKind::Blocage
+            && alert.message.contains("écriture de la correction impossible")));
+    }
+
+    #[test]
     fn dismissed_review_finishes_the_cycle_without_a_control_review() {
         let dir = TempDir::new("control-dismissed");
         let review = review_in(&dir);
@@ -5025,7 +5077,9 @@ mod tests {
         let outcome = ControlReviewOutcome {
             verdict: ControlVerdict::Red,
             blocking_findings: 2,
-            review_folder: "rev-1-control-1".into(),
+            review_folder: control_folder(&review, "rev-1-control-1")
+                .to_string_lossy()
+                .into_owned(),
         };
         let emitted = Cell::new(0);
 
@@ -5059,7 +5113,9 @@ mod tests {
         let outcome = |verdict: ControlVerdict, blocking_findings: u32| ControlReviewOutcome {
             verdict,
             blocking_findings,
-            review_folder: "rev-1-control-1".into(),
+            review_folder: control_folder(&review, "rev-1-control-1")
+                .to_string_lossy()
+                .into_owned(),
         };
         seed_control_pass(&review, 1);
         let mut pending = CorrectionRecord::new("rev-1", "abc123", 1);
@@ -5195,7 +5251,9 @@ mod tests {
         let outcome = |verdict: ControlVerdict, blocking_findings: u32| ControlReviewOutcome {
             verdict,
             blocking_findings,
-            review_folder: "rev-1-control-1".into(),
+            review_folder: control_folder(&review, "rev-1-control-1")
+                .to_string_lossy()
+                .into_owned(),
         };
         let emitted = Cell::new(0);
         let count = |_: &CorrectionRecord| {
@@ -5256,7 +5314,9 @@ mod tests {
         let outcome = || ControlReviewOutcome {
             verdict: ControlVerdict::Green,
             blocking_findings: 0,
-            review_folder: "rev-1-control-1".into(),
+            review_folder: control_folder(&review, "rev-1-control-1")
+                .to_string_lossy()
+                .into_owned(),
         };
         let (_, fresh) = record_control_review_outcome_with(
             &review,
@@ -5313,7 +5373,9 @@ mod tests {
         let outcome = ControlReviewOutcome {
             verdict: ControlVerdict::Green,
             blocking_findings: 0,
-            review_folder: "rev-1-control-1".into(),
+            review_folder: control_folder(&review, "rev-1-control-1")
+                .to_string_lossy()
+                .into_owned(),
         };
         let record_outcome = || {
             record_control_review_outcome_with(
@@ -5644,11 +5706,14 @@ mod tests {
         let outcome = ControlReviewOutcome {
             verdict: ControlVerdict::Red,
             blocking_findings: 2,
-            review_folder: "rev-1-control-1".into(),
+            review_folder: control_folder(&review, "rev-1-control-1")
+                .to_string_lossy()
+                .into_owned(),
         };
         let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
         record.state = CorrectionState::Running;
         record.cycles = 1;
+        record.control_runs = 1;
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Done,
             outcome: Some(outcome.clone()),
@@ -5698,7 +5763,7 @@ mod tests {
         assert_eq!(alerts.get(), 0);
         let plans = dispatched.borrow();
         assert_eq!(plans.len(), 1);
-        let control_briefs = Path::new("rev-1-control-1").join("briefs");
+        let control_briefs = control_folder(&review, "rev-1-control-1").join("briefs");
         let briefs: Vec<String> = plans[0].agents.iter().map(|agent| agent.brief.clone()).collect();
         assert_eq!(
             briefs,
@@ -5831,6 +5896,40 @@ mod tests {
     }
 
     #[test]
+    fn red_verdict_from_a_folder_outside_the_control_pass_is_refused() {
+        let dir = TempDir::new("control-misplaced");
+        let review = review_in(&dir);
+        seed_control_pass(&review, 1);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.control_runs = 1;
+        record.state = CorrectionState::Running;
+        record.control_review = Some(ControlReview {
+            status: ControlReviewStatus::Pending,
+            outcome: None,
+            head_sha: None,
+        });
+        write_correction_record(&review, &record).unwrap();
+        let misplaced = dir.0.join("ailleurs").join("rev-1-control-1");
+
+        let err = record_control_review_outcome_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            ControlReviewOutcome {
+                verdict: ControlVerdict::Red,
+                blocking_findings: 1,
+                review_folder: misplaced.to_string_lossy().into_owned(),
+            },
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err.contains("autre passe"));
+        let kept = read_correction_record(&review).unwrap();
+        assert_eq!(kept.control_review.unwrap().status, ControlReviewStatus::Pending);
+    }
+
+    #[test]
     fn control_verdict_of_an_earlier_pass_is_refused_after_a_relaunch() {
         let dir = TempDir::new("control-stale-pass");
         let review = review_in(&dir);
@@ -5856,7 +5955,7 @@ mod tests {
             "ws-1",
             "rev-1",
             &CorrectionLocks::default(),
-            verdict("rev-1-control-1"),
+            verdict(&control_folder(&review, "rev-1-control-1").to_string_lossy()),
             |_| Ok(()),
         )
         .unwrap_err();
@@ -5869,7 +5968,7 @@ mod tests {
             "ws-1",
             "rev-1",
             &CorrectionLocks::default(),
-            verdict("rev-1-control-2"),
+            verdict(&control_folder(&review, "rev-1-control-2").to_string_lossy()),
             |_| Ok(()),
         )
         .unwrap();
@@ -5905,7 +6004,9 @@ mod tests {
             ControlReviewOutcome {
                 verdict: ControlVerdict::Green,
                 blocking_findings: 0,
-                review_folder: "rev-1-control-1".into(),
+                review_folder: control_folder(&review, "rev-1-control-1")
+                    .to_string_lossy()
+                    .into_owned(),
             },
             |_| Ok(()),
         )

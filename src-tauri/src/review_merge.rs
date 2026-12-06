@@ -102,7 +102,9 @@ const DISABLING_MARKERS: &[&str] = &[
     ".skip(",
     "xit(",
     "xdescribe(",
-    "@pytest.mark.skip",
+    "pytest.mark.skip",
+    "test.todo(",
+    "@Disabled",
     "t.Skip(",
 ];
 
@@ -112,8 +114,9 @@ const DISABLING_MARKERS: &[&str] = &[
 /// `azure-pipelines.yml`); dependency manifests and lockfiles by file name; config and
 /// secrets (`.env*`, `.swarmify/`, `tauri.conf.json`, anything under `capabilities/`,
 /// `.pem`/`.key`/`.p12`/`.pfx`, names containing `secret` or `credential`); test
-/// suppression (a test file that is deleted or adds a disabling marker, including
-/// `#[ignore]` with or without a reason). Matching is case-insensitive and treats `\` as `/`.
+/// suppression (a test file that is deleted or adds a disabling marker, such as `#[ignore]`,
+/// `#[cfg_attr(..., ignore)]`, `@Disabled` or `test.todo(`. Matching is case-insensitive
+/// and treats `\` as `/`.
 pub fn sensitive_zones(files: &[ChangedFile]) -> Vec<String> {
     files
         .iter()
@@ -165,6 +168,7 @@ fn is_test_suppression(file: &ChangedFile, path: &str) -> bool {
 
 fn has_disabling_marker(line: &str) -> bool {
     has_ignore_attribute(line)
+        || has_conditional_ignore(line)
         || DISABLING_MARKERS.iter().any(|marker| {
             line.match_indices(marker).any(|(index, _)| {
                 // Word-like markers (`xit(`, `t.Skip(`) must not sit inside a longer identifier, e.g. `exit(`.
@@ -183,6 +187,18 @@ fn has_ignore_attribute(line: &str) -> bool {
     line.match_indices("#[ignore").any(|(index, marker)| {
         let rest = &line[index + marker.len()..];
         rest.starts_with(']') || rest.starts_with(" =")
+    })
+}
+
+/// Matches a conditional `#[ignore]` such as `#[cfg_attr(windows, ignore)]`, not other `cfg_attr`s.
+fn has_conditional_ignore(line: &str) -> bool {
+    line.match_indices("cfg_attr(").any(|(start, _)| {
+        line[start..]
+            .match_indices(", ignore")
+            .any(|(index, marker)| {
+                let rest = &line[start + index + marker.len()..];
+                rest.starts_with(')') || rest.starts_with(',') || rest.starts_with(" =")
+            })
     })
 }
 
@@ -954,6 +970,36 @@ mod tests {
             ],
         )];
         assert!(sensitive_zones(&files).is_empty());
+    }
+
+    #[test]
+    fn flags_disabling_markers_of_other_frameworks_added_to_test_files() {
+        for line in [
+            "@Disabled",
+            "@Disabled(\"flaky\")",
+            "test.todo(\"later\");",
+            "pytestmark = pytest.mark.skip",
+            "#[cfg_attr(windows, ignore)]",
+            "#[cfg_attr(windows, ignore = \"flaky\")]",
+        ] {
+            let files = [file_with_added("tests/suite.test.ts", &[line])];
+            assert_eq!(
+                sensitive_zones(&files),
+                vec!["tests/suite.test.ts"],
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn ignores_conditional_attributes_that_do_not_disable_a_test() {
+        for line in [
+            "#[cfg_attr(unix, derive(Debug))]",
+            "@unittest.skipIf(sys.platform == 'win32', 'x')",
+        ] {
+            let files = [file_with_added("tests/suite.py", &[line])];
+            assert!(sensitive_zones(&files).is_empty(), "{line}");
+        }
     }
 
     fn reply(success: bool, tail: &str) -> StepOutcome {
