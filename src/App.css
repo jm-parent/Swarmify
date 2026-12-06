@@ -1491,6 +1491,45 @@ body,
   color: var(--text-muted);
 }
 
+.supervision-banner__entries {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  list-style: none;
+}
+
+.supervision-banner__entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--warn);
+  border-radius: var(--r-card);
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px);
+  color: var(--text-primary);
+}
+
+.supervision-banner__entry-kind {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.supervision-banner__entry-agent {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.supervision-banner__entry-message {
+  overflow-wrap: anywhere;
+}
+
 .supervision-banner__settings {
   padding: 4px 12px;
   border: 1px solid var(--warn);

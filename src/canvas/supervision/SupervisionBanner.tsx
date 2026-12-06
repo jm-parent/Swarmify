@@ -2,7 +2,13 @@ import { Panel } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
 import { cardStateView, type CardStateView } from "./cardStateView";
 import { deriveSupervision, type SupervisionGroup } from "./deriveSupervision";
+import { useCorrectionRecords } from "./useCorrectionRecords";
 import { useHooksEnabled } from "./useHooksEnabled";
+
+const ALERTE_LABEL: Record<"decision" | "blocage", string> = {
+  decision: "Décision",
+  blocage: "Blocage",
+};
 
 const GROUP_TEXT: Record<SupervisionGroup, string> = {
   waiting: "En attente",
@@ -42,7 +48,15 @@ export function SupervisionBanner() {
   const setSettingsOpen = useBoardStore((s) => s.setSettingsOpen);
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
-  const { counts } = deriveSupervision(nodes, signals, launchedAt, hooksEnabled !== false);
+  const corrections = useCorrectionRecords();
+  const { counts, entries } = deriveSupervision(
+    nodes,
+    signals,
+    launchedAt,
+    hooksEnabled !== false,
+    Object.values(corrections),
+  );
+  const alertes = entries.filter((entry) => entry.alerte !== undefined);
 
   return (
     <Panel
@@ -75,6 +89,21 @@ export function SupervisionBanner() {
           );
         })}
       </div>
+      {alertes.length > 0 && (
+        <ul className="supervision-banner__entries">
+          {alertes.map((entry, index) => {
+            const alerte = entry.alerte;
+            if (!alerte) return null;
+            return (
+              <li key={`${alerte.reviewId}-${index}`} className="supervision-banner__entry">
+                <span className="supervision-banner__entry-kind">{ALERTE_LABEL[alerte.kind]}</span>
+                {alerte.agent && <span className="supervision-banner__entry-agent">{alerte.agent}</span>}
+                <span className="supervision-banner__entry-message">{entry.title}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {hooksEnabled === false && (
         <button
           type="button"

@@ -3,11 +3,31 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardContext, createBoardStore, type BoardStore } from "../boardStore";
-import type { BoardNode, CardStatus } from "../types";
+import { readCorrection } from "../reviews/correction/correctionApi";
+import type { Alerte, CorrectionRecord } from "../reviews/correction/types";
+import type { BoardNode, CardStatus, ReviewData } from "../types";
 import { hooksStatus } from "./hookConfig";
 import { SupervisionBanner } from "./SupervisionBanner";
 
 vi.mock("./hookConfig", () => ({ hooksStatus: vi.fn() }));
+vi.mock("../reviews/correction/correctionApi", () => ({
+  readCorrection: vi.fn(async () => null),
+  listenCorrectionUpdated: vi.fn(async () => () => {}),
+  listenCorrectionAlerts: vi.fn(async () => () => {}),
+}));
+
+function report(id: string, reviewId: string): BoardNode {
+  return {
+    id,
+    type: "pr-report",
+    position: { x: 0, y: 0 },
+    data: { title: "PR", status: "idle", collapsed: false, review: { reviewId } as ReviewData },
+  };
+}
+
+function correction(reviewId: string, alertes: Alerte[]): CorrectionRecord {
+  return { version: 1, reviewId, alertes } as CorrectionRecord;
+}
 
 function agent(id: string, title: string, status: CardStatus): BoardNode {
   return {
@@ -43,6 +63,7 @@ describe("SupervisionBanner", () => {
 
   beforeEach(() => {
     vi.mocked(hooksStatus).mockResolvedValue({ enabled: true });
+    vi.mocked(readCorrection).mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -107,5 +128,51 @@ describe("SupervisionBanner", () => {
     const container = render(store);
 
     expect(container.querySelector('[role="region"]')?.getAttribute("aria-label")).toBe("Supervision des agents");
+  });
+
+  it("liste les alertes de décision et de blocage ouvertes avec leur libellé, leur agent et leur message", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      correction("rev-1", [
+        { kind: "decision", message: "Choisir A ou B ?", agent: "reviewer-1" },
+        { kind: "blocage", message: "Tests rouges", agent: "fixer" },
+      ]),
+    );
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
+    const container = render(store);
+    await act(async () => {});
+
+    expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 2");
+    const rows = Array.from(container.querySelectorAll(".supervision-banner__entry"), (row) =>
+      Array.from(row.querySelectorAll("span"), (span) => span.textContent),
+    );
+    expect(rows).toEqual([
+      ["Décision", "reviewer-1", "Choisir A ou B ?"],
+      ["Blocage", "fixer", "Tests rouges"],
+    ]);
+  });
+
+  it("n'affiche pas une décision déjà répondue", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      correction("rev-1", [{ kind: "decision", message: "Déjà tranché", agent: "reviewer-1", reponse: "A" }]),
+    );
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
+    const container = render(store);
+    await act(async () => {});
+
+    expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 0");
+    expect(container.querySelector(".supervision-banner__entries")).toBeNull();
+  });
+
+  it("affiche un blocage sans agent avec son message", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(correction("rev-1", [{ kind: "blocage", message: "Build cassé" }]));
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
+    const container = render(store);
+    await act(async () => {});
+
+    const rows = container.querySelectorAll(".supervision-banner__entry");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].querySelector(".supervision-banner__entry-kind")?.textContent).toBe("Blocage");
+    expect(rows[0].querySelector(".supervision-banner__entry-agent")).toBeNull();
+    expect(rows[0].querySelector(".supervision-banner__entry-message")?.textContent).toBe("Build cassé");
   });
 });
