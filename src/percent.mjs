@@ -1,5 +1,4 @@
 export function percent(part, total) {
-  if (total === 0) throw new RangeError("total must not be zero")
-  var ratio = part / total
-  return ratio * 100
+  if (!Number.isFinite(total) || total === 0) throw new RangeError("total must be a finite non-zero number")
+  return (part * 100) / total
 }
