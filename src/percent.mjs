@@ -1,4 +1,6 @@
 export function percent(part, total) {
-  var ratio = part / total
-  return ratio * 100
+  if (total === 0) {
+    throw new RangeError("total ne peut pas être nul");
+  }
+  return part * 100 / total;
 }
