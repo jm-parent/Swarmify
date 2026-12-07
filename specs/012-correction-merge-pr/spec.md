@@ -29,7 +29,7 @@
 - Q: Que se passe-t-il si une correction est déjà en cours sur la PR ? → A: La seconde attend la fin de la première.
 - Q: Qui est indiqué sur les commits de correction ? → A: Le nom de l'agent de dev qui les a produits.
 - Q: Où la config build/tests est-elle lue ? → A: Depuis la branche de base, jamais depuis la branche de la PR (FR-008).
-- Q: Que devient un échec de réponse ou de résolution d'un fil après merge réussi ? → A: Le merge reste acquis, l'échec va dans le rapport et crée une alerte de blocage (FR-022).
+- Q: Que devient un échec de réponse ou de résolution d'un fil au push d'un dev ? → A: La correction continue, l'échec va dans le rapport et ouvre une décision à l'orchestrateur (continuer ou arrêter) ; si la décision est impossible, une alerte de blocage (FR-022).
 - Q: Que conserve-t-on après un redémarrage ? → A: Triage, tâches déjà faites et cycle en cours, pour reprise à la main (FR-031).
 - Q: Faut-il un délai avant d'alerter l'humain ? → A: Oui. Délai configurable puis un retry, et l'alerte n'est créée que si l'échec persiste (FR-035).
 
@@ -62,8 +62,8 @@ Avant de fusionner, Swarmify lance build et tests de la branche corrigée, puis 
 **Acceptance Scenarios**:
 
 1. **Given** une branche corrigée avec tests verts et aucun bloquant à la review de contrôle, **When** les contrôles se terminent, **Then** Swarmify fusionne la correction dans la PR.
-2. **Given** une branche corrigée dont les tests échouent, **When** les contrôles se terminent, **Then** rien n'est poussé sur la PR et l'arrêt est signalé.
-3. **Given** une review de contrôle qui remonte encore un bloquant au premier cycle, **When** elle se termine, **Then** rien n'est poussé, un second cycle de correction démarre (FR-032), et le rapport le indique.
+2. **Given** une branche corrigée dont les tests échouent, **When** le dev termine, **Then** il ne pousse rien, la tâche est en échec et l'arrêt est signalé.
+3. **Given** une review de contrôle qui remonte encore un bloquant au premier cycle, **When** elle se termine, **Then** le commit déjà poussé par le dev reste sur la PR, un second cycle de correction démarre (FR-032), et le rapport le indique.
 4. **Given** une review de contrôle terminée, **When** elle publie ses propres commentaires, **Then** ces commentaires sont publiés selon la règle de 011, qu'il y ait merge ou arrêt.
 
 ---
@@ -102,15 +102,15 @@ Un commit peut arriver sur la PR pendant que la correction travaille. Swarmify r
 
 ### User Story 5 - Répondre aux fils GitHub après correction (Priority: P2)
 
-Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitHub correspondant à un constat corrigé, puis résout le fil. Les constats non corrigés ne sont pas touchés.
+Dès qu'un dev a poussé un commit vérifié sur la PR, Swarmify répond dans le fil de chaque commentaire GitHub correspondant à un constat corrigé par ce commit, puis résout le fil. Les constats non corrigés ne sont pas touchés.
 
 **Why this priority**: Sans ce retour, les commentaires restent ouverts sur une PR déjà corrigée, et l'humain doit faire le ménage à la main.
 
-**Independent Test**: Après une correction fusionnée, chaque fil lié à un constat corrigé porte une réponse et est résolu ; les fils des constats hors périmètre restent ouverts.
+**Independent Test**: Après le push vérifié d'un dev, chaque fil lié à un constat corrigé par ce commit porte une réponse et est résolu ; les fils des constats hors périmètre restent ouverts.
 
 **Acceptance Scenarios**:
 
-1. **Given** une correction fusionnée, **When** elle se termine, **Then** chaque fil d'un constat corrigé reçoit une réponse puis est résolu.
+1. **Given** un dev a poussé un commit vérifié sur la PR, **When** Swarmify enregistre ce résultat, **Then** chaque fil d'un constat corrigé par ce commit reçoit une réponse puis est résolu.
 2. **Given** un constat hors périmètre, **When** la correction se termine, **Then** son fil n'est ni répondu ni résolu.
 
 ---
@@ -136,7 +136,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 - **Cycle de correction** : une passe complète tâches, contrôles, merge. Deux cycles au maximum par tête de branche (FR-032).
 - **Review de contrôle** : review de la branche corrigée, avec le contrat de 009.
 - **Zone sensible** : fichier dont la modification impose un arrêt (voir FR-010).
-- **Arrêt signalé** : fin de la correction sans push sur la PR, avec rapport et alerte.
+- **Arrêt signalé** : fin de la correction sans nouveau push de Swarmify sur la PR, avec rapport et alerte. Les commits déjà poussés par les devs restent sur la PR.
 - **Alerte** : état « en attente » sur le bandeau de supervision, avec la raison et l'action attendue.
 - **Rapport de correction** : document du dossier de review qui décrit le triage, les tâches, les contrôles et le résultat.
 
@@ -172,14 +172,14 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 - **FR-015**: Avant le merge, Swarmify DOIT vérifier que la PR est ouverte, n'est pas issue d'un fork, et que la branche de correction se fonde sur le head actuel de la PR.
 - **FR-016**: Si le head de la PR a bougé, Swarmify DOIT rebaser la branche de correction sur le nouveau head, puis rejouer build, tests et review de contrôle. Ce rebase ne consomme pas de cycle de correction supplémentaire. Si le head bouge encore pendant cette passe, Swarmify DOIT arrêter et signaler.
 - **FR-017**: Si le rebase produit un conflit, Swarmify DOIT arrêter et signaler. Il NE DOIT tenter aucune résolution automatique de conflit.
-- **FR-018**: Le merge DOIT être un fast-forward de la branche de la PR, poussé avec le compte Git de l'utilisateur. Swarmify NE DOIT jamais faire de force-push.
+- **FR-018**: Chaque push sur la branche de la PR DOIT être un fast-forward, fait par le dev avec le compte Git de l'utilisateur, après ses tests. Swarmify vérifie ensuite que le commit est sur la PR. Swarmify NE DOIT jamais faire de force-push.
 - **FR-019**: Si le fast-forward est refusé par Git, Swarmify DOIT arrêter et signaler, sans retenter avec une autre méthode.
 - **FR-020**: Cette feature introduit une exception explicite à 009 FR-012 et SC-004, et à 007 FR-014. Elle se limite au fast-forward de FR-018, uniquement après que toutes les conditions de FR-012 et FR-015 sont vraies.
 
 **Réponse aux fils GitHub**
 
-- **FR-021**: Après un merge réussi, Swarmify DOIT répondre dans le fil de chaque commentaire publié pour un constat corrigé, puis résoudre ce fil. Les fils des constats non corrigés NE DOIVENT pas être modifiés.
-- **FR-022**: La réponse et la résolution suivent la politique d'échec de 011 (trois tentatives). Le merge reste acquis. Si la réponse ou la résolution d'un fil échoue après trois tentatives, Swarmify DOIT écrire l'échec dans le rapport et créer une alerte de blocage qui indique le fil concerné.
+- **FR-021**: Après qu'un dev a poussé un commit et que Swarmify a vérifié qu'il est sur la PR, Swarmify DOIT répondre dans le fil de chaque commentaire publié pour un constat corrigé par ce commit, puis résoudre ce fil. La réponse est celle du dev, avec « Corrigé : … » en repli. Les fils des constats non corrigés NE DOIVENT pas être modifiés.
+- **FR-022**: La réponse et la résolution suivent la politique d'échec de 011 (trois tentatives). L'échec ne bloque pas la correction en cours. Si la réponse ou la résolution d'un fil échoue après trois tentatives au push d'un dev, Swarmify DOIT écrire l'échec dans le rapport et ouvrir une décision à l'orchestrateur (continuer ou arrêter) qui nomme le fil concerné ; si la décision est impossible, une alerte de blocage nomme le fil. Au merge, l'échec crée une alerte de blocage.
 
 **Rapport et alertes**
 

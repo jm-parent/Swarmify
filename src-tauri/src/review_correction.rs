@@ -24,7 +24,7 @@ use crate::review_dispatch::{
 };
 use crate::review_merge::{
     MergeDecision, MergeGate, StepOutcome, StopReason, ThreadFailure, ThreadStep, rebase_onto,
-    resolve_corrected_threads, run_step, sensitive_files, should_merge, verify,
+    resolve_corrected_threads, resolve_task_threads, run_step, sensitive_files, should_merge, verify,
 };
 use crate::reviews::{
     PrRef, Severity, is_valid_reviewer_name, read_review_record, review_dir,
@@ -604,6 +604,9 @@ pub struct DispatchPlan {
     /// Délai avant la relance d'une tâche dev en échec (FR-035). Absent pour un plan review.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_delay_ms: Option<u64>,
+    /// Branche de la PR : les devs y poussent leur commit. Absente pour un plan review.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_ref_name: Option<String>,
 }
 
 fn dispatch_agent(dir: &Path, role: AgentRole, name: &str) -> DispatchAgent {
@@ -634,6 +637,7 @@ pub(crate) fn initial_dispatch_plan(
         ],
         worktree: None,
         retry_delay_ms: None,
+        head_ref_name: None,
     }
 }
 
@@ -769,11 +773,11 @@ fn orchestrator_brief(dir: &Path, cycle: &Path, constats: &str) -> String {
             cycle.join(TRIAGE_FILE).display()
         ),
         format!(
-            "3. Un brief par dev dans {} : les tâches qu'il porte, avec leur identifiant tache-<constatId>, le fichier, la ligne et ce qu'il faut corriger.",
+            "3. Un brief par dev dans {} : les tâches qu'il porte, avec leur identifiant tache-<constatId>, le fichier, la ligne et ce qu'il faut corriger. Un dev peut porter plusieurs tâches ; les tâches qui touchent le même fichier vont dans un même dev.",
             cycle.join("briefs").join("<dev>.md").display()
         ),
         format!(
-            "4. {} en dernier : {{\"version\":1,\"actions\":[{{\"name\":\"add_correction_agent\",\"args\":{{\"dev\":\"<nom du dev>\",\"taskIds\":[\"tache-<constatId>\"]}}}}]}}. Un dev par action, 1 à 3 devs au plus. Chaque tâche retenue, mineurs compris (ils n'ont pas de décision, ils sont retenus d'office), doit être portée par exactement un dev : une tâche sans dev bloque la correction. Le nom du dev est celui de son brief.",
+            "4. {} en dernier : {{\"version\":1,\"actions\":[{{\"name\":\"add_correction_agent\",\"args\":{{\"dev\":\"<nom du dev>\",\"taskIds\":[\"tache-<constatId>\"]}}}}]}}. Un dev par action. Le nombre de devs suit la recommandation de l'architecte, sans dépasser 3. Chaque tâche retenue, mineurs compris (ils n'ont pas de décision, ils sont retenus d'office), doit être portée par exactement un dev : une tâche sans dev bloque la correction. Le nom du dev est celui de son brief.",
             cycle.join(DEV_PLAN_FILE).display()
         ),
         "Écris chaque fichier directement sous son nom final avec l'outil d'écriture. Un fichier existant n'est jamais réécrit.".to_string(),
@@ -1307,6 +1311,7 @@ fn dev_dispatch_plan_with(
     review_id: &str,
     locks: &CorrectionLocks,
     retry_delay_ms: u64,
+    head_ref_name: &str,
     emit: impl FnOnce(&DispatchPlan) -> Result<(), String>,
     emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
     emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
@@ -1338,6 +1343,7 @@ fn dev_dispatch_plan_with(
                     agents: Vec::new(),
                     worktree: None,
                     retry_delay_ms: Some(retry_delay_ms),
+                    head_ref_name: None,
                 });
             }
             Err(refus) => {
@@ -1373,6 +1379,7 @@ fn dev_dispatch_plan_with(
             agents,
             worktree: Some(dir.join(CORRECTION_WORKTREE).to_string_lossy().into_owned()),
             retry_delay_ms: Some(retry_delay_ms),
+            head_ref_name: Some(head_ref_name.into()),
         };
         emit(&dispatch)?;
         Ok(dispatch)
@@ -1426,8 +1433,13 @@ pub(crate) fn dispatch_dev_plan_in(
     review_id: &str,
 ) -> Result<DispatchPlan, String> {
     let dir = review_dir(app, workspace_id, review_id)?;
-    let settings = match workspace_dir(app, workspace_id).and_then(|root| launch_settings(&dir, &root)) {
-        Ok(settings) => settings,
+    let launch = workspace_dir(app, workspace_id).and_then(|root| {
+        let settings = launch_settings(&dir, &root)?;
+        let head_ref_name = pr_head_ref_name(&dir, &root)?;
+        Ok((settings, head_ref_name))
+    });
+    let (settings, head_ref_name) = match launch {
+        Ok(launch) => launch,
         Err(message) => {
             stop_launch_with_blocage(
                 &dir,
@@ -1447,6 +1459,7 @@ pub(crate) fn dispatch_dev_plan_in(
         review_id,
         locks,
         settings.retry_delay_ms,
+        &head_ref_name,
         |plan| {
             app.emit(CORRECTION_DISPATCH_EVENT, plan)
                 .map_err(|err| err.to_string())
@@ -1938,6 +1951,136 @@ fn record_task_result_with(
         }
         Ok(record)
     })?
+}
+
+/// Un résultat `terminée` n'est accepté que si son commit est déjà sur la PR ; sinon la tâche passe en échec, motif à l'appui.
+/// Une vérification en échec est reprise une fois (FR-035) : un décalage de GitHub ou du cache ne doit pas faire échouer un push réussi.
+fn checked_task_result(result: TaskResult, verify: impl Fn(&str) -> Result<(), String>) -> TaskResult {
+    if result.state != TaskState::Done {
+        return result;
+    }
+    let Some(sha) = result.commit_sha.clone() else {
+        return result;
+    };
+    let verdict = retry_failed_step(
+        RETRY_DELAY_MS,
+        || verify(sha.as_str()),
+        |verdict: &Result<(), String>| verdict.is_err(),
+    );
+    match verdict {
+        Ok(()) => result,
+        Err(reason) => TaskResult {
+            state: TaskState::Failed,
+            commit_sha: None,
+            motif: Some(format!("commit non poussé sur la PR : {reason}")),
+            reponse: None,
+            ..result
+        },
+    }
+}
+
+/// Le commit du dev doit être dans l'historique de la tête de la PR, telle que GitHub l'annonce et que le cache la récupère.
+fn verify_task_commit_pushed(dir: &Path, workspace_root: &Path, sha: &str) -> Result<(), String> {
+    let sha = sha.trim();
+    if sha.len() != 40 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("SHA de commit invalide : {sha}"));
+    }
+    let pr = read_pr_ref(dir).ok_or_else(|| "PR de la review introuvable".to_string())?;
+    let state = fetch_pr_state(&pr)?;
+    let head = fetch_pr_head(
+        &dir.join(CORRECTION_WORKTREE),
+        workspace_root,
+        &pr,
+        &state.head_ref_name,
+        &state.head_ref_oid,
+    )?;
+    let cache = bare_cache_path(workspace_root, &pr.owner, &pr.repo);
+    let scope = ["--git-dir", path_str(&cache)?];
+    // `merge-base` plutôt que `--is-ancestor` : ce dernier sort en code 1 quand le commit n'est pas ancêtre.
+    let base = run_git_scoped(&scope, &["merge-base", sha, head.as_str()])?;
+    if base.trim().eq_ignore_ascii_case(sha) {
+        Ok(())
+    } else {
+        Err(format!("le commit {sha} n'est pas dans l'historique de la PR"))
+    }
+}
+
+/// Résout les fils des constats d'une tâche dès son push vérifié. Un fil qui échoue ne stoppe pas la correction :
+/// il reste ouvert, l'orchestrateur en est saisi par décision, et la fusion le reprend.
+fn resolve_task_threads_in(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    result: &TaskResult,
+    record: &CorrectionRecord,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl Fn(&Alerte) -> Result<(), String>,
+) -> Result<(), String> {
+    let Some(pr) = read_pr_ref(dir) else {
+        return Ok(());
+    };
+    let Some(task) = record.tasks.iter().find(|task| task.id == result.task_id) else {
+        return Ok(());
+    };
+    let failures = resolve_task_threads(&pr, &record.triage, &task.constat_ids);
+    if failures.is_empty() {
+        return Ok(());
+    }
+    let orchestrator = orchestrator_name(workspace_id, review_id, dir);
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    let (updated, alertes) = with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<(CorrectionRecord, Vec<Alerte>), String> {
+        let mut current = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        let alertes = open_thread_alertes(&mut current, &failures, orchestrator.clone(), now_ms());
+        current.updated_at = now_ms();
+        write_correction_record(dir, &current)?;
+        Ok((current, alertes))
+    })??;
+    log_emit_failure("correction", emit_updated(&updated));
+    for alerte in &alertes {
+        log_emit_failure("alerte", emit_alert(alerte));
+    }
+    Ok(())
+}
+
+/// Un fil resté ouvert après le push d'un dev ouvre une décision à l'orchestrateur, qui décide de la suite.
+/// Si la décision est impossible (correction hors cours, décision déjà ouverte), le fil reste un blocage visible.
+fn open_thread_alertes(
+    record: &mut CorrectionRecord,
+    failures: &[ThreadFailure],
+    orchestrator: Option<String>,
+    now: u64,
+) -> Vec<Alerte> {
+    if let Some(agent) = orchestrator.as_deref() {
+        let request = DecisionRequest {
+            question: "Des fils de revue restent ouverts après le push d'un dev : faut-il continuer la correction ?".into(),
+            explication: failures
+                .iter()
+                .map(ThreadFailure::message)
+                .collect::<Vec<_>>()
+                .join(" "),
+            options: vec![
+                AlerteOption {
+                    id: "continuer".into(),
+                    libelle: "Continuer : les fils seront repris à la fusion".into(),
+                },
+                AlerteOption {
+                    id: "arreter".into(),
+                    libelle: "Arrêter la correction et le signaler à l'utilisateur".into(),
+                },
+            ],
+        };
+        if let Ok(alerte) = raise_decision(record, request, agent, now) {
+            return vec![alerte];
+        }
+    }
+    let blocages: Vec<Alerte> = failures
+        .iter()
+        .map(|failure| thread_blocage(failure, orchestrator.clone()))
+        .collect();
+    record.alertes.extend(blocages.iter().cloned());
+    blocages
 }
 
 /// Enregistre en échec les tâches ouvertes d'un dev sans résultat, sous le verrou de la PR, en une seule écriture.
@@ -2460,6 +2603,16 @@ fn launch_settings(dir: &Path, workspace_root: &Path) -> Result<CorrectionSettin
     base_correction_settings(path_str(&cache)?, &state.base_ref_name)
 }
 
+/// Branche de la PR, lue sur gh : c'est là que les devs poussent leur commit.
+fn pr_head_ref_name(dir: &Path, workspace_root: &Path) -> Result<String, String> {
+    let pr = read_pr_ref(dir).ok_or_else(|| "prRef absent de review.json".to_string())?;
+    validate_pr_ref(&pr.owner, &pr.repo, pr.number)?;
+    let name = fetch_pr_state(&pr)?.head_ref_name;
+    let cache = bare_cache_path(workspace_root, &pr.owner, &pr.repo);
+    validate_head_ref_name(&cache, &name)?;
+    Ok(name)
+}
+
 /// Arrête le lancement quand ses réglages ne se lisent pas (fail closed, comme la porte de fusion).
 fn stop_launch_with_blocage(
     dir: &Path,
@@ -2484,7 +2637,7 @@ fn stop_launch_with_blocage(
 }
 
 /// Porte de fusion (FR-010 à FR-012, T045) : contrôle de la PR, puis tête de la PR (U18), puis build, tests, zones sensibles et constats.
-/// Une PR déjà à la tête de la correction (FR-018) est fusionnée sans rejouer la porte.
+/// Une PR déjà fusionnée à la tête de la correction est fusionnée sans rejouer la porte.
 /// La décision voyage avec la tête de correction qu'elle a vérifiée (M2).
 /// Une tête déplacée donne `GateStep::Rebase` : la porte ne rebase rien elle-même.
 /// `Err` arrête la correction (fail closed) ; son texte nomme la cause.
@@ -2494,14 +2647,22 @@ fn control_merge_gate(
     outcome: &ControlReviewOutcome,
 ) -> Result<GateStep, String> {
     let snapshot = read_merge_snapshot(dir)?;
-    if sticky_merge_applies(&snapshot.state, &snapshot.target, &snapshot.correction_head) {
+    if snapshot.state.state == "MERGED"
+        && sticky_merge_applies(&snapshot.state, &snapshot.target, &snapshot.correction_head)
+    {
         return Ok(GateStep::Decide(MergeDecision::Merge, snapshot.correction_head));
     }
     if let Some(reason) = pr_pre_merge_stop(&snapshot.state) {
         return Err(reason);
     }
     let worktree = dir.join(CORRECTION_WORKTREE);
-    match head_step(&snapshot.state.head_ref_oid, &snapshot.target, snapshot.rebased) {
+    let step = gate_head_step(
+        &snapshot.state.head_ref_oid,
+        &snapshot.correction_head,
+        &snapshot.target,
+        snapshot.rebased,
+    );
+    match step {
         HeadStep::Keep => {}
         HeadStep::MovedAgain => {
             return Err("la tête de la PR a encore bougé pendant la passe de rebase".to_string());
@@ -2555,6 +2716,15 @@ fn head_step(pr_head: &str, target: &str, rebased: bool) -> HeadStep {
         HeadStep::MovedAgain
     } else {
         HeadStep::Rebase
+    }
+}
+
+/// Les devs poussent leurs commits sur la PR : une tête égale à la correction n'est pas un mouvement externe.
+fn gate_head_step(pr_head: &str, correction_head: &str, target: &str, rebased: bool) -> HeadStep {
+    if pr_head.eq_ignore_ascii_case(correction_head) {
+        HeadStep::Keep
+    } else {
+        head_step(pr_head, target, rebased)
     }
 }
 
@@ -2813,7 +2983,7 @@ fn fill_comment_ids(
     failures
 }
 
-/// Alerte `blocage` d'un fil resté ouvert après fusion (FR-022).
+/// Alerte `blocage` d'un fil resté ouvert (FR-022) : fusion, ou décision impossible au push.
 fn thread_blocage(failure: &ThreadFailure, agent: Option<String>) -> Alerte {
     Alerte {
         kind: AlerteKind::Blocage,
@@ -3751,8 +3921,10 @@ pub async fn record_task_result(
         let locks = app.state::<CorrectionLocks>();
         let emit_control = |event: &ControlReviewEvent| emit_control_review(&app, event);
         let emit_alert = |alerte: &Alerte| emit_correction_alert(&app, &review_id, alerte);
-        let settings = match workspace_dir(&app, &workspace_id).and_then(|root| launch_settings(&dir, &root)) {
-            Ok(settings) => settings,
+        let root_and_settings = workspace_dir(&app, &workspace_id)
+            .and_then(|root| launch_settings(&dir, &root).map(|settings| (root, settings)));
+        let (root, settings) = match root_and_settings {
+            Ok(pair) => pair,
             Err(message) => {
                 return stop_launch_with_blocage(
                     &dir,
@@ -3770,7 +3942,8 @@ pub async fn record_task_result(
             emit_control: &emit_control,
             emit_alert: &emit_alert,
         };
-        record_task_result_with(
+        let result = checked_task_result(result, |sha| verify_task_commit_pushed(&dir, &root, sha));
+        let record = record_task_result_with(
             &dir,
             &workspace_id,
             &review_id,
@@ -3778,7 +3951,23 @@ pub async fn record_task_result(
             &result,
             &hooks,
             |record| emit_correction_updated(&app, record),
-        )
+        )?;
+        if result.state == TaskState::Done {
+            log_emit_failure(
+                "résolution des fils",
+                resolve_task_threads_in(
+                    &dir,
+                    &workspace_id,
+                    &review_id,
+                    &locks,
+                    &result,
+                    &record,
+                    |record| emit_correction_updated(&app, record),
+                    &emit_alert,
+                ),
+            );
+        }
+        Ok(record)
     })
     .await
     .map_err(|err| err.to_string())?
@@ -3959,7 +4148,7 @@ mod tests {
         correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
         ensure_correction_worktree,
         control_review_id, correction_branch,
-        complete_record, finish_merge, git_stdout, head_step, GateStep,
+        complete_record, finish_merge, git_stdout, head_step, gate_head_step, checked_task_result, open_thread_alertes, GateStep,
         HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
         cycle_folder, dev_agents_for, dev_dispatch_plan_with, import_control_constats, dev_plan_ready_in, ensure_cycle_briefs, parse_dev_plan, recycle_failed_constats, TriageOutcome,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
@@ -3977,7 +4166,7 @@ mod tests {
         with_single_retry, write_correction_record,
     };
     use crate::review_comments::write_control_publication_source;
-    use crate::review_merge::{MergeDecision, StepOutcome, StopReason};
+    use crate::review_merge::{MergeDecision, StepOutcome, StopReason, ThreadFailure, ThreadStep};
 
     use crate::reviews::{PrRef, Severity};
 
@@ -4542,7 +4731,7 @@ mod tests {
         let locks = CorrectionLocks::default();
 
         let mut emitted = Vec::new();
-        let plan = dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, RETRY_DELAY_MS, |plan| {
+        let plan = dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, RETRY_DELAY_MS, "feat/x", |plan| {
             emitted.push(plan.kind);
             Ok(())
         }, |_| Ok(()), |_| Ok(()))
@@ -4567,7 +4756,7 @@ mod tests {
         record.state = CorrectionState::Pending;
         write_correction_record(&dir, &record).unwrap();
         let mut refused_emits = 0;
-        let err = dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, RETRY_DELAY_MS, |_| {
+        let err = dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, RETRY_DELAY_MS, "feat/x", |_| {
             refused_emits += 1;
             Ok(())
         }, |_| Ok(()), |_| Ok(()))
@@ -4610,6 +4799,7 @@ mod tests {
             "rev-1",
             &CorrectionLocks::default(),
             RETRY_DELAY_MS,
+            "feat/x",
             |_| Ok(()),
             |_| Ok(()),
             |_| Ok(()),
@@ -4665,6 +4855,7 @@ mod tests {
             "rev-1",
             &locks,
             RETRY_DELAY_MS,
+            "feat/x",
             |_| {
                 emitted += 1;
                 Ok(())
@@ -4728,6 +4919,7 @@ mod tests {
             "rev-1",
             &locks,
             RETRY_DELAY_MS,
+            "feat/x",
             |_| Ok(()),
             |_| {
                 updated += 1;
@@ -4888,6 +5080,7 @@ mod tests {
             "rev-1",
             &CorrectionLocks::default(),
             RETRY_DELAY_MS,
+            "feat/x",
             |_| {
                 emitted += 1;
                 Ok(())
@@ -7771,6 +7964,88 @@ mod tests {
         assert_eq!(head_step("abc123", "abc123", true), HeadStep::Keep);
         assert_eq!(head_step("def456", "abc123", false), HeadStep::Rebase);
         assert_eq!(head_step("ghi789", "abc123", true), HeadStep::MovedAgain);
+    }
+
+    #[test]
+    fn gate_head_step_keeps_the_head_the_devs_pushed() {
+        assert_eq!(gate_head_step("def456", "def456", "abc123", false), HeadStep::Keep);
+        assert_eq!(gate_head_step("DEF456", "def456", "abc123", true), HeadStep::Keep);
+        assert_eq!(gate_head_step("ghi789", "def456", "abc123", false), HeadStep::Rebase);
+    }
+
+    #[test]
+    fn checked_task_result_fails_a_done_result_whose_commit_is_not_pushed() {
+        let failing = TaskResult {
+            state: TaskState::Failed,
+            commit_sha: None,
+            motif: Some("tests rouges".into()),
+            ..dev_done()
+        };
+        let kept = checked_task_result(failing, |_| unreachable!("un échec ne se vérifie pas"));
+        assert_eq!(kept.state, TaskState::Failed);
+        assert_eq!(kept.motif.as_deref(), Some("tests rouges"));
+
+        let checked = checked_task_result(dev_done(), |_| Err("pas de dépôt".into()));
+        assert_eq!(checked.state, TaskState::Failed);
+        assert_eq!(checked.commit_sha, None);
+        assert_eq!(checked.reponse, None);
+        assert!(checked
+            .motif
+            .as_deref()
+            .is_some_and(|motif| motif.starts_with("commit non poussé sur la PR")));
+    }
+
+    #[test]
+    fn checked_task_result_keeps_a_done_result_when_the_retry_finds_the_push() {
+        let calls = Cell::new(0);
+        let checked = checked_task_result(dev_done(), |_| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 {
+                Err("pas encore visible".into())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(checked.state, TaskState::Done);
+        assert_eq!(checked.commit_sha.as_deref(), Some("def456"));
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn a_thread_left_open_opens_a_decision_for_the_orchestrator() {
+        let failure = ThreadFailure {
+            constat_id: "c1".into(),
+            path: "src/a.rs".into(),
+            line: 7,
+            step: ThreadStep::Resolve,
+            reason: "403".into(),
+        };
+        let mut record = running_with_task();
+        let alerte = open_thread_alertes(&mut record, std::slice::from_ref(&failure), Some("orchestrateur-1".into()), 9)
+            .pop()
+            .unwrap();
+        assert_eq!(alerte.kind, AlerteKind::Decision);
+        assert_eq!(alerte.options.len(), 2);
+        assert_eq!(record.state, CorrectionState::Alert);
+        assert_eq!(record.alertes, vec![alerte]);
+    }
+
+    #[test]
+    fn a_thread_left_open_without_a_decision_stays_a_blocage() {
+        let failure = ThreadFailure {
+            constat_id: "c1".into(),
+            path: "src/a.rs".into(),
+            line: 7,
+            step: ThreadStep::Resolve,
+            reason: "403".into(),
+        };
+        let mut record = running_with_task();
+        record.state = CorrectionState::Pending;
+        let alertes = open_thread_alertes(&mut record, std::slice::from_ref(&failure), Some("orchestrateur-1".into()), 9);
+        assert_eq!(alertes.len(), 1);
+        assert_eq!(alertes[0].kind, AlerteKind::Blocage);
+        assert_eq!(record.alertes, alertes);
+        assert_eq!(record.state, CorrectionState::Pending);
     }
 
     #[test]

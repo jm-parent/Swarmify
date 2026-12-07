@@ -396,6 +396,7 @@ interface AddCorrectionAgentArgs {
   reviewFolder: string;
   workdir?: string;
   tasks?: string;
+  headRef?: string;
 }
 
 const CORRECTION_ROLES = ["orchestrateur", "dev", "architecte"] as const;
@@ -406,12 +407,14 @@ const ABSOLUTE_PATH = /^([A-Za-z]:)?[\\/]/;
 const UNSAFE_TEXT = /\p{Cc}|["$`\u00AB\u00BB\u2018-\u201F\u2033\u2036]/u;
 // Identifiants de tâches séparés par des virgules, ex. « tache-c1,tache-c2 ».
 const TASK_IDS = /^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$/;
+// Branche de la PR, cible du push du dev : elle finit dans le startCommand.
+const HEAD_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 
 // Le dev committe une fois dans son worktree, puis dépose un résultat par tâche (cf. read_task_result).
 // Si une tâche demande un choix humain, il dépose une décision à la place (cf. TASK_DECISION_STATE).
-function devStartCommand(name: string, brief: string, tasks: string, workdir: string): string {
+function devStartCommand(name: string, brief: string, tasks: string, workdir: string, headRef: string): string {
   const results = resultsFolder(brief);
-  return `Tu es l'agent dev de la correction. Lis le brief puis applique-le : "${brief}". Tes tâches : ${tasks}. Ton worktree de correction est "${workdir}", partagé avec les autres devs : c'est le seul endroit où tu édites, et tu ne dois jamais écrire dans le dossier worktree de la revue (checkout des relecteurs, en lecture seule). Ne modifie que les fichiers de tes tâches. Préfixe toutes tes commandes shell par "rtk proxy" (par exemple "rtk proxy git add ...", "rtk proxy git commit ...", "rtk proxy npm test") : sans ce préfixe, le hook RTK refuse la commande faute de pouvoir demander confirmation. Avant toute édition, vérifie qu'aucune décision n'est requise : si une tâche suppose un choix que le brief ne tranche pas (par exemple une décision d'architecture), n'édite aucun fichier, ne committe pas : écris dans le dossier "${results}" un fichier <id de la tâche>.json contenant taskId, agent (${name}), state "décision" et decision { question, explication, options }, où options est une liste d'au moins deux { id, libelle } aux identifiants distincts, puis termine ton tour. Sinon, fais un seul commit dont le sujet commence par [dev: ${name}] . Ensuite, pour chaque tâche, crée le dossier "${results}" si besoin et écris dedans un fichier <id de la tâche>.json contenant les champs taskId (l'id de la tâche), agent (${name}), state (terminée ou échec), commitSha (le SHA complet de ce commit, ou null si la tâche a échoué) et motif (si la tâche a échoué : la raison précise, par exemple le fichier ou la commande refusés et la règle concernée ; null sinon) et reponse (si la tâche est terminée : une à trois phrases en français décrivant le correctif apporté, qui seront publiées en réponse au commentaire du relecteur ; null sinon). Tu ne publies rien sur GitHub : c'est le système qui le fait à partir de reponse. Ne laisse rien non commité, puis termine ton tour.`;
+  return `Tu es l'agent dev de la correction. Lis le brief puis applique-le : "${brief}". Tes tâches : ${tasks}. Ton worktree de correction est "${workdir}", partagé avec les autres devs : c'est le seul endroit où tu édites, et tu ne dois jamais écrire dans le dossier worktree de la revue (checkout des relecteurs, en lecture seule). Ne modifie que les fichiers de tes tâches. Préfixe toutes tes commandes shell par "rtk proxy" (par exemple "rtk proxy git add ...", "rtk proxy git commit ...", "rtk proxy npm test") : sans ce préfixe, le hook RTK refuse la commande faute de pouvoir demander confirmation. Avant toute édition, vérifie qu'aucune décision n'est requise : si une tâche suppose un choix que le brief ne tranche pas (par exemple une décision d'architecture), n'édite aucun fichier, ne committe pas : écris dans le dossier "${results}" un fichier <id de la tâche>.json contenant taskId, agent (${name}), state "décision" et decision { question, explication, options }, où options est une liste d'au moins deux { id, libelle } aux identifiants distincts, puis termine ton tour. Sinon, implémente la correction avec les skills ponytail et superpowers, pour l'implémentation comme pour les tests. Lance les tests qui couvrent tes fichiers : s'ils échouent, ne committe pas et écris un résultat en échec (motif : les tests en échec). Sinon, fais un seul commit dont le sujet commence par [dev: ${name}] , puis pousse-le sur la branche de la PR avec "rtk proxy git push origin HEAD:refs/heads/${headRef}". Si le push échoue, n'écris aucun résultat « terminée » : écris un résultat en échec avec le motif du push. Ensuite, pour chaque tâche, crée le dossier "${results}" si besoin et écris dedans un fichier <id de la tâche>.json contenant les champs taskId (l'id de la tâche), agent (${name}), state (terminée ou échec), commitSha (le SHA complet de ce commit, ou null si la tâche a échoué) et motif (si la tâche a échoué : la raison précise, par exemple le fichier ou la commande refusés et la règle concernée ; null sinon) et reponse (si la tâche est terminée : une à trois phrases en français décrivant le correctif apporté, qui seront publiées en réponse au commentaire du relecteur ; null sinon). Tu ne publies rien sur GitHub : c'est le système qui le fait à partir de reponse. Ne laisse rien non commité ni non poussé, puis termine ton tour.`;
 }
 
 // Commande interne du dispatch de correction : brief, nom et worktree sont validés comme dans checkBriefPath.
@@ -428,8 +431,9 @@ register<AddCorrectionAgentArgs, ChatContext>({
     { name: "reviewFolder", type: "string", required: true, description: "Dossier de la revue (périmètre d'écriture)" },
     { name: "workdir", type: "string", required: false, description: "Worktree de correction (rôle dev)" },
     { name: "tasks", type: "string", required: false, description: "Identifiants des tâches, séparés par des virgules (rôle dev)" },
+    { name: "headRef", type: "string", required: false, description: "Branche de la PR, cible du push (rôle dev)" },
   ],
-  resolve: ({ name, brief, role, groupId, reviewFolder, workdir, tasks }, ctx) => {
+  resolve: ({ name, brief, role, groupId, reviewFolder, workdir, tasks, headRef }, ctx) => {
     if (UNSAFE_TEXT.test(name)) throw new Error(`Nom d'agent invalide : « ${name} ».`);
     if (!ABSOLUTE_PATH.test(brief) || UNSAFE_TEXT.test(brief)) {
       throw new Error(`Chemin de brief invalide : « ${brief} ».`);
@@ -441,15 +445,16 @@ register<AddCorrectionAgentArgs, ChatContext>({
       throw new Error(`Groupe de correction introuvable : ${groupId}.`);
     }
     if (role === "dev") {
-      if (!workdir || !tasks) throw new Error("Un agent dev a besoin de son worktree et de ses tâches.");
+      if (!workdir || !tasks || !headRef) throw new Error("Un agent dev a besoin de son worktree, de ses tâches et de la branche de la PR.");
       if (!ABSOLUTE_PATH.test(workdir) || UNSAFE_TEXT.test(workdir)) {
         throw new Error(`Chemin de worktree invalide : « ${workdir} ».`);
       }
       if (!TASK_IDS.test(tasks)) throw new Error(`Identifiants de tâches invalides : « ${tasks} ».`);
+      if (!HEAD_REF.test(headRef) || headRef.includes("..")) throw new Error(`Branche de PR invalide : « ${headRef} ».`);
     }
     return { ok: true };
   },
-  run: ({ name, role, brief, groupId, reviewId, reviewFolder, workdir, tasks }, ctx) => {
+  run: ({ name, role, brief, groupId, reviewId, reviewFolder, workdir, tasks, headRef }, ctx) => {
     // Une relance de correction remplace la carte de même équipe, rôle et nom : jamais de doublon, session neuve.
     const { nodes } = ctx.store.getState();
     const previous = nodes.filter(
@@ -457,7 +462,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
     );
     for (const node of previous) ctx.store.getState().removeCard(node.id);
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
-    const dev = role === "dev" && workdir && tasks ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir) } : null;
+    const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir, headRef) } : null;
     ctx.store.getState().updateCard(id, {
       title: name,
       terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: crypto.randomUUID() },

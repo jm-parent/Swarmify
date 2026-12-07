@@ -155,7 +155,7 @@
 
 ## Phase 7: User Story 5 - Répondre aux fils GitHub après correction (Priority: P2)
 
-**Goal**: Après un merge réussi, répondre et résoudre le fil de chaque constat corrigé. Les autres fils restent intacts.
+**Goal**: Après le push vérifié d'un dev, répondre et résoudre le fil de chaque constat corrigé par ce commit. Les autres fils restent intacts.
 
 **Independent Test**: Chaque fil lié à un constat corrigé porte une réponse et est résolu ; les fils hors périmètre restent ouverts.
 
@@ -165,8 +165,8 @@
 
 ### Implementation for User Story 5
 
-- [x] T049 [US5] Répondre puis résoudre le fil de chaque constat corrigé, identifié par `commentId`, via `src-tauri/src/review_comments.rs`, dans `src-tauri/src/review_merge.rs` (FR-021). Dépend de T048, T032
-- [x] T050 [US5] Si la réponse ou la résolution échoue après trois tentatives (politique de 011), écrire l'échec dans le rapport et créer une alerte `blocage` qui nomme le fil. Le merge reste acquis, dans `src-tauri/src/review_merge.rs` (FR-022). Dépend de T049, T035
+- [x] T049 [US5] Répondre puis résoudre le fil de chaque constat corrigé par un push vérifié, identifié par `commentId`, via `src-tauri/src/review_comments.rs`, dans `src-tauri/src/review_merge.rs` (FR-021). Dépend de T048, T032
+- [x] T050 [US5] Si la réponse ou la résolution échoue après trois tentatives (politique de 011), écrire l'échec dans le rapport. Au push d'un dev, ouvrir une décision à l'orchestrateur (repli : alerte `blocage` qui nomme le fil) ; au merge, une alerte `blocage`. La correction continue, dans `src-tauri/src/review_correction.rs` (FR-022). Dépend de T049, T035
 
 ---
 
@@ -182,6 +182,11 @@
 - [x] T056 Boucle de re-revue : la passe de contrôle compte les constats mineurs bloquants, réimporte les constats de contrôle avec un suffixe `-r{n}`, et relance le cycle jusqu'à résolution complète, plafonné à 2 tours (`review_correction.rs`, `review_comments.rs`, `review_merge.rs`)
 - [x] T057 Premier cycle : recycler les constats en échec vers le tri, dédoublonner les constats de contrôle sur chemin et ligne, et résoudre au merge les fils dupliqués (`review_correction.rs`, `review_merge.rs`)
 - [x] T058 Card « Avancement PR » : nombre de commentaires, de réponses et de résolutions lu en direct sur GitHub (`review_comments.rs`, `reports/PrProgressCard.tsx`)
+- [x] T059 Dev : utiliser ponytail et superpowers, tester, faire un commit `[dev: <nom>]`, pousser vers la branche de la PR (`rtk proxy git push origin HEAD:refs/heads/<head>`), puis renvoyer `Fait` avec le sha, dans `src/chat/commands.ts` (FR-018, FR-021)
+- [x] T060 Vérifier le push avant d'enregistrer un `Fait` : le sha doit être un ancêtre de la tête de la PR, sinon la tâche passe en échec, dans `src-tauri/src/review_correction.rs` (`checked_task_result`, `verify_task_commit_pushed`)
+- [x] T061 Répondre puis résoudre les fils des constats corrigés par le push vérifié, dans `record_task_result` ; une panne de fil ouvre une décision à l'orchestrateur sans arrêter la correction, repli en alerte `blocage` (`review_correction.rs`, `review_merge.rs`)
+- [x] T062 Gate : `sticky_merge_applies` ne court-circuite que la PR fusionnée ; une tête égale à la tête de correction est acceptée sans rebase (`review_correction.rs`, `gate_head_step`)
+- [x] T063 Orchestrateur : nombre de devs suivant la recommandation de l'architecte, plafonné à 3 ; les tâches d'un même fichier vont à un seul dev (`review_correction.rs`, `orchestrator_brief`)
 - [x] T059 Teinte des cards placées dans un groupe : fond de la couleur du rôle du groupe parent (`cards/CardFrame.tsx`, `App.css`)
 
 ---

@@ -83,7 +83,7 @@ describe("dispatch de correction", () => {
     const ctx = context();
     setChatContext("ws-correction", ctx);
 
-    handler({ payload: { ...plan(DEV(1), DEV(2), DEV(3)), kind: "dev", worktree: "C:\\projet\\correction" } });
+    handler({ payload: { ...plan(DEV(1), DEV(2), DEV(3)), kind: "dev", worktree: "C:\\projet\\correction", headRefName: "feat/x" } });
 
     await vi.waitFor(() => expect(agentCards(ctx)).toHaveLength(3));
     expect(agentCards(ctx).every((node) => node.data.workdir === "C:\\projet\\correction")).toBe(true);

@@ -254,12 +254,20 @@ describe("commande add_correction_agent, brief du dev", () => {
   it("décrit le dépôt de décision et le commit signé dans la commande de démarrage", () => {
     const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
-    const args = { name: "Dev1", role: "dev", brief: "C:/rev/briefs/Dev1.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1", workdir: "C:/worktree", tasks: "T1,T2" };
+    const args = { name: "Dev1", role: "dev", brief: "C:/rev/briefs/Dev1.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1", workdir: "C:/worktree", tasks: "T1,T2", headRef: "feat/x" };
     const { cardId } = add.run(args, ctx);
     const startCommand = store.getState().nodes.find((n) => n.id === cardId)?.data.startCommand as string;
     expect(startCommand).toContain('state "décision"');
     expect(startCommand).toContain("[dev: Dev1]");
+    expect(startCommand).toContain("rtk proxy git push origin HEAD:refs/heads/feat/x");
     expect(startCommand).toContain("partagé avec les autres devs");
+  });
+
+  it("refuse un dev sans branche de PR, cible du push", () => {
+    const { ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+    const args = { name: "Dev1", role: "dev", brief: "C:/rev/briefs/Dev1.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1", workdir: "C:/worktree", tasks: "T1,T2" };
+    expect(() => add.resolve!(args, ctx)).toThrow("branche de la PR");
   });
 
   it("range l'agent dans le groupe de la review et garde le dossier de revue pour ses droits", () => {

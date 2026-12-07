@@ -66,7 +66,7 @@ Chaque clé est optionnelle. `build` et `test` remplacent la détection automati
 
 ## 7. Fast-forward et rebase (FR-018, FR-019)
 
-**Décision** : le merge se fait en fast-forward uniquement, avec le compte `jm-parent`. Aucun force-push. Si la PR a bougé, rebase automatique puis nouvelle vérification ; un conflit arrête le cycle et crée une alerte.
+**Décision** : chaque push sur la branche de la PR, par un dev puis au merge, se fait en fast-forward uniquement, avec le compte `jm-parent`. Aucun force-push. Si la PR a bougé, rebase automatique puis nouvelle vérification ; un conflit arrête le cycle et crée une alerte.
 
 **Pourquoi** : AGENTS.md impose `jm-parent` pour toute action Git distante. Un force-push est exclu par FR-018.
 

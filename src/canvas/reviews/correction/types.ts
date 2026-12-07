@@ -112,6 +112,8 @@ export interface DispatchPlan {
   worktree: string | null;
   /** Délai avant la relance unique d'un dev en échec (FR-035). Absent pour un plan review. */
   retryDelayMs?: number;
+  /** Branche de la PR : les devs y poussent leur commit. Absente pour un plan review. */
+  headRefName?: string;
 }
 
 export type DispatchOutcome = "started" | "refused";

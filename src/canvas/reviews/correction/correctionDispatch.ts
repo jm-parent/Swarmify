@@ -165,6 +165,7 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
         reviewFolder: folder,
         workdir: plan.worktree,
         tasks: tasksByAgent[i].join(","),
+        headRef: plan.headRefName,
       },
     }));
     const planned = planLot(lot, ctx, { allowInternal: true });

@@ -734,8 +734,8 @@ fn with_three_attempts(
     result
 }
 
-/// Pour chaque fil : recherche, réponse, puis résolution (FR-021). Un fil en échec n'arrête pas les autres ;
-/// une réponse réussie n'est jamais republiée. Renvoie un échec par fil en panne (FR-022).
+/// Pour chaque fil ouvert : recherche, réponse, puis résolution (FR-021). Un fil déjà résolu est ignoré :
+/// sa réponse a été posée au push du dev. Un fil en échec n'arrête pas les autres. Renvoie un échec par fil en panne (FR-022).
 pub fn reply_and_resolve_threads(
     targets: &[ThreadTarget],
     lookup: impl Fn(&ThreadTarget) -> Result<Option<ReviewThread>, String>,
@@ -763,12 +763,12 @@ pub fn reply_and_resolve_threads(
                 continue;
             }
         };
+        if thread.resolved {
+            continue;
+        }
         if let Err(reason) = with_three_attempts(|| reply(&target.comment_id, &target.reply), &pause)
         {
             failures.push(fail(ThreadStep::Reply, reason));
-            continue;
-        }
-        if thread.resolved {
             continue;
         }
         if let Err(reason) = with_three_attempts(|| resolve(&thread.id), &pause) {
@@ -787,14 +787,33 @@ pub fn resolve_corrected_threads(
 ) -> Vec<ThreadFailure> {
     let mut targets = corrected_threads(triage);
     targets.extend(rejected_threads(triage, rejected));
+    resolve_on_github(pr, &targets)
+}
+
+/// Traite les fils des constats corrigés d'une seule tâche dès que son push est vérifié : la réponse du dev
+/// est posée puis le fil résolu, sans attendre la fusion.
+pub fn resolve_task_threads(
+    pr: &PrRef,
+    triage: &[Constat],
+    constat_ids: &[String],
+) -> Vec<ThreadFailure> {
+    let targets: Vec<ThreadTarget> = corrected_threads(triage)
+        .into_iter()
+        .filter(|target| constat_ids.contains(&target.constat_id))
+        .collect();
+    resolve_on_github(pr, &targets)
+}
+
+fn resolve_on_github(pr: &PrRef, targets: &[ThreadTarget]) -> Vec<ThreadFailure> {
     reply_and_resolve_threads(
-        &targets,
+        targets,
         |target| find_review_thread(pr, &target.comment_id),
         |comment_id, body| reply_to_review_comment(pr, comment_id, body),
         resolve_review_thread,
         |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
     )
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -1586,7 +1605,7 @@ deleted file mode 100644\n\
 
         let failures = reply_and_resolve_threads(
             &[dev_target],
-            |_| Ok(Some(thread("T1", true))),
+            |_| Ok(Some(thread("T1", false))),
             |_, body| {
                 posted.borrow_mut().push(body.to_string());
                 Ok(())
@@ -1627,7 +1646,7 @@ deleted file mode 100644\n\
     }
 
     #[test]
-    fn an_already_resolved_thread_is_replied_but_not_resolved_again() {
+    fn an_already_resolved_thread_is_left_untouched() {
         let log = RefCell::new(Vec::new());
         let failures = reply_and_resolve_threads(
             &[target("c1", "101")],
@@ -1644,7 +1663,7 @@ deleted file mode 100644\n\
         );
 
         assert!(failures.is_empty());
-        assert_eq!(log.into_inner(), vec!["reply 101"]);
+        assert!(log.into_inner().is_empty());
     }
 
     #[test]
