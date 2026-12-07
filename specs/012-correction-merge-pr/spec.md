@@ -15,7 +15,7 @@
 - Q: Quel mécanisme de merge ? → A: Fast-forward direct de la branche de la PR, poussé par Swarmify avec le compte Git de l'utilisateur (même règle que 011, Q2). Pas de PR intermédiaire. Cette écriture est une exception explicite à 009 FR-012 et SC-004, et à 007 FR-014 (voir FR-020).
 - Q: Le code corrigé est-il revu avant le merge ? → A: Oui. Une review de contrôle tourne sur la branche corrigée. Le merge n'a lieu que si elle ne remonte aucun constat bloquant.
 - Q: Que se passe-t-il si un commit arrive sur la PR pendant la correction ? → A: Rebase automatique sur le nouveau head, puis tests et review de contrôle à nouveau. Un conflit de rebase arrête le cycle et le signale.
-- Q: Quels constats sont corrigés ? → A: Les constats de gravité bloquant et majeur uniquement. Les autres restent dans le rapport.
+- Q: Quels constats sont corrigés ? → A: Les constats de gravité bloquant, majeur et mineur. Les mineurs sont corrigés d'office, sans décision de l'orchestrateur. Les informatifs restent dans le rapport.
 - Q: Qui attribue la gravité ? → A: Le reviewer, dans son fichier de constats. Le format de constat de 008 et le contrat de 009 gagnent donc un champ de gravité.
 - Q: Que fait Swarmify des fils de commentaires GitHub après correction ? → A: Il répond dans le fil puis le résout. Cela sort du périmètre de 011, qui excluait les threads (voir FR-021).
 - Q: Comment sont trouvés build et tests ? → A: Détection automatique (scripts de `package.json`, `Makefile`, etc.), surchargeable par un fichier de configuration du workspace.
@@ -41,12 +41,12 @@ Une review de PR est terminée et le rapport contient des constats. L'orchestrat
 
 **Why this priority**: C'est le cœur de la feature. Sans elle, les constats restent des textes à corriger à la main.
 
-**Independent Test**: Sur une PR de test qui contient un constat bloquant et un constat mineur, la correction démarre seule après la review, ne traite que le bloquant, et produit une branche de correction contenant le correctif.
+**Independent Test**: Sur une PR de test qui contient un constat bloquant et un constat mineur, la correction démarre seule après la review, traite les deux, et produit une branche de correction contenant les correctifs.
 
 **Acceptance Scenarios**:
 
 1. **Given** une review terminée avec un rapport valide, **When** la review se termine, **Then** la correction démarre sans action de l'utilisateur.
-2. **Given** des constats bloquants, majeurs, mineurs et informatifs, **When** l'orchestrateur fait le triage, **Then** seuls les bloquants et majeurs donnent une tâche de correction, et les autres sont listés comme hors périmètre dans le rapport de correction.
+2. **Given** des constats bloquants, majeurs, mineurs et informatifs, **When** l'orchestrateur fait le triage, **Then** les bloquants, majeurs et mineurs donnent une tâche de correction (les mineurs sans décision de l'orchestrateur), et les informatifs sont listés comme hors périmètre dans le rapport de correction.
 3. **Given** des tâches de correction définies, **When** les agents de dev travaillent, **Then** ils travaillent dans un worktree dédié sur une nouvelle branche, sans toucher ni au dépôt de l'utilisateur ni à la branche de la PR.
 
 ---
@@ -221,7 +221,7 @@ Après un merge réussi, Swarmify répond dans le fil de chaque commentaire GitH
 
 ## Out of Scope
 
-- Correction des constats mineurs et informatifs.
+- Correction des constats informatifs.
 - Modification humaine d'une correction avant merge.
 - Résolution automatique des conflits de rebase.
 - Force-push, et merge par une PR intermédiaire.

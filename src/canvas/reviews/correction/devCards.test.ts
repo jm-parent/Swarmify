@@ -115,7 +115,26 @@ describe("recordDevResults", () => {
     expect(invoke).toHaveBeenCalledWith("record_task_result", {
       workspaceId: "ws",
       reviewId: "rev-1",
-      result: { taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123" },
+      result: { taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123", motif: null },
+    });
+  });
+
+  it("transmet le motif déposé par un dev en échec", async () => {
+    readsOutcome({
+      kind: "result",
+      taskId: "tache-c1",
+      agent: "Dev 1",
+      state: "échec",
+      commitSha: null,
+      motif: "écriture refusée sur src/percent.mjs",
+    });
+
+    await recordDevResults("ws", "rev-1", "Dev 1", ["tache-c1"]);
+
+    expect(invoke).toHaveBeenCalledWith("record_task_result", {
+      workspaceId: "ws",
+      reviewId: "rev-1",
+      result: expect.objectContaining({ state: "échec", motif: "écriture refusée sur src/percent.mjs" }),
     });
   });
 

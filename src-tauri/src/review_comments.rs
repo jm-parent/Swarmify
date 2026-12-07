@@ -1720,6 +1720,7 @@ diff --git "a/x y.rs" "b/x y.rs"
             line: published.line,
             comment_id: published.comment_id,
             status: ConstatStatus::Fixed,
+            reponse: None,
         };
         assert!(corrected_threads(&[constat]).is_empty());
     }

@@ -19,10 +19,10 @@ use crate::review_comments::{
 };
 use crate::review_dispatch::{
     CACHE_LOCK, add_detached_worktree, bare_cache_path, gh_failure, path_str,
-    remove_detached_worktree, run_git_scoped, validate_pr_ref,
+    read_review_reviewers, remove_detached_worktree, run_git_scoped, validate_pr_ref,
 };
 use crate::review_merge::{
-    MergeDecision, MergeGate, StepOutcome, StopReason, ThreadFailure, rebase_onto,
+    MergeDecision, MergeGate, StepOutcome, StopReason, ThreadFailure, ThreadStep, rebase_onto,
     resolve_corrected_threads, run_step, sensitive_files, should_merge, verify,
 };
 use crate::reviews::{
@@ -34,7 +34,8 @@ const CORRECTION_FILE: &str = "correction.json";
 /// Dossier du worktree de correction, à côté de `worktree` (la revue) dans le dossier de la review.
 const CORRECTION_WORKTREE: &str = "correction";
 const TRIAGE_FILE: &str = "triage.json";
-const DEV_PLAN_FILE: &str = "plan.json";
+// Distinct de `plan.json`, le plan des reviewers : au premier cycle, les deux vivent dans le dossier de la review.
+const DEV_PLAN_FILE: &str = "plan-dev.json";
 const CORRECTION_DISPATCH_EVENT: &str = "correction://dispatch";
 const CORRECTION_UPDATED_EVENT: &str = "correction://updated";
 const CORRECTION_ALERT_EVENT: &str = "correction://alert";
@@ -44,7 +45,7 @@ const CONTROL_REVIEW_SUFFIX: &str = "-control";
 /// Plafonds de FR-005, hors orchestrateur.
 const MAX_DEV_AGENTS: usize = 3;
 const MAX_ARCHITECT_AGENTS: usize = 1;
-/// Motif d'un constat mineur ou informatif : il est hors périmètre, sans décision de l'orchestrateur.
+/// Motif d'un constat informatif : il est hors périmètre, sans décision de l'orchestrateur.
 const OUT_OF_SCOPE: &str = "hors périmètre";
 /// Motif d'un constat sans gravité valide (spec, FR-002) : il reste listé mais hors tâches.
 const SEVERITY_MISSING: &str = "gravité absente";
@@ -127,6 +128,9 @@ pub struct Constat {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment_id: Option<String>,
     pub status: ConstatStatus,
+    /// Réponse rédigée par le dev après sa correction, posée dans le fil ; absente, le texte par défaut sert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reponse: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -657,6 +661,148 @@ fn dispatch_plan_for(
     )
 }
 
+/// Écrit les briefs de l'orchestrateur et de l'architecte du cycle, avant l'émission de leur plan.
+/// Ces briefs sont régénérés à chaque départ de cycle : un brief resté d'une version précédente nommerait un mauvais fichier de plan. Les briefs des devs sont écrits par l'orchestrateur.
+/// Un cycle déjà trié (triage présent) repart d'un dossier propre, sinon l'orchestrateur refuserait de réécrire ses sorties.
+fn ensure_cycle_briefs(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    record: &CorrectionRecord,
+) -> Result<(), String> {
+    let cycle = cycle_folder(dir, review_id, record);
+    fs::create_dir_all(cycle.join("briefs"))
+        .map_err(|err| format!("dossier briefs illisible : {err}"))?;
+    if cycle.join(TRIAGE_FILE).is_file() {
+        clear_stale_orchestrator_outputs(&cycle)?;
+    }
+    let constats = constats_to_triage(record);
+    for agent in dispatch_plan_for(dir, workspace_id, review_id, record).agents {
+        let path = PathBuf::from(&agent.brief);
+        let body = match agent.role {
+            AgentRole::Orchestrateur => orchestrator_brief(dir, &cycle, &constats),
+            AgentRole::Architecte => architect_brief(dir, &cycle, &constats),
+            AgentRole::Dev => continue,
+        };
+        write_atomic(&path, &body)?;
+    }
+    Ok(())
+}
+
+/// Retire le triage, le plan des devs et leurs briefs d'un cycle déjà parcouru.
+/// Gardés : les briefs de l'orchestrateur, de l'architecte et des reviewers, et `avis-architecte.md`.
+fn clear_stale_orchestrator_outputs(cycle: &Path) -> Result<(), String> {
+    let mut kept: HashSet<String> = read_review_reviewers(cycle)?
+        .iter()
+        .map(|name| format!("{name}.md"))
+        .collect();
+    kept.insert("orchestrateur.md".into());
+    kept.insert("architecte.md".into());
+
+    remove_stale_file(&cycle.join(TRIAGE_FILE))?;
+    remove_stale_file(&cycle.join(DEV_PLAN_FILE))?;
+    let entries = fs::read_dir(cycle.join("briefs"))
+        .map_err(|err| format!("dossier briefs illisible : {err}"))?;
+    for entry in entries {
+        let path = entry
+            .map_err(|err| format!("dossier briefs illisible : {err}"))?
+            .path();
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        if path.extension().is_some_and(|ext| ext == "md") && !kept.contains(name) {
+            remove_stale_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
+fn remove_stale_file(path: &Path) -> Result<(), String> {
+    if path.is_file() {
+        fs::remove_file(path)
+            .map_err(|err| format!("suppression de {} impossible : {err}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Constats à trancher du cycle, repris dans les briefs pour que l'orchestrateur n'ait pas à les rechercher.
+fn constats_to_triage(record: &CorrectionRecord) -> String {
+    let lines: Vec<String> = record
+        .triage
+        .iter()
+        .filter(|constat| constat.status == ConstatStatus::ToProcess)
+        .map(|constat| {
+            let severity = match constat.severity {
+                Some(Severity::Bloquant) => "bloquant",
+                Some(Severity::Majeur) => "majeur",
+                Some(Severity::Mineur) => "mineur",
+                Some(Severity::Information) => "information",
+                None => "gravité absente",
+            };
+            format!("- `{}` · {severity} · {}:{}", constat.id, constat.path, constat.line)
+        })
+        .collect();
+    if lines.is_empty() {
+        "(aucun)".to_string()
+    } else {
+        lines.join("\n")
+    }
+}
+
+fn orchestrator_brief(dir: &Path, cycle: &Path, constats: &str) -> String {
+    [
+        "# Brief de l'orchestrateur de la correction".to_string(),
+        "Tu es l'orchestrateur de l'équipe de correction. Tu es autonome : ne pose aucune question, tranche seul et consigne tes justifications dans triage.json. Tu ne corriges rien et tu ne modifies ni le worktree ni le dépôt.".to_string(),
+        format!("Dossier de la revue : {}", dir.display()),
+        format!("Dossier du cycle : {}", cycle.display()),
+        "## Constats à trancher".to_string(),
+        constats.to_string(),
+        format!(
+            "Pour le détail de chaque constat, lis {} et {}.",
+            dir.join("rapport.md").display(),
+            dir.join("commentaires.json").display()
+        ),
+        "## Ce que tu écris".to_string(),
+        format!(
+            "1. Avis de l'architecte : avant de trancher, vérifie si {} existe. S'il est absent, attends-le : vérifie de nouveau une fois par minute, 10 fois au plus. S'il reste absent, continue sans lui et dis-le dans tes justifications.",
+            cycle.join("avis-architecte.md").display()
+        ),
+        format!(
+            "2. {} : {{\"decisions\":[{{\"constatId\":\"<id>\",\"decision\":\"retenu|ecarte\",\"justification\":\"<texte>\"}}],\"architecteAvis\":\"<contenu de avis-architecte.md, optionnel>\"}}. Une décision par constat bloquant ou majeur de la liste, sans doublon, et aucune pour un constat mineur ou informatif : les mineurs sont corrigés d'office, les informatifs sont hors périmètre et écartés sans toi. « retenu » : à corriger. « ecarte » : à ne pas corriger, avec une justification.",
+            cycle.join(TRIAGE_FILE).display()
+        ),
+        format!(
+            "3. Un brief par dev dans {} : les tâches qu'il porte, avec leur identifiant tache-<constatId>, le fichier, la ligne et ce qu'il faut corriger.",
+            cycle.join("briefs").join("<dev>.md").display()
+        ),
+        format!(
+            "4. {} en dernier : {{\"version\":1,\"actions\":[{{\"name\":\"add_correction_agent\",\"args\":{{\"dev\":\"<nom du dev>\",\"taskIds\":[\"tache-<constatId>\"]}}}}]}}. Un dev par action, 1 à 3 devs au plus. Chaque tâche retenue, mineurs compris (ils n'ont pas de décision, ils sont retenus d'office), doit être portée par exactement un dev : une tâche sans dev bloque la correction. Le nom du dev est celui de son brief.",
+            cycle.join(DEV_PLAN_FILE).display()
+        ),
+        "Écris chaque fichier directement sous son nom final avec l'outil d'écriture. Un fichier existant n'est jamais réécrit.".to_string(),
+    ]
+    .join("\n\n")
+}
+
+fn architect_brief(dir: &Path, cycle: &Path, constats: &str) -> String {
+    [
+        "# Brief de l'architecte de la correction".to_string(),
+        "Tu es l'architecte de l'équipe de correction. Tu es autonome : ne pose aucune question. Ton rôle est consultatif : tu ne tranches pas, tu ne corriges rien et tu ne modifies aucun fichier du dépôt ni du worktree.".to_string(),
+        format!("Dossier de la revue : {}", dir.display()),
+        format!("Dossier du cycle : {}", cycle.display()),
+        "## Constats à trancher".to_string(),
+        constats.to_string(),
+        format!(
+            "Lis {} et {}, ainsi que le code en lecture seule si besoin.",
+            dir.join("rapport.md").display(),
+            dir.join("commentaires.json").display()
+        ),
+        format!(
+            "Écris seul {} en Markdown : pour chaque constat, ton avis technique (fondé ou non, risque de la correction, approche recommandée, dépendances entre corrections). Ne modifie ni triage.json ni plan-dev.json. Ne réponds qu'une fois le fichier écrit.",
+            cycle.join("avis-architecte.md").display()
+        ),
+    ]
+    .join("\n\n")
+}
+
 /// Émetteurs de la porte de contrôle : état, alerte, revue de contrôle relancée après rebase et plan de dispatch du cycle suivant.
 struct CorrectionEmitters<'a> {
     updated: &'a dyn Fn(&CorrectionRecord) -> Result<(), String>,
@@ -719,7 +865,7 @@ pub(crate) fn read_triage(dir: &Path) -> Result<TriageFile, String> {
     parse_triage(&body)
 }
 
-/// Contenu de `plan.json`, écrit par l'orchestrateur à côté de `triage.json` : les devs du cycle et les tâches que chacun porte.
+/// Contenu de `plan-dev.json`, écrit par l'orchestrateur à côté de `triage.json` : les devs du cycle et les tâches que chacun porte.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DevPlanFile {
@@ -741,12 +887,12 @@ pub(crate) struct AddCorrectionAgentArgs {
 }
 
 pub(crate) fn parse_dev_plan(body: &str) -> Result<DevPlanFile, String> {
-    serde_json::from_str(body).map_err(|err| format!("plan.json invalide : {err}"))
+    serde_json::from_str(body).map_err(|err| format!("{DEV_PLAN_FILE} invalide : {err}"))
 }
 
 pub(crate) fn read_dev_plan(dir: &Path) -> Result<DevPlanFile, String> {
     let body = fs::read_to_string(dir.join(DEV_PLAN_FILE))
-        .map_err(|err| format!("plan.json illisible : {err}"))?;
+        .map_err(|err| format!("{DEV_PLAN_FILE} illisible : {err}"))?;
     parse_dev_plan(&body)
 }
 
@@ -758,7 +904,7 @@ pub(crate) fn dev_agents_for(
     plan: &DevPlanFile,
 ) -> Result<Vec<DispatchAgent>, String> {
     if plan.version != 1 {
-        return Err(format!("plan.json : version {} non prise en charge", plan.version));
+        return Err(format!("{DEV_PLAN_FILE} : version {} non prise en charge", plan.version));
     }
     let known: HashSet<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
     // Une tâche terminée (reprise après interruption) n'a plus besoin de dev.
@@ -824,12 +970,34 @@ pub(crate) struct TriageOutcome {
     pub architecte_avis: Option<String>,
 }
 
-fn is_blocking(constat: &Constat) -> bool {
+fn needs_decision(constat: &Constat) -> bool {
     matches!(constat.severity, Some(Severity::Bloquant | Severity::Majeur))
 }
 
+/// Les mineurs sont toujours corrigés : l'orchestrateur n'a rien à trancher.
+fn is_retained_by_rule(constat: &Constat) -> bool {
+    matches!(constat.severity, Some(Severity::Mineur))
+}
+
+fn task_for(constat: &Constat) -> Tache {
+    Tache {
+        id: format!("tache-{}", constat.id),
+        constat_ids: vec![constat.id.clone()],
+        agent: String::new(),
+        state: TaskState::Pending,
+        commit_sha: None,
+        fichiers: if constat.path.is_empty() {
+            Vec::new()
+        } else {
+            vec![constat.path.clone()]
+        },
+        depends_on: Vec::new(),
+    }
+}
+
 /// Tranche les constats `a_traiter`. Bloquant et majeur exigent une décision de l'orchestrateur ;
-/// les autres sont écartés : hors périmètre, ou gravité absente quand le constat n'en porte aucune.
+/// les mineurs sont retenus d'office ; les autres sont écartés : hors périmètre, ou gravité absente quand le constat n'en porte aucune.
+/// Une décision prise sur un constat non bloquant est ignorée : elle ne doit pas bloquer la correction.
 pub(crate) fn triage_constats(
     constats: &[Constat],
     triage: &TriageFile,
@@ -840,11 +1008,8 @@ pub(crate) fn triage_constats(
             .iter()
             .find(|constat| constat.id == entry.constat_id)
             .ok_or_else(|| format!("décision pour un constat inconnu : {}", entry.constat_id))?;
-        if constat.status != ConstatStatus::ToProcess || !is_blocking(constat) {
-            return Err(format!(
-                "décision sans objet pour le constat {}",
-                entry.constat_id
-            ));
+        if constat.status != ConstatStatus::ToProcess || !needs_decision(constat) {
+            continue;
         }
         if !seen.insert(entry.constat_id.as_str()) {
             return Err(format!(
@@ -861,7 +1026,11 @@ pub(crate) fn triage_constats(
         .iter_mut()
         .filter(|constat| constat.status == ConstatStatus::ToProcess)
     {
-        if !is_blocking(constat) {
+        if is_retained_by_rule(constat) {
+            tasks.push(task_for(constat));
+            continue;
+        }
+        if !needs_decision(constat) {
             constat.status = ConstatStatus::Rejected;
             let motif = if constat.severity.is_none() {
                 SEVERITY_MISSING
@@ -880,19 +1049,7 @@ pub(crate) fn triage_constats(
             .find(|entry| entry.constat_id == constat.id)
             .ok_or_else(|| format!("aucune décision pour le constat {}", constat.id))?;
         match entry.decision {
-            TriageVerdict::Retenu => tasks.push(Tache {
-                id: format!("tache-{}", constat.id),
-                constat_ids: vec![constat.id.clone()],
-                agent: String::new(),
-                state: TaskState::Pending,
-                commit_sha: None,
-                fichiers: if constat.path.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![constat.path.clone()]
-                },
-                depends_on: Vec::new(),
-            }),
+            TriageVerdict::Retenu => tasks.push(task_for(constat)),
             TriageVerdict::Ecarte => {
                 let justification = entry
                     .justification
@@ -1056,6 +1213,7 @@ fn constats_from_review(dir: &Path) -> Result<Vec<Constat>, String> {
             line: proposal.line,
             comment_id: proposal.comment_id,
             status: ConstatStatus::ToProcess,
+            reponse: None,
         });
     }
     Ok(constats)
@@ -1110,6 +1268,10 @@ fn start_correction_with(
             stop_with_blocage(dir, &mut record, err.clone(), None, emit_updated, emit_alert)?;
             return Err(err);
         }
+        if let Err(err) = ensure_cycle_briefs(dir, workspace_id, review_id, &record) {
+            stop_with_blocage(dir, &mut record, err.clone(), None, emit_updated, emit_alert)?;
+            return Err(err);
+        }
         emit(&plan)?;
         Ok(record)
     })?
@@ -1138,7 +1300,7 @@ pub(crate) fn start_correction_in(
     )
 }
 
-/// Plan des devs, lu après le triage : `triage.json` et `plan.json` du dossier du cycle, validés puis émis sous le verrou de la PR.
+/// Plan des devs, lu après le triage : `triage.json` et `plan-dev.json` du dossier du cycle, validés puis émis sous le verrou de la PR.
 fn dev_dispatch_plan_with(
     dir: &Path,
     workspace_id: &str,
@@ -1238,7 +1400,7 @@ fn dev_assignments(
     let plan = read_dev_plan(folder)?;
     let agents = dev_agents_for(folder, &record.tasks, &plan)?;
     if agents.is_empty() {
-        return Err("plan.json ne déclare aucun dev".to_string());
+        return Err(format!("{DEV_PLAN_FILE} ne déclare aucun dev"));
     }
     let mut assignments = Vec::new();
     for action in &plan.actions {
@@ -1299,6 +1461,40 @@ pub async fn dispatch_dev_plan(
     tauri::async_runtime::spawn_blocking(move || {
         let locks = app.state::<CorrectionLocks>();
         dispatch_dev_plan_in(&app, &locks, &workspace_id, &review_id)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// Vrai quand `dispatch_dev_plan` peut partir sans refus : la correction tourne, le triage du cycle est lisible, et soit aucun constat n'est retenu, soit `plan-dev.json` est lisible.
+/// Lecture seule, hors verrou : l'orchestrateur écrit `plan-dev.json` en dernier, donc un fichier lisible est complet.
+pub(crate) fn dev_plan_ready_in(dir: &Path, review_id: &str) -> Result<bool, String> {
+    let Some(record) = read_correction_in(dir)? else {
+        return Ok(false);
+    };
+    if record.state != CorrectionState::Running {
+        return Ok(false);
+    }
+    let folder = cycle_folder(dir, review_id, &record);
+    let mut planned = record;
+    if apply_triage(&folder, &mut planned).is_err() {
+        return Ok(false);
+    }
+    if planned.tasks.is_empty() {
+        return Ok(true);
+    }
+    Ok(read_dev_plan(&folder).is_ok())
+}
+
+#[tauri::command]
+pub async fn dev_plan_ready(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        dev_plan_ready_in(&dir, &review_id)
     })
     .await
     .map_err(|err| err.to_string())?
@@ -1579,6 +1775,12 @@ pub(crate) struct TaskResult {
     pub agent: String,
     pub state: TaskState,
     pub commit_sha: Option<String>,
+    /// Raison d'un échec, déposée par le dev : elle part dans le blocage pour l'humain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motif: Option<String>,
+    /// Réponse au commentaire d'une correction réussie : elle est posée dans chaque fil couvert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reponse: Option<String>,
 }
 
 /// Applique le résultat d'une tâche au record. Seule une correction `en cours` accepte un résultat final,
@@ -1623,12 +1825,19 @@ pub(crate) fn apply_task_result(
         TaskState::Done => ConstatStatus::Fixed,
         _ => ConstatStatus::Failed,
     };
+    let reponse = result
+        .reponse
+        .as_deref()
+        .map(str::trim)
+        .filter(|texte| !texte.is_empty() && result.state == TaskState::Done)
+        .map(str::to_string);
     for constat in record
         .triage
         .iter_mut()
         .filter(|constat| covered.contains(&constat.id))
     {
         constat.status = constat_status;
+        constat.reponse = reponse.clone();
     }
     record.updated_at = now;
     Ok(())
@@ -1702,10 +1911,19 @@ fn record_task_result_with(
         if cycle_finished(&record) {
             finish_cycle(dir, workspace_id, review_id, &mut record, hooks, &mut emit_updated)?;
         } else if result.state == TaskState::Failed && nothing_running {
+            let motif = result
+                .motif
+                .as_deref()
+                .map(str::trim)
+                .filter(|motif| !motif.is_empty());
+            let message = match motif {
+                Some(motif) => format!("tâche {} en échec : {motif}", result.task_id),
+                None => format!("tâche {} en échec (aucun motif déposé par le dev)", result.task_id),
+            };
             stop_with_blocage(
                 dir,
                 &mut record,
-                format!("tâche {} en échec", result.task_id),
+                message,
                 Some(result.agent.clone()),
                 |updated| emit_updated(updated),
                 |alerte| (hooks.emit_alert)(alerte),
@@ -2252,6 +2470,10 @@ fn stop_launch_with_blocage(
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        // Hors cours (interrompue, arrêtée…) : la cause du lancement remonte telle quelle, sans changer d'état.
+        if !record.state.can_move_to(CorrectionState::Stopped) {
+            return Err(message);
+        }
         stop_with_blocage(dir, &mut record, message, None, &emit_updated, &emit_alert)?;
         Ok(record)
     })?
@@ -2537,7 +2759,15 @@ fn complete_merged_record(
     emitters: &CorrectionEmitters,
 ) -> Result<CorrectionRecord, String> {
     let thread_alertes: Vec<Alerte> = if pushed {
-        resolve_corrected_threads(pr, &record.triage)
+        let published = validated_proposals(dir).unwrap_or_default();
+        let mut failures = fill_comment_ids(&mut record.triage, |id| {
+            published
+                .iter()
+                .find(|proposal| proposal.id == id)
+                .and_then(|proposal| proposal.comment_id.clone())
+        });
+        failures.extend(resolve_corrected_threads(pr, &record.triage));
+        failures
             .iter()
             .map(|failure| thread_blocage(failure, orchestrator_name(workspace_id, review_id, dir)))
             .collect()
@@ -2550,6 +2780,31 @@ fn complete_merged_record(
         log_emit_failure("alerte de blocage", (emitters.alert)(alerte));
     }
     Ok(record)
+}
+
+/// Renseigne le `comment_id` des constats corrigés depuis les publications : la correction peut démarrer
+/// avant qu'elles n'existent. Un constat corrigé sans commentaire retrouvé lève un blocage au lieu d'être ignoré.
+fn fill_comment_ids(
+    triage: &mut [Constat],
+    published: impl Fn(&str) -> Option<String>,
+) -> Vec<ThreadFailure> {
+    let mut failures = Vec::new();
+    for constat in triage
+        .iter_mut()
+        .filter(|constat| constat.status == ConstatStatus::Fixed && constat.comment_id.is_none())
+    {
+        match published(&constat.id) {
+            Some(comment_id) => constat.comment_id = Some(comment_id),
+            None => failures.push(ThreadFailure {
+                constat_id: constat.id.clone(),
+                path: constat.path.clone(),
+                line: constat.line,
+                step: ThreadStep::Lookup,
+                reason: "commentaire introuvable dans les publications de la review".to_string(),
+            }),
+        }
+    }
+    failures
 }
 
 /// Alerte `blocage` d'un fil resté ouvert après fusion (FR-022).
@@ -2721,6 +2976,7 @@ fn relaunch_correction_cycle(
 ) -> Result<CorrectionRecord, String> {
     let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
     validate_dispatch_plan(&plan.agents)?;
+    ensure_cycle_briefs(dir, workspace_id, review_id, &record)?;
     if !record.state.can_move_to(CorrectionState::Pending) {
         return Err("relance refusée : la correction n'est pas en cours".to_string());
     }
@@ -3091,6 +3347,7 @@ fn resume_correction_with(
         }
         let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
         validate_dispatch_plan(&plan.agents)?;
+        ensure_cycle_briefs(dir, workspace_id, review_id, &record)?;
         if record.state != CorrectionState::Pending {
             record.state = CorrectionState::Pending;
             record.updated_at = now_ms();
@@ -3597,13 +3854,13 @@ mod tests {
         control_review_id, correction_branch,
         complete_record, finish_merge, git_stdout, head_step, GateStep,
         HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
-        dev_agents_for, dev_dispatch_plan_with, parse_dev_plan, TriageOutcome,
+        dev_agents_for, dev_dispatch_plan_with, dev_plan_ready_in, ensure_cycle_briefs, parse_dev_plan, TriageOutcome,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
         merge_target, MergeSnapshot, MergeTarget, order_tasks, push_fast_forward,
         parse_correction_config,
         parse_triage, pr_pre_merge_stop, read_base_correction_config, read_correction_record,
         read_triage, record_control_review_outcome_with,
-        record_task_result_with, read_task_result_in, record_dev_failures_with, report_control_review_failure_with, stop_with_blocage,
+        record_task_result_with, read_task_result_in, record_dev_failures_with, report_control_review_failure_with, stop_launch_with_blocage, stop_with_blocage,
         report_dev_dispatch_refusal_with, report_late_commit_with,
         report_dispatch_with, answer_decision_with, apply_control_gate_decision,
         raise_decision, open_task_decision, TaskOutcome,
@@ -3683,6 +3940,8 @@ mod tests {
             agent: "dev-1".into(),
             state: TaskState::Done,
             commit_sha: Some("def456".into()),
+            motif: None,
+            reponse: None,
         }
     }
 
@@ -3712,6 +3971,7 @@ mod tests {
             line: 4,
             comment_id: Some("42".into()),
             status: ConstatStatus::ToProcess,
+            reponse: None,
         });
         record.triage.push(Constat {
             id: "c2".into(),
@@ -3720,6 +3980,7 @@ mod tests {
             line: 9,
             comment_id: None,
             status: ConstatStatus::Rejected,
+            reponse: None,
         });
         record.tasks.push(Tache {
             id: "t1".into(),
@@ -4089,6 +4350,7 @@ mod tests {
             line: 1,
             comment_id: None,
             status: ConstatStatus::ToProcess,
+            reponse: None,
         }
     }
 
@@ -4539,6 +4801,38 @@ mod tests {
     }
 
     #[test]
+    fn dev_plan_ready_waits_for_the_triage_and_then_the_plan() {
+        let root = TempDir::new("dev-plan-ready");
+        let dir = review_in(&root);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.triage = vec![constat("c1", Some(Severity::Bloquant), "src/a.ts")];
+        write_correction_record(&dir, &record).unwrap();
+        assert!(!dev_plan_ready_in(&dir, "rev-1").unwrap());
+
+        fs::write(
+            dir.join(TRIAGE_FILE),
+            r#"{"decisions":[{"constatId":"c1","decision":"retenu"}]}"#,
+        )
+        .unwrap();
+        assert!(!dev_plan_ready_in(&dir, "rev-1").unwrap());
+
+        fs::write(
+            dir.join(DEV_PLAN_FILE),
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-c1"]}}
+            ]}"#,
+        )
+        .unwrap();
+        write_briefs(&dir, &["dev-1"]);
+        assert!(dev_plan_ready_in(&dir, "rev-1").unwrap());
+
+        record.state = CorrectionState::Pending;
+        write_correction_record(&dir, &record).unwrap();
+        assert!(!dev_plan_ready_in(&dir, "rev-1").unwrap());
+    }
+
+    #[test]
     fn dev_plan_refuses_unknown_actions_and_versions() {
         assert!(parse_dev_plan(
             r#"{"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"x"}}]}"#
@@ -4566,7 +4860,7 @@ mod tests {
     }
 
     #[test]
-    fn triage_keeps_only_blocking_constats_as_tasks() {
+    fn triage_keeps_blocking_and_minor_constats_for_decision() {
         let constats = vec![
             constat("c1", Some(Severity::Bloquant), "src/a.ts"),
             constat("c2", Some(Severity::Majeur), "src/b.ts"),
@@ -4589,7 +4883,7 @@ mod tests {
             .iter()
             .map(|task| task.constat_ids[0].as_str())
             .collect();
-        assert_eq!(task_ids, ["c1", "c2"]);
+        assert_eq!(task_ids, ["c1", "c2", "c3"]);
         assert!(outcome
             .tasks
             .iter()
@@ -4602,14 +4896,14 @@ mod tests {
         assert_eq!(
             rejected,
             [
-                ("c3", "hors périmètre"),
                 ("c4", "hors périmètre"),
                 ("c5", "gravité absente")
             ]
         );
-        assert_eq!(outcome.constats[2].status, ConstatStatus::Rejected);
+        assert_eq!(outcome.constats[3].status, ConstatStatus::Rejected);
         assert_eq!(outcome.architecte_avis.as_deref(), Some("Traiter c1 avant c2"));
     }
+
 
     #[test]
     fn triage_refuses_missing_or_inconsistent_decisions() {
@@ -4635,10 +4929,29 @@ mod tests {
             refused(r#"{"decisions":[{"constatId":"c1","decision":"retenu"},{"constatId":"c1","decision":"retenu"}]}"#)
                 .contains("double")
         );
-        assert!(
-            refused(r#"{"decisions":[{"constatId":"c1","decision":"retenu"},{"constatId":"c2","decision":"retenu"}]}"#)
-                .contains("sans objet")
+    }
+
+    #[test]
+    fn triage_retains_minor_constats_without_decision_and_ignores_their_refusal() {
+        let constats = vec![
+            constat("c1", Some(Severity::Majeur), "src/a.ts"),
+            constat("c2", Some(Severity::Mineur), "src/b.ts"),
+        ];
+        let outcome = triage_constats(
+            &constats,
+            &parse_triage(
+                r#"{"decisions":[{"constatId":"c1","decision":"retenu"},{"constatId":"c2","decision":"ecarte","justification":"hors sujet"}]}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            outcome.tasks.iter().map(|task| task.id.as_str()).collect::<Vec<_>>(),
+            vec!["tache-c1", "tache-c2"]
         );
+        assert!(outcome.rejected.is_empty());
+        assert_eq!(outcome.constats[1].status, ConstatStatus::ToProcess);
     }
 
     #[test]
@@ -5094,6 +5407,8 @@ mod tests {
             agent: "dev-1".into(),
             state: TaskState::Done,
             commit_sha: Some("def456".into()),
+            motif: None,
+            reponse: None,
         };
 
         let record = record_task_result_with(
@@ -5110,6 +5425,30 @@ mod tests {
         assert!(record.alertes.is_empty());
         let body = fs::read_to_string(review.join(CORRECTION_FILE)).unwrap();
         assert!(!body.contains("alertes"));
+    }
+
+    #[test]
+    fn launch_failure_on_an_interrupted_correction_reports_its_cause() {
+        let dir = TempDir::new("launch-interrompue");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Interrupted;
+        write_correction_record(&dir.0, &record).unwrap();
+
+        let refused = stop_launch_with_blocage(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &CorrectionLocks::default(),
+            "branche de base invalide : test/base".to_string(),
+            |_| Ok(()),
+            |_| Ok(()),
+        );
+
+        assert_eq!(refused.unwrap_err(), "branche de base invalide : test/base");
+        let stored = read_correction_record(&dir.0).unwrap();
+        assert_eq!(stored.state, CorrectionState::Interrupted);
+        assert!(stored.alertes.is_empty());
     }
 
     #[test]
@@ -6021,6 +6360,56 @@ mod tests {
         assert_eq!(plan.agents[0].role, AgentRole::Orchestrateur);
     }
 
+    #[test]
+    fn cycle_briefs_are_regenerated_before_dispatch() {
+        let dir = TempDir::new("cycle-briefs");
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.triage = vec![constat("c1", Some(Severity::Majeur), "src/a.ts")];
+        fs::create_dir_all(dir.0.join("briefs")).unwrap();
+        fs::write(dir.0.join("briefs").join("architecte.md"), "brief périmé").unwrap();
+        fs::write(
+            dir.0.join("briefs").join("orchestrateur.md"),
+            format!("ancien brief : écris {}", dir.0.join("plan.json").display()),
+        )
+        .unwrap();
+
+        ensure_cycle_briefs(&dir.0, "ws-1", "rev-1", &record).unwrap();
+
+        let orchestrator = fs::read_to_string(dir.0.join("briefs").join("orchestrateur.md")).unwrap();
+        assert!(orchestrator.contains("`c1` · majeur · src/a.ts:1"));
+        assert!(orchestrator.contains("triage.json"));
+        assert!(orchestrator.contains("plan-dev.json"));
+        assert!(!orchestrator.contains(&dir.0.join("plan.json").display().to_string()));
+        let architect = fs::read_to_string(dir.0.join("briefs").join("architecte.md")).unwrap();
+        assert!(architect.contains("avis-architecte.md"));
+    }
+
+    #[test]
+    fn relaunch_after_triage_clears_stale_orchestrator_outputs() {
+        let dir = TempDir::new("cycle-relaunch");
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.triage = vec![constat("c1", Some(Severity::Majeur), "src/a.ts")];
+        let briefs = dir.0.join("briefs");
+        fs::create_dir_all(&briefs).unwrap();
+        fs::write(dir.0.join("reviewers.json"), r#"{"version":1,"reviewers":["correction"]}"#).unwrap();
+        fs::write(dir.0.join(TRIAGE_FILE), "{}").unwrap();
+        fs::write(dir.0.join(DEV_PLAN_FILE), "{}").unwrap();
+        fs::write(briefs.join("dev-percent.md"), "brief dev").unwrap();
+        fs::write(briefs.join("correction.md"), "brief reviewer").unwrap();
+        fs::write(briefs.join("architecte.md"), "avis déjà écrit").unwrap();
+        fs::write(dir.0.join("avis-architecte.md"), "avis").unwrap();
+
+        ensure_cycle_briefs(&dir.0, "ws-1", "rev-1", &record).unwrap();
+
+        assert!(!dir.0.join(TRIAGE_FILE).exists());
+        assert!(!dir.0.join(DEV_PLAN_FILE).exists());
+        assert!(!briefs.join("dev-percent.md").exists());
+        assert!(briefs.join("orchestrateur.md").is_file());
+        assert_eq!(fs::read_to_string(briefs.join("correction.md")).unwrap(), "brief reviewer");
+        assert!(fs::read_to_string(briefs.join("architecte.md")).unwrap().contains("avis-architecte.md"));
+        assert_eq!(fs::read_to_string(dir.0.join("avis-architecte.md")).unwrap(), "avis");
+    }
+
     fn pending_task_in_running_correction() -> CorrectionRecord {
         let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
         record.state = CorrectionState::Running;
@@ -6112,6 +6501,8 @@ mod tests {
             agent: "dev-1".into(),
             state: TaskState::Done,
             commit_sha: Some("def456".into()),
+            motif: None,
+            reponse: None,
         };
 
         record_task_result_with(&review, "ws-1", "rev-1", &locks, &result, &quiet_hooks(), |_| Ok(()))
@@ -6145,6 +6536,8 @@ mod tests {
             agent: agent.into(),
             state: TaskState::Done,
             commit_sha: Some(commit.into()),
+            motif: None,
+            reponse: None,
         };
 
         assert_eq!(read_task_result_in(&dir.0, "tache-c1").unwrap(), None);
@@ -6178,6 +6571,8 @@ mod tests {
                 agent: "dev-1".into(),
                 state: TaskState::Failed,
                 commit_sha: None,
+                motif: None,
+                reponse: None,
             },
         );
 
@@ -6240,6 +6635,8 @@ mod tests {
             agent: "dev-1".into(),
             state: TaskState::Done,
             commit_sha: Some("def456".into()),
+            motif: None,
+            reponse: None,
         };
         apply_task_result(&mut record, &done, 42).unwrap();
         assert_eq!(record.tasks[0].state, TaskState::Done);
@@ -6272,6 +6669,36 @@ mod tests {
     }
 
     #[test]
+    fn a_done_task_keeps_its_reply_on_covered_constats_only() {
+        let mut record = running_with_task();
+        let done = TaskResult {
+            task_id: "t1".into(),
+            agent: "dev-1".into(),
+            state: TaskState::Done,
+            commit_sha: Some("def456".into()),
+            motif: None,
+            reponse: Some("  Ajout de la borne.  ".into()),
+        };
+        apply_task_result(&mut record, &done, 42).unwrap();
+        assert_eq!(record.triage[0].reponse.as_deref(), Some("Ajout de la borne."));
+        assert_eq!(record.triage[1].reponse, None);
+
+        let mut blank = running_with_task();
+        let blank_reply = TaskResult { reponse: Some("   ".into()), ..done.clone() };
+        apply_task_result(&mut blank, &blank_reply, 42).unwrap();
+        assert_eq!(blank.triage[0].reponse, None);
+
+        let mut failed = running_with_task();
+        let failure = TaskResult {
+            state: TaskState::Failed,
+            commit_sha: None,
+            ..done
+        };
+        apply_task_result(&mut failed, &failure, 42).unwrap();
+        assert_eq!(failed.triage[0].reponse, None);
+    }
+
+    #[test]
     fn task_result_refuses_a_task_that_never_started() {
         let mut record = running_with_task();
         record.tasks[0].state = TaskState::Pending;
@@ -6281,6 +6708,8 @@ mod tests {
             agent: "dev-1".into(),
             state: TaskState::Done,
             commit_sha: Some("def456".into()),
+            motif: None,
+            reponse: None,
         };
 
         let err = apply_task_result(&mut record, &done, 42).unwrap_err();
@@ -6304,6 +6733,8 @@ mod tests {
             agent: "dev-1".into(),
             state: TaskState::Done,
             commit_sha: Some("def456".into()),
+            motif: None,
+            reponse: None,
         };
 
         let mut emitted = Vec::new();
@@ -6338,6 +6769,8 @@ mod tests {
             agent: "dev-1".into(),
             state: TaskState::Done,
             commit_sha: Some("def456".into()),
+            motif: None,
+            reponse: None,
         };
 
         let record = record_task_result_with(
@@ -6485,6 +6918,8 @@ mod tests {
             agent: "dev-1".into(),
             state: TaskState::Failed,
             commit_sha: None,
+            motif: Some("écriture refusée sur src/percent.mjs par la règle write".into()),
+            reponse: None,
         };
 
         let record = record_task_result_with(
@@ -6501,6 +6936,7 @@ mod tests {
         assert_eq!(record.state, CorrectionState::Stopped);
         assert_eq!(record.alertes.len(), 1);
         assert!(record.alertes[0].kind == AlerteKind::Blocage);
+        assert!(record.alertes[0].message.contains("écriture refusée sur src/percent.mjs"));
         assert_eq!(record.alertes[0].agent.as_deref(), Some("dev-1"));
         assert_eq!(alerts.borrow().len(), 1);
         assert_eq!(read_correction_record(&review).unwrap(), record);
@@ -6538,6 +6974,8 @@ mod tests {
             agent: "dev-1".into(),
             state: TaskState::Failed,
             commit_sha: None,
+            motif: None,
+            reponse: None,
         };
 
         let record = record_task_result_with(
@@ -7308,6 +7746,34 @@ mod tests {
             git_in_cache(&remote, &["rev-parse", "refs/heads/feat"]),
             remote_head
         );
+    }
+
+    #[test]
+    fn fill_comment_ids_takes_the_published_id_and_alerts_a_fixed_constat_without_one() {
+        let constat = |id: &str, status| Constat {
+            id: id.into(),
+            severity: Some(Severity::Majeur),
+            path: "src/a.mjs".into(),
+            line: 3,
+            comment_id: None,
+            status,
+            reponse: None,
+        };
+        let mut triage = vec![
+            constat("a", ConstatStatus::Fixed),
+            constat("b", ConstatStatus::Fixed),
+            constat("c", ConstatStatus::Rejected),
+        ];
+
+        let failures =
+            super::fill_comment_ids(&mut triage, |id| (id == "a").then(|| "11".to_string()));
+
+        assert_eq!(triage[0].comment_id.as_deref(), Some("11"));
+        assert_eq!(triage[1].comment_id, None);
+        assert_eq!(triage[2].comment_id, None);
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].constat_id, "b");
+        assert_eq!(failures[0].step, crate::review_merge::ThreadStep::Lookup);
     }
 
     #[test]

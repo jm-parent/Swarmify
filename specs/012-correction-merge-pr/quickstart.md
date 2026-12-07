@@ -11,7 +11,7 @@ Vérifier le flow sur une PR de test, sans attendre la fin de l'implémentation 
 ## Scénario 1 : correction nominale
 
 1. Ouvrir la carte de la PR dans Swarmify. Le rapport de review est affiché.
-2. Lancer la correction. Le triage doit lister les deux constats, avec le `bloquant` en tâche et le `mineur` hors périmètre.
+2. Lancer la correction. Le triage doit lister les deux constats, avec le `bloquant` et le `mineur` en tâches, sans décision demandée pour le `mineur`.
 3. Attendre la fin du cycle. La carte passe à `terminée`, le commit porte `[dev: <nom-agent>]`.
 4. Vérifier : `git log -1 --format=%s` sur la branche de correction, et l'absence de force-push (`git reflog`).
 

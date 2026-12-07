@@ -21,12 +21,16 @@ const DEFAULT_AGENT_MODEL = "claude-haiku-5.5";
 export interface OrchestratorScope {
   reviewFolder: string;
   repoFolder: string;
+  // Dev de correction : il committe et lance les tests, donc le shell est ouvert sauf le push.
+  shell?: boolean;
 }
 
 // Les règles --deny-tool l'emportent sur les --allow-tool : le dépôt et le worktree restent en lecture seule.
 // --autopilot et --allow-all-paths évitent toute question à l'utilisateur ; les deny ferment l'écriture hors dossier de revue.
+// Les règles write(chemin) ne couvrent pas les commandes shell : un git commit du dev n'est pas bloqué par le deny du dépôt.
+// Hors dev, aucun refus shell global : il annulerait les autorisations git diff/log. En autopilote, le reste du shell est refusé faute d'autorisation.
 function copilotScopeFlags(scope: OrchestratorScope): string {
-  const { reviewFolder, repoFolder } = scope;
+  const { reviewFolder, repoFolder, shell } = scope;
   return [
     "--autopilot",
     "--no-ask-user",
@@ -36,7 +40,9 @@ function copilotScopeFlags(scope: OrchestratorScope): string {
     `--allow-tool="write(${reviewFolder}\\**)"`,
     `--deny-tool="write(${repoFolder}\\**)"`,
     `--deny-tool="write(${reviewFolder}\\worktree\\**)"`,
-    "--deny-tool=shell",
+    ...(shell
+      ? ["--allow-tool=shell", `--deny-tool="shell(git push)"`]
+      : [`--allow-tool="shell(git diff:*)"`, `--allow-tool="shell(git log:*)"`]),
   ].join(" ");
 }
 

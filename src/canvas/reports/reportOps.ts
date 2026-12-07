@@ -5,7 +5,7 @@ import { toReportContent, toReview, type RawReport, type ReviewRecord } from "..
 import type { BoardNode, ReportContent, ReviewData, ReviewState } from "../types";
 
 export const REPORT_CARD_GAP = 12;
-export const REPORT_CARD_SIZE = { width: 360, height: 320 };
+export const REPORT_CARD_SIZE = { width: 440, height: 320 };
 
 type ReviewWithoutReport = Omit<ReviewData, "report">;
 

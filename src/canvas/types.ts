@@ -112,6 +112,8 @@ export interface CardData extends Record<string, unknown> {
   reviewFolder?: string;
   // Dossier de travail d'un agent dev : le worktree de correction, où il committe.
   workdir?: string;
+  // Présent uniquement sur les agents de l'équipe de correction d'une review.
+  correction?: { reviewId: string; role: "orchestrateur" | "dev" | "architecte" };
   // Horodatage (ms) du dernier lancement de la carte.
   spawnedAt?: number;
   // Présent uniquement sur l'orchestrateur d'une review affectée.

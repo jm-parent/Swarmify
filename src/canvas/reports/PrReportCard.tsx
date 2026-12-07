@@ -199,7 +199,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
   }, [state, reviewId, id, store]);
 
   return (
-    <CardFrame id={id} data={data} selected={selected} resizable={false}>
+    <CardFrame id={id} data={data} selected={selected} resizable={false} tint="rapport">
       {review === undefined ? (
         <div role="status" className="nodrag report-body">
           <p className="report-message">Rapport introuvable.</p>
@@ -241,7 +241,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
               {closeError}
             </p>
           )}
-          <div className="nodrag report-body">
+          <div className="nodrag nowheel report-body">
             {review.state === "running" && <AgentActivityList activities={reviewActivities(review, nodes, signals)} />}
             {review.state === "error" && (
               <>

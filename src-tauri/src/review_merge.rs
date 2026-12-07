@@ -609,7 +609,7 @@ pub fn rebase_onto(
 }
 
 /// Texte de la réponse posée dans chaque fil corrigé (FR-021).
-const THREAD_REPLY: &str = "Corrigé : la correction a été fusionnée dans la PR.";
+const THREAD_REPLY: &str = "Corrigé : la correction a été poussée sur la branche de la PR.";
 
 /// Fil à traiter : un constat corrigé dont le commentaire est publié (FR-021).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -618,6 +618,8 @@ pub struct ThreadTarget {
     pub path: String,
     pub line: u64,
     pub comment_id: String,
+    /// Réponse posée dans le fil : celle du dev, ou `THREAD_REPLY` à défaut.
+    pub reply: String,
 }
 
 /// Seuls les constats `corrigé` avec un `comment_id` ciblent un fil ; les autres ne sont jamais touchés.
@@ -631,6 +633,10 @@ pub fn corrected_threads(triage: &[Constat]) -> Vec<ThreadTarget> {
                 path: constat.path.clone(),
                 line: constat.line,
                 comment_id: constat.comment_id.clone()?,
+                reply: constat
+                    .reponse
+                    .clone()
+                    .unwrap_or_else(|| THREAD_REPLY.to_string()),
             })
         })
         .collect()
@@ -721,7 +727,7 @@ pub fn reply_and_resolve_threads(
                 continue;
             }
         };
-        if let Err(reason) = with_three_attempts(|| reply(&target.comment_id, THREAD_REPLY), &pause)
+        if let Err(reason) = with_three_attempts(|| reply(&target.comment_id, &target.reply), &pause)
         {
             failures.push(fail(ThreadStep::Reply, reason));
             continue;
@@ -1429,6 +1435,7 @@ deleted file mode 100644\n\
             line: 3,
             comment_id: comment_id.map(str::to_owned),
             status,
+            reponse: None,
         }
     }
 
@@ -1438,6 +1445,7 @@ deleted file mode 100644\n\
             path: "src/a.rs".to_string(),
             line: 3,
             comment_id: comment_id.to_string(),
+            reply: THREAD_REPLY.to_string(),
         }
     }
 
@@ -1459,6 +1467,42 @@ deleted file mode 100644\n\
         ];
 
         assert_eq!(corrected_threads(&triage), vec![target("c1", "101")]);
+    }
+
+    #[test]
+    fn a_dev_reply_replaces_the_default_thread_reply_and_the_default_is_kept_otherwise() {
+        let mut with_reply = constat("c1", ConstatStatus::Fixed, Some("101"));
+        with_reply.reponse = Some("Ajout de la vérification de borne.".to_string());
+        let triage = vec![with_reply, constat("c2", ConstatStatus::Fixed, Some("102"))];
+
+        let targets = corrected_threads(&triage);
+
+        assert_eq!(targets[0].reply, "Ajout de la vérification de borne.");
+        assert_eq!(targets[1].reply, THREAD_REPLY);
+    }
+
+    #[test]
+    fn the_target_reply_text_is_the_one_posted_in_the_thread() {
+        let mut dev_target = target("c1", "101");
+        dev_target.reply = "Ajout de la vérification de borne.".to_string();
+        let posted = RefCell::new(Vec::new());
+
+        let failures = reply_and_resolve_threads(
+            &[dev_target],
+            |_| Ok(Some(thread("T1", true))),
+            |_, body| {
+                posted.borrow_mut().push(body.to_string());
+                Ok(())
+            },
+            |_| Ok(()),
+            |_| {},
+        );
+
+        assert!(failures.is_empty());
+        assert_eq!(
+            posted.into_inner(),
+            vec!["Ajout de la vérification de borne.".to_string()]
+        );
     }
 
     #[test]

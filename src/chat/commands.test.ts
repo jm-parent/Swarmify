@@ -252,14 +252,54 @@ describe("commande add_reviewer, chemin du brief", () => {
 
 describe("commande add_correction_agent, brief du dev", () => {
   it("décrit le dépôt de décision et le commit signé dans la commande de démarrage", () => {
-    const { store, ctx } = contextFor([]);
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
-    const args = { name: "Dev1", role: "dev", brief: "C:/rev/briefs/Dev1.md", workdir: "C:/worktree", tasks: "T1,T2" };
+    const args = { name: "Dev1", role: "dev", brief: "C:/rev/briefs/Dev1.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1", workdir: "C:/worktree", tasks: "T1,T2" };
     const { cardId } = add.run(args, ctx);
     const startCommand = store.getState().nodes.find((n) => n.id === cardId)?.data.startCommand as string;
     expect(startCommand).toContain('state "décision"');
     expect(startCommand).toContain("[dev: Dev1]");
     expect(startCommand).toContain("partagé avec les autres devs");
+  });
+
+  it("range l'agent dans le groupe de la review et garde le dossier de revue pour ses droits", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+    const args = { name: "Archi", role: "architecte", brief: "C:/rev/briefs/archi.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" };
+    const { cardId } = add.run(args, ctx);
+    const card = store.getState().nodes.find((n) => n.id === cardId);
+    expect(card?.parentId).toBe("g1");
+    expect(card?.data.reviewFolder).toBe("C:/projet/reviews/r1");
+    expect(card?.data.correction).toEqual({ reviewId: "r1", role: "architecte" });
+  });
+
+  it("remplace la carte de même rôle et même nom au lieu de la dupliquer, avec une session neuve", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+    const args = { name: "Archi", role: "architecte", brief: "C:/rev/briefs/archi.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" };
+    const first = add.run(args, ctx);
+    const firstSession = store.getState().nodes.find((n) => n.id === first.cardId)?.data.terminal?.sessionId;
+    const second = add.run(args, ctx);
+    const architects = store.getState().nodes.filter((n) => n.type === "agent" && n.data.title === "Archi");
+    expect(architects.map((n) => n.id)).toEqual([second.cardId]);
+    expect(architects[0].parentId).toBe("g1");
+    expect(architects[0].data.terminal?.sessionId).not.toBe(firstSession);
+  });
+
+  it("garde les cartes d'un autre rôle ou d'un autre nom dans l'équipe", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+    add.run({ name: "Orch", role: "orchestrateur", brief: "C:/rev/briefs/orch.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" }, ctx);
+    add.run({ name: "Archi", role: "architecte", brief: "C:/rev/briefs/archi.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" }, ctx);
+    const titles = store.getState().nodes.filter((n) => n.type === "agent").map((n) => n.data.title);
+    expect(titles.sort()).toEqual(["Archi", "Orch"]);
+  });
+
+  it("refuse un groupe de correction absent", () => {
+    const { ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+    const args = { name: "Archi", role: "architecte", brief: "C:/rev/briefs/archi.md", groupId: "absent", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" };
+    expect(() => add.resolve!(args, ctx)).toThrow("Groupe de correction introuvable");
   });
 });
 

@@ -55,7 +55,7 @@
 
 **Goal**: Une review passée à `done` déclenche la correction. L'orchestrateur trie les constats, les agents de dev corrigent dans un worktree dédié, et le rapport est écrit.
 
-**Independent Test**: Sur une PR de test avec un constat bloquant et un constat mineur, la correction démarre seule, ne traite que le bloquant, et produit une branche de correction contenant le correctif.
+**Independent Test**: Sur une PR de test avec un constat bloquant et un constat mineur, la correction démarre seule, traite les deux, et produit une branche de correction contenant les correctifs.
 
 ### Tests for User Story 1
 
@@ -126,7 +126,7 @@
 - [x] T040 [US3] Au démarrage, passer une correction `en cours` à `interrompue`, créer une alerte `blocage`, conserver l'état complet, et ne jamais relancer seul. Suivre le patron de `active_review_ids()` (`src-tauri/src/reviews.rs:139`), dans `src-tauri/src/review_correction.rs` (FR-031, research.md section 5). Dépend de T005, T035
 - [x] T041 [US3] Implémenter `resume_correction` : relance humaine seule, refusée si l'état n'est ni `arrêtée`, ni `alerte`, ni `interrompue`, et refusée tant qu'une alerte `decision` est ouverte (FR-026, FR-031, contracts/tauri-commands.md), dans `src-tauri/src/review_correction.rs`. Dépend de T040
 - [x] T042 [US3] Afficher les alertes `decision` et `blocage` dans le bandeau, en étendant `src/canvas/supervision/deriveSupervision.ts` (FR-025, FR-026). Dépend de T034, T035
-- [x] T043 [US3] Ajouter le bouton « Relancer » au rapport de correction, dans `src/canvas/reviews/correction/CorrectionReport.tsx`, qui appelle `resume_correction`. Le bouton n'apparaît pas tant qu'une alerte `decision` est ouverte (la réponse à la décision la ferme). Dépend de T023, T041
+- [x] T043 [US3] Ajouter le bouton « Relancer » au rapport de correction, dans `src/canvas/reviews/correction/CorrectionReport.tsx`, qui appelle `resume_correction`. Le bouton n'apparaît pas tant qu'une alerte `decision` est ouverte (la réponse à la décision la ferme). Le même bouton « Relancer l'orchestrateur » figure sur chaque alerte `blocage` du bandeau de supervision (`src/canvas/supervision/SupervisionBanner.tsx`), pour une correction relançable. Dépend de T023, T041
 - [x] T056 [US3] Implémenter `answer_decision` : valider `optionId` contre les options de l'alerte ouverte, refuser une seconde réponse, enregistrer `reponse`, émettre `correction://updated`, dans `src-tauri/src/review_correction.rs` (FR-026, contracts/tauri-commands.md). Test inline : option inconnue refusée, réponse unique. Dépend de T036
 - [x] T057 [US3] Reprise par l'orchestrateur : après une réponse, relancer l'agent concerné avec le choix et repasser la correction à `en cours`, dans `src-tauri/src/review_correction.rs` (FR-026). Dépend de T056
 - [x] T058 [P] [US3] Composant popup `src/canvas/reviews/correction/DecisionPopup.tsx` : question, explication et un bouton par option, qui appelle `answer_decision`. Une fermeture sans choix laisse l'alerte dans le bandeau (FR-028). Dépend de T011, T056

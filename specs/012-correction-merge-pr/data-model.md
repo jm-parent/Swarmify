@@ -24,7 +24,7 @@ Un fichier par review corrigée. Il porte le compteur de cycles et l'état du ve
 | Champ | Type | Règle |
 |-------|------|-------|
 | `id` | texte | Identifiant du constat dans le rapport du reviewer. |
-| `severity` | `bloquant` \| `majeur` \| `mineur` | Seuls `bloquant` et `majeur` entrent dans le périmètre (FR-002). |
+| `severity` | `bloquant` \| `majeur` \| `mineur` | `bloquant`, `majeur` et `mineur` entrent dans le périmètre (FR-002) ; `mineur` est retenu d'office, sans décision de l'orchestrateur. |
 | `path`, `line` | texte, entier | Emplacement dans la PR. |
 | `commentId` | texte, optionnel | Identifiant du commentaire GitHub publié par 011, s'il existe. Sert à retrouver le fil pour FR-021. |
 | `status` | `a_traiter` \| `corrige` \| `ecarte` \| `echec` | Mis à jour à chaque tâche. |

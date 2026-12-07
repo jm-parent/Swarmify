@@ -28,14 +28,14 @@
   --danger-tint: #402018;
 
   /* Couleurs des rôles de groupe (DESIGN.md, « Rôles de groupe »). */
-  --role-frontend: #e0a060;
-  --role-backend: #b48ce0;
-  --role-testers: #7fbf6a;
-  --role-reviewers: #7fa8e8;
-  --role-design: #e07a9a;
-  --role-docs: #6dbebe;
-  --role-security: #e0705a;
-  --role-general: #9a9a94;
+  --role-frontend: #ebc197;
+  --role-backend: #ceb4eb;
+  --role-testers: #abd59d;
+  --role-reviewers: #abc6f0;
+  --role-design: #eba8bd;
+  --role-docs: #9fd5d5;
+  --role-security: #eba193;
+  --role-general: #bdbdb9;
 
   /* forme */
   --r-card: 6px;
@@ -324,14 +324,14 @@ body,
 
 /* Cadre de groupe (DESIGN.md) : rayon 8 px, trait 1,5 px à la couleur du rôle, sans effet lumineux ni dégradé. Seule exception : la lumière d'activité (.group-frame.active::before). */
 .group-frame {
-  --role-color: #9a9a94;
+  --role-color: #bdbdb9;
   position: relative;
   width: 100%;
   height: 100%;
   box-sizing: border-box;
   border: 1.5px solid var(--role-color);
   border-radius: 8px;
-  background: transparent;
+  background: color-mix(in srgb, var(--role-color) 16%, transparent);
 }
 
 .group-frame[data-role="frontend"] { --role-color: var(--role-frontend); }
@@ -1343,6 +1343,11 @@ body,
   background: var(--bg-surface);
   color: var(--text-primary);
   overflow: hidden;
+}
+
+/* Cartes dev et rapport de correction : fond teinté pour ressortir sur le canevas. */
+.card[data-tint] {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-surface));
 }
 
 /* Bordure selon l'état de l'agent. Avant .card.selected pour que la sélection l'emporte. */
@@ -2544,6 +2549,8 @@ body,
 .report-body {
   overflow-wrap: anywhere;
   cursor: text;
+  max-height: 420px;
+  overflow-y: auto;
 }
 
 .report-body :first-child {

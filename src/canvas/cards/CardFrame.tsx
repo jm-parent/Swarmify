@@ -19,11 +19,13 @@ interface CardFrameProps {
   leading?: ReactNode;
   // Affiche l'indicateur d'état texte + forme + couleur (cartes agent).
   showState?: boolean;
+  // Teinte de fond propre à certaines cartes de correction (cf. App.css).
+  tint?: "dev" | "rapport";
   children: ReactNode;
 }
 
 // Cadre commun à tous les types de cartes : titre, statut, redimensionnement.
-export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, resizable = true, leading, showState, children }: CardFrameProps) {
+export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, resizable = true, leading, showState, tint, children }: CardFrameProps) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const refitGroupOf = useBoardStore((s) => s.refitGroupOf);
@@ -34,6 +36,7 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, r
     <div
       className={`card status-${data.status}${selected ? " selected" : ""}`}
       data-tone={showState ? state.tone : undefined}
+      data-tint={tint}
     >
       {resizable && (
         <NodeResizer

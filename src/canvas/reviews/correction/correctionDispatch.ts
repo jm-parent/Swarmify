@@ -4,8 +4,10 @@ import type { ChatContext } from "../../../chat/commands";
 import { getChatContext, onChatContextSet } from "../../../chat/chatRegistry";
 import { planLot, runLot, type LotAction, type PlannedAction } from "../../../chat/executor";
 import type { ActionResult } from "../../../chat/registry";
+import type { BoardStore } from "../../boardStore";
 import { readCorrection } from "./correctionApi";
-import { devTasks, watchDevCard } from "./devCards";
+import { reviewFolder } from "../reviewDispatch";
+import { devTasks, observeTurn, turnTimedOut, watchDevCard } from "./devCards";
 import {
   CORRECTION_DISPATCH_EVENT,
   type DispatchOutcome,
@@ -60,26 +62,85 @@ async function dispatch(plan: DispatchPlan, ctx: ChatContext) {
     await dispatchDev(plan, ctx);
     return;
   }
-  const lot: LotAction[] = plan.agents.map((agent) => ({
-    name: "add_correction_agent",
-    args: { name: agent.name, role: agent.role, brief: agent.brief },
-  }));
-  const planned = planLot(lot, ctx, { allowInternal: true });
-  if (planned.kind !== "ready") {
-    refuse(plan, `Plan de correction refusé : ${planned.kind === "rejected" ? planned.message : "confirmation requise."}`);
-    return;
+  const { folder } = await reviewFolder(plan.workspaceId, plan.reviewId);
+  await inDevGroup(plan, ctx, (groupId) => {
+    const lot: LotAction[] = plan.agents.map((agent) => ({
+      name: "add_correction_agent",
+      args: { name: agent.name, role: agent.role, brief: agent.brief, groupId, reviewId: plan.reviewId, reviewFolder: folder },
+    }));
+    const planned = planLot(lot, ctx, { allowInternal: true });
+    if (planned.kind !== "ready") {
+      refuse(plan, `Plan de correction refusé : ${planned.kind === "rejected" ? planned.message : "confirmation requise."}`);
+      return;
+    }
+    const run = runCards(ctx, planned.plan);
+    if (!run.ok) {
+      refuse(plan, `Plan de correction refusé : ${run.message}`);
+      return;
+    }
+    ctx.reorganize();
+    report(plan, "started");
+    const leadCardId = run.results[plan.agents.findIndex((agent) => agent.role === "orchestrateur")]?.cardId;
+    if (leadCardId) watchDevPlan(ctx.store, plan.workspaceId, plan.reviewId, leadCardId);
+  });
+}
+
+const DEV_PLAN_POLL_MS = 2000;
+// Un seul watcher par review : un nouveau cycle remplace l'ancien.
+const planWatchers = new Map<string, symbol>();
+
+// Après le lancement de l'orchestrateur : dispatch dev dès que `plan-dev.json` est prêt ; sinon alerte si son tour finit sans plan.
+function watchDevPlan(store: BoardStore, workspaceId: string, reviewId: string, leadCardId: string) {
+  const key = `${workspaceId}/${reviewId}`;
+  const token = Symbol(key);
+  planWatchers.set(key, token);
+  const isCurrent = () => planWatchers.get(key) === token;
+  const startedAt = Date.now();
+  let runningAt: number | undefined;
+  const check = async () => {
+    if (!isCurrent()) return;
+    const state = store.getState();
+    const node = state.nodes.find((n) => n.id === leadCardId);
+    const turn = observeTurn(node?.data.spawnedAt, runningAt, state.signals[leadCardId]);
+    runningAt = turn.runningAt;
+    const ended = !node || node.data.status === "error" || turn.ended;
+    const ready = await invoke<boolean>("dev_plan_ready", { workspaceId, reviewId }).catch(() => false);
+    if (!isCurrent()) return;
+    if (ready) {
+      planWatchers.delete(key);
+      await invoke("dispatch_dev_plan", { workspaceId, reviewId }).catch((err) => console.error(`Dispatch dev échoué : ${err}`));
+      return;
+    }
+    if (ended || turnTimedOut(startedAt, Date.now())) {
+      planWatchers.delete(key);
+      // Rust relit triage.json et plan-dev.json : s'ils sont invalides ou absents, il arrête la correction avec le motif réel.
+      await invoke("dispatch_dev_plan", { workspaceId, reviewId }).catch((err) => console.error(`Dispatch dev refusé : ${err}`));
+      return;
+    }
+    setTimeout(check, DEV_PLAN_POLL_MS);
+  };
+  setTimeout(check, DEV_PLAN_POLL_MS);
+}
+
+// Groupe « Équipe Dev » de la review : celui déjà ouvert, sinon un nouveau. Un groupe créé pour un lot refusé est retiré.
+const DEV_TEAM_NAME = "Équipe Dev";
+async function inDevGroup(plan: DispatchPlan, ctx: ChatContext, body: (groupId: string) => void | Promise<void>) {
+  const nodes = ctx.store.getState().nodes;
+  const member = nodes.find((n) => n.data.correction?.reviewId === plan.reviewId && n.parentId);
+  const open = member && nodes.find((n) => n.id === member.parentId && n.type === "group");
+  const groupId = open ? open.id : ctx.store.getState().createGroup({ name: DEV_TEAM_NAME, role: "general", teamType: "standard" });
+  try {
+    await body(groupId);
+  } finally {
+    const empty = !ctx.store.getState().nodes.some((n) => n.parentId === groupId);
+    if (!open && empty) ctx.store.getState().removeCard(groupId);
   }
-  const run = runCards(ctx, planned.plan);
-  if (!run.ok) {
-    refuse(plan, `Plan de correction refusé : ${run.message}`);
-    return;
-  }
-  ctx.reorganize();
-  report(plan, "started");
 }
 
 // Un dev reçoit son worktree et ses tâches, passées en « en cours » ; son tour terminé, ses résultats sont relus.
 async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
+  // Correction sans tâche dev : Rust l'a déjà terminée, rien à lancer.
+  if (plan.agents.length === 0) return;
   const record = await readCorrection(plan.workspaceId, plan.reviewId);
   if (!record || !plan.worktree) {
     refuse(plan, "Plan de correction refusé : correction ou worktree introuvable.");
@@ -91,32 +152,44 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
     refuse(plan, `Plan de correction refusé : aucune tâche en attente pour ${idle.name}.`);
     return;
   }
-  const lot: LotAction[] = plan.agents.map((agent, i) => ({
-    name: "add_correction_agent",
-    args: { name: agent.name, role: agent.role, brief: agent.brief, workdir: plan.worktree, tasks: tasksByAgent[i].join(",") },
-  }));
-  const planned = planLot(lot, ctx, { allowInternal: true });
-  if (planned.kind !== "ready") {
-    refuse(plan, `Plan de correction refusé : ${planned.kind === "rejected" ? planned.message : "confirmation requise."}`);
-    return;
-  }
-  for (const taskId of tasksByAgent.flat()) {
-    try {
-      await invoke("start_task", { workspaceId: plan.workspaceId, reviewId: plan.reviewId, taskId });
-    } catch (err) {
-      refuse(plan, `Plan de correction refusé : ${err}`);
+  const { folder } = await reviewFolder(plan.workspaceId, plan.reviewId);
+  await inDevGroup(plan, ctx, async (groupId) => {
+    const lot: LotAction[] = plan.agents.map((agent, i) => ({
+      name: "add_correction_agent",
+      args: {
+        name: agent.name,
+        role: agent.role,
+        brief: agent.brief,
+        groupId,
+        reviewId: plan.reviewId,
+        reviewFolder: folder,
+        workdir: plan.worktree,
+        tasks: tasksByAgent[i].join(","),
+      },
+    }));
+    const planned = planLot(lot, ctx, { allowInternal: true });
+    if (planned.kind !== "ready") {
+      refuse(plan, `Plan de correction refusé : ${planned.kind === "rejected" ? planned.message : "confirmation requise."}`);
       return;
     }
-  }
-  const run = runCards(ctx, planned.plan);
-  if (!run.ok) {
-    refuse(plan, `Plan de correction refusé : ${run.message}`);
-    return;
-  }
-  ctx.reorganize();
-  plan.agents.forEach((agent, i) => {
-    const cardId = run.results[i]?.cardId;
-    if (cardId) watchDevCard(ctx.store, plan.workspaceId, plan.reviewId, agent.name, cardId, tasksByAgent[i], plan.retryDelayMs);
+    for (const taskId of tasksByAgent.flat()) {
+      try {
+        await invoke("start_task", { workspaceId: plan.workspaceId, reviewId: plan.reviewId, taskId });
+      } catch (err) {
+        refuse(plan, `Plan de correction refusé : ${err}`);
+        return;
+      }
+    }
+    const run = runCards(ctx, planned.plan);
+    if (!run.ok) {
+      refuse(plan, `Plan de correction refusé : ${run.message}`);
+      return;
+    }
+    ctx.reorganize();
+    plan.agents.forEach((agent, i) => {
+      const cardId = run.results[i]?.cardId;
+      if (cardId) watchDevCard(ctx.store, plan.workspaceId, plan.reviewId, agent.name, cardId, tasksByAgent[i], plan.retryDelayMs);
+    });
   });
 }
 

@@ -15,6 +15,7 @@ export interface TaskResultInput {
   agent: string;
   state: TacheState;
   commitSha: string | null;
+  motif?: string | null;
 }
 
 // Ce que `read_task_result` renvoie : le résultat déposé par le dev, ou sa décision qui doit arrêter la correction.
@@ -256,6 +257,7 @@ export async function recordDevResults(
       agent: outcome.agent,
       state: outcome.state,
       commitSha: outcome.commitSha,
+      motif: outcome.motif ?? null,
     };
     const recorded = await invoke("record_task_result", { workspaceId, reviewId, result }).then(
       () => true,

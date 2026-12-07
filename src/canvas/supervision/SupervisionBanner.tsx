@@ -1,6 +1,10 @@
+import { useState } from "react";
 import { Panel } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
+import { resumeCorrection } from "../reviews/correction/correctionApi";
+import { RESUMABLE_STATES } from "../reviews/correction/CorrectionReport";
 import { DECISION_REOPEN_EVENT, DecisionPopup } from "../reviews/correction/DecisionPopup";
+import type { CorrectionRecord } from "../reviews/correction/types";
 import { cardStateView, type CardStateView } from "./cardStateView";
 import { deriveSupervision, type SupervisionEntry, type SupervisionGroup } from "./deriveSupervision";
 import { useCorrectionRecords } from "./useCorrectionRecords";
@@ -24,6 +28,44 @@ const GROUP_HINT: Record<(typeof COUNTED_GROUPS)[number], string> = {
   active: "agents en cours d'exécution",
   error: "agents en erreur",
 };
+
+// Relance possible seulement si la correction est arrêtée et qu'aucune décision n'attend de réponse (même règle que le rapport).
+function peutRelancer(correction: CorrectionRecord | undefined): boolean {
+  if (!correction || !RESUMABLE_STATES.includes(correction.state)) return false;
+  return !(correction.alertes ?? []).some((alerte) => alerte.kind === "decision" && !alerte.reponse);
+}
+
+function RelancerOrchestrateur({ workspaceId, reviewId }: { workspaceId: string; reviewId: string }) {
+  const [resuming, setResuming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function relancer() {
+    setResuming(true);
+    setError(null);
+    resumeCorrection(workspaceId, reviewId)
+      .catch((err: unknown) => {
+        console.error("Relance de l'orchestrateur impossible :", err);
+        setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => setResuming(false));
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="supervision-banner__reply"
+        style={{ pointerEvents: "auto" }}
+        disabled={resuming}
+        aria-busy={resuming}
+        onClick={relancer}
+      >
+        {resuming ? "Relance…" : "Relancer l'orchestrateur"}
+      </button>
+      {error && <span role="alert">{error}</span>}
+    </>
+  );
+}
 
 // Une alerte bloquante passe avant une décision ; à rang égal, l'ordre du texte départage.
 function rangAlerte(entry: SupervisionEntry): number {
@@ -144,6 +186,9 @@ export function SupervisionBanner() {
                   >
                     Répondre
                   </button>
+                )}
+                {alerte.kind === "blocage" && peutRelancer(corrections[alerte.reviewId]) && (
+                  <RelancerOrchestrateur workspaceId={workspaceId} reviewId={alerte.reviewId} />
                 )}
               </li>
             );

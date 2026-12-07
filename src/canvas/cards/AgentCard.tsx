@@ -125,9 +125,11 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       ];
       const node = boardApi.getState().nodes.find((n) => n.id === id)?.data;
       const cwd = node?.workdir ?? folder;
-      // Orchestrateur ou reviewer de revue : écriture limitée au dossier de revue (cf. copilotScopeFlags).
+      // Orchestrateur, reviewer ou agent de correction : écriture limitée au dossier de revue (cf. copilotScopeFlags).
       const reviewDir = node?.orchestrator?.reviewFolder ?? node?.reviewFolder;
-      const scope = reviewDir ? { reviewFolder: reviewDir, repoFolder: folder } : undefined;
+      const scope = reviewDir
+        ? { reviewFolder: reviewDir, repoFolder: folder, shell: node?.correction?.role === "dev" }
+        : undefined;
       const spec = buildLaunch(cfg, resume, scope);
       // Avant ptySpawn : les signaux écrits après ce lancement ont at >= spawnedAt.
       updateCard(id, { spawnedAt: Date.now() });
@@ -278,6 +280,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
         </>
       }
       showState
+      tint={data.correction?.role === "dev" ? "dev" : undefined}
       headerAction={
         <div className="card-actions">
           <button

@@ -5,7 +5,7 @@ import { DECISION_REOPEN_EVENT } from "./DecisionPopup";
 import { type Alerte, type ConstatStatus, type ControlVerdict, type CorrectionRecord, type CorrectionState } from "./types";
 
 // États d'où `resume_correction` accepte la reprise (FR-026) ; `en attente` n'a pas de bouton ici.
-const RESUMABLE_STATES: CorrectionState[] = ["arrêtée", "alerte", "interrompue"];
+export const RESUMABLE_STATES: CorrectionState[] = ["arrêtée", "alerte", "interrompue"];
 
 const STATUS_LABEL: Record<ConstatStatus, string> = {
   a_traiter: "à traiter",

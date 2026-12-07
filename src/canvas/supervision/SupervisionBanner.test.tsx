@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardContext, createBoardStore, type BoardStore } from "../boardStore";
-import { listenCorrectionUpdated, readCorrection } from "../reviews/correction/correctionApi";
+import { listenCorrectionUpdated, readCorrection, resumeCorrection } from "../reviews/correction/correctionApi";
 import { DECISION_REOPEN_EVENT } from "../reviews/correction/DecisionPopup";
 import type { Alerte, CorrectionRecord } from "../reviews/correction/types";
 import type { BoardNode, CardStatus, ReviewData } from "../types";
@@ -13,6 +13,7 @@ import { SupervisionBanner } from "./SupervisionBanner";
 vi.mock("./hookConfig", () => ({ hooksStatus: vi.fn() }));
 vi.mock("../reviews/correction/correctionApi", () => ({
   readCorrection: vi.fn(async () => null),
+  resumeCorrection: vi.fn(async () => null),
   listenCorrectionUpdated: vi.fn(async () => () => {}),
   listenCorrectionAlerts: vi.fn(async () => () => {}),
 }));
@@ -211,6 +212,32 @@ describe("SupervisionBanner", () => {
     ]);
     expect(rows[0].classList.contains("supervision-banner__entry--blocage")).toBe(true);
     expect(rows[1].classList.contains("supervision-banner__entry--blocage")).toBe(false);
+  });
+
+  it("relance l'orchestrateur depuis un blocage d'une correction arrêtée", async () => {
+    const arretee = { ...correction("rev-1", [{ kind: "blocage", message: "Plan dev refusé : tâche sans dev", agent: "orchestrateur" }]), state: "arrêtée" } as CorrectionRecord;
+    vi.mocked(readCorrection).mockResolvedValue(arretee);
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
+    const container = render(store);
+    await act(async () => {});
+
+    const bouton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Relancer l'orchestrateur",
+    );
+    expect(bouton).toBeDefined();
+    await act(async () => bouton?.click());
+    expect(resumeCorrection).toHaveBeenCalledWith("ws-1", "rev-1");
+  });
+
+  it("n'affiche pas la relance pendant une correction en cours", async () => {
+    const enCours = { ...correction("rev-1", [{ kind: "blocage", message: "Build cassé" }]), state: "en cours" } as CorrectionRecord;
+    vi.mocked(readCorrection).mockResolvedValue(enCours);
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
+    const container = render(store);
+    await act(async () => {});
+
+    expect(container.querySelector(".supervision-banner__entry")).not.toBeNull();
+    expect(Array.from(container.querySelectorAll("button")).some((button) => button.textContent?.startsWith("Relancer"))).toBe(false);
   });
 
   it("nomme la liste des alertes", async () => {
