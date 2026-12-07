@@ -2151,9 +2151,14 @@ struct TaskDecisionFile {
 }
 
 /// Lit ce que l'agent dev a déposé pour une tâche et le vérifie dans le worktree avant de l'accepter :
-/// un `terminée` doit être le HEAD du worktree, sous `[dev: <agent>]`, worktree propre.
+/// un `terminée` doit être dans l'historique du worktree, sous `[dev: <agent>]`, worktree propre.
+/// `dir` porte le worktree ; `cycle_dir` porte les résultats du cycle en cours (voir `cycle_folder`).
 /// Renvoie `None` tant que l'agent n'a rien déposé.
-pub(crate) fn read_task_result_in(dir: &Path, task_id: &str) -> Result<Option<TaskOutcome>, String> {
+pub(crate) fn read_task_result_in(
+    dir: &Path,
+    cycle_dir: &Path,
+    task_id: &str,
+) -> Result<Option<TaskOutcome>, String> {
     if task_id.is_empty()
         || !task_id
             .chars()
@@ -2161,7 +2166,7 @@ pub(crate) fn read_task_result_in(dir: &Path, task_id: &str) -> Result<Option<Ta
     {
         return Err(format!("identifiant de tâche invalide : {task_id}"));
     }
-    let path = dir.join(RESULTS_DIR).join(format!("{task_id}.json"));
+    let path = cycle_dir.join(RESULTS_DIR).join(format!("{task_id}.json"));
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -2189,11 +2194,13 @@ pub(crate) fn read_task_result_in(dir: &Path, task_id: &str) -> Result<Option<Ta
     }
     if result.state == TaskState::Done {
         verify_dev_commit(&dir.join(CORRECTION_WORKTREE), &result)?;
+
     }
     Ok(Some(TaskOutcome::Result(result)))
 }
 
-/// Le commit déclaré doit être le HEAD du worktree, signé par l'agent, et rien ne doit traîner à côté.
+/// Le commit déclaré doit être dans l'historique du worktree (HEAD ou un de ses ancêtres : une tâche
+/// antérieure reste valide quand un autre dev a déjà commité après elle), signé par l'agent, et rien ne doit traîner à côté.
 fn verify_dev_commit(worktree: &Path, result: &TaskResult) -> Result<(), String> {
     let sha = result
         .commit_sha
@@ -2201,11 +2208,12 @@ fn verify_dev_commit(worktree: &Path, result: &TaskResult) -> Result<(), String>
         .map(str::trim)
         .filter(|sha| !sha.is_empty())
         .ok_or_else(|| "tâche terminée sans commit".to_string())?;
-    let head = git_stdout(worktree, &["rev-parse", "HEAD"])?.trim().to_string();
-    if sha != head {
-        return Err(format!("le commit {sha} n'est pas en tête du worktree de correction"));
+    // Un SHA inconnu fait échouer `merge-base` : il n'est alors pas dans l'historique, comme un SHA hors ancêtre.
+    let base = git_stdout(worktree, &["merge-base", sha, "HEAD"]).unwrap_or_default();
+    if base.trim() != sha {
+        return Err(format!("le commit {sha} n'est pas dans l'historique du worktree de correction"));
     }
-    let subject = git_stdout(worktree, &["log", "-1", "--format=%s", "HEAD"])?;
+    let subject = git_stdout(worktree, &["log", "-1", "--format=%s", sha])?;
     if !subject.starts_with(&format!("[dev: {}] ", result.agent)) {
         return Err(format!("le commit n'est pas sous le nom de l'agent {}", result.agent));
     }
@@ -2214,6 +2222,7 @@ fn verify_dev_commit(worktree: &Path, result: &TaskResult) -> Result<(), String>
     }
     Ok(())
 }
+
 
 #[tauri::command]
 pub async fn read_task_result(
@@ -2224,11 +2233,13 @@ pub async fn read_task_result(
 ) -> Result<Option<TaskOutcome>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dir = review_dir(&app, &workspace_id, &review_id)?;
-        read_task_result_in(&dir, &task_id)
+        let cycle_dir = cycle_folder(&dir, &review_id, &read_correction_record(&dir)?);
+        read_task_result_in(&dir, &cycle_dir, &task_id)
     })
     .await
     .map_err(|err| err.to_string())?
 }
+
 
 /// Ouvre la décision déposée par l'agent dev pour une de ses tâches (FR-026). La commande relit le
 /// fichier elle-même : le front ne fournit ni la question ni l'agent décideur.
@@ -2241,7 +2252,9 @@ pub async fn raise_task_decision(
 ) -> Result<CorrectionRecord, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dir = review_dir(&app, &workspace_id, &review_id)?;
-        let (agent, request) = match read_task_result_in(&dir, &task_id)? {
+        let cycle_dir = cycle_folder(&dir, &review_id, &read_correction_record(&dir)?);
+        let (agent, request) = match read_task_result_in(&dir, &cycle_dir, &task_id)? {
+
             Some(TaskOutcome::Decision { agent, request, .. }) => (agent, request),
             _ => return Err(format!("aucune décision déposée pour la tâche {task_id}")),
         };
@@ -6909,25 +6922,84 @@ mod tests {
             reponse: None,
         };
 
-        assert_eq!(read_task_result_in(&dir.0, "tache-c1").unwrap(), None);
+        assert_eq!(read_task_result_in(&dir.0, &dir.0, "tache-c1").unwrap(), None);
 
         write_task_result(&dir.0, &done("dev-1", &sha));
         assert_eq!(
-            read_task_result_in(&dir.0, "tache-c1").unwrap(),
+            read_task_result_in(&dir.0, &dir.0, "tache-c1").unwrap(),
             Some(TaskOutcome::Result(done("dev-1", &sha)))
         );
 
         fs::write(worktree.join("b.txt"), "sale\n").unwrap();
-        assert!(read_task_result_in(&dir.0, "tache-c1").unwrap_err().contains("non propre"));
+        assert!(read_task_result_in(&dir.0, &dir.0, "tache-c1").unwrap_err().contains("non propre"));
         fs::remove_file(worktree.join("b.txt")).unwrap();
 
         write_task_result(&dir.0, &done("dev-1", "deadbeef"));
-        assert!(read_task_result_in(&dir.0, "tache-c1").unwrap_err().contains("en tête"));
+        assert!(read_task_result_in(&dir.0, &dir.0, "tache-c1").unwrap_err().contains("historique"));
 
         write_task_result(&dir.0, &done("dev-2", &sha));
-        assert!(read_task_result_in(&dir.0, "tache-c1").unwrap_err().contains("nom de l'agent dev-2"));
+        assert!(read_task_result_in(&dir.0, &dir.0, "tache-c1").unwrap_err().contains("nom de l'agent dev-2"));
 
-        assert!(read_task_result_in(&dir.0, "../x").unwrap_err().contains("invalide"));
+        assert!(read_task_result_in(&dir.0, &dir.0, "../x").unwrap_err().contains("invalide"));
+    }
+
+    #[test]
+    fn a_task_commit_behind_head_is_accepted_but_a_sibling_commit_is_not() {
+        let dir = TempDir::new("read-task-result-ancestor");
+        let worktree = dir.0.join(CORRECTION_WORKTREE);
+        fs::create_dir_all(&worktree).unwrap();
+        git_stdout(&worktree, &["init", "-q"]).unwrap();
+        git_stdout(&worktree, &["config", "user.email", "dev@example.com"]).unwrap();
+        git_stdout(&worktree, &["config", "user.name", "Dev"]).unwrap();
+        let commit = |file: &str, message: &str| {
+            fs::write(worktree.join(file), "x\n").unwrap();
+            git_stdout(&worktree, &["add", "-A"]).unwrap();
+            git_stdout(&worktree, &["commit", "-q", "-m", message]).unwrap();
+            git_stdout(&worktree, &["rev-parse", "HEAD"]).unwrap().trim().to_string()
+        };
+        let first = commit("a.txt", "[dev: dev-1] corrige la marge");
+        commit("b.txt", "[dev: dev-1] corrige le total");
+        git_stdout(&worktree, &["checkout", "-q", "-b", "side", &first]).unwrap();
+        let sibling = commit("c.txt", "[dev: dev-1] branche parallèle");
+        git_stdout(&worktree, &["checkout", "-q", "-"]).unwrap();
+        let done = |commit_sha: &str| TaskResult {
+            task_id: "tache-c1".into(),
+            agent: "dev-1".into(),
+            state: TaskState::Done,
+            commit_sha: Some(commit_sha.into()),
+            motif: None,
+            reponse: None,
+        };
+
+        write_task_result(&dir.0, &done(&first));
+        assert_eq!(
+            read_task_result_in(&dir.0, &dir.0, "tache-c1").unwrap(),
+            Some(TaskOutcome::Result(done(&first)))
+        );
+
+        write_task_result(&dir.0, &done(&sibling));
+        assert!(read_task_result_in(&dir.0, &dir.0, "tache-c1").unwrap_err().contains("historique"));
+    }
+
+    #[test]
+    fn a_task_result_is_read_from_the_cycle_folder_not_the_review_root() {
+        let dir = TempDir::new("read-task-result-cycle");
+        let cycle = dir.0.join("cycle-control-1");
+        let failed = |motif: &str| TaskResult {
+            task_id: "tache-c4".into(),
+            agent: "dev-1".into(),
+            state: TaskState::Failed,
+            commit_sha: None,
+            motif: Some(motif.into()),
+            reponse: None,
+        };
+        write_task_result(&dir.0, &failed("ancien cycle"));
+        write_task_result(&cycle, &failed("cycle courant"));
+
+        assert_eq!(
+            read_task_result_in(&dir.0, &cycle, "tache-c4").unwrap(),
+            Some(TaskOutcome::Result(failed("cycle courant")))
+        );
     }
 
     #[test]
@@ -6945,7 +7017,7 @@ mod tests {
             },
         );
 
-        let outcome = read_task_result_in(&dir.0, "tache-c2").unwrap();
+        let outcome = read_task_result_in(&dir.0, &dir.0, "tache-c2").unwrap();
         assert!(matches!(
             outcome,
             Some(TaskOutcome::Result(TaskResult { state: TaskState::Failed, .. }))
@@ -6965,7 +7037,7 @@ mod tests {
         let dir = TempDir::new("read-task-decision");
         write_task_decision(&dir.0, "tache-c3", DECISION_BODY);
         assert_eq!(
-            read_task_result_in(&dir.0, "tache-c3").unwrap(),
+            read_task_result_in(&dir.0, &dir.0, "tache-c3").unwrap(),
             Some(TaskOutcome::Decision {
                 task_id: "tache-c3".into(),
                 agent: "dev-1".into(),
@@ -6978,7 +7050,7 @@ mod tests {
             "tache-c3",
             r#"{"question":"Q","explication":"","options":[{"id":"a","libelle":"A"}]}"#,
         );
-        assert!(read_task_result_in(&dir.0, "tache-c3").is_err());
+        assert!(read_task_result_in(&dir.0, &dir.0, "tache-c3").is_err());
     }
 
     #[test]
