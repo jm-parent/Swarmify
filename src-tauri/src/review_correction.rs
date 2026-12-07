@@ -3323,6 +3323,10 @@ fn validate_decision_block(block: DecisionBlock) -> Result<DecisionRequest, Stri
         if id.is_empty() || libelle.is_empty() {
             return Err("bloc de décision invalide : option sans id ou sans libellé".to_string());
         }
+        // Réservé aux décisions ouvertes par Swarmify : seul « arrêter » de Swarmify arrête la correction.
+        if id == OPTION_ARRETER {
+            return Err(format!("bloc de décision invalide : id réservé à Swarmify : {id}"));
+        }
         if !ids.insert(id.to_string()) {
             return Err(format!(
                 "bloc de décision invalide : id d'option en double : {id}"
@@ -6217,6 +6221,8 @@ mod tests {
         assert!(decision_from(duplicate).is_err());
         let unknown_key = r#"{"question":"Q","explication":"","options":[{"id":"a","libelle":"A"},{"id":"b","libelle":"B"}],"extra":1}"#;
         assert!(decision_from(unknown_key).is_err());
+        let reserved = r#"{"question":"Q","explication":"","options":[{"id":"a","libelle":"A"},{"id":"arreter","libelle":"B"}]}"#;
+        assert!(decision_from(reserved).is_err());
     }
 
     #[test]
