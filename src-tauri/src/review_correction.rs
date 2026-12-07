@@ -2151,7 +2151,7 @@ struct TaskDecisionFile {
 }
 
 /// Lit ce que l'agent dev a déposé pour une tâche et le vérifie dans le worktree avant de l'accepter :
-/// un `terminée` doit être dans l'historique du worktree, sous `[dev: <agent>]`, worktree propre.
+/// un `terminée` doit être dans l'historique du worktree, sous `[dev: …]`, worktree propre.
 /// `dir` porte le worktree ; `cycle_dir` porte les résultats du cycle en cours (voir `cycle_folder`).
 /// Renvoie `None` tant que l'agent n'a rien déposé.
 pub(crate) fn read_task_result_in(
@@ -2200,7 +2200,8 @@ pub(crate) fn read_task_result_in(
 }
 
 /// Le commit déclaré doit être dans l'historique du worktree (HEAD ou un de ses ancêtres : une tâche
-/// antérieure reste valide quand un autre dev a déjà commité après elle), signé par l'agent, et rien ne doit traîner à côté.
+/// antérieure reste valide quand un autre dev a déjà commité après elle), être un commit de dev, et rien ne doit traîner à côté.
+/// Un dev qui réutilise le commit d'un autre dev (tâche déjà faite) est accepté ; le contrôle relit le code.
 fn verify_dev_commit(worktree: &Path, result: &TaskResult) -> Result<(), String> {
     let sha = result
         .commit_sha
@@ -2214,8 +2215,8 @@ fn verify_dev_commit(worktree: &Path, result: &TaskResult) -> Result<(), String>
         return Err(format!("le commit {sha} n'est pas dans l'historique du worktree de correction"));
     }
     let subject = git_stdout(worktree, &["log", "-1", "--format=%s", sha])?;
-    if !subject.starts_with(&format!("[dev: {}] ", result.agent)) {
-        return Err(format!("le commit n'est pas sous le nom de l'agent {}", result.agent));
+    if !subject.starts_with("[dev: ") {
+        return Err("le commit n'est pas un commit de dev".to_string());
     }
     if !git_stdout(worktree, &["status", "--porcelain"])?.trim().is_empty() {
         return Err("worktree de correction non propre après la tâche".to_string());
@@ -6940,11 +6941,14 @@ mod tests {
         assert!(read_task_result_in(&dir.0, &dir.0, "tache-c1").unwrap_err().contains("non propre"));
         fs::remove_file(worktree.join("b.txt")).unwrap();
 
-        write_task_result(&dir.0, &done("dev-1", "deadbeef"));
-        assert!(read_task_result_in(&dir.0, &dir.0, "tache-c1").unwrap_err().contains("historique"));
-
         write_task_result(&dir.0, &done("dev-2", &sha));
-        assert!(read_task_result_in(&dir.0, &dir.0, "tache-c1").unwrap_err().contains("nom de l'agent dev-2"));
+        assert_eq!(
+            read_task_result_in(&dir.0, &dir.0, "tache-c1").unwrap(),
+            Some(TaskOutcome::Result(done("dev-2", &sha)))
+        );
+
+        write_task_result(&dir.0, &done("dev-2", "deadbeef"));
+        assert!(read_task_result_in(&dir.0, &dir.0, "tache-c1").unwrap_err().contains("historique"));
 
         assert!(read_task_result_in(&dir.0, &dir.0, "../x").unwrap_err().contains("invalide"));
     }
