@@ -8,4 +8,6 @@ test("percent returns the share of a total", () => {
 
 test("percent throws RangeError when total is zero", () => {
   assert.throws(() => percent(1, 0), RangeError);
+  assert.throws(() => percent(1, NaN), RangeError);
+  assert.throws(() => percent(1, Infinity), RangeError);
 });
