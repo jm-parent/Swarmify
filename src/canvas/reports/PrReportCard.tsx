@@ -21,7 +21,7 @@ const STATE_LABEL: Record<ReviewState, string> = {
   error: "terminée avec erreur",
 };
 
-function formatPrRef({ owner, repo, number }: PrRef): string {
+export function formatPrRef({ owner, repo, number }: PrRef): string {
   return `${owner}/${repo}#${number}`;
 }
 

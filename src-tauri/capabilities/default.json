@@ -68,6 +68,7 @@
     "allow-dispatch-dev-plan",
     "allow-dev-plan-ready",
     "allow-read-review-blocking-count",
+    "allow-read-review-thread-counts",
     "allow-answer-decision",
     "allow-report-correction-dispatch",
     "allow-report-dev-dispatch-refusal"

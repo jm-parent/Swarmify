@@ -277,7 +277,7 @@ describe("CorrectionReport", () => {
 
     await render();
 
-    expect(container.textContent).toContain("Verdict : rouge · points bloquants : 2");
+    expect(container.textContent).toContain("Verdict : rouge · constats à corriger : 2");
     expect(container.textContent).not.toContain("red");
   });
 

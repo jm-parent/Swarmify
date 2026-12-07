@@ -15,7 +15,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::github::{CREATE_NO_WINDOW, is_valid_name, run_gh};
 use crate::hooks::{now_ms, write_atomic};
 use crate::review_comments::{
-    ProposalState, control_reviewed_commit, validated_proposals, write_control_publication_source,
+    ProposalState, control_reviewed_commit, read_publications, review_thread_counts,
+    validated_proposals, write_control_publication_source, ReviewThreadCounts,
 };
 use crate::review_dispatch::{
     CACHE_LOCK, add_detached_worktree, bare_cache_path, gh_failure, path_str,
@@ -131,6 +132,9 @@ pub struct Constat {
     /// Réponse rédigée par le dev après sa correction, posée dans le fil ; absente, le texte par défaut sert.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reponse: Option<String>,
+    /// Fils ouverts par les revues de contrôle qui ont redit ce constat : résolus avec lui au merge.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub duplicate_comment_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -633,17 +637,12 @@ pub(crate) fn initial_dispatch_plan(
     }
 }
 
-/// Dossier du cycle en cours : après une revue de contrôle rouge, celui de cette revue (ses briefs et son triage),
-/// sinon celui de la revue source.
+/// Dossier du cycle en cours : après une revue de contrôle (le cycle suivant reprend ses constats), celui de la
+/// dernière revue de contrôle ; sinon celui de la revue source.
 fn cycle_folder(dir: &Path, review_id: &str, record: &CorrectionRecord) -> PathBuf {
-    let red_control = record
-        .control_review
-        .as_ref()
-        .and_then(|control| control.outcome.as_ref())
-        .filter(|outcome| outcome.verdict == ControlVerdict::Red);
-    match red_control {
-        Some(_) => control_folder(dir, &control_review_id(review_id, record.control_runs)),
-        None => dir.to_path_buf(),
+    match record.control_runs {
+        0 => dir.to_path_buf(),
+        runs => control_folder(dir, &control_review_id(review_id, runs)),
     }
 }
 
@@ -1214,6 +1213,7 @@ fn constats_from_review(dir: &Path) -> Result<Vec<Constat>, String> {
             comment_id: proposal.comment_id,
             status: ConstatStatus::ToProcess,
             reponse: None,
+            duplicate_comment_ids: Vec::new(),
         });
     }
     Ok(constats)
@@ -1388,7 +1388,11 @@ fn apply_triage(folder: &Path, record: &mut CorrectionRecord) -> Result<(), Stri
     let triage = read_triage(folder)?;
     let outcome = triage_constats(&record.triage, &triage)?;
     record.triage = outcome.constats;
-    record.rejected = outcome.rejected;
+    for rejected in outcome.rejected {
+        if !record.rejected.iter().any(|known| known.constat_id == rejected.constat_id) {
+            record.rejected.push(rejected);
+        }
+    }
     record.tasks = outcome.tasks;
     Ok(())
 }
@@ -2766,7 +2770,7 @@ fn complete_merged_record(
                 .find(|proposal| proposal.id == id)
                 .and_then(|proposal| proposal.comment_id.clone())
         });
-        failures.extend(resolve_corrected_threads(pr, &record.triage));
+        failures.extend(resolve_corrected_threads(pr, &record.triage, &record.rejected));
         failures
             .iter()
             .map(|failure| thread_blocage(failure, orchestrator_name(workspace_id, review_id, dir)))
@@ -2782,26 +2786,28 @@ fn complete_merged_record(
     Ok(record)
 }
 
-/// Renseigne le `comment_id` des constats corrigés depuis les publications : la correction peut démarrer
-/// avant qu'elles n'existent. Un constat corrigé sans commentaire retrouvé lève un blocage au lieu d'être ignoré.
+/// Renseigne le `comment_id` des constats corrigés et écartés depuis les publications : la correction peut démarrer
+/// avant qu'elles n'existent. Un constat corrigé sans commentaire retrouvé lève un blocage au lieu d'être ignoré ;
+/// un écarté non publié est simplement ignoré (il n'a pas de fil à résoudre).
 fn fill_comment_ids(
     triage: &mut [Constat],
     published: impl Fn(&str) -> Option<String>,
 ) -> Vec<ThreadFailure> {
     let mut failures = Vec::new();
-    for constat in triage
-        .iter_mut()
-        .filter(|constat| constat.status == ConstatStatus::Fixed && constat.comment_id.is_none())
-    {
+    for constat in triage.iter_mut().filter(|constat| {
+        matches!(constat.status, ConstatStatus::Fixed | ConstatStatus::Rejected)
+            && constat.comment_id.is_none()
+    }) {
         match published(&constat.id) {
             Some(comment_id) => constat.comment_id = Some(comment_id),
-            None => failures.push(ThreadFailure {
+            None if constat.status == ConstatStatus::Fixed => failures.push(ThreadFailure {
                 constat_id: constat.id.clone(),
                 path: constat.path.clone(),
                 line: constat.line,
                 step: ThreadStep::Lookup,
                 reason: "commentaire introuvable dans les publications de la review".to_string(),
             }),
+            None => {}
         }
     }
     failures
@@ -2865,7 +2871,7 @@ fn stop_phrase(reason: &StopReason) -> String {
             format!("la correction touche des fichiers sensibles ({})", files.join(", "))
         }
         StopReason::BlockingRemaining(count) => {
-            format!("{count} constat(s) bloquant(s) restent après la correction")
+            format!("{count} constat(s) à corriger restent après la correction")
         }
         StopReason::RebaseConflict(sha) => {
             format!("la rebase sur la tête {sha} entre en conflit")
@@ -2964,6 +2970,64 @@ fn apply_control_gate_decision(
     })?
 }
 
+/// Importe dans le triage les constats de la dernière revue de contrôle, identifiés par leur passage (`-r<n>`) pour
+/// ne pas heurter ceux de la revue source. Un identifiant déjà présent n'est pas réimporté (relance idempotente).
+/// Un constat au même fichier et à la même ligne qu'un constat connu le rouvre au lieu de le doubler : le fil du
+/// contrôle va dans `duplicate_comment_ids`, résolu avec lui au merge.
+/// Renvoie `true` si le triage a changé : les tâches du cycle précédent ne valent alors plus rien.
+fn import_control_constats(
+    dir: &Path,
+    review_id: &str,
+    record: &mut CorrectionRecord,
+) -> Result<bool, String> {
+    let runs = record.control_runs;
+    let control = control_folder(dir, &control_review_id(review_id, runs));
+    let mut changed = false;
+    for mut constat in constats_from_review(&control)? {
+        constat.id = format!("{}-r{runs}", constat.id);
+        if record.triage.iter().any(|known| known.id == constat.id) {
+            continue;
+        }
+        let same_line = record
+            .triage
+            .iter()
+            .position(|known| known.path == constat.path && known.line == constat.line);
+        match same_line {
+            Some(index) => {
+                let known = &mut record.triage[index];
+                if let Some(thread) = constat.comment_id.take() {
+                    if known.comment_id.as_ref() != Some(&thread)
+                        && !known.duplicate_comment_ids.contains(&thread)
+                    {
+                        known.duplicate_comment_ids.push(thread);
+                    }
+                }
+                known.status = ConstatStatus::ToProcess;
+                known.reponse = None;
+                known.severity = constat.severity;
+            }
+            None => record.triage.push(constat),
+        }
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// Repasse les constats en échec à trier : un échec ne doit pas rester sans nouvelle tentative quand la PR bloque
+/// encore. Renvoie `true` si au moins un constat a été repris.
+fn recycle_failed_constats(record: &mut CorrectionRecord) -> bool {
+    let mut changed = false;
+    for constat in record
+        .triage
+        .iter_mut()
+        .filter(|constat| constat.status == ConstatStatus::Failed)
+    {
+        constat.status = ConstatStatus::ToProcess;
+        changed = true;
+    }
+    changed
+}
+
 /// Relance le cycle suivant après un constat bloquant restant (FR-032) : le record repasse `en attente`,
 /// le plan du triage vise la revue de contrôle, et le front le rapporte `started` comme un premier cycle.
 /// Rien n'est poussé ni alerté ici.
@@ -2974,6 +3038,11 @@ fn relaunch_correction_cycle(
     mut record: CorrectionRecord,
     emitters: &CorrectionEmitters,
 ) -> Result<CorrectionRecord, String> {
+    let recycled = recycle_failed_constats(&mut record);
+    let imported = import_control_constats(dir, review_id, &mut record)?;
+    if recycled || imported {
+        record.tasks.clear();
+    }
     let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
     validate_dispatch_plan(&plan.agents)?;
     ensure_cycle_briefs(dir, workspace_id, review_id, &record)?;
@@ -3797,6 +3866,44 @@ pub fn read_review_blocking_count(
     control_blocking_count(&review_dir(&app, &workspace_id, &review_id)?, &control_review_id)
 }
 
+/// Compteurs GitHub de la PR (commentaires, réponses, résolutions) pour la carte d'avancement.
+#[tauri::command]
+pub async fn read_review_thread_counts(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<ReviewThreadCounts, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let pr = read_review_record(&dir)?.pr_ref;
+        review_thread_counts(&pr, &published_comment_ids(&dir, &review_id)?)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// Commentaires inline publiés par la revue source et par ses revues de contrôle (`<review>-control-<n>`, frères du dossier).
+fn published_comment_ids(dir: &Path, review_id: &str) -> Result<HashSet<String>, String> {
+    let parent = dir.parent().ok_or("dossier de revue sans parent")?;
+    let prefix = format!("{review_id}{CONTROL_REVIEW_SUFFIX}-");
+    let mut folders = vec![dir.to_path_buf()];
+    for entry in fs::read_dir(parent).map_err(|err| err.to_string())? {
+        let entry = entry.map_err(|err| err.to_string())?;
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            folders.push(entry.path());
+        }
+    }
+    let mut ids = HashSet::new();
+    for folder in folders {
+        for entry in read_publications(&folder)?.publications.values() {
+            if entry.state == ProposalState::Published {
+                ids.extend(entry.comment_id.clone());
+            }
+        }
+    }
+    Ok(ids)
+}
+
 #[tauri::command]
 pub async fn answer_decision(
     app: AppHandle,
@@ -3854,7 +3961,7 @@ mod tests {
         control_review_id, correction_branch,
         complete_record, finish_merge, git_stdout, head_step, GateStep,
         HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
-        dev_agents_for, dev_dispatch_plan_with, dev_plan_ready_in, ensure_cycle_briefs, parse_dev_plan, TriageOutcome,
+        cycle_folder, dev_agents_for, dev_dispatch_plan_with, import_control_constats, dev_plan_ready_in, ensure_cycle_briefs, parse_dev_plan, recycle_failed_constats, TriageOutcome,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
         merge_target, MergeSnapshot, MergeTarget, order_tasks, push_fast_forward,
         parse_correction_config,
@@ -3972,6 +4079,7 @@ mod tests {
             comment_id: Some("42".into()),
             status: ConstatStatus::ToProcess,
             reponse: None,
+            duplicate_comment_ids: Vec::new(),
         });
         record.triage.push(Constat {
             id: "c2".into(),
@@ -3981,6 +4089,7 @@ mod tests {
             comment_id: None,
             status: ConstatStatus::Rejected,
             reponse: None,
+            duplicate_comment_ids: Vec::new(),
         });
         record.tasks.push(Tache {
             id: "t1".into(),
@@ -4351,6 +4460,7 @@ mod tests {
             comment_id: None,
             status: ConstatStatus::ToProcess,
             reponse: None,
+            duplicate_comment_ids: Vec::new(),
         }
     }
 
@@ -7758,6 +7868,7 @@ mod tests {
             comment_id: None,
             status,
             reponse: None,
+            duplicate_comment_ids: Vec::new(),
         };
         let mut triage = vec![
             constat("a", ConstatStatus::Fixed),
@@ -8304,7 +8415,7 @@ mod tests {
     }
 
     #[test]
-    fn control_blocking_count_reads_the_bloquant_comments_of_the_control_folder() {
+    fn control_blocking_count_reads_the_correctable_comments_of_the_control_folder() {
         let dir = TempDir::new("control-count");
         let review = review_in(&dir);
         let control = dir.0.join("rev-1-control-1");
@@ -8316,7 +8427,119 @@ mod tests {
             r#"{"version":1,"comments":[{"severity":"bloquant"},{"severity":"mineur"},{"severity":"bloquant"}]}"#,
         )
         .unwrap();
-        assert_eq!(control_blocking_count(&review, "rev-1-control-1").unwrap(), 2);
+        assert_eq!(control_blocking_count(&review, "rev-1-control-1").unwrap(), 3);
+    }
+
+    #[test]
+    fn relaunch_imports_the_control_constats_once_under_their_pass_suffix() {
+        let dir = TempDir::new("control-import");
+        let review = review_in(&dir);
+        let control = dir.0.join("rev-1-control-1");
+        fs::create_dir_all(&control).unwrap();
+        fs::write(
+            control.join("reviewers.json"),
+            serde_json::json!({ "version": 1, "reviewers": ["securite"] }).to_string(),
+        )
+        .unwrap();
+        write_comments(&control, &[comment("securite", 3, "faille", "bloquant")]);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.control_runs = 1;
+        record.triage.push(Constat {
+            id: "old".to_string(),
+            severity: None,
+            path: "src/a.rs".to_string(),
+            line: 1,
+            comment_id: None,
+            status: ConstatStatus::Fixed,
+            reponse: None,
+            duplicate_comment_ids: Vec::new(),
+        });
+
+        assert!(import_control_constats(&review, "rev-1", &mut record).unwrap());
+        assert_eq!(record.triage.len(), 2);
+        assert!(record.triage.iter().any(|c| c.id == "old" && c.status == ConstatStatus::Fixed));
+        assert!(record
+            .triage
+            .iter()
+            .any(|c| c.id.ends_with("-r1") && c.status == ConstatStatus::ToProcess));
+
+        assert!(!import_control_constats(&review, "rev-1", &mut record).unwrap());
+        assert_eq!(record.triage.len(), 2);
+    }
+
+    #[test]
+    fn control_constat_on_a_known_line_reopens_it_and_keeps_its_thread_as_duplicate() {
+        let dir = TempDir::new("control-dedupe");
+        let review = review_in(&dir);
+        let control = dir.0.join("rev-1-control-1");
+        fs::create_dir_all(&control).unwrap();
+        fs::write(
+            control.join("reviewers.json"),
+            serde_json::json!({ "version": 1, "reviewers": ["securite"] }).to_string(),
+        )
+        .unwrap();
+        write_comments(&control, &[comment("securite", 3, "faille", "bloquant")]);
+        let proposal = crate::review_comments::proposal_id("securite", "src/lib.rs", 3, "faille");
+        let publications = serde_json::json!({
+            "version": 1,
+            "publications": {
+                proposal: { "state": "publiée", "reviewedCommit": "", "commentId": "777", "updatedAt": 1 }
+            }
+        });
+        fs::write(control.join("publications.json"), publications.to_string()).unwrap();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.control_runs = 1;
+        record.triage.push(Constat {
+            id: "source".to_string(),
+            severity: None,
+            path: "src/lib.rs".to_string(),
+            line: 3,
+            comment_id: Some("555".to_string()),
+            status: ConstatStatus::Fixed,
+            reponse: Some("corrigé".to_string()),
+            duplicate_comment_ids: Vec::new(),
+        });
+
+        assert!(import_control_constats(&review, "rev-1", &mut record).unwrap());
+        assert_eq!(record.triage.len(), 1);
+        let constat = &record.triage[0];
+        assert!(matches!(constat.status, ConstatStatus::ToProcess));
+        assert_eq!(constat.reponse, None);
+        assert_eq!(constat.comment_id.as_deref(), Some("555"));
+        assert_eq!(constat.duplicate_comment_ids, vec!["777".to_string()]);
+    }
+
+    #[test]
+    fn recycle_puts_failed_constats_back_to_triage_once() {
+        let constat = |id: &str, status| Constat {
+            id: id.to_string(),
+            severity: None,
+            path: "src/a.rs".to_string(),
+            line: 1,
+            comment_id: None,
+            status,
+            reponse: None,
+            duplicate_comment_ids: Vec::new(),
+        };
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.triage.push(constat("failed", ConstatStatus::Failed));
+        record.triage.push(constat("fixed", ConstatStatus::Fixed));
+
+        assert!(recycle_failed_constats(&mut record));
+        assert!(matches!(record.triage[0].status, ConstatStatus::ToProcess));
+        assert!(matches!(record.triage[1].status, ConstatStatus::Fixed));
+        assert!(!recycle_failed_constats(&mut record));
+    }
+
+    #[test]
+    fn cycle_folder_is_the_last_control_pass_once_one_has_run() {
+        let dir = TempDir::new("cycle-folder");
+        let review = review_in(&dir);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        assert_eq!(cycle_folder(&review, "rev-1", &record), review);
+
+        record.control_runs = 2;
+        assert_eq!(cycle_folder(&review, "rev-1", &record), dir.0.join("rev-1-control-2"));
     }
 
     #[test]

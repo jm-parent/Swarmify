@@ -254,7 +254,7 @@ export function CorrectionReport({ workspaceId, reviewId }: CorrectionReportProp
           </p>
           {record.controlReview.outcome && (
             <p className="report-message">
-              Verdict : {VERDICT_LABEL[record.controlReview.outcome.verdict]} · points bloquants :{" "}
+              Verdict : {VERDICT_LABEL[record.controlReview.outcome.verdict]} · constats à corriger :{" "}
               {record.controlReview.outcome.blockingFindings}
             </p>
           )}

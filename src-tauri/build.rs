@@ -61,6 +61,7 @@ fn main() {
             "dispatch_dev_plan",
             "dev_plan_ready",
             "read_review_blocking_count",
+            "read_review_thread_counts",
             "answer_decision",
             "report_correction_dispatch",
             "report_dev_dispatch_refusal",

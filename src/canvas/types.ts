@@ -10,7 +10,8 @@ export type CardType =
   | "agents-panel"
   | "issues"
   | "pulls"
-  | "pr-report";
+  | "pr-report"
+  | "pr-progress";
 export type CardStatus = "idle" | "active" | "running" | "waiting" | "error";
 export type ImageFormat = "png" | "jpeg" | "gif" | "webp" | "svg";
 export type GithubKind = "issues" | "pulls";
@@ -38,6 +39,13 @@ export type ReportContent =
   | { kind: "text"; raw: string }
   | { kind: "missing"; expectedPath: string }
   | { kind: "unreadable"; reason: string };
+// Carte d'avancement : compteurs GitHub de la revue, suivie avec sa carte de rapport.
+export interface ProgressData {
+  reviewId: string;
+  groupId: string;
+  prRef: PrRef;
+}
+
 export interface ReviewData {
   reviewId: string;
   groupId: string;
@@ -105,6 +113,8 @@ export interface CardData extends Record<string, unknown> {
   github?: GithubModuleData;
   // Présent uniquement sur les nœuds de type "pr-report".
   review?: ReviewData;
+  // Présent uniquement sur les nœuds de type "pr-progress".
+  progress?: ProgressData;
   // Présents uniquement sur les cartes reviewer créées par le plan d'orchestration.
   reviewId?: string;
   reviewer?: string;

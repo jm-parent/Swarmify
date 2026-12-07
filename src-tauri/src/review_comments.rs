@@ -273,13 +273,18 @@ fn read_comments_file(dir: &Path) -> CommentsFile {
     }
 }
 
-/// Nombre de commentaires `bloquant` de `commentaires.json`, lus tels quels (FR-002). Un fichier absent ou illisible est une erreur.
+/// Nombre de commentaires à corriger (`bloquant`, `majeur`, `mineur`) de `commentaires.json`, lus tels quels (FR-002). Un fichier absent ou illisible est une erreur.
 pub(crate) fn blocking_comment_count(dir: &Path) -> Result<u32, String> {
     match read_comments_file(dir) {
         CommentsFile::Readable(comments) => {
             let count = comments
                 .iter()
-                .filter(|entry| entry.get("severity").and_then(Value::as_str) == Some("bloquant"))
+                .filter(|entry| {
+                    matches!(
+                        entry.get("severity").and_then(Value::as_str),
+                        Some("bloquant" | "majeur" | "mineur")
+                    )
+                })
                 .count();
             u32::try_from(count).map_err(|err| err.to_string())
         }
@@ -1170,7 +1175,7 @@ pub(crate) struct ReviewThread {
     pub(crate) resolved: bool,
 }
 
-const REVIEW_THREADS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String){ repository(owner:$owner,name:$name){ pullRequest(number:$number){ reviewThreads(first:100, after:$after){ pageInfo{hasNextPage endCursor} nodes{ id isResolved comments(first:1){ nodes{ fullDatabaseId } } } } } } }";
+const REVIEW_THREADS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String){ repository(owner:$owner,name:$name){ pullRequest(number:$number){ reviewThreads(first:100, after:$after){ pageInfo{hasNextPage endCursor} nodes{ id isResolved comments(first:1){ totalCount nodes{ fullDatabaseId } } } } } } }";
 
 const RESOLVE_THREAD_MUTATION: &str = "mutation($id:ID!){ resolveReviewThread(input:{threadId:$id}){ thread{ id isResolved } } }";
 
@@ -1222,6 +1227,71 @@ fn id_matches(value: &Value, comment_id: &str) -> bool {
         Value::String(id) => id == comment_id,
         Value::Number(id) => id.to_string() == comment_id,
         _ => false,
+    }
+}
+
+/// Fils ouverts par Swarmify sur la PR, pour la carte d'avancement : `comments` commentaires publiés,
+/// `replies` fils avec au moins une réponse, `resolved` fils résolus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReviewThreadCounts {
+    pub(crate) comments: u32,
+    pub(crate) replies: u32,
+    pub(crate) resolved: u32,
+}
+
+/// Compte, sur toutes les pages de `reviewThreads`, les fils dont le premier commentaire est dans `ours`.
+pub(crate) fn review_thread_counts(
+    pr: &PrRef,
+    ours: &HashSet<String>,
+) -> Result<ReviewThreadCounts, String> {
+    review_thread_counts_with(pr, ours, |body| {
+        run_gh_stdin(&["api", "graphql", "--input", "-"], body).map_err(|err| err.message)
+    })
+}
+
+fn review_thread_counts_with(
+    pr: &PrRef,
+    ours: &HashSet<String>,
+    run: impl Fn(&str) -> Result<String, String>,
+) -> Result<ReviewThreadCounts, String> {
+    let mut counts = ReviewThreadCounts {
+        comments: u32::try_from(ours.len()).map_err(|err| err.to_string())?,
+        replies: 0,
+        resolved: 0,
+    };
+    let mut after = Value::Null;
+    loop {
+        let body = json!({
+            "query": REVIEW_THREADS_QUERY,
+            "variables": { "owner": pr.owner, "name": pr.repo, "number": pr.number, "after": after },
+        })
+        .to_string();
+        let data = graphql_data(&run(&body)?)?;
+        let threads = &data["repository"]["pullRequest"]["reviewThreads"];
+        let nodes = threads["nodes"]
+            .as_array()
+            .ok_or("réponse GraphQL sans reviewThreads")?;
+        for node in nodes {
+            let first = &node["comments"]["nodes"][0]["fullDatabaseId"];
+            if !ours.iter().any(|id| id_matches(first, id)) {
+                continue;
+            }
+            if node["comments"]["totalCount"].as_u64().unwrap_or(0) > 1 {
+                counts.replies += 1;
+            }
+            if node["isResolved"].as_bool().unwrap_or(false) {
+                counts.resolved += 1;
+            }
+        }
+        let page = &threads["pageInfo"];
+        if !page["hasNextPage"].as_bool().unwrap_or(false) {
+            return Ok(counts);
+        }
+        let cursor = page["endCursor"]
+            .as_str()
+            .ok_or("pagination des fils sans curseur")?;
+        after = Value::String(cursor.to_string());
     }
 }
 
@@ -1721,6 +1791,7 @@ diff --git "a/x y.rs" "b/x y.rs"
             comment_id: published.comment_id,
             status: ConstatStatus::Fixed,
             reponse: None,
+            duplicate_comment_ids: Vec::new(),
         };
         assert!(corrected_threads(&[constat]).is_empty());
     }
@@ -2033,6 +2104,43 @@ diff --git "a/x y.rs" "b/x y.rs"
         assert!(err.contains("rejetée"), "{err}");
         let stored = read_publications(&dir.0).unwrap();
         assert_eq!(stored.publications[&id].state, ProposalState::Rejected);
+    }
+
+    #[test]
+    fn review_thread_counts_only_our_threads_across_pages() {
+        let pr = pr_ref();
+        let ours = std::collections::HashSet::from(["11".to_string(), "42".to_string()]);
+        let calls = Cell::new(0);
+        let counts = super::review_thread_counts_with(&pr, &ours, |_| {
+            let call = calls.get();
+            calls.set(call + 1);
+            let page = match call {
+                0 => serde_json::json!({
+                    "pageInfo": {"hasNextPage": true, "endCursor": "c1"},
+                    "nodes": [
+                        {"id": "T1", "isResolved": true,
+                            "comments": {"totalCount": 2, "nodes": [{"fullDatabaseId": "11"}]}},
+                        {"id": "T9", "isResolved": true,
+                            "comments": {"totalCount": 3, "nodes": [{"fullDatabaseId": "99"}]}}
+                    ]
+                }),
+                _ => serde_json::json!({
+                    "pageInfo": {"hasNextPage": false, "endCursor": null},
+                    "nodes": [{"id": "T2", "isResolved": false,
+                        "comments": {"totalCount": 1, "nodes": [{"fullDatabaseId": 42}]}}]
+                }),
+            };
+            Ok(serde_json::json!({"data": {"repository": {"pullRequest": {"reviewThreads": page}}}})
+                .to_string())
+        });
+        assert_eq!(
+            counts,
+            Ok(super::ReviewThreadCounts {
+                comments: 2,
+                replies: 1,
+                resolved: 1,
+            })
+        );
     }
 
     fn pr_ref() -> PrRef {

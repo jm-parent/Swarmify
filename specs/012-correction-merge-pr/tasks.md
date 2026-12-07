@@ -179,6 +179,10 @@
 - [x] T053 Passe `impeccable` sur `src/canvas/reviews/correction/`, `src/canvas/reports/PrReportCard.tsx` et `src/canvas/supervision/`, après exécution et avant la revue de code (constitution)
 - [x] T054 Lancer `npm run build`, `npm test` et `cargo test` dans `src-tauri/`, et corriger les échecs liés à cette feature
 - [ ] T055 Jouer les cinq scénarios de `specs/012-correction-merge-pr/quickstart.md` et consigner le résultat
+- [x] T056 Boucle de re-revue : la passe de contrôle compte les constats mineurs bloquants, réimporte les constats de contrôle avec un suffixe `-r{n}`, et relance le cycle jusqu'à résolution complète, plafonné à 2 tours (`review_correction.rs`, `review_comments.rs`, `review_merge.rs`)
+- [x] T057 Premier cycle : recycler les constats en échec vers le tri, dédoublonner les constats de contrôle sur chemin et ligne, et résoudre au merge les fils dupliqués (`review_correction.rs`, `review_merge.rs`)
+- [x] T058 Card « Avancement PR » : nombre de commentaires, de réponses et de résolutions lu en direct sur GitHub (`review_comments.rs`, `reports/PrProgressCard.tsx`)
+- [x] T059 Teinte des cards placées dans un groupe : fond de la couleur du rôle du groupe parent (`cards/CardFrame.tsx`, `App.css`)
 
 ---
 

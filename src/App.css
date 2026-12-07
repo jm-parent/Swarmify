@@ -1350,6 +1350,11 @@ body,
   background: color-mix(in srgb, var(--accent) 16%, var(--bg-surface));
 }
 
+/* Carte placée dans un groupe : fond de la couleur du rôle du groupe, comme le cadre du groupe. */
+.card[data-group-role] {
+  background: color-mix(in srgb, var(--card-role) 16%, var(--bg-surface));
+}
+
 /* Bordure selon l'état de l'agent. Avant .card.selected pour que la sélection l'emporte. */
 .card[data-tone="warn"] {
   border-color: var(--warn);
@@ -2469,6 +2474,25 @@ body,
 
 .report-state[data-state="error"] {
   color: var(--danger);
+}
+
+.progress-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 0;
+}
+
+.progress-counts dt {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.progress-counts dd {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .report-close,

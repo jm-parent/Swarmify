@@ -10,7 +10,9 @@ use crate::github::CREATE_NO_WINDOW;
 use crate::review_comments::{
     RETRY_DELAYS_MS, ReviewThread, find_review_thread, reply_to_review_comment, resolve_review_thread,
 };
-use crate::review_correction::{Constat, ConstatStatus, CorrectionSettings, with_single_retry};
+use crate::review_correction::{
+    Constat, ConstatEcarte, ConstatStatus, CorrectionSettings, with_single_retry,
+};
 use crate::reviews::PrRef;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -622,24 +624,58 @@ pub struct ThreadTarget {
     pub reply: String,
 }
 
-/// Seuls les constats `corrigé` avec un `comment_id` ciblent un fil ; les autres ne sont jamais touchés.
+/// Seuls les constats `corrigé` avec un `comment_id` ciblent un fil ; les autres ne sont jamais touchés. Un constat cible aussi les fils que les revues de contrôle ont redits (`duplicate_comment_ids`).
 pub fn corrected_threads(triage: &[Constat]) -> Vec<ThreadTarget> {
     triage
         .iter()
         .filter(|constat| constat.status == ConstatStatus::Fixed)
-        .filter_map(|constat| {
-            Some(ThreadTarget {
-                constat_id: constat.id.clone(),
-                path: constat.path.clone(),
-                line: constat.line,
-                comment_id: constat.comment_id.clone()?,
-                reply: constat
-                    .reponse
-                    .clone()
-                    .unwrap_or_else(|| THREAD_REPLY.to_string()),
-            })
+        .flat_map(|constat| {
+            let reply = constat
+                .reponse
+                .clone()
+                .unwrap_or_else(|| THREAD_REPLY.to_string());
+            constat_threads(constat)
+                .map(|comment_id| ThreadTarget {
+                    constat_id: constat.id.clone(),
+                    path: constat.path.clone(),
+                    line: constat.line,
+                    comment_id,
+                    reply: reply.clone(),
+                })
+                .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// Réponse posée dans le fil d'un constat écarté : sa justification. Le fil est ensuite résolu.
+pub fn rejected_threads(triage: &[Constat], rejected: &[ConstatEcarte]) -> Vec<ThreadTarget> {
+    triage
+        .iter()
+        .filter(|constat| constat.status == ConstatStatus::Rejected)
+        .flat_map(|constat| {
+            let Some(ecarte) = rejected.iter().find(|ecarte| ecarte.constat_id == constat.id) else {
+                return Vec::new();
+            };
+            let reply = format!("Écarté : {}", ecarte.justification);
+            constat_threads(constat)
+                .map(|comment_id| ThreadTarget {
+                    constat_id: constat.id.clone(),
+                    path: constat.path.clone(),
+                    line: constat.line,
+                    comment_id,
+                    reply: reply.clone(),
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn constat_threads(constat: &Constat) -> impl Iterator<Item = String> + '_ {
+    constat
+        .comment_id
+        .iter()
+        .chain(constat.duplicate_comment_ids.iter())
+        .cloned()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -742,10 +778,17 @@ pub fn reply_and_resolve_threads(
     failures
 }
 
-/// Traite les fils des constats corrigés après une fusion réussie, avec les appels gh réels (T049).
-pub fn resolve_corrected_threads(pr: &PrRef, triage: &[Constat]) -> Vec<ThreadFailure> {
+/// Traite les fils des constats corrigés (réponse du dev) et écartés (justification) après une fusion réussie,
+/// avec les appels gh réels (T049).
+pub fn resolve_corrected_threads(
+    pr: &PrRef,
+    triage: &[Constat],
+    rejected: &[ConstatEcarte],
+) -> Vec<ThreadFailure> {
+    let mut targets = corrected_threads(triage);
+    targets.extend(rejected_threads(triage, rejected));
     reply_and_resolve_threads(
-        &corrected_threads(triage),
+        &targets,
         |target| find_review_thread(pr, &target.comment_id),
         |comment_id, body| reply_to_review_comment(pr, comment_id, body),
         resolve_review_thread,
@@ -1436,6 +1479,7 @@ deleted file mode 100644\n\
             comment_id: comment_id.map(str::to_owned),
             status,
             reponse: None,
+            duplicate_comment_ids: Vec::new(),
         }
     }
 
@@ -1467,6 +1511,59 @@ deleted file mode 100644\n\
         ];
 
         assert_eq!(corrected_threads(&triage), vec![target("c1", "101")]);
+    }
+
+    #[test]
+    fn duplicate_control_threads_are_targeted_with_the_same_reply() {
+        let mut fixed = constat("c1", ConstatStatus::Fixed, Some("101"));
+        fixed.reponse = Some("corrigé".to_string());
+        fixed.duplicate_comment_ids = vec!["301".to_string()];
+        let mut rejected = constat("c2", ConstatStatus::Rejected, Some("201"));
+        rejected.duplicate_comment_ids = vec!["401".to_string()];
+        let triage = vec![fixed, rejected];
+        let ecartes = vec![ConstatEcarte {
+            constat_id: "c2".to_string(),
+            justification: "hors périmètre".to_string(),
+        }];
+
+        let fixed_targets = corrected_threads(&triage);
+        assert_eq!(
+            fixed_targets.iter().map(|t| t.comment_id.as_str()).collect::<Vec<_>>(),
+            vec!["101", "301"]
+        );
+        assert!(fixed_targets.iter().all(|t| t.reply == "corrigé"));
+
+        let rejected_targets = rejected_threads(&triage, &ecartes);
+        assert_eq!(
+            rejected_targets.iter().map(|t| t.comment_id.as_str()).collect::<Vec<_>>(),
+            vec!["201", "401"]
+        );
+        assert!(rejected_targets.iter().all(|t| t.reply == "Écarté : hors périmètre"));
+    }
+
+    #[test]
+    fn rejected_threads_reply_with_the_justification_for_rejected_constats_with_a_comment() {
+        let triage = vec![
+            constat("c1", ConstatStatus::Rejected, Some("201")),
+            constat("c2", ConstatStatus::Rejected, None),
+            constat("c3", ConstatStatus::Fixed, Some("203")),
+        ];
+        let rejected = vec![
+            ConstatEcarte {
+                constat_id: "c1".to_string(),
+                justification: "hors périmètre".to_string(),
+            },
+            ConstatEcarte {
+                constat_id: "c2".to_string(),
+                justification: "non publié".to_string(),
+            },
+        ];
+
+        let targets = rejected_threads(&triage, &rejected);
+
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].comment_id, "201");
+        assert_eq!(targets[0].reply, "Écarté : hors périmètre");
     }
 
     #[test]
