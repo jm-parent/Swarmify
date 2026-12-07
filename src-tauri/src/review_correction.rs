@@ -62,6 +62,8 @@ const PR_LOCK_POLL: Duration = Duration::from_millis(50);
 const CYCLE_LIMIT: u32 = 2;
 /// Délai avant l'unique relance d'une tâche en échec (FR-035).
 pub(crate) const RETRY_DELAY_MS: u64 = 2000;
+/// Option de décision qui arrête la correction au lieu de la relancer.
+const OPTION_ARRETER: &str = "arreter";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CorrectionState {
@@ -87,7 +89,7 @@ impl CorrectionState {
             (self, next),
             (Pending, Running | Stopped)
                 | (Running, Done | Stopped | Alert | Interrupted | Pending)
-                | (Alert, Running)
+                | (Alert, Running | Stopped)
                 | (Stopped | Alert | Interrupted, Pending)
         )
     }
@@ -780,6 +782,7 @@ fn orchestrator_brief(dir: &Path, cycle: &Path, constats: &str) -> String {
             "4. {} en dernier : {{\"version\":1,\"actions\":[{{\"name\":\"add_correction_agent\",\"args\":{{\"dev\":\"<nom du dev>\",\"taskIds\":[\"tache-<constatId>\"]}}}}]}}. Un dev par action. Le nombre de devs suit la recommandation de l'architecte, sans dépasser 3. Chaque tâche retenue, mineurs compris (ils n'ont pas de décision, ils sont retenus d'office), doit être portée par exactement un dev : une tâche sans dev bloque la correction. Le nom du dev est celui de son brief.",
             cycle.join(DEV_PLAN_FILE).display()
         ),
+        "Si ce brief contient une section « ## Décision de l'utilisateur », l'utilisateur a déjà tranché : applique son choix tel quel, sans le remettre en question. Le choix « Continuer » signifie que la correction va au bout, les fils restés ouverts étant repris à la fusion. Le choix « Arrêter » ne te relance pas : Swarmify arrête la correction lui-même.".to_string(),
         "Écris chaque fichier directement sous son nom final avec l'outil d'écriture. Un fichier existant n'est jamais réécrit.".to_string(),
     ]
     .join("\n\n")
@@ -2066,7 +2069,7 @@ fn open_thread_alertes(
                     libelle: "Continuer : les fils seront repris à la fusion".into(),
                 },
                 AlerteOption {
-                    id: "arreter".into(),
+                    id: OPTION_ARRETER.into(),
                     libelle: "Arrêter la correction et le signaler à l'utilisateur".into(),
                 },
             ],
@@ -3441,9 +3444,22 @@ pub(crate) fn apply_decision_answer(
     );
     let agent = alerte.agent.clone();
     alerte.reponse = Some(option_id.into());
-    record.state = CorrectionState::Pending;
-    record.relance_decision = true;
     record.updated_at = now;
+    if option_id == OPTION_ARRETER {
+        record.state = CorrectionState::Stopped;
+        record.alertes.push(Alerte {
+            kind: AlerteKind::Blocage,
+            message: "Correction arrêtée sur décision de l'utilisateur : les fils restés ouverts sont à traiter à la main.".into(),
+            agent: None,
+            question: None,
+            options: Vec::new(),
+            reponse: None,
+            id: None,
+        });
+    } else {
+        record.state = CorrectionState::Pending;
+        record.relance_decision = true;
+    }
     Ok((agent, section))
 }
 
@@ -3480,6 +3496,11 @@ pub(crate) fn answer_decision_with(
         let original_record = fs::read_to_string(dir.join(CORRECTION_FILE))
             .map_err(|err| format!("correction.json illisible : {err}"))?;
         let (agent, section) = apply_decision_answer(&mut record, alerte_id, option_id, now_ms())?;
+        if record.state == CorrectionState::Stopped {
+            write_correction_record(dir, &record)?;
+            log_emit_failure("correction", emit_updated(&record));
+            return Ok(record);
+        }
         let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
         validate_dispatch_plan(&plan.agents)?;
         let brief = decision_brief_path(&plan, agent.as_deref())?;
@@ -4159,7 +4180,7 @@ mod tests {
         record_task_result_with, read_task_result_in, record_dev_failures_with, report_control_review_failure_with, stop_launch_with_blocage, stop_with_blocage,
         report_dev_dispatch_refusal_with, report_late_commit_with,
         report_dispatch_with, answer_decision_with, apply_control_gate_decision,
-        raise_decision, open_task_decision, TaskOutcome,
+        raise_decision, open_task_decision, OPTION_ARRETER, TaskOutcome,
         resume_correction_with,
         retry_with_pause, start_correction_with, start_control_review, mark_task_running, start_task_with, triage_constats,
         validate_dispatch_plan, with_pr_lock,
@@ -6321,6 +6342,51 @@ mod tests {
             alert_waiting_for_answer()
         );
         assert_eq!(fs::read_to_string(&brief).unwrap(), "# Brief\n");
+    }
+
+    fn thread_decision_waiting_for_answer() -> CorrectionRecord {
+        let mut record = running_with_task();
+        let request = super::DecisionRequest {
+            question: "Faut-il continuer la correction ?".into(),
+            explication: "Un fil reste ouvert.".into(),
+            options: vec![
+                super::AlerteOption { id: "continuer".into(), libelle: "Continuer".into() },
+                super::AlerteOption { id: OPTION_ARRETER.into(), libelle: "Arrêter".into() },
+            ],
+        };
+        raise_decision(&mut record, request, "orchestrateur", 2).unwrap();
+        record
+    }
+
+    #[test]
+    fn answer_arreter_stops_the_correction_and_signals_a_blocage() {
+        let dir = TempDir::new("decision-arreter");
+        let locks = CorrectionLocks::default();
+        write_correction_record(&dir.0, &thread_decision_waiting_for_answer()).unwrap();
+        let brief = write_brief(&dir.0, "orchestrateur");
+        let dispatched = Cell::new(0);
+
+        let stopped = answer_decision_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DECISION_ID,
+            OPTION_ARRETER,
+            |_| Ok(()),
+            |_| {
+                dispatched.set(dispatched.get() + 1);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(stopped.state, CorrectionState::Stopped);
+        assert!(!stopped.relance_decision);
+        assert_eq!(stopped.alertes.last().unwrap().kind, AlerteKind::Blocage);
+        assert_eq!(dispatched.get(), 0);
+        assert_eq!(fs::read_to_string(&brief).unwrap(), "# Brief\n");
+        assert_eq!(read_correction_record(&dir.0).unwrap(), stopped);
     }
 
     #[test]

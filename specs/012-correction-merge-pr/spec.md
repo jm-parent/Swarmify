@@ -179,7 +179,7 @@ Dès qu'un dev a poussé un commit vérifié sur la PR, Swarmify répond dans le
 **Réponse aux fils GitHub**
 
 - **FR-021**: Après qu'un dev a poussé un commit et que Swarmify a vérifié qu'il est sur la PR, Swarmify DOIT répondre dans le fil de chaque commentaire publié pour un constat corrigé par ce commit, puis résoudre ce fil. La réponse est celle du dev, avec « Corrigé : … » en repli. Les fils des constats non corrigés NE DOIVENT pas être modifiés.
-- **FR-022**: La réponse et la résolution suivent la politique d'échec de 011 (trois tentatives). L'échec ne bloque pas la correction en cours. Si la réponse ou la résolution d'un fil échoue après trois tentatives au push d'un dev, Swarmify DOIT écrire l'échec dans le rapport et ouvrir une décision à l'orchestrateur (continuer ou arrêter) qui nomme le fil concerné ; si la décision est impossible, une alerte de blocage nomme le fil. Au merge, l'échec crée une alerte de blocage.
+- **FR-022**: La réponse et la résolution suivent la politique d'échec de 011 (trois tentatives). L'échec ne bloque pas la correction en cours. Si la réponse ou la résolution d'un fil échoue après trois tentatives au push d'un dev, Swarmify DOIT écrire l'échec dans le rapport et ouvrir une décision à l'orchestrateur (continuer ou arrêter) qui nomme le fil concerné ; si la décision est impossible, une alerte de blocage nomme le fil. Le choix « arrêter » fait passer la correction à `arrêtée` avec une alerte de blocage, sans relancer l'orchestrateur ; le choix « continuer » relance l'orchestrateur, qui mène la correction à son terme. Au merge, l'échec crée une alerte de blocage.
 
 **Rapport et alertes**
 

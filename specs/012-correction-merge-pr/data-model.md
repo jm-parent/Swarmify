@@ -73,7 +73,8 @@ en cours ──(constat bloquant après revue de contrôle, cycles < 2)──▶
 en cours ──(zone sensible, conflit, cycles épuisés au lancement ou au rapport started)──▶ arrêtée  (rapport + alerte blocage)
 en cours ──(échec après délai + retry)──▶ alerte                (alerte)
 en cours ──(décision demandée, FR-026)──▶ alerte                (alerte decision)
-alerte ──(réponse à la décision, relance de l'agent)──▶ en cours (FR-026)
+alerte ──(réponse « continuer » à la décision, relance de l'orchestrateur)──▶ en attente (FR-026, FR-022)
+alerte ──(réponse « arreter » à la décision)──▶ arrêtée  (alerte blocage : fils restés ouverts à traiter à la main)
 en cours ──(redémarrage)──▶ interrompue                         (alerte, FR-031)
 arrêtée | alerte (échec) | interrompue ──(relance humaine)──▶ en attente
 en attente ──(relance humaine, plan réémis)──▶ en attente
