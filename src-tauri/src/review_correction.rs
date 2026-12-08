@@ -9890,4 +9890,17 @@ mod tests {
         let back: CorrectionRecord = serde_json::from_value(value).unwrap();
         assert_eq!(back.merge_outcome, record.merge_outcome);
     }
+
+    #[test]
+    fn merged_merge_outcome_round_trips_through_json() {
+        let mut record = CorrectionRecord::new("rev-1", "sha-1", 1);
+        record.merge_outcome = Some(super::MergeOutcome {
+            result: super::MergeResult::Merged,
+            reason: None,
+        });
+        let json = serde_json::to_string(&record).unwrap();
+        assert!(json.contains(r#""mergeOutcome":{"result":"merged"}"#));
+        let back: CorrectionRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, record);
+    }
 }
