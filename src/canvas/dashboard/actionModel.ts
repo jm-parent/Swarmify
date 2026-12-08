@@ -20,6 +20,8 @@ export interface DashboardAction {
   alertes: Alerte[];
   errorMessage?: string;
   dismissed: boolean;
+  // Faux quand read_review_report ne renvoie ni texte ni rien : le rapport est absent ou illisible.
+  reportAvailable: boolean;
   mergeOutcome?: NonNullable<CorrectionRecord["mergeOutcome"]>;
   github: { prUrl: string };
 }
@@ -34,6 +36,7 @@ export function buildDashboardActions(
   corrections: ReadonlyMap<string, CorrectionRecord | "illisible">,
   now: number,
   isPrClosed: (prRef: PrRef) => boolean = () => false,
+  availableReports: ReadonlySet<string> = new Set(),
 ): DashboardAction[] {
   return reviews.map((review) => {
     const entry = corrections.get(review.reviewId);
@@ -60,6 +63,7 @@ export function buildDashboardActions(
       alertes: record?.alertes ?? [],
       errorMessage: status === "en erreur" ? stage.errorMessage : undefined,
       dismissed: review.dismissed,
+      reportAvailable: availableReports.has(review.reviewId),
       mergeOutcome: stage.mergeOutcome,
       github: { prUrl: `https://github.com/${review.prRef.owner}/${review.prRef.repo}/pull/${review.prRef.number}` },
     };
