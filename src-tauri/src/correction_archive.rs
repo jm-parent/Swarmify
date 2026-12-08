@@ -145,6 +145,10 @@ pub(crate) fn ensure_archivable(state: Option<CorrectionState>) -> Result<(), St
     }
 }
 
+pub(crate) fn validate_archive_dir(_path: &str, _app_data_dir: &Path) -> Result<PathBuf, String> {
+    unimplemented!()
+}
+
 #[tauri::command]
 pub async fn archive_correction(
     app: AppHandle,
@@ -176,7 +180,7 @@ pub async fn archive_correction(
 
 #[cfg(test)]
 mod tests {
-    use super::{archive_in, ensure_archivable};
+    use super::{archive_in, ensure_archivable, validate_archive_dir};
     use crate::review_correction::CorrectionState;
     use std::collections::BTreeMap;
     use std::fs;
@@ -384,5 +388,59 @@ mod tests {
         ] {
             assert_eq!(ensure_archivable(Some(state)), Ok(()));
         }
+    }
+
+    #[test]
+    fn validate_archive_dir_refuse_un_chemin_relatif() {
+        let tmp = TempDir::new("validate-relative");
+        let app_data = tmp.path().join("app-data");
+
+        assert_eq!(
+            validate_archive_dir("swarmify-archive", &app_data)
+                .expect_err("un chemin relatif doit être refusé"),
+            "Dossier d'archive invalide : le chemin doit être absolu."
+        );
+    }
+
+    #[test]
+    fn validate_archive_dir_refuse_un_chemin_dans_app_data_dir() {
+        let tmp = TempDir::new("validate-inside");
+        let app_data = tmp.path().join("app-data");
+        let inside = app_data.join("archives");
+
+        assert_eq!(
+            validate_archive_dir(&inside.display().to_string(), &app_data)
+                .expect_err("un chemin dans app_data_dir doit être refusé"),
+            "Dossier d'archive invalide : il ne peut pas être dans les données de Swarmify."
+        );
+    }
+
+    #[test]
+    fn validate_archive_dir_accepte_un_dossier_absolu_hors_app_data_dir() {
+        let app_tmp = TempDir::new("validate-app-data");
+        let app_data = app_tmp.path().to_path_buf();
+        let external = TempDir::new("validate-external");
+        let archive = external.path().join("archive");
+
+        let validated = validate_archive_dir(&archive.display().to_string(), &app_data)
+            .expect("un dossier absolu hors app_data_dir doit être accepté");
+
+        assert!(archive.is_dir(), "le dossier doit exister après validation");
+        assert_eq!(validated, archive);
+    }
+
+    #[test]
+    fn validate_archive_dir_retire_les_espaces_autour_du_chemin() {
+        let app_tmp = TempDir::new("validate-trim-app-data");
+        let app_data = app_tmp.path().to_path_buf();
+        let external = TempDir::new("validate-trim-external");
+        let archive = external.path().join("archive");
+
+        let validated =
+            validate_archive_dir(&format!("  {}  ", archive.display()), &app_data)
+                .expect("les espaces autour du chemin doivent être ignorés");
+
+        assert!(archive.is_dir(), "le dossier doit exister après validation");
+        assert_eq!(validated, archive);
     }
 }
