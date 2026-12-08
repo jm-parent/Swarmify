@@ -75,6 +75,9 @@ function planRequest(d: Dispatch): string {
   const context = d.control
     ? `Revue de contrôle ${d.reviewId} de la branche corrigée ${d.control.branch}, issue de la review ${d.sourceReviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Lis en lecture seule le worktree ${d.control.worktree} : c'est le code corrigé à reviewer.`
     : `Review ${d.reviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Lis ${d.folder}${d.sep}pr.md (titre, description, stats) et ${d.folder}${d.sep}pr.diff (diff complet) ; le worktree en lecture seule ${d.folder}${d.sep}worktree sert à lire le code complet.`;
+  const controlFils = d.control
+    ? [`${d.folder}${d.sep}fils-a-verifier.json liste les fils à vérifier (constatId, path, line, reponse). Chaque brief doit demander au reviewer de vérifier, dans le worktree, si la correction de chaque constatId est présente, et de le consigner dans son findings.`]
+    : [];
   return [
     `${context} Tu es l'orchestrateur : tu ne fais PAS la revue, tu ne rédiges aucun finding. Tu es autonome : ne pose aucune question, tranche seul et consigne tes hypothèses dans les briefs.`,
     `Écris d'abord un brief par reviewer dans ${d.folder}${d.sep}briefs${d.sep}<reviewer>.md, puis ${d.folder}${d.sep}plan.json en dernier ;`,
@@ -82,12 +85,17 @@ function planRequest(d: Dispatch): string {
     `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
     `Swarmify crée les reviewers à partir de ton plan : ce sont eux qui lisent le code et font la revue, chacun sur un axe précis décrit dans son brief, et chacun écrit son constat dans ${d.folder}${d.sep}findings${d.sep}<reviewer>.md.`,
     `Les reviewers n'ont pas le shell : ils lisent ${d.control ? "le worktree" : "pr.md, pr.diff et le worktree"}. Ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
+    ...controlFils,
   ].join(" ");
 }
 
 function reportRequest(d: Dispatch): string {
-  return `Tu es autonome : ne pose aucune question. Lis OBLIGATOIREMENT chaque fichier ${d.folder}${d.sep}findings${d.sep}*.md (un par reviewer) et ${d.folder}${d.sep}memory.md s'il existe. Écris seul ${d.folder}${d.sep}rapport.md en Markdown : un titre #, une synthèse, puis les constats de tous les reviewers sans en omettre aucun. En plus de rapport.md, écris ${d.folder}${d.sep}commentaires.json dans le dossier de la revue, au format {"version":1,"comments":[{"reviewer":"<nom présent dans plan.json>","path":"<chemin relatif au dépôt, sans .. ni chemin absolu>","line":<entier au moins égal à 1>,"body":"<texte Markdown non vide>","severity":"<bloquant|majeur|mineur|information>"}]} : une entrée par point à commenter sur une ligne précise de la PR. Chaque reviewer doit correspondre à un reviewer de plan.json. N'écris pas de commentaire pour un point général : il reste dans le rapport. Si aucun point ne mérite un commentaire, écris "comments": []. Ne demande rien à l'utilisateur. Ne réponds qu'une fois le fichier écrit.`;
+  const controlFils = d.control
+    ? ` Écris aussi ${d.folder}${d.sep}fils.json : {"fils":[{"constatId":"<constatId de fils-a-verifier.json>","corrige":<true|false>,"motif":"<texte non vide>"}]}, une entrée par fil de fils-a-verifier.json, d'après les findings. Un fil n'est "corrige":true que si les findings confirment que la correction est présente.`
+    : "";
+  return `Tu es autonome : ne pose aucune question. Lis OBLIGATOIREMENT chaque fichier ${d.folder}${d.sep}findings${d.sep}*.md (un par reviewer) et ${d.folder}${d.sep}memory.md s'il existe. Écris seul ${d.folder}${d.sep}rapport.md en Markdown : un titre #, une synthèse, puis les constats de tous les reviewers sans en omettre aucun. En plus de rapport.md, écris ${d.folder}${d.sep}commentaires.json dans le dossier de la revue, au format {"version":1,"comments":[{"reviewer":"<nom présent dans plan.json>","path":"<chemin relatif au dépôt, sans .. ni chemin absolu>","line":<entier au moins égal à 1>,"body":"<texte Markdown non vide>","severity":"<bloquant|majeur|mineur|information>"}]} : une entrée par point à commenter sur une ligne précise de la PR. Chaque reviewer doit correspondre à un reviewer de plan.json. N'écris pas de commentaire pour un point général : il reste dans le rapport. Si aucun point ne mérite un commentaire, écris "comments": [].${controlFils} Ne demande rien à l'utilisateur. Ne réponds qu'une fois le fichier écrit.`;
 }
+
 
 // Reprise des erreurs transitoires : deux nouvelles tentatives espacées de delayMs, puis l'erreur remonte.
 // Une revue de contrôle passe son délai configuré (retryDelayMs) ; les autres gardent RETRY_DELAY_MS.

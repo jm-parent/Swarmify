@@ -2354,10 +2354,11 @@ fn control_review_event(
     }
 }
 
-/// Crée le dossier de la revue de contrôle (`briefs/`, `findings/`) puis émet l'événement.
+/// Crée le dossier de la revue de contrôle (`briefs/`, `findings/`), y écrit les fils à vérifier, puis émet l'événement.
 fn launch_control_review(
     dir: &Path,
     event: &ControlReviewEvent,
+    triage: &[Constat],
     hooks: &ControlReviewHooks,
 ) -> Result<(), String> {
     let folder = control_folder(dir, &event.control_review_id);
@@ -2365,6 +2366,8 @@ fn launch_control_review(
     fs::create_dir_all(folder.join("findings")).map_err(|err| err.to_string())?;
     let source = read_review_record(dir)?;
     write_control_publication_source(&folder, &source.pr_ref, &event.head_sha, &event.review_id)?;
+    let fils = serde_json::to_string_pretty(&fils_a_verifier(triage)).map_err(|err| err.to_string())?;
+    write_atomic(&folder.join(FILS_A_VERIFIER_FILE), &fils)?;
     (hooks.emit_control)(event)
 }
 
@@ -2459,7 +2462,7 @@ fn start_control_review(
     log_emit_failure("correction", emit_updated(record));
     let launched = retry_failed_step(
         hooks.retry_delay_ms,
-        || launch_control_review(dir, &event, hooks),
+        || launch_control_review(dir, &event, &record.triage, hooks),
         |result: &Result<(), String>| result.is_err(),
     );
     if let Err(err) = launched {
@@ -3283,6 +3286,74 @@ fn report_control_review_failure_with(
 /// Nombre de constats bloquants de la revue de contrôle (`<source>-control-<cycle>`), lu depuis ses commentaires.
 fn control_blocking_count(dir: &Path, control_review_id: &str) -> Result<u32, String> {
     crate::review_comments::blocking_comment_count(&control_folder(dir, control_review_id))
+}
+
+/// Fils à vérifier, écrits par Swarmify dans le dossier de contrôle au lancement (FR-021).
+const FILS_A_VERIFIER_FILE: &str = "fils-a-verifier.json";
+/// Verdict par fil du reviewer de contrôle (FR-021).
+const FILS_VERDICT_FILE: &str = "fils.json";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FilAVerifier {
+    pub constat_id: String,
+    pub path: String,
+    pub line: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reponse: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct FilsAVerifier {
+    pub fils: Vec<FilAVerifier>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FilVerdict {
+    constat_id: String,
+    corrige: bool,
+    motif: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FilsVerdicts {
+    fils: Vec<FilVerdict>,
+}
+
+/// Un fil à vérifier par constat corrigé qui a un fil publié.
+fn fils_a_verifier(triage: &[Constat]) -> FilsAVerifier {
+    let fils = triage
+        .iter()
+        .filter(|constat| constat.status == ConstatStatus::Fixed && constat.comment_id.is_some())
+        .map(|constat| FilAVerifier {
+            constat_id: constat.id.clone(),
+            path: constat.path.clone(),
+            line: constat.line,
+            reponse: constat.reponse.clone(),
+        })
+        .collect();
+    FilsAVerifier { fils }
+}
+
+/// Constats que le reviewer de contrôle a marqués corrigés dans `fils.json`. Un fichier absent ne valide rien ;
+/// un fichier invalide est une erreur, qui ne valide rien non plus.
+fn read_validated_constats(control: &Path) -> Result<Vec<String>, String> {
+    let path = control.join(FILS_VERDICT_FILE);
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err.to_string()),
+    };
+    let verdicts: FilsVerdicts = serde_json::from_str(&raw)
+        .map_err(|err| format!("{FILS_VERDICT_FILE} invalide : {err}"))?;
+    Ok(verdicts
+        .fils
+        .into_iter()
+        .filter(|fil| fil.corrige)
+        .map(|fil| fil.constat_id)
+        .collect())
 }
 
 /// Demande de décision d'un agent, validée depuis son fichier de résultat (research.md section 8).
@@ -4185,6 +4256,7 @@ mod tests {
         TaskResult, apply_task_result, base_correction_inputs, base_correction_settings,
         check_resume, clear_blocage_on_close,
         correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
+        fils_a_verifier, read_validated_constats,
         ensure_correction_worktree,
         control_review_id, correction_branch,
         complete_record, finish_merge, git_stdout, head_step, gate_head_step, checked_task_result, open_thread_alertes, GateStep,
@@ -8851,6 +8923,52 @@ mod tests {
         )
         .unwrap();
         assert_eq!(control_blocking_count(&review, "rev-1-control-1").unwrap(), 3);
+    }
+
+    #[test]
+    fn fils_a_verifier_lists_the_fixed_constats_that_have_a_thread() {
+        let constat = |id: &str, status: ConstatStatus, comment_id: Option<&str>| Constat {
+            id: id.into(),
+            severity: None,
+            path: "src/a.rs".into(),
+            line: 4,
+            comment_id: comment_id.map(String::from),
+            status,
+            reponse: Some(format!("réponse {id}")),
+            duplicate_comment_ids: Vec::new(),
+        };
+        let triage = vec![
+            constat("fixed-thread", ConstatStatus::Fixed, Some("c1")),
+            constat("fixed-no-thread", ConstatStatus::Fixed, None),
+            constat("todo-thread", ConstatStatus::ToProcess, Some("c2")),
+        ];
+
+        let ids: Vec<String> = fils_a_verifier(&triage)
+            .fils
+            .into_iter()
+            .map(|fil| fil.constat_id)
+            .collect();
+        assert_eq!(ids, vec!["fixed-thread".to_string()]);
+    }
+
+    #[test]
+    fn read_validated_constats_keeps_only_the_fixes_the_control_validated() {
+        let dir = TempDir::new("fils-verdict");
+        assert_eq!(read_validated_constats(&dir.0).unwrap(), Vec::<String>::new());
+
+        fs::write(
+            dir.0.join("fils.json"),
+            r#"{"fils":[{"constatId":"a","corrige":true,"motif":"ok"},{"constatId":"b","corrige":false,"motif":"absent"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(read_validated_constats(&dir.0).unwrap(), vec!["a".to_string()]);
+
+        fs::write(
+            dir.0.join("fils.json"),
+            r#"{"fils":[{"constatId":"a","corrige":"oui","motif":"ok"}]}"#,
+        )
+        .unwrap();
+        assert!(read_validated_constats(&dir.0).is_err());
     }
 
     #[test]
