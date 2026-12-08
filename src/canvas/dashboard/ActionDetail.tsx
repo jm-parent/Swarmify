@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { DashboardAction, DashboardActionStatus } from "./actionModel";
+import type { DashboardAction, DashboardActionStatus, ThreadProgress } from "./actionModel";
 import type { Constat, ConstatSeverity, ConstatStatus, ControlVerdict } from "../reviews/correction/types";
 import { animateDetailEnter } from "./dashboardMotion";
 import { formatDateHeure, formatDuree } from "./formatTime";
@@ -30,7 +30,7 @@ function formatLocation(constat: Pick<Constat, "path" | "line">): string {
   return `${constat.path}:${constat.line}`;
 }
 
-export function ActionDetail({ action }: { action: DashboardAction }) {
+export function ActionDetail({ action, progress }: { action: DashboardAction; progress?: ThreadProgress }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     if (ref.current) animateDetailEnter(ref.current);
@@ -73,6 +73,23 @@ export function ActionDetail({ action }: { action: DashboardAction }) {
         >
           Voir les commentaires
         </button>
+      </section>
+
+      <section className="dashboard-action-detail__section">
+        <h4 className="dashboard-action-detail__heading">Progression PR</h4>
+        {progress ? (
+          <>
+            <p className="dashboard-action-detail__meta">Commentaires publiés : {progress.commentaires}</p>
+            <p className="dashboard-action-detail__meta">Réponses : {progress.reponses}</p>
+            <p className="dashboard-action-detail__meta">Fils résolus : {progress.resolus}</p>
+            <p className="dashboard-action-detail__meta">Fils en attente (estimation) : {progress.enAttente}</p>
+            <p className="dashboard-action-detail__meta">
+              Dernière lecture : {formatDateHeure(Date.parse(progress.lectureAt))}
+            </p>
+          </>
+        ) : (
+          <p className="dashboard-action-detail__empty">Progression non lue</p>
+        )}
       </section>
 
       <section className="dashboard-action-detail__section">

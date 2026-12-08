@@ -32,6 +32,7 @@ function DashboardBody({
   const select = useDashboardStore((s) => s.select);
   // Recherche dans toute la liste : une action sélectionnée qui se termine reste lisible jusqu'à sa fermeture.
   const selected = actions.find((action) => action.key === selectedKey);
+  const progress = useDashboardStore((s) => (selected ? s.threads[selected.key] : undefined));
   return (
     <div className="dashboard-panel__body">
       <ActionFilters actions={actions} groupTitles={groupTitles} />
@@ -41,7 +42,7 @@ function DashboardBody({
           <button type="button" className="dashboard-action-link" onClick={() => select(null)}>
             Fermer le détail
           </button>
-          <ActionDetail key={selected.key} action={selected} />
+          <ActionDetail key={selected.key} action={selected} progress={progress} />
         </>
       )}
     </div>

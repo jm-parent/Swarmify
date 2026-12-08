@@ -2,8 +2,9 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { DashboardAction } from "./actionModel";
+import type { DashboardAction, ThreadProgress } from "./actionModel";
 import { ActionDetail } from "./ActionDetail";
+import { formatDateHeure } from "./formatTime";
 
 const { openUrl } = vi.hoisted(() => ({ openUrl: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
@@ -35,12 +36,12 @@ const ACTION: DashboardAction = {
 
 let unmounts: Array<() => void> = [];
 
-function render(action: DashboardAction): HTMLElement {
+function render(action: DashboardAction, progress?: ThreadProgress): HTMLElement {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root: Root = createRoot(container);
   act(() => {
-    root.render(createElement(ActionDetail, { action }));
+    root.render(createElement(ActionDetail, { action, progress }));
   });
   unmounts.push(() => {
     act(() => root.unmount());
@@ -173,10 +174,38 @@ describe("ActionDetail", () => {
     expect(lignes).toContain("Durée —");
     expect(lignes.some((ligne) => ligne.startsWith("Fin "))).toBe(false);
   });
+
+  it("affiche la progression des fils de la PR avec la date de dernière lecture", () => {
+    const lectureAt = "2026-12-08T10:15:00.000Z";
+    const container = render(ACTION, { commentaires: 5, reponses: 3, resolus: 2, enAttente: 3, lectureAt });
+
+    const lignes = progressionLignes(container);
+    expect(lignes.slice(0, 4)).toEqual([
+      "Commentaires publiés : 5",
+      "Réponses : 3",
+      "Fils résolus : 2",
+      "Fils en attente (estimation) : 3",
+    ]);
+    expect(lignes[4]).toBe(`Dernière lecture : ${formatDateHeure(Date.parse(lectureAt))}`);
+  });
+
+  it("affiche « Progression non lue » sans ligne de progression si aucune lecture n'existe", () => {
+    const container = render(ACTION);
+
+    expect(progressionLignes(container)).toEqual(["Progression non lue"]);
+  });
 });
 
 function calendrierLignes(container: HTMLElement): string[] {
-  const heading = Array.from(container.querySelectorAll("h4")).find((item) => item.textContent === "Calendrier");
-  if (!heading?.parentElement) throw new Error("section Calendrier introuvable");
+  return sectionLignes(container, "Calendrier");
+}
+
+function progressionLignes(container: HTMLElement): string[] {
+  return sectionLignes(container, "Progression PR");
+}
+
+function sectionLignes(container: HTMLElement, titre: string): string[] {
+  const heading = Array.from(container.querySelectorAll("h4")).find((item) => item.textContent === titre);
+  if (!heading?.parentElement) throw new Error(`section ${titre} introuvable`);
   return Array.from(heading.parentElement.querySelectorAll("p"), (item) => item.textContent ?? "");
 }
