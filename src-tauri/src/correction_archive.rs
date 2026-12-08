@@ -255,10 +255,62 @@ pub async fn archive_correction(
     .map_err(|err| err.to_string())?
 }
 
+pub(crate) fn get_archive_in(conn: &rusqlite::Connection, desktop_dir: &Path) -> Result<String, String> {
+    let dir = resolve_archive_dir(conn, desktop_dir)?;
+    Ok(path_str(&dir)?.to_string())
+}
+
+pub(crate) fn set_archive_in(
+    conn: &rusqlite::Connection,
+    path: &str,
+    app_data_dir: &Path,
+    desktop_dir: &Path,
+) -> Result<String, String> {
+    if path.trim().is_empty() {
+        conn.execute("DELETE FROM app_settings WHERE key = ?1", [ARCHIVE_DIR_KEY])
+            .map_err(|e| e.to_string())?;
+        return get_archive_in(conn, desktop_dir);
+    }
+    let validated = validate_archive_dir(path, app_data_dir)?;
+    let value = path_str(&validated)?;
+    conn.execute(
+        "INSERT OR REPLACE INTO app_settings (key, value) VALUES (?1, ?2)",
+        [ARCHIVE_DIR_KEY, value],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(value.to_string())
+}
+
+#[tauri::command]
+pub async fn get_archive_dir(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let desktop_dir = app.path().desktop_dir().map_err(|e| e.to_string())?;
+        let db = app.state::<Db>();
+        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        get_archive_in(&conn, &desktop_dir)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_archive_dir(app: AppHandle, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let desktop_dir = app.path().desktop_dir().map_err(|e| e.to_string())?;
+        let app_data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let db = app.state::<Db>();
+        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        set_archive_in(&conn, &path, &app_data_dir, &desktop_dir)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{archive_in, ensure_archivable, validate_archive_dir};
+    use super::{archive_in, ensure_archivable, get_archive_in, set_archive_in, validate_archive_dir};
     use crate::review_correction::CorrectionState;
+    use crate::workspaces::test_support::memory_db;
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -519,4 +571,81 @@ mod tests {
         assert!(archive.is_dir(), "le dossier doit exister après validation");
         assert_eq!(validated, archive);
     }
+
+    #[test]
+    fn set_archive_in_aller_retour_renvoie_le_chemin_enregistre() {
+        let conn = memory_db();
+        let app_tmp = TempDir::new("set-round-trip-app-data");
+        let desktop = TempDir::new("set-round-trip-desktop");
+        let external = TempDir::new("set-round-trip-external");
+        let archive = external.path().join("archive");
+
+        let set = set_archive_in(
+            &conn,
+            &archive.display().to_string(),
+            app_tmp.path(),
+            desktop.path(),
+        )
+        .expect("un chemin absolu hors app_data_dir doit être enregistré");
+
+        assert_eq!(set, archive.display().to_string());
+        assert_eq!(
+            get_archive_in(&conn, desktop.path()).expect("lecture du dossier d'archive"),
+            set
+        );
+    }
+
+    #[test]
+    fn set_archive_in_chaine_vide_reinitialise_la_valeur_par_defaut() {
+        let conn = memory_db();
+        let app_tmp = TempDir::new("reset-app-data");
+        let desktop = TempDir::new("reset-desktop");
+        let external = TempDir::new("reset-external");
+        let archive = external.path().join("archive");
+        set_archive_in(
+            &conn,
+            &archive.display().to_string(),
+            app_tmp.path(),
+            desktop.path(),
+        )
+        .expect("l'enregistrement initial doit réussir");
+        let default = desktop.path().join("swarmify-archive").display().to_string();
+
+        assert_eq!(
+            set_archive_in(&conn, "", app_tmp.path(), desktop.path())
+                .expect("la chaîne vide doit réinitialiser"),
+            default
+        );
+        assert_eq!(
+            get_archive_in(&conn, desktop.path()).expect("lecture du dossier d'archive"),
+            default
+        );
+    }
+
+    #[test]
+    fn set_archive_in_refuse_un_chemin_relatif_sans_modifier_la_valeur_stockee() {
+        let conn = memory_db();
+        let app_tmp = TempDir::new("refuse-relative-app-data");
+        let desktop = TempDir::new("refuse-relative-desktop");
+        let external = TempDir::new("refuse-relative-external");
+        let archive = external.path().join("archive");
+        let stored = set_archive_in(
+            &conn,
+            &archive.display().to_string(),
+            app_tmp.path(),
+            desktop.path(),
+        )
+        .expect("l'enregistrement initial doit réussir");
+
+        assert_eq!(
+            set_archive_in(&conn, "swarmify-archive", app_tmp.path(), desktop.path())
+                .expect_err("un chemin relatif doit être refusé"),
+            "Dossier d'archive invalide : le chemin doit être absolu."
+        );
+        assert_eq!(
+            get_archive_in(&conn, desktop.path()).expect("lecture du dossier d'archive"),
+            stored
+        );
+    }
 }
+

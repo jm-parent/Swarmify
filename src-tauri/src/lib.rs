@@ -75,6 +75,8 @@ pub fn run() {
             reviews::close_review,
             reviews::create_review,
             correction_archive::archive_correction,
+            correction_archive::get_archive_dir,
+            correction_archive::set_archive_dir,
             review_dispatch::read_review_plan,
             review_dispatch::record_review_reviewers,
             review_dispatch::review_files_exist,
