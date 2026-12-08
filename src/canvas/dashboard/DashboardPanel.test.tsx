@@ -149,6 +149,7 @@ const ACTION_EN_COURS: DashboardAction = {
   dismissed: false,
   reportAvailable: false,
   correctionUnreadable: false,
+  archivable: false,
   github: {
     prUrl: "https://github.com/jm-parent/Swarmify/pull/42",
     commentsUrl: "https://github.com/jm-parent/Swarmify/pull/42/files",

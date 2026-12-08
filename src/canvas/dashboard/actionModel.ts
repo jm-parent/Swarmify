@@ -36,6 +36,8 @@ export interface DashboardAction {
   // Faux quand read_review_report ne renvoie ni texte ni rien : le rapport est absent ou illisible.
   reportAvailable: boolean;
   correctionUnreadable: boolean;
+  // Vrai pour une correction arrêtée, interrompue ou terminée (aussi sur PR fermée) ; faux pour une revue seule.
+  archivable: boolean;
   mergeOutcome?: NonNullable<CorrectionRecord["mergeOutcome"]>;
   github: { prUrl: string; commentsUrl: string };
 }
@@ -131,10 +133,17 @@ export function buildDashboardActions(
       dismissed: review.dismissed,
       reportAvailable: availableReports.has(review.reviewId),
       correctionUnreadable: entry === "illisible",
+      archivable: isArchivable(stage.kind, record),
       mergeOutcome: stage.mergeOutcome,
       github: githubLinks(review.prRef),
     };
   });
+}
+
+// Calculé sur l'état de la correction, pas sur le libellé affiché : une correction Running sur PR fermée reste non archivable.
+function isArchivable(kind: DashboardAction["kind"], record: CorrectionRecord | undefined): boolean {
+  if (kind === "review" || record === undefined) return false;
+  return record.state === "terminée" || record.state === "arrêtée" || record.state === "interrompue";
 }
 
 function githubLinks({ owner, repo, number }: PrRef): DashboardAction["github"] {
