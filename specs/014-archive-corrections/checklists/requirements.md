@@ -31,5 +31,5 @@
 
 ## Notes
 
-- Le point « carte du canvas liée à une correction archivée » est volontairement renvoyé au plan (hypothèses, edge cases). Il ne bloque pas la spec.
+- Le point « carte du canvas liée à une correction archivée » a été tranché à la clarification : la carte de la correction archivée est retirée du canvas, le nœud de rapport PR est conservé.
 - Les 3 choix de cadrage (déplacement, tous les états, bouton dans le tableau de bord) viennent de la réponse de l'utilisateur et ne sont pas marqués comme incertains.
