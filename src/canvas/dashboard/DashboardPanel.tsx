@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActionDetail } from "./ActionDetail";
+import { ActionFilters } from "./ActionFilters";
 import { ActionList } from "./ActionList";
 import { useDashboardStore } from "./dashboardStore";
 import { useDashboardData } from "./useDashboardData";
@@ -33,6 +34,7 @@ function DashboardBody({
   const selected = actions.find((action) => action.key === selectedKey);
   return (
     <div className="dashboard-panel__body">
+      <ActionFilters actions={actions} groupTitles={groupTitles} />
       <ActionList groupTitles={groupTitles} />
       {selected && (
         <>

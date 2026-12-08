@@ -1521,6 +1521,40 @@ body,
   overscroll-behavior: contain;
 }
 
+.dashboard-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.dashboard-filters__field {
+  display: flex;
+  flex: 1 1 140px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dashboard-filters__label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.dashboard-filters__select {
+  padding: 4px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-card);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.dashboard-filters__select:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
 .dashboard-actions {
   display: flex;
   flex-direction: column;

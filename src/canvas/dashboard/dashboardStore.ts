@@ -4,6 +4,7 @@ import type { DashboardAction, DashboardActionStatus, ThreadProgress } from "./a
 export interface DashboardFilters {
   status: DashboardActionStatus | "all";
   repo: string | "all";
+  group: string | "all";
 }
 
 export interface DashboardState {
@@ -22,7 +23,7 @@ export interface DashboardState {
 export const useDashboardStore = create<DashboardState>()((set, get) => ({
   open: false,
   selectedKey: null,
-  filters: { status: "all", repo: "all" },
+  filters: { status: "all", repo: "all", group: "all" },
   actions: [],
   threads: {},
   setOpen: (open) => set({ open }),
