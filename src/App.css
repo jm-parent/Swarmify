@@ -1545,6 +1545,12 @@ body,
   list-style: none;
 }
 
+.dashboard-actions__empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
 .dashboard-action {
   display: flex;
   flex-direction: column;

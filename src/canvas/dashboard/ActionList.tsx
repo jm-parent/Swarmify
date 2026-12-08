@@ -43,40 +43,44 @@ export function ActionList() {
       <h3 id="dashboard-actions-en-cours" className="dashboard-actions__title">
         En cours
       </h3>
-      <ul className="dashboard-actions__list">
-        {enCours.map((action) => {
-          const selected = action.key === selectedKey;
-          return (
-            <li key={action.key}>
-              <button
-                type="button"
-                className={selected ? "dashboard-action dashboard-action--selected" : "dashboard-action"}
-                aria-pressed={selected}
-                onClick={() => select(action.key)}
-              >
-                <span className="dashboard-action__head">
-                  <span className="dashboard-action__pr">
-                    #{action.prRef.number} {action.prRef.owner}/{action.prRef.repo}
-                    {action.prTitle && <> — {action.prTitle}</>}
+      {enCours.length === 0 ? (
+        <p className="dashboard-actions__empty">Aucune action en cours</p>
+      ) : (
+        <ul className="dashboard-actions__list">
+          {enCours.map((action) => {
+            const selected = action.key === selectedKey;
+            return (
+              <li key={action.key}>
+                <button
+                  type="button"
+                  className={selected ? "dashboard-action dashboard-action--selected" : "dashboard-action"}
+                  aria-pressed={selected}
+                  onClick={() => select(action.key)}
+                >
+                  <span className="dashboard-action__head">
+                    <span className="dashboard-action__pr">
+                      #{action.prRef.number} {action.prRef.owner}/{action.prRef.repo}
+                      {action.prTitle && <> — {action.prTitle}</>}
+                    </span>
+                    <span className={`dashboard-action__status dashboard-action__status--${STATUS_TONE[action.status]}`}>
+                      {STATUS_LABEL[action.status]}
+                    </span>
                   </span>
-                  <span className={`dashboard-action__status dashboard-action__status--${STATUS_TONE[action.status]}`}>
-                    {STATUS_LABEL[action.status]}
+                  <span className="dashboard-action__meta">
+                    Groupe {action.groupId} · Étape : {action.step}
                   </span>
-                </span>
-                <span className="dashboard-action__meta">
-                  Groupe {action.groupId} · Étape : {action.step}
-                </span>
-                <span className="dashboard-action__meta">
-                  Démarrée {formatHeure(action.startedAt)} · Durée {formatDuree(action.durationMs)}
-                </span>
-                {action.status === "en erreur" && action.errorMessage && (
-                  <span className="dashboard-action__error">{action.errorMessage}</span>
-                )}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+                  <span className="dashboard-action__meta">
+                    Démarrée {formatHeure(action.startedAt)} · Durée {formatDuree(action.durationMs)}
+                  </span>
+                  {action.status === "en erreur" && action.errorMessage && (
+                    <span className="dashboard-action__error">{action.errorMessage}</span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
