@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { DashboardAction, DashboardActionStatus, ThreadProgress } from "./actionModel";
+import { STATUS_LABEL, type DashboardAction, type DashboardActionStatus, type ThreadProgress } from "./actionModel";
 import type { Constat, ConstatSeverity, ConstatStatus, ControlVerdict } from "../reviews/correction/types";
 import type { ReportContent } from "../types";
 import { animateDetailEnter } from "./dashboardMotion";
@@ -59,7 +59,7 @@ export function ActionDetail({
           #{action.prRef.number} {action.prRef.owner}/{action.prRef.repo}
           {action.prTitle && <> — {action.prTitle}</>}
         </h3>
-        <span className="dashboard-action-detail__status">{action.status}</span>
+        <span className="dashboard-action-detail__status">{STATUS_LABEL[action.status]}</span>
       </header>
       {reportUnavailable && (
         <p className="dashboard-action-detail__notice" role="status">
@@ -109,7 +109,7 @@ export function ActionDetail({
           {report === undefined ? (
             <p className="dashboard-action-detail__empty">Chargement du rapport…</p>
           ) : (
-            <div className="dashboard-action-detail__report">
+            <div className="dashboard-action-detail__report report-markdown">
               <ReactMarkdown>{report.raw}</ReactMarkdown>
             </div>
           )}

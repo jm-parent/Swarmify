@@ -5,6 +5,14 @@ import type { DashboardFilters } from "./dashboardStore";
 
 export type DashboardActionStatus = "en attente" | "en cours" | "terminée" | "en erreur" | "PR fermée";
 
+export const STATUS_LABEL: Record<DashboardActionStatus, string> = {
+  "en attente": "En attente",
+  "en cours": "En cours",
+  terminée: "Terminée",
+  "en erreur": "En erreur",
+  "PR fermée": "PR fermée",
+};
+
 export interface DashboardAction {
   key: string;
   kind: "review" | "correction" | "controle" | "merge";

@@ -1,16 +1,14 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useDashboardStore } from "./dashboardStore";
-import { applyFilters, groupByPr, type DashboardAction, type DashboardActionStatus } from "./actionModel";
+import { applyFilters, groupByPr, STATUS_LABEL, type DashboardAction, type DashboardActionStatus } from "./actionModel";
 import type { ConstatSeverity, ControlVerdict } from "../reviews/correction/types";
 import { animateRowsEnter, animateStepProgress } from "./dashboardMotion";
 import { formatDateHeure, formatDuree, formatHeure } from "./formatTime";
 
-const STATUS_LABEL: Record<DashboardActionStatus, string> = {
-  "en attente": "En attente",
-  "en cours": "En cours",
-  terminée: "Terminée",
-  "en erreur": "En erreur",
-  "PR fermée": "PR fermée",
+const MERGE_RESULT_LABEL: Record<"merged" | "refused" | "failed", string> = {
+  merged: "fusionnée",
+  refused: "refusée",
+  failed: "échouée",
 };
 
 const STATUS_TONE: Record<DashboardActionStatus, string> = {
@@ -178,7 +176,7 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
           </span>
           {action.mergeOutcome && (
             <span className="dashboard-action__meta">
-              Merge : {action.mergeOutcome.result}
+              Merge : {MERGE_RESULT_LABEL[action.mergeOutcome.result]}
               {action.mergeOutcome.reason && <> — {action.mergeOutcome.reason}</>}
             </span>
           )}

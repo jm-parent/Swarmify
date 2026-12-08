@@ -1663,7 +1663,7 @@ body,
 }
 
 .dashboard-action__status--error {
-  color: var(--danger);
+  color: #EE6A5D;
 }
 
 .dashboard-action__meta {
@@ -1673,7 +1673,7 @@ body,
 }
 
 .dashboard-action__error {
-  color: var(--danger);
+  color: #EE6A5D;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -1731,7 +1731,7 @@ body,
 
 .dashboard-action-detail__notice {
   margin: 0;
-  color: var(--danger);
+  color: #EE6A5D;
   font-weight: 600;
 }
 
@@ -1805,8 +1805,13 @@ body,
 }
 
 .dashboard-action-detail__error {
-  color: var(--danger);
+  color: #EE6A5D;
   overflow-wrap: anywhere;
+}
+
+.dashboard-action-link:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
 }
 
 .dashboard-action-link {

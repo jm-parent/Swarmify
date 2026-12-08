@@ -1,8 +1,9 @@
-import { animate, stagger, type JSAnimation } from "animejs";
+import { animate, type JSAnimation } from "animejs";
 
 const PANEL_MS = 280;
 const ROW_MS = 320;
 const ROW_STAGGER_MS = 40;
+const MAX_STAGGERED_ROWS = 8;
 const PROGRESS_MS = 450;
 const DETAIL_MS = 300;
 
@@ -21,14 +22,14 @@ export function animatePanelEnter(element: HTMLElement): JSAnimation | undefined
   });
 }
 
-// Le délai est un stagger anime.js v4 : chaque ligne part ROW_STAGGER_MS après la précédente.
+// Chaque ligne part ROW_STAGGER_MS après la précédente, plafonnée à MAX_STAGGERED_ROWS pour qu'une longue liste ne fasse pas attendre sa dernière ligne.
 export function animateRowsEnter(elements: HTMLElement[]): JSAnimation | undefined {
   if (prefersReducedMotion() || elements.length === 0) return undefined;
   return animate(elements, {
     opacity: [0, 1],
     translateY: [8, 0],
     duration: ROW_MS,
-    delay: stagger(ROW_STAGGER_MS),
+    delay: (_target: unknown, index = 0) => Math.min(index, MAX_STAGGERED_ROWS) * ROW_STAGGER_MS,
     ease: "outCubic",
   });
 }
