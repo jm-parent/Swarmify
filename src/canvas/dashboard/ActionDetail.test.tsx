@@ -296,6 +296,28 @@ describe("ActionDetail — archivage", () => {
   });
 });
 
+describe("ActionDetail — arrêter d'abord", () => {
+  it("affiche « arrêter d'abord » à la place de « Archiver » pour une correction en cours", () => {
+    const container = render(ACTION);
+
+    expect(container.textContent).toContain("arrêter d'abord");
+    expect(hasButton(container, "Archiver")).toBe(false);
+  });
+
+  it("n'affiche pas « arrêter d'abord » pour une correction terminée archivable", () => {
+    const container = render({ ...ACTION, status: "terminée", step: "Merge fait", archivable: true });
+
+    expect(hasButton(container, "Archiver")).toBe(true);
+    expect(container.textContent).not.toContain("arrêter d'abord");
+  });
+
+  it("n'affiche pas « arrêter d'abord » pour une revue en cours", () => {
+    const container = render({ ...ACTION, kind: "review", step: "Review en cours" });
+
+    expect(container.textContent).not.toContain("arrêter d'abord");
+  });
+});
+
 function sectionTitres(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll("h4"), (item) => item.textContent ?? "");
 }

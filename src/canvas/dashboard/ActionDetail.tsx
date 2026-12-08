@@ -152,6 +152,12 @@ export function ActionDetail({
         </section>
       )}
 
+      {!action.archivable && action.kind !== "review" && (action.status === "en attente" || action.status === "en cours") && (
+        <section className="dashboard-action-detail__section">
+          <p className="dashboard-action-detail__meta">{"arrêter d'abord"}</p>
+        </section>
+      )}
+
       <section className="dashboard-action-detail__section">
         <h4 className="dashboard-action-detail__heading">Progression PR</h4>
         {progress ? (
