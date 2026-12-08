@@ -64,6 +64,7 @@ export interface CorrectionRecord {
   // Absent quand il n'y a aucune alerte ouverte ou répondue (data-model.md).
   alertes?: Alerte[];
   controlReview?: ControlReview;
+  mergeOutcome?: { result: "merged" | "refused" | "failed"; reason?: string };
   createdAt: number;
   updatedAt: number;
 }
