@@ -70,10 +70,13 @@ en attente ──(rapport `refused` du board)──▶ arrêtée  (rapport + ale
 en attente ──(cycles épuisés au lancement ou au rapport started)──▶ arrêtée  (rapport + alerte blocage)
 en cours ──(build, tests, contrôle OK)──▶ terminée
 en cours ──(constat bloquant après revue de contrôle, cycles < 2)──▶ en attente  (relance du cycle suivant, FR-032)
+en cours ──(constat bloquant après revue de contrôle, cycles = 2)──▶ alerte  (question d'extension « prolonger » / « arreter », FR-032)
 en cours ──(zone sensible, conflit, cycles épuisés au lancement ou au rapport started)──▶ arrêtée  (rapport + alerte blocage)
 en cours ──(échec après délai + retry)──▶ alerte                (alerte)
 en cours ──(décision demandée, FR-026)──▶ alerte                (alerte decision)
-alerte ──(réponse « continuer » à la décision, relance de l'orchestrateur)──▶ en attente (FR-026, FR-022)
+alerte ──(réponse « continuer » à la décision, cycles < 2, relance de l'orchestrateur)──▶ en attente (FR-026, FR-022)
+alerte ──(réponse « prolonger » à la question d'extension, cycles ≥ 2)──▶ en attente  (cycle compté, FR-032)
+alerte ──(réponse « arreter » à la question d'extension)──▶ arrêtée  (alerte blocage)
 alerte ──(réponse « arreter » à la décision)──▶ arrêtée  (alerte blocage : fils restés ouverts à traiter à la main)
 en cours ──(redémarrage)──▶ interrompue                         (alerte, FR-031)
 arrêtée | alerte (échec) | interrompue ──(relance humaine)──▶ en attente

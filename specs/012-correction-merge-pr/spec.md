@@ -166,7 +166,7 @@ Dès qu'un dev a poussé un commit vérifié sur la PR, Swarmify publie la répo
 - **FR-011**: Avant tout merge, Swarmify DOIT lancer build et tests sur la branche corrigée, puis une review de contrôle.
 - **FR-012**: Swarmify NE DOIT fusionner que si les trois conditions sont vraies : build et tests verts, aucune zone sensible touchée, aucun constat bloquant à la review de contrôle.
 - **FR-013**: Les commentaires de la review de contrôle DOIVENT être publiés selon la règle de 011, qu'il y ait merge ou arrêt.
-- **FR-014**: Un cycle de correction est limité par FR-032 : deux cycles au maximum par tête de branche. Si la review de contrôle remonte encore un bloquant après le second cycle, Swarmify DOIT arrêter et signaler.
+- **FR-014**: Un cycle de correction est limité par FR-032 : deux cycles au maximum par tête de branche. Si la review de contrôle remonte encore un bloquant après le second cycle, Swarmify DOIT demander à l'utilisateur un cycle de plus (option « prolonger ») avant tout arrêt ; sans accord, Swarmify DOIT arrêter et signaler.
 
 **Mouvement de la PR et merge**
 
@@ -196,7 +196,7 @@ Dès qu'un dev a poussé un commit vérifié sur la PR, Swarmify publie la répo
 - **FR-029**: Les fichiers du dossier de review DOIVENT être écrits de façon atomique, selon le contrat de 008 et 009.
 - **FR-030**: Les écritures de `review.json` DOIVENT être sérialisées, selon 009 FR-018.
 - **FR-031**: Un redémarrage pendant la correction DOIT traiter la correction comme interrompue. Le rapport l'indique, une alerte de type blocage est créée sur le bandeau de supervision, et les alertes déjà créées restent visibles. Le triage, les tâches déjà faites et le cycle en cours sont conservés dans le dossier de review, pour permettre une reprise à la main. Swarmify NE DOIT PAS relancer la correction seul : seule une relance déclenchée par l'humain reprend le cycle.
-- **FR-032**: Une correction DOIT s'arrêter après deux cycles de correction au maximum pour une même tête de branche. L'arrêt produit un rapport et une alerte de blocage. Un nouveau push de la PR remet le compteur à zéro.
+- **FR-032**: Une correction DOIT s'arrêter après deux cycles de correction au maximum pour une même tête de branche. Au-delà, aucune décision de l'orchestrateur ni de l'agent ne relance un cycle : Swarmify DOIT ouvrir une question d'extension à l'utilisateur (« prolonger » ou « arrêter »). Seule la réponse « prolonger » lance un cycle de plus, compté dans les cycles ; sans accord, l'arrêt produit un rapport et une alerte de blocage. Un nouveau push de la PR remet le compteur à zéro.
 - **FR-033**: Une seule correction DOIT tourner à la fois sur une PR. Si une autre correction démarre pendant une correction en cours, elle attend la fin de la première. La correction en cours n'est pas interrompue.
 - **FR-034**: Chaque commit de correction DOIT indiquer le nom de l'agent de dev qui l'a produit. Le merge reste fait avec le compte Git de l'utilisateur.
 - **FR-035**: Avant de créer une alerte de blocage pour un arrêt, Swarmify DOIT attendre un délai configurable puis retenter l'action qui a échoué une fois. L'alerte n'est créée que si l'échec persiste. Ce délai et ce retry s'appliquent aux agents de dev, aux exécutions de build et de tests, et à la review de contrôle. Une alerte `decision` (FR-026) est créée immédiatement, sans délai ni retry.

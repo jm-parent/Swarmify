@@ -65,6 +65,8 @@ const CYCLE_LIMIT: u32 = 2;
 pub(crate) const RETRY_DELAY_MS: u64 = 2000;
 /// Option de décision qui arrête la correction au lieu de la relancer.
 const OPTION_ARRETER: &str = "arreter";
+/// Option de décision qui accorde un cycle au-delà de la limite (FR-032).
+const OPTION_PROLONGER: &str = "prolonger";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CorrectionState {
@@ -318,7 +320,13 @@ impl CorrectionRecord {
         true
     }
 
-    /// Poursuit le cycle ouvert sur `head_sha` sans le compter (relance après décision, FR-016) ; un nouveau head remet le compteur à zéro.
+    /// Ouvre un cycle au-delà de la limite, accordé par une décision `prolonger` : il compte comme les autres.
+    pub fn begin_extended_cycle(&mut self, head_sha: &str) {
+        self.continue_cycle(head_sha);
+        self.cycles += 1;
+    }
+
+    /// Poursuit le cycle ouvert sur `head_sha` sans le compter (relance après décision) ; un nouveau head remet le compteur à zéro.
     pub fn continue_cycle(&mut self, head_sha: &str) {
         if self.head_sha != head_sha {
             self.head_sha = head_sha.into();
@@ -1614,8 +1622,11 @@ fn report_dispatch_with(
         match outcome {
             DispatchOutcome::Started => {
                 let head = reviewed_commit(dir)?;
-                let started = if continuation {
+                let started = if continuation && record.cycles < CYCLE_LIMIT {
                     record.continue_cycle(&head);
+                    true
+                } else if continuation {
+                    record.begin_extended_cycle(&head);
                     true
                 } else {
                     record.begin_cycle(&head)
@@ -3171,6 +3182,16 @@ fn apply_control_gate_decision(
             {
                 return relaunch_correction_cycle(dir, workspace_id, review_id, record, emitters);
             }
+            Ok(GateStep::Decide(MergeDecision::Stop(reason @ StopReason::BlockingRemaining(_)), _))
+                if record.cycles >= CYCLE_LIMIT =>
+            {
+                match orchestrator_name(workspace_id, review_id, dir) {
+                    Some(agent) => {
+                        return ask_cycle_extension(dir, workspace_id, review_id, record, &agent, emitters);
+                    }
+                    None => stop_phrase(&reason),
+                }
+            }
             Ok(GateStep::Decide(MergeDecision::Stop(reason), _)) => stop_phrase(&reason),
             Ok(GateStep::Rebase { target, new_head }) => {
                 match rebase_correction(dir, &target, &new_head) {
@@ -3279,14 +3300,7 @@ fn relaunch_correction_cycle(
     mut record: CorrectionRecord,
     emitters: &CorrectionEmitters,
 ) -> Result<CorrectionRecord, String> {
-    let recycled = recycle_failed_constats(&mut record);
-    let imported = import_control_constats(dir, review_id, &mut record)?;
-    if recycled || imported {
-        record.tasks.clear();
-    }
-    let plan = dispatch_plan_for(dir, workspace_id, review_id, &record);
-    validate_dispatch_plan(&plan.agents)?;
-    ensure_cycle_briefs(dir, workspace_id, review_id, &record)?;
+    let plan = prepare_cycle(dir, workspace_id, review_id, &mut record)?;
     if !record.state.can_move_to(CorrectionState::Pending) {
         return Err("relance refusée : la correction n'est pas en cours".to_string());
     }
@@ -3296,6 +3310,73 @@ fn relaunch_correction_cycle(
     log_emit_failure("correction", (emitters.updated)(&record));
     (emitters.dispatch)(&plan)?;
     Ok(record)
+}
+
+/// Prépare le cycle suivant : triage importé de la revue de contrôle, tâches remises à zéro si le triage a changé,
+/// plan et briefs écrits. Le record n'est ni écrit ni émis ici.
+fn prepare_cycle(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    record: &mut CorrectionRecord,
+) -> Result<DispatchPlan, String> {
+    let recycled = recycle_failed_constats(record);
+    let imported = import_control_constats(dir, review_id, record)?;
+    if recycled || imported {
+        record.tasks.clear();
+    }
+    let plan = dispatch_plan_for(dir, workspace_id, review_id, record);
+    validate_dispatch_plan(&plan.agents)?;
+    ensure_cycle_briefs(dir, workspace_id, review_id, record)?;
+    Ok(plan)
+}
+
+/// Constat bloquant après la limite de deux cycles : avant tout arrêt, l'utilisateur décide d'un cycle de plus (FR-032).
+/// Le triage et les briefs sont préparés d'abord, pour que l'orchestrateur reçoive la réponse à jour.
+fn ask_cycle_extension(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    mut record: CorrectionRecord,
+    agent: &str,
+    emitters: &CorrectionEmitters,
+) -> Result<CorrectionRecord, String> {
+    prepare_cycle(dir, workspace_id, review_id, &mut record)?;
+    let alerte = raise_decision(&mut record, cycle_extension_request(None), agent, now_ms())?;
+    write_correction_record(dir, &record)?;
+    log_emit_failure("correction", (emitters.updated)(&record));
+    log_emit_failure("alerte de décision", (emitters.alert)(&alerte));
+    Ok(record)
+}
+
+/// Question d'extension : `choix` est la réponse qui exige un cycle de plus, quand elle vient d'une décision en cours.
+fn cycle_extension_request(choix: Option<&str>) -> DecisionRequest {
+    let (question, explication, libelle) = match choix {
+        None => (
+            "Limite de deux cycles atteinte : lancer un cycle de plus ?".to_string(),
+            "Un constat bloquant reste après deux cycles. Sans accord, la correction s'arrête.".to_string(),
+            "Oui, un cycle de plus".to_string(),
+        ),
+        Some(choix) => (
+            format!("Limite de deux cycles atteinte : lancer un cycle de plus pour appliquer « {choix} » ?"),
+            format!("La réponse « {choix} » demande un cycle de plus. Sans accord, la correction s'arrête."),
+            format!("Oui, un cycle de plus pour appliquer « {choix} »"),
+        ),
+    };
+    DecisionRequest {
+        question,
+        explication,
+        options: vec![
+            AlerteOption {
+                id: OPTION_PROLONGER.into(),
+                libelle,
+            },
+            AlerteOption {
+                id: OPTION_ARRETER.into(),
+                libelle: "Arrêter la correction".into(),
+            },
+        ],
+    }
 }
 
 /// Enregistre l'échec de la revue de contrôle relevé par le front (orchestrateur absent, relance épuisée) :
@@ -3446,8 +3527,8 @@ fn validate_decision_block(block: DecisionBlock) -> Result<DecisionRequest, Stri
         if id.is_empty() || libelle.is_empty() {
             return Err("bloc de décision invalide : option sans id ou sans libellé".to_string());
         }
-        // Réservé aux décisions ouvertes par Swarmify : seul « arrêter » de Swarmify arrête la correction.
-        if id == OPTION_ARRETER {
+        // Réservés aux décisions ouvertes par Swarmify : « arrêter » arrête la correction, « prolonger » accorde un cycle.
+        if id == OPTION_ARRETER || id == OPTION_PROLONGER {
             return Err(format!("bloc de décision invalide : id réservé à Swarmify : {id}"));
         }
         if !ids.insert(id.to_string()) {
@@ -3487,24 +3568,29 @@ pub(crate) fn raise_decision(
     {
         return Err("décision refusée : une décision attend déjà une réponse".to_string());
     }
+    let alerte = decision_alerte(request, agent, now, record.alertes.len());
+    record.state = CorrectionState::Alert;
+    record.updated_at = now;
+    record.alertes.push(alerte.clone());
+    Ok(alerte)
+}
+
+/// Alerte `decision` posée par `agent`, identifiée par l'instant et son rang dans le record.
+fn decision_alerte(request: DecisionRequest, agent: &str, now: u64, index: usize) -> Alerte {
     let message = if request.explication.is_empty() {
         request.question.clone()
     } else {
         request.explication.clone()
     };
-    let alerte = Alerte {
+    Alerte {
         kind: AlerteKind::Decision,
         message,
         agent: Some(agent.into()),
         question: Some(request.question),
         options: request.options,
         reponse: None,
-        id: Some(format!("decision-{now}-{}", record.alertes.len())),
-    };
-    record.state = CorrectionState::Alert;
-    record.updated_at = now;
-    record.alertes.push(alerte.clone());
-    Ok(alerte)
+        id: Some(format!("decision-{now}-{index}")),
+    }
 }
 
 /// Ouvre la décision levée par l'agent sur une de ses tâches `en cours` ; la tâche reste `en cours` (FR-026).
@@ -3583,6 +3669,7 @@ pub(crate) fn apply_decision_answer(
         option.libelle
     );
     let agent = alerte.agent.clone();
+    let libelle = option.libelle.clone();
     alerte.reponse = Some(option_id.into());
     record.updated_at = now;
     if option_id == OPTION_ARRETER {
@@ -3596,6 +3683,11 @@ pub(crate) fn apply_decision_answer(
             reponse: None,
             id: None,
         });
+    } else if option_id != OPTION_PROLONGER && record.cycles >= CYCLE_LIMIT {
+        // Au-delà de la limite, une réponse qui relance attend d'abord l'accord de l'utilisateur (FR-032).
+        let index = record.alertes.len();
+        let extension = decision_alerte(cycle_extension_request(Some(&libelle)), "orchestrateur", now, index);
+        record.alertes.push(extension);
     } else {
         record.state = CorrectionState::Pending;
         record.relance_decision = true;
@@ -3636,7 +3728,8 @@ pub(crate) fn answer_decision_with(
         let original_record = fs::read_to_string(dir.join(CORRECTION_FILE))
             .map_err(|err| format!("correction.json illisible : {err}"))?;
         let (agent, section) = apply_decision_answer(&mut record, alerte_id, option_id, now_ms())?;
-        if record.state == CorrectionState::Stopped {
+        // Hors relance (arrêt ou question d'extension), rien n'est lancé : le record seul est enregistré et émis.
+        if record.state != CorrectionState::Pending {
             write_correction_record(dir, &record)?;
             log_emit_failure("correction", emit_updated(&record));
             return Ok(record);
@@ -4279,7 +4372,7 @@ pub async fn answer_decision(
     tauri::async_runtime::spawn_blocking(move || {
         let dir = review_dir(&app, &workspace_id, &review_id)?;
         let locks = app.state::<CorrectionLocks>();
-        answer_decision_with(
+        let record = answer_decision_with(
             &dir,
             &workspace_id,
             &review_id,
@@ -4291,7 +4384,15 @@ pub async fn answer_decision(
                 app.emit(CORRECTION_DISPATCH_EVENT, plan)
                     .map_err(|err| err.to_string())
             },
-        )
+        )?;
+        if record.state == CorrectionState::Alert {
+            if let Some(alerte) = record.alertes.iter().rev().find(|alerte| {
+                alerte.kind == AlerteKind::Decision && alerte.reponse.is_none()
+            }) {
+                log_emit_failure("alerte de décision", emit_correction_alert(&app, &review_id, alerte));
+            }
+        }
+        Ok(record)
     })
     .await
     .map_err(|err| err.to_string())?
@@ -6361,6 +6462,8 @@ mod tests {
         assert!(decision_from(unknown_key).is_err());
         let reserved = r#"{"question":"Q","explication":"","options":[{"id":"a","libelle":"A"},{"id":"arreter","libelle":"B"}]}"#;
         assert!(decision_from(reserved).is_err());
+        let reserved_extension = r#"{"question":"Q","explication":"","options":[{"id":"a","libelle":"A"},{"id":"prolonger","libelle":"B"}]}"#;
+        assert!(decision_from(reserved_extension).is_err());
     }
 
     #[test]
@@ -6391,6 +6494,23 @@ mod tests {
         record.state = CorrectionState::Stopped;
         assert!(raise_decision(&mut record, decision_request(), "orchestrateur", 5).is_err());
         assert!(record.alertes.is_empty());
+    }
+
+    fn extension_request() -> super::DecisionRequest {
+        super::DecisionRequest {
+            question: "Un constat bloquant reste après deux cycles : lancer un cycle de plus ?".into(),
+            explication: String::new(),
+            options: vec![
+                AlerteOption {
+                    id: "prolonger".into(),
+                    libelle: "Oui, un cycle de plus".into(),
+                },
+                AlerteOption {
+                    id: "arreter".into(),
+                    libelle: "Arrêter la correction et le signaler à l'utilisateur".into(),
+                },
+            ],
+        }
     }
 
     fn alert_waiting_for_answer() -> CorrectionRecord {
@@ -6651,15 +6771,16 @@ mod tests {
     }
 
     #[test]
-    fn decision_relaunch_at_the_cycle_limit_continues_the_cycle() {
-        let dir = TempDir::new("decision-continue-limit");
+    fn prolonger_answer_at_the_cycle_limit_opens_a_counted_cycle() {
+        let dir = TempDir::new("decision-prolonger-limit");
         fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
         let locks = CorrectionLocks::default();
-        let mut record = alert_waiting_for_answer();
+        let mut record = running_with_task();
         record.cycles = CYCLE_LIMIT;
+        raise_decision(&mut record, extension_request(), "orchestrateur", 2).unwrap();
         write_correction_record(&dir.0, &record).unwrap();
         write_brief(&dir.0, "orchestrateur");
-        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "b", |_| Ok(()), |_| Ok(())).unwrap();
+        answer_decision_with(&dir.0, "ws-1", "rev-1", &locks, DECISION_ID, "prolonger", |_| Ok(()), |_| Ok(())).unwrap();
 
         let running = report_dispatch_with(
             &dir.0,
@@ -6669,16 +6790,45 @@ mod tests {
             DispatchOutcome::Started,
             None,
             |_| Ok(()),
-            |_| panic!("une relance de décision à la limite n'ouvre pas de blocage"),
+            |_| panic!("un cycle de plus accordé n'ouvre pas de blocage"),
         )
         .unwrap();
 
         assert_eq!(running.state, CorrectionState::Running);
-        assert_eq!(running.cycles, CYCLE_LIMIT);
-        assert!(running
-            .alertes
-            .iter()
-            .all(|alerte| alerte.kind != AlerteKind::Blocage));
+        assert_eq!(running.cycles, CYCLE_LIMIT + 1);
+    }
+
+    #[test]
+    fn mid_cycle_decision_at_the_cycle_limit_asks_for_an_extension() {
+        let dir = TempDir::new("decision-ask-limit");
+        fs::write(dir.0.join("review.json"), review_json_with_commit()).unwrap();
+        let locks = CorrectionLocks::default();
+        let mut record = alert_waiting_for_answer();
+        record.cycles = CYCLE_LIMIT;
+        write_correction_record(&dir.0, &record).unwrap();
+        answer_decision_with(
+            &dir.0,
+            "ws-1",
+            "rev-1",
+            &locks,
+            DECISION_ID,
+            "b",
+            |_| Ok(()),
+            |_| panic!("une décision à la limite ne relance pas la correction"),
+        )
+        .unwrap();
+
+        let asked = read_correction_record(&dir.0).unwrap();
+        assert_eq!(asked.state, CorrectionState::Alert);
+        assert_eq!(asked.cycles, CYCLE_LIMIT);
+        assert_eq!(asked.alertes.len(), 2);
+        assert_eq!(asked.alertes[0].reponse.as_deref(), Some("b"));
+        let open = &asked.alertes[1];
+        assert_eq!(open.kind, AlerteKind::Decision);
+        assert_eq!(open.reponse, None);
+        assert_eq!(open.agent.as_deref(), Some("orchestrateur"));
+        let ids: Vec<&str> = open.options.iter().map(|option| option.id.as_str()).collect();
+        assert_eq!(ids, vec!["prolonger", "arreter"]);
     }
 
     #[test]
@@ -8698,7 +8848,7 @@ mod tests {
     }
 
     #[test]
-    fn blocking_remaining_after_cycle_two_stops_with_a_blocage() {
+    fn blocking_remaining_after_cycle_two_asks_the_human_before_stopping() {
         let dir = TempDir::new("gate-stop");
         let review = review_in(&dir);
         let outcome = ControlReviewOutcome {
@@ -8735,7 +8885,7 @@ mod tests {
             retry_delay_ms: 0,
         };
 
-        let stopped = apply_control_gate_decision(
+        let asked = apply_control_gate_decision(
             &review,
             "ws-1",
             "rev-1",
@@ -8746,12 +8896,16 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(stopped.state, CorrectionState::Stopped);
+        assert_eq!(asked.state, CorrectionState::Alert);
+        assert_eq!(asked.cycles, CYCLE_LIMIT);
         assert_eq!(dispatched.get(), 0);
+        assert_eq!(read_correction_record(&review).unwrap(), asked);
         let alerts = alerts.borrow();
         assert_eq!(alerts.len(), 1);
-        assert_eq!(alerts[0].kind, AlerteKind::Blocage);
+        assert_eq!(alerts[0].kind, AlerteKind::Decision);
         assert_eq!(alerts[0].agent.as_deref(), Some("orchestrateur"));
+        let ids: Vec<&str> = alerts[0].options.iter().map(|option| option.id.as_str()).collect();
+        assert_eq!(ids, vec!["prolonger", "arreter"]);
     }
 
     #[test]
