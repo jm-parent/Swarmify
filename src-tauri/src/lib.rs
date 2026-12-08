@@ -5,6 +5,7 @@ mod images;
 mod persistence;
 mod pty;
 mod review_comments;
+mod correction_archive;
 mod review_correction;
 mod review_dispatch;
 mod review_merge;
