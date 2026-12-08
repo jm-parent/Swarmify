@@ -2148,7 +2148,10 @@ fn resolve_validated_threads_in(
     let record = read_correction_in(dir)?
         .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
     let blocages: Vec<Alerte> = match read_validated_constats(control) {
-        Ok(validated) => resolve_validated_threads(&pr, &record.triage, &validated)
+        Ok(validated) => {
+            let triage = triage_for_resolution(&record.triage, &validated_proposals(dir).unwrap_or_default());
+            resolve_validated_threads(&pr, &triage, &validated)
+        }
             .iter()
             .map(|failure| thread_blocage(failure, None))
             .collect(),
@@ -3145,6 +3148,13 @@ fn published_comment_id(published: &[Proposal], constat_id: &str) -> Option<Stri
         .iter()
         .find(|proposal| proposal.id == constat_id)
         .and_then(|proposal| proposal.comment_id.clone())
+}
+
+/// Triage lu au contrôle : un constat corrigé peut avoir été enregistré avant sa publication, son `comment_id` est alors comblé ici.
+fn triage_for_resolution(triage: &[Constat], published: &[Proposal]) -> Vec<Constat> {
+    let mut triage = triage.to_vec();
+    fill_published_comment_ids(&mut triage, published);
+    triage
 }
 
 /// Fils des constats écartés, avec le `comment_id` publié : la réponse est posée dès le dispatch, sans attendre la fusion.
@@ -8822,6 +8832,41 @@ mod tests {
         assert_eq!(targets[0].comment_id, "777");
         assert_eq!(targets[0].reply, "Écarté : hors périmètre");
         assert!(super::rejected_dispatch_targets(&triage, &rejected, &[proposal(None)]).is_empty());
+    }
+
+    #[test]
+    fn control_resolution_takes_the_published_id_a_fixed_constat_was_saved_without() {
+        let triage = vec![Constat {
+            id: "58e".into(),
+            severity: Some(Severity::Mineur),
+            path: "src/percent.mjs".into(),
+            line: 1,
+            comment_id: None,
+            status: ConstatStatus::Fixed,
+            reponse: Some("Style corrigé.".into()),
+            duplicate_comment_ids: Vec::new(),
+        }];
+        let published = vec![crate::review_comments::Proposal {
+            id: "58e".into(),
+            reviewer: "correctness".into(),
+            path: "src/percent.mjs".into(),
+            line: 1,
+            body: "Corps".into(),
+            placement: crate::review_comments::Placement::Inline,
+            state: crate::review_comments::ProposalState::Published,
+            reason: None,
+            link: None,
+            reviewed_commit: "c0ffee".into(),
+            severity: Some(Severity::Mineur),
+            comment_id: Some("4840014926".into()),
+        }];
+
+        let resolution = super::triage_for_resolution(&triage, &published);
+        let targets =
+            crate::review_merge::validated_thread_targets(&resolution, &["58e".to_string()]);
+
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].comment_id, "4840014926");
     }
 
     #[test]
