@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActionList } from "./ActionList";
 import { useDashboardStore } from "./dashboardStore";
 import { useDashboardData } from "./useDashboardData";
@@ -6,6 +6,8 @@ import { animatePanelEnter } from "./dashboardMotion";
 
 // Overlays qui gèrent eux-mêmes Escape : le panneau ne doit pas se fermer par-dessus.
 const OVERLAY_SELECTOR = ".confirm-veil, .radial-backdrop, .settings-screen";
+const DEFAULT_TOP = 8;
+const GAP_BELOW_BANNER = 8;
 
 function isEditable(target: EventTarget | null) {
   return (
@@ -41,10 +43,32 @@ export function DashboardPanel({
   const open = useDashboardStore((s) => s.open);
   const setOpen = useDashboardStore((s) => s.setOpen);
   const panelRef = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState(DEFAULT_TOP);
 
   useEffect(() => {
     if (!open || !panelRef.current) return;
     animatePanelEnter(panelRef.current);
+  }, [open]);
+
+  // Le bandeau de supervision a une hauteur variable : le panneau se pose juste sous son bord bas, pour rester cliquable.
+  // La recherche passe par le parent du panneau, car plusieurs boards restent montés.
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const banner = panel?.parentElement?.querySelector<HTMLElement>(".supervision-banner");
+    const container = panel?.offsetParent;
+    if (!panel || !banner || !(container instanceof HTMLElement)) {
+      setTop(DEFAULT_TOP);
+      return;
+    }
+    const place = () => {
+      const bottom =
+        banner.getBoundingClientRect().bottom - container.getBoundingClientRect().top - container.clientTop;
+      setTop(bottom + GAP_BELOW_BANNER);
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(banner);
+    return () => observer.disconnect();
   }, [open]);
 
   useEffect(() => {
@@ -62,7 +86,7 @@ export function DashboardPanel({
   if (!open) return null;
 
   return (
-    <div ref={panelRef} className="dashboard-panel" role="complementary" aria-label="Tableau de bord">
+    <div ref={panelRef} className="dashboard-panel" style={{ top }} role="complementary" aria-label="Tableau de bord">
       <header className="dashboard-panel__head">
         <h2 className="dashboard-panel__title">Tableau de bord</h2>
         <button
