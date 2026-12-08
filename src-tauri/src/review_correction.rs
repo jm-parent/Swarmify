@@ -1369,6 +1369,7 @@ fn dev_dispatch_plan_with(
             Ok(Some(planned)) => planned,
             // Aucun constat retenu : rien à corriger, la correction se termine sans dev ni branche.
             Ok(None) => {
+                record.merge_outcome = None;
                 complete_record(dir, record, emit_updated)?;
                 return Ok(DispatchPlan {
                     kind: DispatchKind::Dev,
@@ -2555,6 +2556,7 @@ fn finish_cycle(
     };
     if review.dismissed {
         record.state = CorrectionState::Done;
+        record.merge_outcome = None;
         record.updated_at = now_ms();
         write_correction_record(dir, record)?;
         log_emit_failure("correction", emit_updated(record));
