@@ -36,8 +36,16 @@ pub(crate) fn archive_in(source: &Path, archive_root: &Path) -> Result<PathBuf, 
         .file_name()
         .ok_or_else(|| format!("nom du dossier source invalide : {}", source.display()))?;
     let target = archive_root.join(name);
-    fs::create_dir(&target)
-        .map_err(|e| format!("création de la cible {} impossible : {e}", target.display()))?;
+    fs::create_dir(&target).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            "Un dossier du même nom existe déjà dans l'archive.".to_string()
+        } else {
+            format!(
+                "Déplacement impossible : création de la cible {} impossible : {e}.",
+                target.display()
+            )
+        }
+    })?;
 
     let copy_and_verify = copy_tree(source, &target).and_then(|()| {
         let expected = list_files(source)?;
@@ -49,18 +57,19 @@ pub(crate) fn archive_in(source: &Path, archive_root: &Path) -> Result<PathBuf, 
         }
     });
     if let Err(e) = copy_and_verify {
-        return Err(match fs::remove_dir_all(&target) {
+        let detail = match fs::remove_dir_all(&target) {
             Ok(()) => e,
             Err(cleanup) => format!(
                 "{e} ; suppression de la cible incomplète {} impossible : {cleanup}",
                 target.display()
             ),
-        });
+        };
+        return Err(format!("Déplacement impossible : {detail}."));
     }
 
     fs::remove_dir_all(source).map_err(|e| {
         format!(
-            "archivage copié dans {} mais suppression de la source {} impossible : {e}",
+            "Déplacement impossible : archivage copié dans {} mais suppression de la source {} impossible : {e}.",
             target.display(),
             source.display()
         )
@@ -248,6 +257,19 @@ mod tests {
         assert_eq!(
             fs::read_to_string(target.join("sentinelle.txt")).expect("lecture de la sentinelle"),
             "garde"
+        );
+    }
+
+    #[test]
+    fn archive_in_message_cible_existante_conforme_au_contrat() {
+        let tmp = TempDir::new("exists-message");
+        let source = build_review_dir(tmp.path());
+        let archive_root = tmp.path().join("archive");
+        fs::create_dir_all(archive_root.join("review-1")).expect("création de la cible existante");
+
+        assert_eq!(
+            archive_in(&source, &archive_root).expect_err("la cible existante doit être refusée"),
+            "Un dossier du même nom existe déjà dans l'archive."
         );
     }
 
