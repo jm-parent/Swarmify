@@ -7,8 +7,12 @@ export function formatCurrency(amount, currency) {
   if (!Object.hasOwn(SYMBOLS, currency)) {
     throw new RangeError(`unsupported currency: ${currency}`);
   }
-  const fixed = amount.toFixed(2);
-  return `${SYMBOLS[currency]}${fixed === "-0.00" ? "0.00" : fixed}`;
+  if (Math.abs(amount) >= 1e21) {
+    throw new RangeError("amount is too large to format");
+  }
+  const fixed = Math.abs(amount).toFixed(2);
+  const sign = amount < 0 && fixed !== "0.00" ? "-" : "";
+  return `${sign}${SYMBOLS[currency]}${fixed}`;
 }
 
 export function formatPercent(ratio, digits = 1) {

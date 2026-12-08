@@ -21,6 +21,15 @@ test("formatCurrency does not print a minus sign for amounts rounding to zero", 
   assert.equal(formatCurrency(-0.001, "EUR"), "€0.00");
 });
 
+test("formatCurrency throws RangeError for amounts too large to format", () => {
+  assert.throws(() => formatCurrency(1e21, "EUR"), RangeError);
+  assert.throws(() => formatCurrency(-1e21, "EUR"), RangeError);
+});
+
+test("formatCurrency places the minus sign before the symbol", () => {
+  assert.equal(formatCurrency(-5, "EUR"), "-€5.00");
+});
+
 test("formatPercent scales the ratio to a percentage", () => {
   assert.equal(formatPercent(0.25), "25.0%");
   assert.equal(formatPercent(0.5, 0), "50%");
