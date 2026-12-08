@@ -212,6 +212,17 @@ describe("ActionDetail", () => {
 
     expect(container.textContent).toContain("Chargement du rapport…");
   });
+
+  it("affiche « rapport indisponible » si la lecture détaillée du rapport échoue", () => {
+    const container = render(
+      { ...ACTION, reportAvailable: true },
+      undefined,
+      { kind: "missing", expectedPath: "reports/x.md" },
+    );
+
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("rapport indisponible");
+    expect(sectionTitres(container)).not.toContain("Rapport complet");
+  });
 });
 
 function sectionTitres(container: HTMLElement): string[] {

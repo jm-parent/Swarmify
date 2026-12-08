@@ -49,7 +49,8 @@ export function ActionDetail({
   const locationById = new Map(action.constatList.map((constat) => [constat.id, formatLocation(constat)]));
   const reportUnavailable =
     action.correctionUnreadable ||
-    (!action.reportAvailable && REPORT_EXPECTED_STATUSES.includes(action.status));
+    (!action.reportAvailable && REPORT_EXPECTED_STATUSES.includes(action.status)) ||
+    (action.reportAvailable && report !== undefined && report.kind !== "text");
 
   return (
     <article ref={ref} className="dashboard-action-detail">
