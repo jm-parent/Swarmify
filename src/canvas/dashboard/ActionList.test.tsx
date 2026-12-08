@@ -101,4 +101,63 @@ describe("ActionList : filtres", () => {
       container.remove();
     }
   });
+
+  it("n'affiche pas « Aucune action ne correspond aux filtres. » dans « En cours » quand l'action filtrée est dans « Historique »", () => {
+    const terminee: DashboardAction = {
+      ...BASE,
+      key: "merge-7",
+      status: "terminée",
+      step: "Merge fait",
+      endedAt: 1_700_000_600_000,
+      durationMs: 600_000,
+    };
+    useDashboardStore.setState({
+      actions: [terminee],
+      selectedKey: null,
+      filters: { status: "terminée", repo: "all", group: "all" },
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() => {
+        root.render(createElement(ActionList, { groupTitles: new Map() }));
+      });
+      const enCours = container.querySelector('section[aria-labelledby="dashboard-actions-en-cours"]');
+      const historique = container.querySelector('section[aria-labelledby="dashboard-actions-historique"]');
+
+      expect(enCours?.textContent).not.toContain("Aucune action ne correspond aux filtres.");
+      expect(enCours?.querySelector(".dashboard-actions__empty")?.textContent).toBe("Aucune action en cours");
+      expect(historique?.querySelector('li[data-key="merge-7"]')).not.toBeNull();
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("affiche « Aucune action ne correspond aux filtres. » une seule fois quand les filtres ne laissent rien", () => {
+    useDashboardStore.setState({
+      actions: [BASE],
+      selectedKey: null,
+      filters: { status: "terminée", repo: "all", group: "all" },
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() => {
+        root.render(createElement(ActionList, { groupTitles: new Map() }));
+      });
+
+      const messages = Array.from(container.querySelectorAll(".dashboard-actions__empty")).filter(
+        (p) => p.textContent === "Aucune action ne correspond aux filtres.",
+      );
+      expect(messages).toHaveLength(1);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
 });

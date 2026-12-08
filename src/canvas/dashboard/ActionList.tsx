@@ -90,6 +90,8 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
 
   const filtersActifs = filters.status !== "all" || filters.repo !== "all" || filters.group !== "all";
   const visibles = applyFilters(actions, filters);
+  // Le message de filtres vides n'a de sens que si la liste entière est vide, et il n'est affiché qu'une fois.
+  const aucuneCorrespondance = filtersActifs && visibles.length === 0;
   const enCours = visibles.filter(isInProgress).sort((a, b) => b.startedAt - a.startedAt);
   const historique = visibles
     .filter((action) => !isInProgress(action))
@@ -115,7 +117,7 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
         </h3>
         {enCours.length === 0 ? (
           <p className="dashboard-actions__empty">
-            {filtersActifs ? "Aucune action ne correspond aux filtres." : "Aucune action en cours"}
+            {aucuneCorrespondance ? "Aucune action ne correspond aux filtres." : "Aucune action en cours"}
           </p>
         ) : (
           <ul ref={listRef} className="dashboard-actions__list">
@@ -160,9 +162,8 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
           Historique
         </h3>
         {historique.length === 0 ? (
-          <p className="dashboard-actions__empty">
-            {filtersActifs ? "Aucune action ne correspond aux filtres." : "Aucune action terminée"}
-          </p>
+          // Quand la liste filtrée est vide, le message est déjà affiché dans « En cours ».
+          aucuneCorrespondance ? null : <p className="dashboard-actions__empty">Aucune action terminée</p>
         ) : (
           <ul className="dashboard-actions__list">
             {historique.map((action) => {
