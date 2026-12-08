@@ -77,6 +77,64 @@ describe("ActionList : segment de fin dans l'historique", () => {
   });
 });
 
+describe("ActionList : progression des fils", () => {
+  it("affiche le décompte des fils dans la ligne quand il est connu, au singulier comme au pluriel", () => {
+    const avecFils: DashboardAction = { ...BASE, key: "review-9", status: "en cours" };
+    const sansFils: DashboardAction = { ...BASE, key: "review-10", prRef: { ...BASE.prRef, number: 10 }, status: "en cours" };
+    const lecture = "2026-12-08T09:00:00.000Z";
+    useDashboardStore.setState({
+      actions: [avecFils, sansFils],
+      selectedKey: null,
+      threads: {
+        "review-9": { commentaires: 3, reponses: 1, resolus: 2, enAttente: 1, lectureAt: lecture },
+        "review-10": { commentaires: 1, reponses: 0, resolus: 0, enAttente: 1, lectureAt: lecture },
+      },
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() => {
+        root.render(createElement(ActionList, { groupTitles: new Map() }));
+      });
+      const metasDe = (key: string) =>
+        Array.from(container.querySelectorAll<HTMLElement>(`li[data-key="${key}"] .dashboard-action__meta`)).map(
+          (meta) => meta.textContent,
+        );
+
+      expect(metasDe("review-9")).toContain("3 commentaires · 1 réponse · 2 résolus");
+      expect(metasDe("review-10")).toContain("1 commentaire · 0 réponse · 0 résolu");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      useDashboardStore.setState({ threads: {} });
+    }
+  });
+
+  it("n'affiche aucune ligne de fils sans lecture pour l'action", () => {
+    const sansFils: DashboardAction = { ...BASE, key: "review-11", status: "en cours" };
+    useDashboardStore.setState({ actions: [sansFils], selectedKey: null, threads: {} });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() => {
+        root.render(createElement(ActionList, { groupTitles: new Map() }));
+      });
+      const textes = Array.from(container.querySelectorAll<HTMLElement>('li[data-key="review-11"] .dashboard-action__meta')).map(
+        (meta) => meta.textContent ?? "",
+      );
+
+      expect(textes.some((text) => /commentaire|réponse|résolu/.test(text))).toBe(false);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+});
+
 describe("ActionList : mise à jour en direct", () => {
   it("garde la sélection, le filtre et les lignes déjà montées quand les actions sont republiées", () => {
     const premiere: DashboardAction = { ...BASE, status: "en cours", step: "Review en cours" };

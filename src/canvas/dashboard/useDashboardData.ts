@@ -17,6 +17,9 @@ interface ReviewThreadCounts {
   resolved: number;
 }
 
+// Chaque action avec PR fait un appel gh par relecture des fils : la cadence reste plus lente que la liste.
+const THREADS_POLL_MS = 10_000;
+
 // Alimente le store du tableau de bord tant qu'il est ouvert. Rien ne tourne à l'import ni panneau fermé.
 export function useDashboardData(workspaceId: string): void {
   const open = useDashboardStore((s) => s.open);
@@ -37,6 +40,8 @@ export function useDashboardData(workspaceId: string): void {
     let availableReports = new Set<string>();
     // Clés dont la lecture des fils a déjà échoué : l'erreur n'est journalisée qu'une fois par épisode.
     const threadErrorKeys = new Set<string>();
+    // Le premier tick lit les fils tout de suite ; les suivants attendent THREADS_POLL_MS.
+    let lastThreadsAt = 0;
 
     const refresh = async () => {
       try {
@@ -47,7 +52,10 @@ export function useDashboardData(workspaceId: string): void {
       } catch (err) {
         console.error("Chargement du tableau de bord impossible :", err);
       }
-      if (!stopped) refreshSelectedThreads(workspaceId, threadErrorKeys, threadsInFlight.current, () => stopped);
+      if (!stopped && Date.now() - lastThreadsAt >= THREADS_POLL_MS) {
+        lastThreadsAt = Date.now();
+        refreshThreads(workspaceId, useDashboardStore.getState().actions, threadErrorKeys, threadsInFlight.current, () => stopped);
+      }
       if (!stopped) timer = setTimeout(refresh, REVIEW_POLL_MS);
     };
 
@@ -59,31 +67,33 @@ export function useDashboardData(workspaceId: string): void {
   }, [open, workspaceId, setActions]);
 }
 
-// Lance la lecture des fils de l'action sélectionnée sans l'attendre : un appel `gh` lent ne retarde pas la liste.
-function refreshSelectedThreads(
+// Lance la lecture des fils de chaque action sans l'attendre : un appel `gh` lent ne retarde pas la liste.
+function refreshThreads(
   workspaceId: string,
+  actions: readonly DashboardAction[],
   errorKeys: Set<string>,
   inFlight: Set<string>,
   isStopped: () => boolean,
 ): void {
-  const key = useDashboardStore.getState().selectedKey;
-  if (key === null || inFlight.has(key)) return;
-  inFlight.add(key);
-  invoke<ReviewThreadCounts>("read_review_thread_counts", { workspaceId, reviewId: key })
-    .then((counts) => {
-      // Un résultat tardif (panneau fermé, autre espace ou autre action sélectionnée) n'est pas appliqué.
-      if (isStopped() || useDashboardStore.getState().selectedKey !== key) return;
-      useDashboardStore.getState().setThreads(key, toThreadProgress(counts, new Date().toISOString()));
-      errorKeys.delete(key);
-    })
-    .catch((err: unknown) => {
-      if (isStopped() || errorKeys.has(key)) return;
-      errorKeys.add(key);
-      console.error("Lecture des fils de discussion impossible :", err);
-    })
-    .finally(() => {
-      inFlight.delete(key);
-    });
+  for (const { key } of actions) {
+    if (inFlight.has(key)) continue;
+    inFlight.add(key);
+    invoke<ReviewThreadCounts>("read_review_thread_counts", { workspaceId, reviewId: key })
+      .then((counts) => {
+        // Un résultat tardif (panneau fermé ou autre espace) n'est pas appliqué.
+        if (isStopped()) return;
+        useDashboardStore.getState().setThreads(key, toThreadProgress(counts, new Date().toISOString()));
+        errorKeys.delete(key);
+      })
+      .catch((err: unknown) => {
+        if (isStopped() || errorKeys.has(key)) return;
+        errorKeys.add(key);
+        console.error("Lecture des fils de discussion impossible :", err);
+      })
+      .finally(() => {
+        inFlight.delete(key);
+      });
+  }
 }
 
 async function loadActions(workspaceId: string, knownAvailable: ReadonlySet<string>): Promise<LoadedActions> {

@@ -1,6 +1,13 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useDashboardStore } from "./dashboardStore";
-import { applyFilters, groupByPr, STATUS_LABEL, type DashboardAction, type DashboardActionStatus } from "./actionModel";
+import {
+  applyFilters,
+  groupByPr,
+  STATUS_LABEL,
+  type DashboardAction,
+  type DashboardActionStatus,
+  type ThreadProgress,
+} from "./actionModel";
 import type { ConstatSeverity, ControlVerdict } from "../reviews/correction/types";
 import { animateRowsEnter, animateStepProgress } from "./dashboardMotion";
 import { formatDateHeure, formatDuree, formatHeure } from "./formatTime";
@@ -47,6 +54,18 @@ function progressFraction(kind: DashboardAction["kind"]): number {
   }
 }
 
+function pluriel(n: number, singulier: string, pluriel: string): string {
+  return `${n} ${n > 1 ? pluriel : singulier}`;
+}
+
+function threadSummary(progress: ThreadProgress): string {
+  return [
+    pluriel(progress.commentaires, "commentaire", "commentaires"),
+    pluriel(progress.reponses, "réponse", "réponses"),
+    pluriel(progress.resolus, "résolu", "résolus"),
+  ].join(" · ");
+}
+
 function StepProgress({ fraction }: { fraction: number }) {
   const barRef = useRef<HTMLSpanElement>(null);
   const mountedRef = useRef(false);
@@ -89,6 +108,7 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
   const filters = useDashboardStore((s) => s.filters);
   const selectedKey = useDashboardStore((s) => s.selectedKey);
   const select = useDashboardStore((s) => s.select);
+  const threads = useDashboardStore((s) => s.threads);
   const enCoursRef = useRef<HTMLElement>(null);
   const seenKeysRef = useRef<Set<string>>(new Set());
 
@@ -138,6 +158,7 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
           <span className="dashboard-action__meta">
             Démarrée {formatHeure(action.startedAt)} · Durée {formatDuree(action.durationMs)}
           </span>
+          {threads[action.key] && <span className="dashboard-action__meta">{threadSummary(threads[action.key])}</span>}
           <StepProgress fraction={progressFraction(action.kind)} />
           {action.status === "en erreur" && action.errorMessage && (
             <span className="dashboard-action__error">{action.errorMessage}</span>
@@ -171,6 +192,7 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
           </span>
           {action.verdict && <span className="dashboard-action__meta">Verdict : {VERDICT_LABEL[action.verdict]}</span>}
           {constats && <span className="dashboard-action__meta">Constats : {constats}</span>}
+          {threads[action.key] && <span className="dashboard-action__meta">{threadSummary(threads[action.key])}</span>}
           <span className="dashboard-action__meta">
             Cycles {action.cycles.used}/{action.cycles.max}
           </span>

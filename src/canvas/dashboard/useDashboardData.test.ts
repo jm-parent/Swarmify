@@ -107,13 +107,37 @@ afterEach(() => {
 });
 
 describe("useDashboardData : fils de discussion", () => {
-  it("n'appelle pas la commande des fils quand aucune action n'est sélectionnée", async () => {
+  it("lit les fils d'une action non sélectionnée et les range sous sa clé", async () => {
     mockBackend(async () => ({ comments: 1, replies: 0, resolved: 0 }), false);
 
     await mountAndSettle();
 
-    expect(threadCallCount()).toBe(0);
-    expect(useDashboardStore.getState().threads).toEqual({});
+    expect(threadCallCount()).toBe(1);
+    expect(useDashboardStore.getState().threads["rev-1"]).toEqual({
+      commentaires: 1,
+      reponses: 0,
+      resolus: 0,
+      enAttente: 1,
+      lectureAt: expect.any(String),
+    });
+  });
+
+  it("relit les fils toutes les 10 s et non à chaque tick de la liste", async () => {
+    vi.useFakeTimers();
+    mockBackend(async () => ({ comments: 1, replies: 0, resolved: 0 }), false);
+
+    await mountWithFakeTimers();
+    expect(threadCallCount()).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS);
+    });
+    expect(threadCallCount()).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000 - REVIEW_POLL_MS);
+    });
+    expect(threadCallCount()).toBe(2);
   });
 
   it("lit les fils de l'action sélectionnée et les range sous sa clé", async () => {
@@ -171,12 +195,12 @@ describe("useDashboardData : fils de discussion", () => {
     expect(threadCallCount()).toBe(1);
   });
 
-  it("n'applique pas un résultat tardif quand l'action n'est plus sélectionnée", async () => {
+  it("n'applique pas un résultat tardif après la fermeture du panneau", async () => {
     let resolveThreads: (value: unknown) => void = () => undefined;
     mockBackend(() => new Promise((resolve) => (resolveThreads = resolve)), true);
 
     await mountAndSettle();
-    act(() => useDashboardStore.getState().select(null));
+    act(() => useDashboardStore.getState().setOpen(false));
     await act(async () => {
       resolveThreads({ comments: 5, replies: 2, resolved: 3 });
       await Promise.resolve();
