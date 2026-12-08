@@ -125,7 +125,7 @@ mod tests {
     }
 
     #[test]
-    fn archive_in_echec_de_copie_laisse_la_source_intacte() {
+    fn archive_in_refuse_si_la_racine_nest_pas_un_dossier() {
         // Racine d'archive qui est un fichier : create_dir de la cible échoue avant toute copie.
         let tmp = TempDir::new("copy-fail");
         let source = build_review_dir(tmp.path());
@@ -141,6 +141,32 @@ mod tests {
             fs::read_to_string(&archive_root).expect("lecture de la racine factice"),
             "pas un dossier"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn archive_in_echec_de_copie_supprime_la_cible_creee() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let tmp = TempDir::new("copy-locked");
+        let source = build_review_dir(tmp.path());
+        let archive_root = tmp.path().join("archive");
+        fs::create_dir_all(&archive_root).expect("création de la racine d'archive");
+        let sizes_before = tree_sizes(&source);
+        // share_mode(0) refuse toute autre ouverture de correction.json : la copie échoue après create_dir.
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(source.join("correction.json"))
+            .expect("verrou du fichier source");
+
+        let result = archive_in(&source, &archive_root);
+        drop(lock);
+
+        assert!(result.is_err(), "la copie verrouillée doit échouer");
+        assert_eq!(tree_sizes(&source), sizes_before, "la source doit rester intacte");
+        let name = source.file_name().expect("nom du dossier source");
+        assert!(!archive_root.join(name).exists(), "la cible créée doit être supprimée");
     }
 
     #[test]
