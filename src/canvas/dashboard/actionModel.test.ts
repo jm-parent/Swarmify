@@ -160,6 +160,54 @@ describe("buildDashboardActions", () => {
   });
 });
 
+describe("archivable (matrice de data-model.md)", () => {
+  function actionAvecPr(record: CorrectionRecord | undefined, prFermee = false): DashboardAction {
+    const corrections = new Map(record ? [["rev-1", record]] : []);
+    const [action] = buildDashboardActions([review(1000)], corrections, 10_000, () => prFermee);
+    return action;
+  }
+
+  it.each<[string, Partial<CorrectionRecord>, string]>([
+    ["terminée", { state: "terminée", updatedAt: 2000 }, "terminée"],
+    ["arrêtée", { state: "arrêtée" }, "en erreur"],
+    ["interrompue", { state: "interrompue" }, "en erreur"],
+  ])("rend archivable une correction %s affichée en %s", (_, overrides, statut) => {
+    const action = actionAvecPr(correction(overrides));
+
+    expect(action.status).toBe(statut);
+    expect(action.archivable).toBe(true);
+  });
+
+  it.each<[string, Partial<CorrectionRecord>]>([
+    ["terminée", { state: "terminée", updatedAt: 2000 }],
+    ["arrêtée", { state: "arrêtée" }],
+  ])("rend archivable une correction %s sur PR fermée", (_, overrides) => {
+    expect(actionAvecPr(correction(overrides), true).archivable).toBe(true);
+  });
+
+  it.each<[string, Partial<CorrectionRecord>]>([
+    ["en cours", { state: "en cours" }],
+    ["en attente", { state: "en attente" }],
+    ["alerte", { state: "alerte" }],
+  ])("ne rend pas archivable une correction %s", (_, overrides) => {
+    expect(actionAvecPr(correction(overrides)).archivable).toBe(false);
+  });
+
+  it.each<[string, Partial<CorrectionRecord>]>([
+    ["en cours", { state: "en cours" }],
+    ["en attente", { state: "en attente" }],
+  ])("ne rend pas archivable une correction %s sur PR fermée", (_, overrides) => {
+    const action = actionAvecPr(correction(overrides), true);
+
+    expect(action.status).toBe("PR fermée");
+    expect(action.archivable).toBe(false);
+  });
+
+  it("ne rend pas archivable une revue sans correction", () => {
+    expect(actionAvecPr(undefined).archivable).toBe(false);
+  });
+});
+
 describe("applyFilters", () => {
   const TOUS: DashboardFilters = { status: "all", repo: "all", group: "all" };
 
