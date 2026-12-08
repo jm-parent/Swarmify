@@ -4,7 +4,7 @@ import { dedupeGithubModules, parseBoard, parseBoardNodes, serializeBoard } from
 import type { BoardStore } from "./boardStore";
 import { errorMessage, imagesFolderFor, importImageAsset, joinImagePath } from "./images";
 import { useImportNotice } from "./ImportNotice";
-import { createReportCard, stackReportCards } from "./reports/reportOps";
+import { createReportCard, isRetiredReportNode, stackReportCards } from "./reports/reportOps";
 import type { BoardNode, ImageAsset, ReportContent, ReviewData } from "./types";
 
 const SAVE_DEBOUNCE_MS = 500;
@@ -43,7 +43,7 @@ export function withFolder(nodes: BoardNode[], folder: string): BoardNode[] {
 
 // Le masquage des cartes rapport et avancement se fait au rendu : les nœuds restent dans le store (décision 6 de research.md).
 export function hideRetiredReportNodes(nodes: BoardNode[]): BoardNode[] {
-  return nodes.filter((n) => n.type !== "pr-report" && n.type !== "pr-progress");
+  return nodes.filter((n) => !isRetiredReportNode(n));
 }
 
 // Sauvegarde chaque modification du board (débouncée). Le retour annule la sauvegarde en attente sans l'écrire.

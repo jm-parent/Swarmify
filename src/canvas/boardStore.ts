@@ -5,7 +5,7 @@ import type { NodeChangeset, XYPosition } from "@xyflow/react";
 import * as groupOps from "./groups/groupOps";
 import { layoutWorkspace } from "./groups/workspaceLayout";
 import { markFreshGroup } from "./animations/groupMotion";
-import { followReportCards, restackMeasuredReports } from "./reports/reportOps";
+import { followReportCards, isRetiredReportNode, restackMeasuredReports } from "./reports/reportOps";
 import { pickAgentName } from "./agentNames";
 import type { AgentPreset } from "./terminal/launch";
 import type { BoardNode, CardType, GithubKind, GithubRepo, GithubStateFilter, GroupRole, GroupTeamType, ImageAsset } from "./types";
@@ -451,7 +451,8 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     // Renvoie false, sans entrée d'historique, quand la disposition est déjà en place.
     reorganizeWorkspace: () => {
       const current = get().nodes;
-      const nodes = layoutWorkspace(current);
+      const laidOut = new Map(layoutWorkspace(current.filter((n) => !isRetiredReportNode(n))).map((n) => [n.id, n]));
+      const nodes = current.map((n) => laidOut.get(n.id) ?? n);
       if (nodes.every((n, i) => sameLayout(n, current[i]))) return false;
       get().checkpoint();
       set({ nodes });

@@ -131,6 +131,30 @@ describe("boardStore", () => {
     expect(getState().nodes[1].position).toEqual({ x: 900, y: 500 });
   });
 
+  it("réorganise sans tenir compte des cartes rapport masquées", () => {
+    const note = (id: string, position: { x: number; y: number }) => ({
+      id,
+      type: "note" as const,
+      position,
+      width: 300,
+      height: 200,
+      data: { title: id, status: "idle" as const, collapsed: false, body: "" },
+      selected: false,
+    });
+    const hidden = { ...note("r1", { x: 5000, y: 5000 }), type: "pr-report" } as unknown as BoardNode;
+
+    setState({ nodes: [note("n1", { x: 0, y: 0 }), note("n2", { x: 900, y: 500 })] });
+    getState().reorganizeWorkspace();
+    const alone = getState().nodes.map((n) => n.position);
+
+    setState({ nodes: [note("n1", { x: 0, y: 0 }), note("n2", { x: 900, y: 500 }), hidden] });
+    getState().reorganizeWorkspace();
+    const [a, b, r] = getState().nodes;
+
+    expect([a.position, b.position]).toEqual(alone);
+    expect(r.position).toEqual({ x: 5000, y: 5000 });
+  });
+
   it("ne réorganise pas un workspace déjà disposé", () => {
     getState().reorganizeWorkspace();
     const historyLength = getState().past.length;

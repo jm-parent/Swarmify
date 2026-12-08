@@ -107,6 +107,10 @@ export function restackReports(nodes: BoardNode[], groupId: string): BoardNode[]
   return nodes.map((n) => restacked.get(n.id) ?? n);
 }
 
+export function isRetiredReportNode(node: BoardNode): boolean {
+  return node.type === "pr-report" || node.type === "pr-progress";
+}
+
 // Ne recale que les groupes dont une carte de rapport a été mesurée à une autre hauteur.
 export function restackMeasuredReports(before: BoardNode[], after: BoardNode[]): BoardNode[] {
   const previousHeight = new Map(before.map((n) => [n.id, n.measured?.height]));
