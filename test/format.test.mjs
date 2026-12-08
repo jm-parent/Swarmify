@@ -14,6 +14,7 @@ test("formatCurrency throws RangeError for an unknown currency", () => {
 test("formatCurrency rejects inherited prototype keys as currencies", () => {
   assert.throws(() => formatCurrency(1, "toString"), RangeError);
   assert.throws(() => formatCurrency(1, "__proto__"), RangeError);
+  assert.throws(() => formatCurrency(1, "constructor"), RangeError);
 });
 
 test("formatCurrency does not print a minus sign for amounts rounding to zero", () => {
