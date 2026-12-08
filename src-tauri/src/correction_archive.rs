@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 const ARCHIVE_DIR_KEY: &str = "archive_dir";
@@ -20,6 +22,98 @@ pub(crate) fn resolve_archive_dir(
         Some(value) if !value.trim().is_empty() => Ok(PathBuf::from(value)),
         _ => Ok(desktop_dir.join(DEFAULT_ARCHIVE_DIRNAME)),
     }
+}
+
+pub(crate) fn archive_in(source: &Path, archive_root: &Path) -> Result<PathBuf, String> {
+    let name = source
+        .file_name()
+        .ok_or_else(|| format!("nom du dossier source invalide : {}", source.display()))?;
+    let target = archive_root.join(name);
+    fs::create_dir(&target)
+        .map_err(|e| format!("création de la cible {} impossible : {e}", target.display()))?;
+
+    let copy_and_verify = copy_tree(source, &target).and_then(|()| {
+        let expected = list_files(source)?;
+        let actual = list_files(&target)?;
+        if expected == actual {
+            Ok(())
+        } else {
+            Err("la copie ne correspond pas à la source (fichiers ou tailles différents)".to_string())
+        }
+    });
+    if let Err(e) = copy_and_verify {
+        return Err(match fs::remove_dir_all(&target) {
+            Ok(()) => e,
+            Err(cleanup) => format!(
+                "{e} ; suppression de la cible incomplète {} impossible : {cleanup}",
+                target.display()
+            ),
+        });
+    }
+
+    fs::remove_dir_all(source).map_err(|e| {
+        format!(
+            "archivage copié dans {} mais suppression de la source {} impossible : {e}",
+            target.display(),
+            source.display()
+        )
+    })?;
+    Ok(target)
+}
+
+fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
+    for entry in read_entries(source)? {
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if entry_is_dir(&entry, &from)? {
+            fs::create_dir(&to)
+                .map_err(|e| format!("création de {} impossible : {e}", to.display()))?;
+            copy_tree(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)
+                .map_err(|e| format!("copie de {} impossible : {e}", from.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn list_files(root: &Path) -> Result<BTreeMap<PathBuf, u64>, String> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, u64>) -> Result<(), String> {
+        for entry in read_entries(dir)? {
+            let path = entry.path();
+            if entry_is_dir(&entry, &path)? {
+                walk(root, &path, out)?;
+            } else {
+                let size = entry
+                    .metadata()
+                    .map_err(|e| format!("lecture de {} impossible : {e}", path.display()))?
+                    .len();
+                let relative = path
+                    .strip_prefix(root)
+                    .map_err(|e| e.to_string())?
+                    .to_path_buf();
+                out.insert(relative, size);
+            }
+        }
+        Ok(())
+    }
+    let mut out = BTreeMap::new();
+    walk(root, root, &mut out)?;
+    Ok(out)
+}
+
+fn read_entries(dir: &Path) -> Result<Vec<fs::DirEntry>, String> {
+    fs::read_dir(dir)
+        .map_err(|e| format!("lecture de {} impossible : {e}", dir.display()))?
+        .map(|entry| entry.map_err(|e| format!("lecture de {} impossible : {e}", dir.display())))
+        .collect()
+}
+
+fn entry_is_dir(entry: &fs::DirEntry, path: &Path) -> Result<bool, String> {
+    entry
+        .file_type()
+        .map(|t| t.is_dir())
+        .map_err(|e| format!("type de {} illisible : {e}", path.display()))
 }
 
 #[cfg(test)]
