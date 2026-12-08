@@ -8,7 +8,7 @@ import { toReportContent, type RawReport, type ReviewRecord } from "../persisten
 import { sessionForCard } from "../terminal/ptyBridge";
 import { awaitPtyQuiet, ptySubmitConfirmed } from "../terminal/submit";
 import type { FailedReviewer, ReviewData } from "../types";
-import { publishReviewCommentsAuto } from "./commentsApi";
+import { publishReviewCommentsAuto, publishReviewCommentsNow } from "./commentsApi";
 import { readCorrection } from "./correction/correctionApi";
 import type { ControlReviewOutcome } from "./correction/types";
 import { validatePlan } from "./planValidation";
@@ -352,6 +352,8 @@ async function finishControlReview(d: Dispatch) {
     await failControlReview(d, `Lecture des constats de la revue de contrôle impossible : ${errorMessage(err)}`);
     return;
   }
+  // Publication attendue avant l'issue : la résolution des fils et l'import du cycle suivant lisent leurs identifiants (FR-013).
+  await publishReviewCommentsNow(d.workspaceId, d.reviewId, reviewerNames(d)).catch(console.error);
   try {
     await recordControlOutcome(d, {
       verdict: blockingFindings === 0 ? "green" : "red",
@@ -362,8 +364,6 @@ async function finishControlReview(d: Dispatch) {
     await failControlReview(d, `Enregistrement de la revue de contrôle impossible : ${errorMessage(err)}`);
     return;
   }
-  // Publication des commentaires de contrôle en arrière-plan, après l'issue enregistrée (FR-013).
-  publishReviewCommentsAuto(d.workspaceId, d.reviewId, reviewerNames(d)).catch(console.error);
   try {
     await withRetry(
       () => invoke("record_review_outcome", { workspaceId: d.workspaceId, reviewId: d.reviewId, outcome: { state: "done" } }),

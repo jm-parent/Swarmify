@@ -825,7 +825,7 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
     expect(calls("record_control_review_outcome")).toHaveLength(2);
   });
 
-  it("une revue de contrôle publie ses commentaires après l'issue enregistrée, avec ses reviewers (FR-013)", async () => {
+  it("une revue de contrôle publie ses commentaires, attendus, avant d'enregistrer l'issue (FR-013)", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
     const controlId = `${reviewId}-control-1`;
     findingsPresent(["findings/securite.md"]);
@@ -839,11 +839,12 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
     await finishReviewers(store, controlId, ["securite"]);
     await poll();
 
-    expect(calls("publish_review_comments_auto")).toEqual([
-      ["publish_review_comments_auto", { workspaceId: WS, reviewId: controlId, knownReviewers: ["securite"] }],
+    expect(calls("publish_review_comments_now")).toEqual([
+      ["publish_review_comments_now", { workspaceId: WS, reviewId: controlId, knownReviewers: ["securite"] }],
     ]);
     const order = vi.mocked(invoke).mock.calls.map(([name]) => name);
-    expect(order.indexOf("publish_review_comments_auto")).toBeGreaterThan(order.indexOf("record_control_review_outcome"));
+    expect(order.indexOf("publish_review_comments_now")).toBeGreaterThan(-1);
+    expect(order.indexOf("publish_review_comments_now")).toBeLessThan(order.indexOf("record_control_review_outcome"));
   });
 });
 

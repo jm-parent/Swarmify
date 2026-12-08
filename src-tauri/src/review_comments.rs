@@ -1071,6 +1071,46 @@ fn pending_ids(view: &ReviewCommentsView) -> Vec<String> {
         .collect()
 }
 
+fn publish_each(
+    app: &AppHandle,
+    workspace_id: &str,
+    review_id: &str,
+    known: &[String],
+    ids: Vec<String>,
+) {
+    for id in ids {
+        if let Err(err) = publish_with_gh_retry(app, workspace_id, review_id, known, &id) {
+            eprintln!("publication impossible pour {id} : {err}");
+        }
+    }
+}
+
+/// Publication synchrone des propositions `en attente`. Rend la main une fois toutes tentées : la
+/// résolution des fils et l'import du cycle suivant lisent les identifiants publiés (FR-013).
+#[tauri::command]
+pub async fn publish_review_comments_now(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    known_reviewers: Vec<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let locks = app.state::<ReviewLocks>();
+        let view = read_review_comments_in(&locks, &review_id, &dir, &known_reviewers)?;
+        publish_each(
+            &app,
+            &workspace_id,
+            &review_id,
+            &known_reviewers,
+            pending_ids(&view),
+        );
+        Ok(())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 /// Fin de review : publie sur GitHub les propositions `en attente`, en tâche de fond. Les rejetées,
 /// publiées, en cours et en échec ne sont jamais renvoyées automatiquement.
 #[tauri::command]
@@ -1089,17 +1129,7 @@ pub fn publish_review_comments_auto(
     }
     let handle = app.clone();
     std::thread::spawn(move || {
-        for id in ids {
-            if let Err(err) = publish_with_gh_retry(
-                &handle,
-                &workspace_id,
-                &review_id,
-                &known_reviewers,
-                &id,
-            ) {
-                eprintln!("publication automatique impossible pour {id} : {err}");
-            }
-        }
+        publish_each(&handle, &workspace_id, &review_id, &known_reviewers, ids)
     });
     Ok(())
 }
