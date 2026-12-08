@@ -686,7 +686,18 @@ async function finishReviewers(store: ReturnType<typeof setup>["store"], reviewI
 }
 
 describe("startReviewDispatch : revue de contrôle (T029)", () => {
-  const target = { workspaceId: WS, worktree: "C:\\wt\\correction", branch: "swarmify/correction-c1", retryDelayMs: RETRY_DELAY_MS };
+  const target = { workspaceId: WS, worktree: "C:\\wt\\correction", branch: "swarmify/correction-c1", headSha: "abc1234def", retryDelayMs: RETRY_DELAY_MS };
+
+  it("le brief de contrôle nomme le commit à relire et le worktree, pas la branche principale", async () => {
+    const { reviewId } = setup();
+
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: `${reviewId}-control-1` });
+
+    const line = sent().find((s) => s.includes("Revue de contrôle"));
+    expect(line).toContain("abc1234def");
+    expect(line).toContain(target.worktree);
+    expect(line).toContain("Ne lis jamais la branche principale");
+  });
 
   it.each([
     [0, "green"],

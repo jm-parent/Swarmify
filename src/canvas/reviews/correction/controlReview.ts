@@ -29,6 +29,7 @@ async function launch(payload: ControlReviewPayload) {
     reviewId: payload.controlReviewId,
     worktree: payload.worktree,
     branch: payload.branch,
+    headSha: payload.headSha,
     retryDelayMs: payload.retryDelayMs,
   };
   try {

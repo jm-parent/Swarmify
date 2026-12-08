@@ -48,6 +48,7 @@ describe("startControlReviewDispatch", () => {
         reviewId: "r1-control-1",
         worktree: payload.worktree,
         branch: payload.branch,
+        headSha: payload.headSha,
         retryDelayMs: 2000,
       }),
     );

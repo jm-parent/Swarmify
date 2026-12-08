@@ -39,6 +39,8 @@ export interface ControlTarget {
   reviewId: string;
   worktree: string;
   branch: string;
+  // Commit corrigé à relire : la tête de la branche corrigée au moment de la revue.
+  headSha: string;
   retryDelayMs: number;
 }
 
@@ -72,8 +74,11 @@ export async function reviewFolder(workspaceId: string, reviewId: string): Promi
 
 function planRequest(d: Dispatch): string {
   const { owner, repo, number } = d.prRef;
+  const reviewerShell = d.control
+    ? "Les reviewers de contrôle n'ont que git en lecture (diff, log, show, rev-parse) et lisent le worktree."
+    : "Les reviewers n'ont pas le shell : ils lisent pr.md, pr.diff et le worktree.";
   const context = d.control
-    ? `Revue de contrôle ${d.reviewId} de la branche corrigée ${d.control.branch}, issue de la review ${d.sourceReviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Lis en lecture seule le worktree ${d.control.worktree} : c'est le code corrigé à reviewer.`
+    ? `Revue de contrôle ${d.reviewId} de la branche corrigée ${d.control.branch}, issue de la review ${d.sourceReviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Le commit à relire est ${d.control.headSha}. Lis en lecture seule le worktree ${d.control.worktree}, qui doit être sur ce commit (git -C <worktree> rev-parse HEAD) : c'est le code corrigé à reviewer. Ne lis jamais la branche principale.`
     : `Review ${d.reviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Lis ${d.folder}${d.sep}pr.md (titre, description, stats) et ${d.folder}${d.sep}pr.diff (diff complet) ; le worktree en lecture seule ${d.folder}${d.sep}worktree sert à lire le code complet.`;
   const controlFils = d.control
     ? [`${d.folder}${d.sep}fils-a-verifier.json liste les fils à vérifier (constatId, path, line, reponse). Chaque brief doit demander au reviewer de vérifier, dans le worktree, si la correction de chaque constatId est présente, et de le consigner dans son findings.`]
@@ -84,7 +89,7 @@ function planRequest(d: Dispatch): string {
     `les dossiers briefs/ et findings/ existent déjà : n'en crée aucun. Écris chaque fichier directement sous son nom final avec l'outil d'écriture, sans shell ni fichier temporaire ; un brief existant n'est jamais réécrit.`,
     `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
     `Swarmify crée les reviewers à partir de ton plan : ce sont eux qui lisent le code et font la revue, chacun sur un axe précis décrit dans son brief, et chacun écrit son constat dans ${d.folder}${d.sep}findings${d.sep}<reviewer>.md.`,
-    `Les reviewers n'ont pas le shell : ils lisent ${d.control ? "le worktree" : "pr.md, pr.diff et le worktree"}. Ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
+    `${reviewerShell} Ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
     ...controlFils,
   ].join(" ");
 }

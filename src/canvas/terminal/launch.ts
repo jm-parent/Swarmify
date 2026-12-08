@@ -28,7 +28,7 @@ export interface OrchestratorScope {
 // Les règles --deny-tool l'emportent sur les --allow-tool : le dépôt et le worktree restent en lecture seule.
 // --autopilot et --allow-all-paths évitent toute question à l'utilisateur ; les deny ferment l'écriture hors dossier de revue.
 // Les règles write(chemin) ne couvrent pas les commandes shell : un git commit du dev n'est pas bloqué par le deny du dépôt.
-// Hors dev, aucun refus shell global : il annulerait les autorisations git diff/log. En autopilote, le reste du shell est refusé faute d'autorisation.
+// Hors dev, aucun refus shell global : il annulerait les autorisations git diff/log/show/rev-parse. En autopilote, le reste du shell est refusé faute d'autorisation.
 function copilotScopeFlags(scope: OrchestratorScope): string {
   const { reviewFolder, repoFolder, shell } = scope;
   return [
@@ -42,7 +42,12 @@ function copilotScopeFlags(scope: OrchestratorScope): string {
     `--deny-tool="write(${reviewFolder}\\worktree\\**)"`,
     ...(shell
       ? ["--allow-tool=shell", `--deny-tool="shell(git push)"`]
-      : [`--allow-tool="shell(git diff:*)"`, `--allow-tool="shell(git log:*)"`]),
+      : [
+          `--allow-tool="shell(git diff:*)"`,
+          `--allow-tool="shell(git log:*)"`,
+          `--allow-tool="shell(git show:*)"`,
+          `--allow-tool="shell(git rev-parse:*)"`,
+        ]),
   ].join(" ");
 }
 
