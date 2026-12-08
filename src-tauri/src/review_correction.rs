@@ -24,7 +24,8 @@ use crate::review_dispatch::{
 };
 use crate::review_merge::{
     MergeDecision, MergeGate, StepOutcome, StopReason, ThreadFailure, ThreadStep, rebase_onto,
-    reply_task_threads, resolve_corrected_threads, run_step, sensitive_files, should_merge, verify,
+    reply_task_threads, resolve_corrected_threads, resolve_validated_threads, run_step,
+    sensitive_files, should_merge, verify,
 };
 use crate::reviews::{
     PrRef, Severity, is_valid_reviewer_name, read_review_record, review_dir,
@@ -2047,6 +2048,56 @@ fn reply_task_threads_in(
     Ok(())
 }
 
+/// Résout les fils que la revue de contrôle a validés (FR-021), sous le verrou de la PR. Un fil qui échoue reste ouvert
+/// et devient un blocage visible : à ce stade la correction ne peut plus être reprise, donc aucune décision n'est ouverte.
+fn resolve_validated_threads_in(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    control: &Path,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl Fn(&Alerte) -> Result<(), String>,
+) -> Result<(), String> {
+    let Some(pr) = read_pr_ref(dir) else {
+        return Ok(());
+    };
+    let record = read_correction_in(dir)?
+        .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+    let blocages: Vec<Alerte> = match read_validated_constats(control) {
+        Ok(validated) => resolve_validated_threads(&pr, &record.triage, &validated)
+            .iter()
+            .map(|failure| thread_blocage(failure, None))
+            .collect(),
+        Err(reason) => vec![Alerte {
+            kind: AlerteKind::Blocage,
+            message: format!("Fils de revue non résolus après le contrôle : {reason}."),
+            agent: None,
+            question: None,
+            options: Vec::new(),
+            reponse: None,
+            id: None,
+        }],
+    };
+    if blocages.is_empty() {
+        return Ok(());
+    }
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    let updated = with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut current = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        current.alertes.extend(blocages.iter().cloned());
+        current.updated_at = now_ms();
+        write_correction_record(dir, &current)?;
+        Ok(current)
+    })??;
+    log_emit_failure("correction", emit_updated(&updated));
+    for alerte in &blocages {
+        log_emit_failure("alerte", emit_alert(alerte));
+    }
+    Ok(())
+}
+
 /// Un fil resté ouvert après le push d'un dev ouvre une décision à l'orchestrateur, qui décide de la suite.
 /// Si la décision est impossible (correction hors cours, décision déjà ouverte), le fil reste un blocage visible.
 fn open_thread_alertes(
@@ -3974,6 +4025,20 @@ pub async fn record_control_review_outcome(
             outcome,
             &emit_updated,
         )?;
+        if fresh {
+            let control = PathBuf::from(&gated.review_folder);
+            if let Err(err) = resolve_validated_threads_in(
+                &dir,
+                &workspace_id,
+                &review_id,
+                &locks,
+                &control,
+                &emit_updated,
+                &emit_alert,
+            ) {
+                eprintln!("fils de revue non résolus : {err}");
+            }
+        }
         if !fresh && !is_still_gated(&record, &gated) {
             return Ok(record);
         }

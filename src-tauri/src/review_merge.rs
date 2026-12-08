@@ -816,6 +816,54 @@ pub fn reply_threads(
     failures
 }
 
+/// Pour chaque fil ouvert : résolution seule, sans réponse (la réponse est posée au push du dev).
+/// Un fil déjà résolu est ignoré. Un fil en échec n'arrête pas les autres. Renvoie un échec par fil en panne (FR-022).
+pub fn resolve_threads(
+    targets: &[ThreadTarget],
+    lookup: impl Fn(&ThreadTarget) -> Result<Option<ReviewThread>, String>,
+    resolve: impl Fn(&str) -> Result<(), String>,
+    pause: impl Fn(u64),
+) -> Vec<ThreadFailure> {
+    let mut failures = Vec::new();
+    for target in targets {
+        let thread = match open_thread(target, &lookup) {
+            Ok(Some(thread)) => thread,
+            Ok(None) => continue,
+            Err(failure) => {
+                failures.push(failure);
+                continue;
+            }
+        };
+        if let Err(reason) = with_three_attempts(|| resolve(&thread.id), &pause) {
+            failures.push(target.failure(ThreadStep::Resolve, reason));
+        }
+    }
+    failures
+}
+
+/// Résout les fils des constats corrigés que la revue de contrôle a validés (`fils.json`).
+pub fn resolve_validated_threads(
+    pr: &PrRef,
+    triage: &[Constat],
+    validated: &[String],
+) -> Vec<ThreadFailure> {
+    let targets = validated_thread_targets(triage, validated);
+    resolve_threads(
+        &targets,
+        |target| find_review_thread(pr, &target.comment_id),
+        resolve_review_thread,
+        |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+    )
+}
+
+/// Fils des constats corrigés que le contrôle a validés. Les autres restent ouverts.
+pub fn validated_thread_targets(triage: &[Constat], validated: &[String]) -> Vec<ThreadTarget> {
+    corrected_threads(triage)
+        .into_iter()
+        .filter(|target| validated.contains(&target.constat_id))
+        .collect()
+}
+
 /// Traite les fils des constats corrigés (réponse du dev) et écartés (justification) après une fusion réussie,
 /// avec les appels gh réels (T049).
 pub fn resolve_corrected_threads(
@@ -1896,5 +1944,54 @@ deleted file mode 100644\n\
         );
         assert_eq!(targets[0].reply, "[dev: dev-1] Ajout de la borne.");
         assert_eq!(targets[1].reply, format!("[dev: dev-1] {THREAD_REPLY}"));
+    }
+
+    #[test]
+    fn resolve_threads_resolves_each_open_thread_without_replying() {
+        let resolved = RefCell::new(Vec::new());
+        let failures = resolve_threads(
+            &[target("c1", "101")],
+            |_| Ok(Some(thread("T1", false))),
+            |thread_id| {
+                resolved.borrow_mut().push(thread_id.to_string());
+                Ok(())
+            },
+            |_| {},
+        );
+
+        assert!(failures.is_empty());
+        assert_eq!(resolved.into_inner(), vec!["T1".to_string()]);
+    }
+
+    #[test]
+    fn resolve_threads_leaves_an_already_resolved_thread_alone() {
+        let resolves = Cell::new(0);
+        let failures = resolve_threads(
+            &[target("c1", "101")],
+            |_| Ok(Some(thread("T1", true))),
+            |_| {
+                resolves.set(resolves.get() + 1);
+                Ok(())
+            },
+            |_| {},
+        );
+
+        assert!(failures.is_empty());
+        assert_eq!(resolves.get(), 0);
+    }
+
+    #[test]
+    fn validated_thread_targets_keep_only_the_constats_the_control_validated() {
+        let triage = vec![
+            constat("c1", ConstatStatus::Fixed, Some("101")),
+            constat("c2", ConstatStatus::Fixed, Some("102")),
+            constat("c3", ConstatStatus::Rejected, Some("103")),
+        ];
+        let validated = vec!["c1".to_string(), "c3".to_string()];
+
+        assert_eq!(
+            validated_thread_targets(&triage, &validated),
+            vec![target("c1", "101")]
+        );
     }
 }
