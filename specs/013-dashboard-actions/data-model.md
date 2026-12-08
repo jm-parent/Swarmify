@@ -13,7 +13,7 @@ Source : [reviews.rs](../../src-tauri/src/reviews.rs):57-70.
 | Champ | Type | Usage dans le tableau de bord |
 |---|---|---|
 | `reviewId` | string | Clé de l'action |
-| `groupId` | string | Filtre groupe |
+| `groupId` | string | Filtre groupe de canvas |
 | `prRef` | `{owner, repo, number}` | PR, dépôt, lien GitHub |
 | `state` | `running \| done \| error` | État de la review |
 | `startedAt` | number (ms) | Heure de début |
@@ -42,7 +42,7 @@ Source : [types.ts](../../src/canvas/reviews/correction/types.ts), `CorrectionRe
 ### Ajout : `mergeOutcome` (Rust et TypeScript)
 
 - Champ optionnel `mergeOutcome` dans `CorrectionRecord` (Rust, avec `#[serde(default)]`), miroir TypeScript optionnel.
-- Valeurs : `merged`, `refused`, `failed`, plus la cause textuelle quand elle existe. Les valeurs exactes sont tirées de `MergeDecision` ([review_merge.rs](../../src-tauri/src/review_merge.rs):52) à l'implémentation.
+- Forme retenue : `mergeOutcome: { result: "merged" | "refused" | "failed", reason?: string }`, avec `result` tiré de `MergeDecision` ([review_merge.rs](../../src-tauri/src/review_merge.rs):52) et `reason` (`stop_phrase`) quand il existe. Écriture dans le flux de merge de [review_correction.rs](../../src-tauri/src/review_correction.rs) (branche `GateStep::Decide`).
 - Absent tant que le merge n'a pas tourné. Les enregistrements antérieurs restent valides.
 
 ## Vue calculée : `DashboardAction`
@@ -59,7 +59,7 @@ Construite par une fonction pure à partir de `ReviewRecord` et de `CorrectionRe
 | `step` | string | Libellé de l'étape courante. `En attente de démarrage` si inconnue (edge case) |
 | `startedAt` | number? | `ReviewRecord.startedAt`, sinon `CorrectionRecord.createdAt` |
 | `endedAt` | number? | `CorrectionRecord.updatedAt` quand terminée. Sinon absent |
-| `durationMs` | number? | `(endedAt ?? now) - startedAt`. Négatif ignoré (null) |
+| `durationMs` | number? | `now - startedAt` si en cours ; `endedAt - startedAt` si terminée avec `endedAt` ; sinon `null` (affiché « — »). Négatif → `null` |
 | `verdict` | `green \| red`? | `controlReview.outcome.verdict` |
 | `constats` | `{ bloquant, majeur, mineur, information }` par statut | Compté depuis `triage` |
 | `cycles` | `{ used: number, max: 2 }` | `cycles` et constante `max` |
@@ -93,4 +93,4 @@ Le libellé de l'étape s'obtient en parcourant `tasks` (dev), `controlReview.st
 - `cycles.used` est borné : `0 <= used <= 2`. Au-delà, afficher la valeur brute et ne pas la corriger.
 - `durationMs` négatif est rejeté (null), comme les durées invalides de `tool_executions`.
 - Un constat sans `severity` est affiché comme `information`.
-- Un enregistrement de correction illisible ne fait pas disparaître l'action : elle reste, marquée « détail indisponible ».
+- Un enregistrement de correction illisible ne fait pas disparaître l'action : elle reste, marquée « rapport indisponible ».

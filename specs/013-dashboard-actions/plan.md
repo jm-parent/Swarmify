@@ -24,7 +24,7 @@ Approche technique (détail dans [research.md](./research.md)) : aucune nouvelle
 
 **Storage**: aucun nouveau stockage. Lecture des enregistrements de review et de correction existants ; `mergeOutcome` ajouté au `CorrectionRecord` existant.
 
-**Testing**: vitest 5 + jsdom 31 (`npm test`) pour le modèle, le store, le panneau et les animations ; `cargo test` pour `mergeOutcome`.
+**Testing**: vitest 5 + jsdom 31 (`npm test`) : tests ciblés du modèle (`actionModel.test.ts`), du panneau (`DashboardPanel.test.tsx`) et de `hideRetiredReportNodes` ; pas de test d'animation ni de store, conformément à la politique de tests du dépôt ; `cargo test` pour `mergeOutcome`.
 
 **Target Platform**: application de bureau Tauri (Windows en priorité).
 
@@ -44,7 +44,7 @@ Approche technique (détail dans [research.md](./research.md)) : aucune nouvelle
 - **Calibrage** : PASS. Plus de 2 h et multi-composants (panneau, persistance, retrait des cartes, Rust) : cadre complet appliqué.
 - **Brainstorming et writing-plans Superpowers** (principe 2) : PASS. Aucun de ces skills n'est utilisé ; le plan est produit par `/speckit-plan`.
 - **Exécution** (principes 3 et 4) : PASS. L'exécution passera par `subagent-driven-development` ou `executing-plans` sur `tasks.md`, sans `/speckit-implement`.
-- **La spec suit le code** (principe 5) : PASS. Les décisions de [research.md](./research.md) sont ancrées dans le code (`ReviewRecord.started_at`, `list_review_reports`, `CorrectionRecord.createdAt/updatedAt`). Trois points restent à vérifier avant les tâches : la forme de `read_review_thread_counts` (`review_correction.rs:4439`), le point d'écriture de `mergeOutcome`, et la fin d'une review sans correction. Ils sont listés en fin de research.md.
+- **La spec suit le code** (principe 5) : PASS. Les décisions de [research.md](./research.md) sont ancrées dans le code (`ReviewRecord.started_at`, `list_review_reports`, `CorrectionRecord.createdAt/updatedAt`). Les trois points ouverts sont tranchés avant les tâches : forme de `read_review_thread_counts` (`review_comments.rs:1290`, tâche T019), point d'écriture de `mergeOutcome` (`review_correction.rs`, branche `GateStep::Decide`, tâche T004) et fin d'une review sans correction (`durationMs` nul, tâche T007).
 - **Passe front impeccable** (section « Passe front ») : planifiée. Elle aura lieu après l'exécution et avant la revue de code.
 
 Résultat : aucune violation, pas de justification à consigner.
@@ -84,8 +84,7 @@ src/canvas/Board.tsx                        # MODIFIÉ : entrée « Tableau de b
 src/canvas/persistence.ts                   # MODIFIÉ : plus de création ni de réajout de cartes rapport/avancement (addReportCards, pruneProgressCards, readNewReports, attachReviewDiscovery)
 src/canvas/supervision/useCorrectionRecords.ts  # MODIFIÉ : suivi généralisé à toutes les reviews du workspace, plus seulement celles des cartes
 src/canvas/reviews/correction/types.ts      # MODIFIÉ : champ optionnel mergeOutcome sur CorrectionRecord
-src-tauri/src/review_correction.rs          # MODIFIÉ : champ mergeOutcome (Option) sur CorrectionRecord, sérialisation camelCase
-src-tauri/src/review_merge.rs               # MODIFIÉ : écriture de mergeOutcome au moment du merge (point exact à confirmer)
+src-tauri/src/review_correction.rs          # MODIFIÉ : champ mergeOutcome (Option) sur CorrectionRecord, écrit dans le flux de merge (GateStep::Decide), sérialisation camelCase
 
 # SUPPRIMÉ (FR-011)
 src/canvas/reports/PrReportCard.tsx

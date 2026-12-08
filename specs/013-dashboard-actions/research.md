@@ -15,18 +15,19 @@ Date : 2026-12-08. Entrée : [spec.md](./spec.md). Décisions utilisateur tranch
 
 - **Decision** : réutiliser les événements `correction://updated`, `correction://alert` et `correction://control-review` ([types.ts](../../src/canvas/reviews/correction/types.ts)) pour les corrections. Pour l'état des reviews, reprendre le cadencement de `REVIEW_POLL_MS = 2000` ([persistence.ts](../../src/canvas/persistence.ts)).
 - Le polling ne tourne que lorsque le panneau est ouvert.
+- **Décision utilisateur** : on accepte le fan-out de 2 s (un `read_correction` par review active). On mesure après implémentation, sans optimiser avant.
 - **Alternative rejetée** : un nouvel événement Rust pour les reviews. Cela ajoute une surface d'IPC pour un gain nul par rapport à 2 s.
 
 ## 3. Progression GitHub (FR-004)
 
 - **Decision** : utiliser `read_review_thread_counts` ([review_correction.rs](../../src-tauri/src/review_correction.rs):4439) et `read_review_blocking_count` (même fichier, ligne 4428).
-- **À vérifier à l'implémentation** : la forme exacte de la réponse de `read_review_thread_counts`. Elle n'a pas été lue en entier.
+- **Forme vérifiée** : `ReviewThreadCounts { comments, replies, resolved }` ([review_comments.rs](../../src-tauri/src/review_comments.rs):1274). Calcul dans `review_thread_counts_with` (l.1290–1316). `enAttente = comments - resolved` n'est exact que si chaque commentaire publié retrouve son fil (voir T019).
 - **Alternative rejetée** : `read_review_comments` ([review_comments.rs](../../src-tauri/src/review_comments.rs):651). Plus lourd, et il faut le lire à chaque tick.
 
 ## 4. Résultat du merge (FR-003) : décision utilisateur
 
 - Constat : aucun champ de merge n'est persisté. `MergeDecision` ([review_merge.rs](../../src-tauri/src/review_merge.rs):52) n'existe qu'en mémoire.
-- **Decision (choix utilisateur)** : ajouter un champ optionnel `mergeOutcome` dans `CorrectionRecord` côté Rust, avec `serde(default)` pour rester compatible avec les fichiers existants. Il est écrit à la fin du merge et lu via `read_correction`.
+- **Decision (choix utilisateur)** : ajouter un champ optionnel `mergeOutcome` dans `CorrectionRecord` côté Rust, avec `serde(default)` pour rester compatible avec les fichiers existants. Forme : `{ result: merged | refused | failed, reason? }`. Le champ `reason` (cause textuelle) est retenu par l'utilisateur. Il est écrit dans la branche `GateStep::Decide` de [review_correction.rs](../../src-tauri/src/review_correction.rs) et lu via `read_correction`.
 - Couverture : un test Rust d'aller-retour sérialisation et un test de lecture d'un enregistrement sans le champ.
 
 ## 5. Hébergement du panneau (FR-001, FR-013)
@@ -70,8 +71,19 @@ Date : 2026-12-08. Entrée : [spec.md](./spec.md). Décisions utilisateur tranch
 - **Decision** : option A de la maquette. Panneau latéral à droite du canvas. Actions en cours en tête, historique en dessous, filtres par état et par dépôt en haut, détail dépliable (constats, cycles, fils). Les erreurs sont affichées dans la ligne, pas seulement dans le détail.
 - **Rejeté** : option B (colonnes par étape, défilement horizontal gênant pour l'historique long) et option C (regroupement par PR, réservé à un écran dédié). La timeline de l'option C peut être reprise dans le détail.
 
-## Points restant ouverts pour l'implémentation
+## 12. Rafraîchissement sans perte d'état (FR-007) : décision utilisateur
 
-- Forme de `read_review_thread_counts` (voir 3).
-- Écriture exacte de `mergeOutcome` dans le flux de merge (voir 4).
-- Heure de fin d'une review sans correction (voir 10).
+- **Decision** : la sélection, les filtres et la position de défilement sont conservés lors des mises à jour en direct. Tâche T043.
+
+## 13. Regroupement par PR (FR-008) : décision utilisateur
+
+- **Decision (choix utilisateur, contre la recommandation)** : le regroupement par PR est livré dans la v1. Les actions parallèles d'une même PR apparaissent sous un en-tête commun, triées par heure de début. Tâche T044. Cela ajoute du travail par rapport au périmètre initial.
+
+## Points résolus lors de /speckit-analyze
+
+- Forme de `read_review_thread_counts` : vérifiée (voir 3).
+- Écriture de `mergeOutcome` : dans `GateStep::Decide` de `review_correction.rs` (voir 4).
+
+## Point restant ouvert pour l'implémentation
+
+- Heure de fin d'une review sans correction (voir 10). Aujourd'hui aucune n'est persistée ; affichage « — » en attendant.

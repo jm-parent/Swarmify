@@ -46,7 +46,7 @@ L'utilisateur sélectionne une action, en cours ou terminée, et ouvre son déta
 
 ### User Story 3 - Consulter l'historique des actions réalisées (Priority: P2)
 
-L'utilisateur parcourt la liste des actions terminées, triées par date de fin, avec le verdict, le nombre de constats, le résultat du merge et la durée. Il peut filtrer par état (en cours, terminé, en erreur) et par dépôt ou groupe.
+L'utilisateur parcourt la liste des actions terminées, triées par date de fin, avec le verdict, le nombre de constats, le résultat du merge et la durée. Il peut filtrer par état (en cours, terminé, en erreur), par dépôt et par groupe de canvas.
 
 **Why this priority**: l'utilisateur veut suivre ce qui a été fait sur l'ensemble des PR, pas seulement la session en cours.
 
@@ -79,7 +79,7 @@ Les cartes « Rapport PR » et « Avancement PR » ne sont plus créées ni affi
 
 - Une action est en cours sans étape connue (démarrage en cours) : afficher « En attente de démarrage », pas une étape vide.
 - Une PR est supprimée ou fermée pendant une action : l'action reste visible avec un statut « PR fermée » et ne bloque pas l'affichage.
-- Plusieurs actions en parallèle sur la même PR : elles sont listées séparément, regroupées par PR.
+- Plusieurs actions en parallèle sur la même PR : elles restent listées séparément, sous un en-tête commun à la PR, ordonnées par heure de début.
 - Perte de connexion à GitHub pendant l'affichage de la progression : afficher la dernière valeur connue avec son horodatage, sans effacer la carte.
 - Données incomplètes d'une ancienne review (rapport absent) : afficher l'action avec la mention « rapport indisponible », sans erreur d'affichage.
 - Animations désactivées par l'utilisateur (réduction des mouvements) : l'interface reste utilisable et les états changent sans animation.
@@ -96,7 +96,7 @@ Les cartes « Rapport PR » et « Avancement PR » ne sont plus créées ni affi
 - **FR-005**: Le tableau de bord DOIT permettre d'ouvrir le détail d'une action (en cours ou terminée) : constats avec sévérité, fichier et statut, décisions prises, cycles, fils résolus et en attente, erreurs éventuelles.
 - **FR-006**: Depuis chaque action, l'utilisateur DOIT pouvoir ouvrir en un clic la PR et les commentaires GitHub associés dans le navigateur.
 - **FR-007**: Les états en cours DOIVENT se mettre à jour sans action de l'utilisateur, sans perdre la sélection, le filtre actif ni la position de défilement.
-- **FR-008**: Le tableau de bord DOIT permettre de filtrer par état (en cours, terminé, en erreur) et par dépôt ou groupe.
+- **FR-008**: Le tableau de bord DOIT permettre de filtrer par état (en cours, terminé, en erreur), par dépôt et par groupe de canvas.
 - **FR-009**: Les erreurs d'une action DOIVENT être visibles dans la liste avec un message compréhensible, pas seulement dans le détail.
 - **FR-010**: Les apparitions, changements d'étape et ouvertures de détail DOIVENT être animés de façon fluide ; la bibliothèque d'animation retenue est anime.js. Les animations DOIVENT respecter le réglage de réduction des mouvements déjà présent dans l'application.
 - **FR-011**: Les cartes « Rapport PR » et « Avancement PR » NE DOIVENT plus être créées ni affichées sur le canvas, y compris sur les canvas existants.
@@ -106,7 +106,7 @@ Les cartes « Rapport PR » et « Avancement PR » ne sont plus créées ni affi
 
 ### Key Entities *(include if feature involves data)*
 
-- **Action PR**: une exécution sur une PR, de type review, correction, contrôle ou merge. Attributs : type, PR, groupe, état (en attente, en cours, terminée, en erreur), étape courante, heure de début, heure de fin, message d'erreur éventuel.
+- **Action PR**: une exécution sur une PR, de type review, correction, contrôle ou merge. Attributs : type, PR, groupe (groupe de canvas, `groupId`), état (en attente, en cours, terminée, en erreur), étape courante, heure de début, heure de fin, message d'erreur éventuel.
 - **Progression PR**: l'avancement côté GitHub d'une PR : commentaires publiés, réponses postées, fils résolus, horodatage de la dernière lecture.
 - **Constat**: un point relevé par une review. Attributs : sévérité, fichier, ligne, statut (corrigé, écarté, en attente).
 - **Cycle de correction**: une passe de correction suivie d'un contrôle. Attributs : numéro, résultat, date. Limité à deux cycles par review.
