@@ -1,0 +1,34 @@
+import { create } from "zustand";
+import type { DashboardAction, DashboardActionStatus } from "./actionModel";
+
+export interface DashboardFilters {
+  status: DashboardActionStatus | "all";
+  repo: string | "all";
+}
+
+export interface DashboardState {
+  open: boolean;
+  selectedKey: string | null;
+  filters: DashboardFilters;
+  actions: DashboardAction[];
+  setOpen: (open: boolean) => void;
+  select: (key: string | null) => void;
+  setFilters: (filters: Partial<DashboardFilters>) => void;
+  setActions: (actions: DashboardAction[]) => void;
+}
+
+export const useDashboardStore = create<DashboardState>()((set, get) => ({
+  open: false,
+  selectedKey: null,
+  filters: { status: "all", repo: "all" },
+  actions: [],
+  setOpen: (open) => set({ open }),
+  select: (key) => set({ selectedKey: key }),
+  setFilters: (filters) => set({ filters: { ...get().filters, ...filters } }),
+  // La sélection survit à une mise à jour live tant que son action existe encore ; sinon elle est effacée.
+  setActions: (actions) => {
+    const { selectedKey } = get();
+    const stillPresent = selectedKey !== null && actions.some((action) => action.key === selectedKey);
+    set({ actions, selectedKey: stillPresent ? selectedKey : null });
+  },
+}));
