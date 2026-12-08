@@ -24,7 +24,7 @@ use crate::review_dispatch::{
 };
 use crate::review_merge::{
     MergeDecision, MergeGate, StepOutcome, StopReason, ThreadFailure, ThreadStep, rebase_onto,
-    resolve_corrected_threads, resolve_task_threads, run_step, sensitive_files, should_merge, verify,
+    reply_task_threads, resolve_corrected_threads, run_step, sensitive_files, should_merge, verify,
 };
 use crate::reviews::{
     PrRef, Severity, is_valid_reviewer_name, read_review_record, review_dir,
@@ -2008,9 +2008,9 @@ fn verify_task_commit_pushed(dir: &Path, workspace_root: &Path, sha: &str) -> Re
     }
 }
 
-/// Résout les fils des constats d'une tâche dès son push vérifié. Un fil qui échoue ne stoppe pas la correction :
-/// il reste ouvert, l'orchestrateur en est saisi par décision, et la fusion le reprend.
-fn resolve_task_threads_in(
+/// Pose la réponse du dev dans les fils d'une tâche dès son push vérifié, sans les résoudre. Un fil qui échoue ne stoppe pas
+/// la correction : il reste ouvert, l'orchestrateur en est saisi par décision, et la revue de contrôle le reprend.
+fn reply_task_threads_in(
     dir: &Path,
     workspace_id: &str,
     review_id: &str,
@@ -2026,7 +2026,7 @@ fn resolve_task_threads_in(
     let Some(task) = record.tasks.iter().find(|task| task.id == result.task_id) else {
         return Ok(());
     };
-    let failures = resolve_task_threads(&pr, &record.triage, &task.constat_ids);
+    let failures = reply_task_threads(&pr, &record.triage, &task.constat_ids, &task.agent);
     if failures.is_empty() {
         return Ok(());
     }
@@ -3994,7 +3994,7 @@ pub async fn record_task_result(
         if result.state == TaskState::Done {
             log_emit_failure(
                 "résolution des fils",
-                resolve_task_threads_in(
+                reply_task_threads_in(
                     &dir,
                     &workspace_id,
                     &review_id,

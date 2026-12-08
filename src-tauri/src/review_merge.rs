@@ -734,6 +734,31 @@ fn with_three_attempts(
     result
 }
 
+impl ThreadTarget {
+    fn failure(&self, step: ThreadStep, reason: String) -> ThreadFailure {
+        ThreadFailure {
+            constat_id: self.constat_id.clone(),
+            path: self.path.clone(),
+            line: self.line,
+            step,
+            reason,
+        }
+    }
+}
+
+/// Fil ouvert du constat, ou `None` s'il est déjà résolu. Un fil introuvable ou inaccessible est un échec de recherche.
+fn open_thread(
+    target: &ThreadTarget,
+    lookup: &impl Fn(&ThreadTarget) -> Result<Option<ReviewThread>, String>,
+) -> Result<Option<ReviewThread>, ThreadFailure> {
+    let reason = match lookup(target) {
+        Ok(Some(thread)) => return Ok((!thread.resolved).then_some(thread)),
+        Ok(None) => "fil introuvable".to_string(),
+        Err(reason) => reason,
+    };
+    Err(target.failure(ThreadStep::Lookup, reason))
+}
+
 /// Pour chaque fil ouvert : recherche, réponse, puis résolution (FR-021). Un fil déjà résolu est ignoré :
 /// sa réponse a été posée au push du dev. Un fil en échec n'arrête pas les autres. Renvoie un échec par fil en panne (FR-022).
 pub fn reply_and_resolve_threads(
@@ -745,34 +770,47 @@ pub fn reply_and_resolve_threads(
 ) -> Vec<ThreadFailure> {
     let mut failures = Vec::new();
     for target in targets {
-        let fail = |step, reason: String| ThreadFailure {
-            constat_id: target.constat_id.clone(),
-            path: target.path.clone(),
-            line: target.line,
-            step,
-            reason,
-        };
-        let thread = match lookup(target) {
+        let thread = match open_thread(target, &lookup) {
             Ok(Some(thread)) => thread,
-            Ok(None) => {
-                failures.push(fail(ThreadStep::Lookup, "fil introuvable".to_string()));
-                continue;
-            }
-            Err(reason) => {
-                failures.push(fail(ThreadStep::Lookup, reason));
+            Ok(None) => continue,
+            Err(failure) => {
+                failures.push(failure);
                 continue;
             }
         };
-        if thread.resolved {
-            continue;
-        }
         if let Err(reason) = with_three_attempts(|| reply(&target.comment_id, &target.reply), &pause)
         {
-            failures.push(fail(ThreadStep::Reply, reason));
+            failures.push(target.failure(ThreadStep::Reply, reason));
             continue;
         }
         if let Err(reason) = with_three_attempts(|| resolve(&thread.id), &pause) {
-            failures.push(fail(ThreadStep::Resolve, reason));
+            failures.push(target.failure(ThreadStep::Resolve, reason));
+        }
+    }
+    failures
+}
+
+/// Pour chaque fil ouvert : recherche puis réponse, sans résolution (FR-021). La résolution revient à la revue de contrôle.
+/// Un fil déjà résolu est ignoré. Un fil en échec n'arrête pas les autres. Renvoie un échec par fil en panne (FR-022).
+pub fn reply_threads(
+    targets: &[ThreadTarget],
+    lookup: impl Fn(&ThreadTarget) -> Result<Option<ReviewThread>, String>,
+    reply: impl Fn(&str, &str) -> Result<(), String>,
+    pause: impl Fn(u64),
+) -> Vec<ThreadFailure> {
+    let mut failures = Vec::new();
+    for target in targets {
+        match open_thread(target, &lookup) {
+            Ok(Some(_)) => {}
+            Ok(None) => continue,
+            Err(failure) => {
+                failures.push(failure);
+                continue;
+            }
+        }
+        if let Err(reason) = with_three_attempts(|| reply(&target.comment_id, &target.reply), &pause)
+        {
+            failures.push(target.failure(ThreadStep::Reply, reason));
         }
     }
     failures
@@ -790,18 +828,41 @@ pub fn resolve_corrected_threads(
     resolve_on_github(pr, &targets)
 }
 
-/// Traite les fils des constats corrigés d'une seule tâche dès que son push est vérifié : la réponse du dev
-/// est posée puis le fil résolu, sans attendre la fusion.
-pub fn resolve_task_threads(
+/// Pose la réponse du dev dans les fils des constats corrigés d'une seule tâche, dès que son push est vérifié.
+/// Le fil n'est pas résolu : la revue de contrôle décide de sa résolution.
+pub fn reply_task_threads(
     pr: &PrRef,
     triage: &[Constat],
     constat_ids: &[String],
+    agent: &str,
 ) -> Vec<ThreadFailure> {
-    let targets: Vec<ThreadTarget> = corrected_threads(triage)
+    let targets = task_thread_targets(triage, constat_ids, agent);
+    reply_on_github(pr, &targets)
+}
+
+/// Fils des constats corrigés listés, avec la réponse du dev préfixée par son agent (`[dev: <agent>]`).
+pub fn task_thread_targets(
+    triage: &[Constat],
+    constat_ids: &[String],
+    agent: &str,
+) -> Vec<ThreadTarget> {
+    corrected_threads(triage)
         .into_iter()
         .filter(|target| constat_ids.contains(&target.constat_id))
-        .collect();
-    resolve_on_github(pr, &targets)
+        .map(|mut target| {
+            target.reply = format!("[dev: {agent}] {}", target.reply);
+            target
+        })
+        .collect()
+}
+
+fn reply_on_github(pr: &PrRef, targets: &[ThreadTarget]) -> Vec<ThreadFailure> {
+    reply_threads(
+        targets,
+        |target| find_review_thread(pr, &target.comment_id),
+        |comment_id, body| reply_to_review_comment(pr, comment_id, body),
+        |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+    )
 }
 
 fn resolve_on_github(pr: &PrRef, targets: &[ThreadTarget]) -> Vec<ThreadFailure> {
@@ -1781,5 +1842,59 @@ deleted file mode 100644\n\
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].step, ThreadStep::Lookup);
         assert_eq!(failures[0].reason, "fil introuvable");
+    }
+
+    #[test]
+    fn reply_threads_replies_each_open_thread_once_and_never_resolves() {
+        let log = RefCell::new(Vec::new());
+        let failures = reply_threads(
+            &[target("c1", "101")],
+            |_| Ok(Some(thread("T1", false))),
+            |comment, body| {
+                log.borrow_mut().push(format!("reply {comment} {body}"));
+                Ok(())
+            },
+            |_| {},
+        );
+
+        assert!(failures.is_empty());
+        assert_eq!(log.into_inner(), vec![format!("reply 101 {THREAD_REPLY}")]);
+    }
+
+    #[test]
+    fn reply_threads_leaves_an_already_resolved_thread_alone() {
+        let replies = Cell::new(0);
+        let failures = reply_threads(
+            &[target("c1", "101")],
+            |_| Ok(Some(thread("T1", true))),
+            |_, _| {
+                replies.set(replies.get() + 1);
+                Ok(())
+            },
+            |_| {},
+        );
+
+        assert!(failures.is_empty());
+        assert_eq!(replies.get(), 0);
+    }
+
+    #[test]
+    fn task_thread_targets_prefix_the_dev_reply_with_the_agent_of_the_task() {
+        let mut with_reply = constat("c1", ConstatStatus::Fixed, Some("101"));
+        with_reply.reponse = Some("Ajout de la borne.".to_string());
+        let triage = vec![
+            with_reply,
+            constat("c2", ConstatStatus::Fixed, Some("102")),
+            constat("c3", ConstatStatus::Fixed, Some("103")),
+        ];
+
+        let targets = task_thread_targets(&triage, &["c1".to_string(), "c2".to_string()], "dev-1");
+
+        assert_eq!(
+            targets.iter().map(|t| t.comment_id.as_str()).collect::<Vec<_>>(),
+            vec!["101", "102"]
+        );
+        assert_eq!(targets[0].reply, "[dev: dev-1] Ajout de la borne.");
+        assert_eq!(targets[1].reply, format!("[dev: dev-1] {THREAD_REPLY}"));
     }
 }
