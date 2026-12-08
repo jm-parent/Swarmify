@@ -99,7 +99,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   if (originalOffsetParent) Object.defineProperty(HTMLElement.prototype, "offsetParent", originalOffsetParent);
-  useDashboardStore.setState({ open: false, actions: [], selectedKey: null });
+  useDashboardStore.setState({ open: false, actions: [], selectedKey: null, loadFailed: false, loadedAt: null });
 });
 
 describe("DashboardPanel : position sous le bandeau de supervision", () => {
@@ -258,5 +258,21 @@ describe("DashboardPanel : historique", () => {
     if (!button) throw new Error("ligne d'historique introuvable");
     act(() => button.click());
     expect(useDashboardStore.getState().selectedKey).toBe("merge-7");
+  });
+});
+
+describe("DashboardPanel : chargement en échec", () => {
+  it("affiche un bandeau d'alerte avec l'heure de la dernière mise à jour", () => {
+    useDashboardStore.setState({ open: true, actions: [], selectedKey: null, loadFailed: true, loadedAt: null });
+    const panel = render(false);
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe(
+      "Impossible de charger, dernière mise à jour --:--",
+    );
+  });
+
+  it("n'affiche pas de bandeau quand le chargement a réussi", () => {
+    useDashboardStore.setState({ open: true, actions: [], selectedKey: null, loadFailed: false, loadedAt: Date.now() });
+    const panel = render(false);
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
   });
 });

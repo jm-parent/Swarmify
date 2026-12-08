@@ -30,13 +30,17 @@ const THREADS_POLL_MS = 10_000;
 export function useDashboardData(workspaceId: string): void {
   const open = useDashboardStore((s) => s.open);
   const setActions = useDashboardStore((s) => s.setActions);
+  const markLoaded = useDashboardStore((s) => s.markLoaded);
+  const markLoadFailed = useDashboardStore((s) => s.markLoadFailed);
+  const resetLoad = useDashboardStore((s) => s.resetLoad);
   // Clés dont une lecture des fils est en cours : une même clé n'est jamais demandée deux fois à la fois.
   const threadsInFlight = useRef(new Set<string>());
 
-  // Un changement d'espace de travail efface les actions et la sélection de l'espace précédent.
+  // Un changement d'espace de travail efface les actions, la sélection et l'état de chargement de l'espace précédent.
   useEffect(() => {
     setActions([]);
-  }, [workspaceId, setActions]);
+    resetLoad();
+  }, [workspaceId, setActions, resetLoad]);
 
   useEffect(() => {
     if (!open) return;
@@ -58,7 +62,10 @@ export function useDashboardData(workspaceId: string): void {
         if (stopped) return;
         availableReports = loaded.availableReports;
         setActions(loaded.actions);
+        markLoaded(Date.now());
       } catch (err) {
+        if (stopped) return;
+        markLoadFailed();
         console.error("Chargement du tableau de bord impossible :", err);
       }
       if (!stopped && Date.now() - lastThreadsAt >= THREADS_POLL_MS) {
@@ -75,7 +82,7 @@ export function useDashboardData(workspaceId: string): void {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [open, workspaceId, setActions]);
+  }, [open, workspaceId, setActions, markLoaded, markLoadFailed]);
 }
 
 // Lance la lecture des fils de chaque action sans l'attendre : un appel `gh` lent ne retarde pas la liste.

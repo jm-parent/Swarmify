@@ -1602,6 +1602,12 @@ body,
   font-size: 13px;
 }
 
+.dashboard-panel__alert {
+  margin: 0;
+  color: #EE6A5D;
+  font-size: 13px;
+}
+
 .dashboard-action {
   display: flex;
   flex-direction: column;

@@ -19,6 +19,10 @@ function isEditable(target: EventTarget | null) {
   );
 }
 
+function formatTime(at: number | null): string {
+  return at === null ? "--:--" : new Date(at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+}
+
 // Monté seulement panneau ouvert : le hook (polling, réinitialisation) ne tourne jamais pour un panneau fermé.
 function DashboardBody({
   workspaceId,
@@ -35,9 +39,16 @@ function DashboardBody({
   const selected = actions.find((action) => action.key === selectedKey);
   const progress = useDashboardStore((s) => (selected ? s.threads[selected.key] : undefined));
   const report = useReviewReport(workspaceId, selected?.reportAvailable ? selected.key : undefined);
+  const loadFailed = useDashboardStore((s) => s.loadFailed);
+  const loadedAt = useDashboardStore((s) => s.loadedAt);
   return (
     <div className="dashboard-panel__body">
       <ActionFilters actions={actions} groupTitles={groupTitles} />
+      {loadFailed && (
+        <p role="alert" className="dashboard-panel__alert">
+          Impossible de charger, dernière mise à jour {formatTime(loadedAt)}
+        </p>
+      )}
       <ActionList groupTitles={groupTitles} />
       {selected && (
         <>

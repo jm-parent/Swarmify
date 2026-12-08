@@ -13,11 +13,17 @@ export interface DashboardState {
   filters: DashboardFilters;
   actions: DashboardAction[];
   threads: Record<string, ThreadProgress>;
+  // Horodatage du dernier chargement réussi ; un échec garde l'ancien horodatage et lève `loadFailed`.
+  loadedAt: number | null;
+  loadFailed: boolean;
   setOpen: (open: boolean) => void;
   select: (key: string | null) => void;
   setFilters: (filters: Partial<DashboardFilters>) => void;
   setActions: (actions: DashboardAction[]) => void;
   setThreads: (key: string, progress: ThreadProgress) => void;
+  markLoaded: (at: number) => void;
+  markLoadFailed: () => void;
+  resetLoad: () => void;
 }
 
 export const useDashboardStore = create<DashboardState>()((set, get) => ({
@@ -26,6 +32,8 @@ export const useDashboardStore = create<DashboardState>()((set, get) => ({
   filters: { status: "all", repo: "all", group: "all" },
   actions: [],
   threads: {},
+  loadedAt: null,
+  loadFailed: false,
   setOpen: (open) => set({ open }),
   select: (key) => set({ selectedKey: key }),
   setFilters: (filters) => set({ filters: { ...get().filters, ...filters } }),
@@ -36,4 +44,7 @@ export const useDashboardStore = create<DashboardState>()((set, get) => ({
     set({ actions, selectedKey: stillPresent ? selectedKey : null });
   },
   setThreads: (key, progress) => set({ threads: { ...get().threads, [key]: progress } }),
+  markLoaded: (at) => set({ loadedAt: at, loadFailed: false }),
+  markLoadFailed: () => set({ loadFailed: true }),
+  resetLoad: () => set({ loadedAt: null, loadFailed: false }),
 }));
