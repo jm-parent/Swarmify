@@ -6,7 +6,13 @@ async function readEnabled(): Promise<boolean> {
   return (await hooksStatus()).enabled;
 }
 
-export function SettingsScreen({ onClose }: { onClose: () => void }) {
+export function SettingsScreen({
+  onClose,
+  onOpenDesignSystem,
+}: {
+  onClose: () => void;
+  onOpenDesignSystem: () => void;
+}) {
   const [enabled, setEnabled] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +83,9 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
           />
           Hooks de supervision
         </label>
+        <button type="button" className="publication-button" onClick={onOpenDesignSystem}>
+          Design system
+        </button>
         {error && <p className="settings-error" role="alert">{error}</p>}
       </div>
     </div>

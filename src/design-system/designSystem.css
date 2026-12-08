@@ -1,0 +1,1666 @@
+.ds-page {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 24px;
+  overflow: auto;
+  background: var(--ds-bg);
+  color: var(--ds-text);
+  color-scheme: dark;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.ds-page[data-theme="sobre"] {
+  color-scheme: light;
+}
+
+.ds-page *,
+.ds-page *::before,
+.ds-page *::after {
+  box-sizing: border-box;
+}
+
+.ds-page h1,
+.ds-page h2,
+.ds-page h3,
+.ds-page p,
+.ds-page ul {
+  margin: 0;
+}
+
+.ds-page h1,
+.ds-page h2,
+.ds-page h3 {
+  font: inherit;
+}
+
+.ds-page ul {
+  padding: 0;
+  list-style: none;
+}
+
+.ds-page button,
+.ds-page input,
+.ds-page select,
+.ds-page textarea {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+}
+
+.ds-page :is(button, label, .ds-label) {
+  min-width: 0;
+}
+
+.ds-page :focus-visible {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+.ds-page .ds-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ds-page .ds-title {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ds-text);
+}
+
+.ds-page .ds-description {
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-theme-switch {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+  background: var(--ds-bg);
+}
+
+.ds-page .ds-theme-option {
+  padding: 6px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  cursor: pointer;
+}
+
+.ds-page .ds-theme-option[aria-pressed="true"] {
+  border-color: var(--ds-accent-text);
+  color: var(--ds-accent-text);
+}
+
+.ds-page .ds-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ds-page .ds-section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ds-text);
+}
+
+.ds-page .ds-section-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ds-page[data-motion="expressif"] .ds-neon-halo {
+  position: relative;
+  isolation: isolate;
+}
+
+.ds-page[data-motion="expressif"] .ds-neon-halo::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow: 0 0 18px var(--ds-glow);
+  pointer-events: none;
+}
+
+/* La pulsation vise le pseudo-élément et non le contenu : le texte garde son opacité pleine, donc son contraste. */
+/* Sans préférence de mouvement, la pulsation n'est pas déclarée : le halo reste fixe et visible. */
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page[data-motion="expressif"] .ds-anim-pulse::before {
+    animation: ds-anim-pulse 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes ds-anim-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.85;
+    transform: scale(1.01);
+  }
+}
+
+.ds-page .ds-demo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+}
+
+.ds-page .ds-anim-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ds-accent-text);
+}
+
+/* Rythme discret (Atelier, Sobre clair) : aucune boucle, seulement des transitions d'état au survol de la démo. */
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-anim-demo .ds-anim-dot {
+    transition:
+      transform 150ms ease,
+      opacity 150ms ease;
+  }
+}
+
+.ds-page .ds-anim-demo:hover .ds-anim-dot {
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-anim-demo:hover .ds-anim-dot {
+    transform: scale(1.5);
+  }
+}
+
+.ds-page .ds-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ds-page .ds-button-matrix,
+.ds-page .ds-field-matrix,
+.ds-page .ds-selection-matrix {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+
+.ds-page .ds-button-matrix th,
+.ds-page .ds-button-matrix td,
+.ds-page .ds-field-matrix th,
+.ds-page .ds-field-matrix td,
+.ds-page .ds-selection-matrix th,
+.ds-page .ds-selection-matrix td {
+  padding: 6px 16px 6px 0;
+  text-align: left;
+  vertical-align: middle;
+  font-weight: 400;
+}
+
+.ds-page .ds-button-matrix thead th,
+.ds-page .ds-field-matrix thead th,
+.ds-page .ds-selection-matrix thead th {
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Les libellés de la matrice peuvent passer à la ligne : toutes les colonnes d'états restent visibles sans défilement horizontal (F12). */
+.ds-page .ds-button-matrix .ds-btn {
+  white-space: normal;
+  text-align: center;
+}
+
+.ds-page .ds-button-matrix tbody th,
+.ds-page .ds-field-matrix tbody th,
+.ds-page .ds-selection-matrix tbody th {
+  color: var(--ds-text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Base commune : les couleurs sont posées explicitement, pour ne pas hériter des règles nues de App.css. */
+.ds-page .ds-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ds-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ds-page .ds-btn-primary {
+  background: var(--ds-text);
+  border-color: var(--ds-text);
+  color: var(--ds-bg);
+}
+
+/* Action destructive : même poids que la primaire, teinte d'accent texte. Contraste texte/fond ≥ 5:1 sur les quatre thèmes. */
+.ds-page .ds-btn-danger {
+  background: var(--ds-accent-text);
+  border-color: var(--ds-accent-text);
+  color: var(--ds-bg);
+}
+
+.ds-page .ds-btn-ghost {
+  border-color: var(--ds-border);
+  color: var(--ds-text);
+}
+
+.ds-page .ds-btn-pill {
+  padding: 6px 14px;
+  border-color: var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+}
+
+.ds-page .ds-btn-icon {
+  width: 32px;
+  padding: 0;
+  border-color: var(--ds-border);
+  color: var(--ds-text);
+}
+
+/* Survol : fond ou couleur changent et le bouton se soulève. Actif : fond plein, anneau intérieur et bouton enfoncé. */
+.ds-page .ds-btn-primary:hover:not(:disabled),
+.ds-page .ds-btn-primary.is-hover {
+  background: var(--ds-accent-text);
+  border-color: var(--ds-accent-text);
+  color: var(--ds-bg);
+  transform: translateY(-1px);
+}
+
+.ds-page .ds-btn-primary:active:not(:disabled),
+.ds-page .ds-btn-primary.is-active {
+  background: var(--ds-accent-text);
+  border-color: var(--ds-accent-text);
+  color: var(--ds-bg);
+  box-shadow: inset 0 0 0 2px var(--ds-bg);
+  transform: translateY(1px);
+}
+
+.ds-page .ds-btn-ghost:hover:not(:disabled),
+.ds-page .ds-btn-ghost.is-hover,
+.ds-page .ds-btn-pill:hover:not(:disabled),
+.ds-page .ds-btn-pill.is-hover,
+.ds-page .ds-btn-icon:hover:not(:disabled),
+.ds-page .ds-btn-icon.is-hover {
+  background: var(--ds-surface);
+  border-color: var(--ds-accent-text);
+  color: var(--ds-accent-text);
+  transform: translateY(-1px);
+}
+
+.ds-page .ds-btn-ghost:active:not(:disabled),
+.ds-page .ds-btn-ghost.is-active {
+  background: var(--ds-surface);
+  border-color: var(--ds-accent-text);
+  color: var(--ds-accent-text);
+  box-shadow: inset 0 0 0 1px var(--ds-accent-text);
+  transform: translateY(1px);
+}
+
+.ds-page .ds-btn-pill:active:not(:disabled),
+.ds-page .ds-btn-pill.is-active,
+.ds-page .ds-btn-icon:active:not(:disabled),
+.ds-page .ds-btn-icon.is-active {
+  background: var(--ds-accent-text);
+  border-color: var(--ds-accent-text);
+  color: var(--ds-bg);
+  box-shadow: inset 0 0 0 1px var(--ds-bg);
+  transform: translateY(1px);
+}
+
+/* Focus clavier : le contour est visible sur tous les thèmes. La démo statique reprend la règle :focus-visible. */
+.ds-page .ds-btn:focus-visible,
+.ds-page .ds-btn.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+/* Désactivé : estompé, contour pointillé et curseur interdit. Pas de réaction au survol ni à l'enfoncement. */
+.ds-page .ds-btn:disabled {
+  opacity: 0.45;
+  border-style: dashed;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+/* Transitions limitées à transform et opacity, non bouclées ; absentes si la réduction des animations est demandée. */
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-btn {
+    transition:
+      transform 150ms ease,
+      opacity 150ms ease;
+  }
+}
+
+/* Champs : règles communes à la saisie et à la zone de texte, couleurs via var(--ds-*). */
+.ds-page .ds-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ds-page .ds-field-control {
+  box-sizing: border-box;
+  width: 180px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.ds-page .ds-field-control::placeholder {
+  color: var(--ds-text-muted);
+  opacity: 1;
+}
+
+.ds-page .ds-field-textarea {
+  min-height: 56px;
+  resize: vertical;
+}
+
+/* Survol : la bordure passe à l'accent. Les démos focus et actif, et un champ déjà focalisé, gardent leur rendu. */
+.ds-page .ds-field-control:hover:not(:disabled):not(:focus):not(.is-focus):not(.is-active),
+.ds-page .ds-field-control.is-hover {
+  border-color: var(--ds-accent-text);
+}
+
+/* Focus clavier : contour de 2px en var(--ds-focus), comme les boutons. La démo statique reprend la règle :focus-visible. */
+.ds-page .ds-field-control:focus-visible,
+.ds-page .ds-field-control.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+/* Actif : bordure et liseré neutres, pour un champ en cours de saisie. */
+.ds-page .ds-field-control:active:not(:disabled),
+.ds-page .ds-field-control.is-active {
+  border-color: var(--ds-text);
+  box-shadow: inset 0 0 0 1px var(--ds-text);
+}
+
+/* Erreur : bordure et liseré en accent, plus un message écrit sous le champ. La couleur ne porte pas seule l'information. */
+.ds-page .ds-field-control.is-error,
+.ds-page .ds-field-control[aria-invalid="true"] {
+  border-color: var(--ds-accent-text);
+  box-shadow: inset 0 0 0 1px var(--ds-accent-text);
+}
+
+.ds-page .ds-field-error {
+  color: var(--ds-accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Désactivé : estompé, contour pointillé et curseur interdit. Pas de réaction au survol ni à l'actif. */
+.ds-page .ds-field-control:disabled {
+  opacity: 0.45;
+  border-style: dashed;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Transition d'opacité seule, non bouclée ; absente si la réduction des animations est demandée. */
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-field-control {
+    transition: opacity 150ms ease;
+  }
+}
+
+/* Sélection : bascule, case, bouton radio, liste, menu et onglets. Les démos statiques (is-hover, is-focus, is-active) gardent leur rendu : le survol exclut is-active et is-focus. */
+.ds-page .ds-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ds-text);
+  cursor: pointer;
+}
+
+.ds-page .ds-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Bascule : la position de la pastille porte l'état activé, la couleur de la piste le renforce. */
+.ds-page .ds-switch {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 40px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface);
+  cursor: pointer;
+}
+
+.ds-page .ds-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ds-text-muted);
+}
+
+.ds-page .ds-switch[aria-checked="true"] {
+  background: var(--ds-accent-text);
+  border-color: var(--ds-accent-text);
+}
+
+.ds-page .ds-switch[aria-checked="true"] .ds-switch-thumb {
+  transform: translateX(18px);
+  background: var(--ds-bg);
+}
+
+/* Case à cocher et bouton radio : aspect natif remplacé ; la coche (✓) et le point portent l'état coché. */
+.ds-page .ds-check,
+.ds-page .ds-radio {
+  appearance: none;
+  display: inline-grid;
+  flex: none;
+  place-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+  cursor: pointer;
+}
+
+.ds-page .ds-check {
+  border-radius: 4px;
+}
+
+.ds-page .ds-radio {
+  border-radius: 50%;
+}
+
+.ds-page .ds-check::after {
+  content: "✓";
+  color: var(--ds-bg);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  opacity: 0;
+}
+
+.ds-page .ds-check:checked {
+  background: var(--ds-text);
+  border-color: var(--ds-text);
+}
+
+.ds-page .ds-check:checked::after {
+  opacity: 1;
+}
+
+.ds-page .ds-radio::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ds-bg);
+  transform: scale(0);
+}
+
+.ds-page .ds-radio:checked {
+  background: var(--ds-text);
+  border-color: var(--ds-text);
+}
+
+.ds-page .ds-radio:checked::after {
+  transform: scale(1);
+}
+
+.ds-page .ds-select {
+  box-sizing: border-box;
+  width: 180px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.ds-page .ds-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  width: 180px;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background: var(--ds-surface);
+}
+
+.ds-page .ds-menu-item {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ds-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ds-page .ds-tabs {
+  display: inline-flex;
+  gap: 4px;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--ds-border);
+  border-radius: 10px;
+  background: var(--ds-surface);
+}
+
+.ds-page .ds-tab {
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+/* Survol : bordure ou texte passent à l'accent, sans toucher aux démos actif et focus ni à l'élément sélectionné. */
+.ds-page .ds-switch:hover:not(:disabled):not(.is-active):not(.is-focus),
+.ds-page .ds-switch.is-hover,
+.ds-page .ds-check:hover:not(:disabled):not(.is-active):not(.is-focus),
+.ds-page .ds-check.is-hover,
+.ds-page .ds-radio:hover:not(:disabled):not(.is-active):not(.is-focus),
+.ds-page .ds-radio.is-hover,
+.ds-page .ds-select:hover:not(:disabled):not(.is-active):not(.is-focus),
+.ds-page .ds-select.is-hover {
+  border-color: var(--ds-accent-text);
+}
+
+.ds-page .ds-menu-item:hover:not(:disabled):not(.is-active):not(.is-focus),
+.ds-page .ds-menu-item.is-hover {
+  background: var(--ds-bg);
+  color: var(--ds-accent-text);
+}
+
+.ds-page .ds-tab:hover:not(:disabled):not([aria-selected="true"]):not(.is-active):not(.is-focus),
+.ds-page .ds-tab.is-hover {
+  border-color: var(--ds-accent-text);
+  color: var(--ds-accent-text);
+}
+
+/* Actif : bordure neutre et liseré intérieur pour les contrôles ; fond inversé pour un élément de menu ou un onglet sélectionné. */
+.ds-page .ds-switch:active:not(:disabled),
+.ds-page .ds-switch.is-active,
+.ds-page .ds-check:active:not(:disabled),
+.ds-page .ds-check.is-active,
+.ds-page .ds-radio:active:not(:disabled),
+.ds-page .ds-radio.is-active,
+.ds-page .ds-select:active:not(:disabled),
+.ds-page .ds-select.is-active {
+  border-color: var(--ds-text);
+  box-shadow: inset 0 0 0 1px var(--ds-text);
+}
+
+.ds-page .ds-menu-item:active:not(:disabled),
+.ds-page .ds-menu-item.is-active {
+  background: var(--ds-text);
+  color: var(--ds-bg);
+}
+
+.ds-page .ds-tab[aria-selected="true"],
+.ds-page .ds-tab.is-active,
+.ds-page .ds-tab:active:not(:disabled) {
+  border-color: var(--ds-text);
+  background: var(--ds-text);
+  color: var(--ds-bg);
+}
+
+/* Focus clavier : contour de 2px en var(--ds-focus), comme les autres contrôles. La démo statique reprend la règle :focus-visible. */
+.ds-page .ds-switch:focus-visible,
+.ds-page .ds-switch.is-focus,
+.ds-page .ds-check:focus-visible,
+.ds-page .ds-check.is-focus,
+.ds-page .ds-radio:focus-visible,
+.ds-page .ds-radio.is-focus,
+.ds-page .ds-select:focus-visible,
+.ds-page .ds-select.is-focus,
+.ds-page .ds-menu-item:focus-visible,
+.ds-page .ds-menu-item.is-focus,
+.ds-page .ds-tab:focus-visible,
+.ds-page .ds-tab.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+/* Désactivé : estompé, contour pointillé et curseur interdit. Pas de réaction au survol ni à l'actif. */
+.ds-page .ds-switch:disabled,
+.ds-page .ds-check:disabled,
+.ds-page .ds-radio:disabled,
+.ds-page .ds-select:disabled,
+.ds-page .ds-menu-item:disabled,
+.ds-page .ds-tab:disabled {
+  opacity: 0.45;
+  border-style: dashed;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.ds-page .ds-tab:disabled {
+  border-color: var(--ds-border);
+  background: transparent;
+  color: var(--ds-text);
+}
+
+/* Badges et chips : chip filtre en pilule, cliquable ; l'actif (aria-pressed) se remplit. Les statuts d'agent portent un repère et un texte. */
+.ds-page .ds-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin: 0;
+  padding: 4px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.ds-page .ds-chip:hover:not(:disabled):not([aria-pressed="true"]):not(.is-active):not(.is-focus),
+.ds-page .ds-chip.is-hover {
+  border-color: var(--ds-accent-text);
+  color: var(--ds-accent-text);
+}
+
+.ds-page .ds-chip[aria-pressed="true"],
+.ds-page .ds-chip.is-active,
+.ds-page .ds-chip:active:not(:disabled) {
+  border-color: var(--ds-text);
+  background: var(--ds-text);
+  color: var(--ds-bg);
+}
+
+/* Focus clavier : contour de 2px en var(--ds-focus), comme les autres contrôles. La démo statique reprend la règle :focus-visible. */
+.ds-page .ds-chip:focus-visible,
+.ds-page .ds-chip.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+.ds-page .ds-chip:disabled {
+  opacity: 0.45;
+  border-style: dashed;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.ds-page .ds-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.ds-page .ds-badge-marker {
+  display: inline-flex;
+  justify-content: center;
+  width: 12px;
+  font-size: 11px;
+}
+
+.ds-page .ds-badge-running {
+  color: var(--ds-accent-text);
+}
+
+.ds-page .ds-badge-error {
+  border-color: var(--ds-accent-text);
+  color: var(--ds-accent-text);
+  font-weight: 700;
+}
+
+/* Cartes : survol soulève et colore la bordure ; actif enfonce ; focus trace un contour ; désactivé est estompé. Les démos is-hover, is-active et is-focus gardent leur rendu. */
+.ds-page .ds-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 180px;
+  max-width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 10px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ds-page .ds-card-title {
+  font-weight: 600;
+}
+
+.ds-page .ds-card-body {
+  color: var(--ds-text-muted);
+  font-size: 12px;
+}
+
+.ds-page .ds-card:hover:not(:disabled):not(:active):not(.is-active):not(.is-focus),
+.ds-page .ds-card.is-hover {
+  border-color: var(--ds-accent-text);
+  transform: translateY(-1px);
+}
+
+.ds-page .ds-card:active:not(:disabled),
+.ds-page .ds-card.is-active {
+  border-color: var(--ds-text);
+  box-shadow: inset 0 0 0 1px var(--ds-text);
+  transform: translateY(1px);
+}
+
+.ds-page .ds-card:focus-visible,
+.ds-page .ds-card.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+.ds-page .ds-card:disabled {
+  opacity: 0.45;
+  border-style: dashed;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-card {
+    transition:
+      transform 150ms ease,
+      opacity 150ms ease;
+  }
+}
+
+/* Dialogues et popovers : panneaux dans le flux de la page (jamais en position fixe), fermés ou ouverts selon l'état testé. */
+.ds-page .ds-overlay-demo,
+.ds-page .ds-overlay-live {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ds-page .ds-dialog,
+.ds-page .ds-popover {
+  box-sizing: border-box;
+  width: 240px;
+  max-width: 100%;
+  padding: 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 10px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 13px;
+}
+
+.ds-page .ds-dialog-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ds-text);
+}
+
+.ds-page .ds-dialog-body {
+  margin-top: 4px;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+}
+
+.ds-page .ds-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.ds-page .ds-dialog:focus-visible,
+.ds-page .ds-dialog.is-focus,
+.ds-page .ds-popover.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+/* Seules la pastille de la bascule et le point du bouton radio sont animés, en transform, sans boucle ; absents si la réduction des animations est demandée. */
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-switch-thumb,
+  .ds-page .ds-radio::after {
+    transition: transform 150ms ease;
+  }
+}
+
+/* Infobulles : masquée, l'infobulle garde sa place sans s'afficher ; elle devient visible au survol ou au focus clavier du déclencheur, ou quand la démo la marque is-visible. */
+.ds-page .ds-tooltip-demo {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ds-page .ds-tooltip {
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--ds-border);
+  border-radius: 6px;
+  background: var(--ds-text);
+  color: var(--ds-bg);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-2px);
+}
+
+.ds-page .ds-tooltip-trigger:not(:disabled):hover + .ds-tooltip:not(.is-dismissed),
+.ds-page .ds-tooltip-trigger:focus-visible + .ds-tooltip:not(.is-dismissed),
+.ds-page .ds-tooltip.is-visible:not(.is-dismissed) {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+
+.ds-page .ds-tooltip-trigger:focus-visible,
+.ds-page .ds-tooltip-trigger.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+.ds-page[data-motion="expressif"] .ds-tooltip {
+  box-shadow: 0 0 12px var(--ds-glow);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-tooltip {
+    transition:
+      opacity 150ms ease,
+      transform 150ms ease;
+  }
+}
+
+/* Toasts : inline, dans le flux de la page, jamais en position fixe. Le statut est écrit et repéré par une marque ; la bordure gauche ne renforce que la couleur. */
+.ds-page .ds-toast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  box-sizing: border-box;
+  width: 240px;
+  max-width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border);
+  border-left: 4px solid var(--ds-border);
+  border-radius: 10px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.ds-page .ds-toast-marker {
+  display: inline-flex;
+  justify-content: center;
+  width: 12px;
+  font-weight: 700;
+}
+
+.ds-page .ds-toast-label {
+  font-weight: 600;
+}
+
+.ds-page .ds-toast-message {
+  flex: 1 0 100%;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+}
+
+.ds-page .ds-toast-info {
+  border-left-color: var(--ds-codex-text);
+}
+
+.ds-page .ds-toast-info .ds-toast-marker {
+  color: var(--ds-codex-text);
+}
+
+.ds-page .ds-toast-success {
+  border-left-color: var(--ds-text);
+}
+
+.ds-page .ds-toast-error {
+  border-color: var(--ds-accent-text);
+  color: var(--ds-accent-text);
+}
+
+.ds-page .ds-toast-error .ds-toast-message {
+  color: var(--ds-text);
+}
+
+.ds-page[data-motion="expressif"] .ds-toast {
+  box-shadow: 0 0 14px var(--ds-glow);
+}
+
+/* Éléments Swarmify : sans règle is-repos, un élément garde son rendu de base, qui sert d'état repos. */
+.ds-page .ds-swarmify-element {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ds-page .ds-swarmify-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-swarmify-states {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.ds-page .ds-swarmify-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ds-page .ds-swarmify-cell-label {
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-command-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 520px);
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--ds-border);
+  border-radius: 20px;
+  background: var(--ds-surface);
+  backdrop-filter: blur(20px);
+}
+
+.ds-page .ds-command-bar.is-active {
+  border-color: var(--ds-accent-text);
+}
+
+/* Erreur : bordure et liseré en accent, plus un message écrit sous la barre. La couleur ne porte pas seule l'information. */
+.ds-page .ds-command-bar.is-error {
+  border-color: var(--ds-accent-text);
+  box-shadow: inset 0 0 0 1px var(--ds-accent-text);
+}
+
+.ds-page .ds-command-error {
+  margin: 0;
+  color: var(--ds-accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ds-page .ds-command-state {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.ds-page .ds-command-label {
+  flex: 0 0 auto;
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.ds-page .ds-command-bar.is-active .ds-command-state {
+  color: var(--ds-text);
+}
+
+.ds-page .ds-command-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ds-text);
+}
+
+.ds-page .ds-command-input::placeholder {
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-command-button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 6px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-bg);
+  color: var(--ds-text);
+  cursor: pointer;
+}
+
+.ds-page .ds-command-send {
+  border-color: var(--ds-accent-text);
+  color: var(--ds-accent-text);
+}
+
+.ds-page .ds-anim-orb {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ds-accent);
+}
+
+.ds-page .ds-tool-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: max-content;
+  padding: 8px;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background: var(--ds-surface);
+}
+
+.ds-page .ds-tool-button {
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ds-page .ds-tool-state {
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-tool-rail.is-active .ds-tool-state {
+  color: var(--ds-text);
+}
+
+.ds-page .ds-tool-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ds-page .ds-tool-divider {
+  height: 1px;
+  margin: 2px 6px;
+  background: var(--ds-border);
+}
+
+.ds-page .ds-tool-rail.is-active .ds-tool-button {
+  color: var(--ds-text);
+}
+
+.ds-page .ds-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface);
+}
+
+.ds-page .ds-zoom-step {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ds-text);
+  cursor: pointer;
+}
+
+.ds-page .ds-zoom-value {
+  min-width: 56px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-zoom.is-active .ds-zoom-value {
+  color: var(--ds-text);
+}
+
+.ds-page .ds-group-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  width: min(100%, 320px);
+  padding: 22px 16px 16px;
+  border: 1.5px solid var(--ds-role);
+  border-radius: 8px;
+  background: var(--ds-surface);
+}
+
+.ds-page .ds-group-label {
+  position: absolute;
+  top: -10px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  background: var(--ds-bg);
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ds-page .ds-group-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ds-role);
+}
+
+.ds-page .ds-group-count {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-group-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ds-page .ds-group-member {
+  padding: 2px 8px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.ds-page .ds-group-claude {
+  color: var(--ds-accent-text);
+}
+
+.ds-page .ds-group-codex {
+  color: var(--ds-codex-text);
+}
+
+.ds-page[data-motion="expressif"] .ds-group-frame.is-active,
+.ds-page[data-motion="expressif"] .ds-command-bar.is-active,
+.ds-page[data-motion="expressif"] .ds-module-card.is-active {
+  box-shadow: 0 0 18px var(--ds-glow);
+}
+
+.ds-page .ds-agent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 20px;
+}
+
+.ds-page .ds-agent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 6px;
+  background: var(--ds-surface);
+}
+
+.ds-page .ds-agent-claude {
+  border-color: var(--ds-accent);
+}
+
+.ds-page .ds-agent-codex {
+  border-color: var(--ds-codex);
+}
+
+.ds-page .ds-agent-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ds-page .ds-agent-provider {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ds-page .ds-agent-claude .ds-agent-provider {
+  color: var(--ds-accent-text);
+}
+
+.ds-page .ds-agent-codex .ds-agent-provider {
+  color: var(--ds-codex-text);
+}
+
+.ds-page .ds-agent-card.is-error {
+  border-color: var(--ds-accent-text);
+}
+
+.ds-page .ds-agent-empty {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--ds-border);
+  border-radius: 6px;
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-agent-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-agent-card.is-active .ds-agent-state {
+  color: var(--ds-text);
+}
+
+.ds-page .ds-agent-name {
+  font-weight: 600;
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-agent-card.is-active .ds-agent-name {
+  color: var(--ds-text);
+}
+
+.ds-page .ds-agent-output {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-module-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(100%, 260px);
+  padding: 12px 14px;
+  border: 1px solid var(--ds-border);
+  border-radius: 10px;
+  background: var(--ds-surface);
+}
+
+.ds-page .ds-module-card.is-active {
+  border-color: var(--ds-accent-text);
+}
+
+.ds-page .ds-module-kind {
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-module-title {
+  font-weight: 600;
+}
+
+.ds-page .ds-module-card.is-repos .ds-module-title {
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-module-meta {
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+
+.ds-page .ds-link-diagram {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+
+.ds-page .ds-link-card {
+  padding: 6px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 6px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ds-page .ds-link-svg {
+  flex: 0 0 auto;
+  width: 64px;
+  height: 40px;
+  overflow: visible;
+}
+
+/* Repos : tracé fin et pointillé. Actif : tracé plus épais et plein, couleur d'accent. */
+.ds-page .ds-link-path {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.ds-page .ds-link-diagram.is-repos .ds-link-path {
+  stroke: var(--ds-text-muted);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 4;
+}
+
+.ds-page .ds-link-diagram.is-active .ds-link-path {
+  stroke: var(--ds-accent-text);
+  stroke-width: 2.5px;
+  stroke-dasharray: none;
+}
+
+.ds-page[data-motion="expressif"] .ds-link-diagram.is-active .ds-link-path {
+  filter: drop-shadow(0 0 4px var(--ds-glow));
+}
+
+/* Démos FR-008 : survol, focus clavier et désactivé, par classe (comme les autres sections de contrôle). */
+.ds-page .ds-command-bar.is-hover,
+.ds-page .ds-tool-rail.is-hover,
+.ds-page .ds-zoom.is-hover,
+.ds-page .ds-group-frame.is-hover,
+.ds-page .ds-agent-card.is-hover,
+.ds-page .ds-module-card.is-hover {
+  transform: translateY(-1px);
+}
+
+.ds-page .ds-command-bar.is-hover,
+.ds-page .ds-tool-rail.is-hover,
+.ds-page .ds-agent-card.is-hover,
+.ds-page .ds-module-card.is-hover {
+  border-color: var(--ds-text-muted);
+}
+
+.ds-page .ds-link-diagram.is-hover .ds-link-path {
+  stroke: var(--ds-text);
+}
+
+.ds-page .ds-command-bar.is-focus,
+.ds-page .ds-tool-rail.is-focus,
+.ds-page .ds-zoom.is-focus,
+.ds-page .ds-group-frame.is-focus,
+.ds-page .ds-agent-card.is-focus,
+.ds-page .ds-module-card.is-focus,
+.ds-page .ds-link-diagram.is-focus {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+/* Désactivé : estompé et curseur interdit. Pas de réaction au survol. Contour pointillé, sauf pour les liens : ils n'ont pas de contour. */
+.ds-page .ds-command-bar.is-disabled,
+.ds-page .ds-tool-rail.is-disabled,
+.ds-page .ds-zoom.is-disabled,
+.ds-page .ds-group-frame.is-disabled,
+.ds-page .ds-agent-card.is-disabled,
+.ds-page .ds-module-card.is-disabled {
+  border-style: dashed;
+}
+
+.ds-page .ds-command-bar.is-disabled,
+.ds-page .ds-tool-rail.is-disabled,
+.ds-page .ds-zoom.is-disabled,
+.ds-page .ds-group-frame.is-disabled,
+.ds-page .ds-agent-card.is-disabled,
+.ds-page .ds-module-card.is-disabled,
+.ds-page .ds-link-diagram.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ds-page .ds-swarmify-cell .ds-agent-card {
+  width: min(100%, 240px);
+}
+
+.ds-page .is-disabled :disabled {
+  cursor: not-allowed;
+}
+
+.ds-page .ds-anim-beam {
+  position: absolute;
+  inset: -1.5px;
+  display: none;
+  padding: 1.5px;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask: linear-gradient(currentColor 0 0) content-box, linear-gradient(currentColor 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(currentColor 0 0) content-box, linear-gradient(currentColor 0 0);
+  mask-composite: exclude;
+}
+
+.ds-page .ds-anim-beam::before {
+  content: "";
+  position: absolute;
+  inset: -50%;
+  background: conic-gradient(from 0deg, transparent 0 75%, var(--ds-role) 100%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page .ds-anim-beam {
+    display: block;
+  }
+
+  .ds-page .ds-anim-beam::before {
+    animation: ds-anim-beam-spin 3.6s linear infinite;
+  }
+
+  .ds-page .ds-anim-orb {
+    animation: ds-anim-orb-pulse 1.2s ease-in-out infinite;
+  }
+}
+
+@keyframes ds-anim-beam-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ds-anim-orb-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.4;
+    transform: scale(0.85);
+  }
+}
+
+/* Symvibe : effets futuristes sur les boutons, les cartes et le lien actif. DESIGN.md ne s'applique pas à ce thème ; la garde prefers-reduced-motion reste en place. */
+.ds-page .ds-link-signal {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step) {
+    position: relative;
+    overflow: hidden;
+    transition:
+      translate 220ms ease-out,
+      scale 220ms ease-out,
+      box-shadow 220ms ease-out;
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, transparent 30%, var(--ds-glow) 50%, transparent 70%);
+    transform: translateX(-120%);
+    transition: transform 600ms ease-out;
+    pointer-events: none;
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step):hover:not(:disabled)::after,
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step).is-hover::after {
+    transform: translateX(120%);
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step):hover:not(:disabled),
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step).is-hover {
+    translate: 0 -2px;
+    box-shadow: 0 0 18px var(--ds-glow);
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step):active:not(:disabled),
+  .ds-page[data-theme="symvibe"] :is(.ds-btn, .ds-tool-button, .ds-command-button, .ds-zoom-step).is-active {
+    scale: 0.97;
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-agent-card, .ds-module-card) {
+    position: relative;
+    overflow: hidden;
+    transition:
+      translate 260ms ease-out,
+      box-shadow 260ms ease-out,
+      border-color 260ms ease-out;
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-agent-card, .ds-module-card)::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 35%;
+    background: linear-gradient(180deg, transparent, var(--ds-glow), transparent);
+    opacity: 0.3;
+    pointer-events: none;
+    animation: ds-symvibe-scan 4.5s linear infinite;
+  }
+
+  .ds-page[data-theme="symvibe"] :is(.ds-agent-card, .ds-module-card):hover,
+  .ds-page[data-theme="symvibe"] :is(.ds-agent-card, .ds-module-card).is-hover {
+    translate: 0 -3px;
+    box-shadow: 0 0 22px var(--ds-glow);
+    border-color: var(--ds-accent-text);
+  }
+
+  .ds-page[data-theme="symvibe"] .ds-link-signal {
+    display: block;
+    fill: var(--ds-accent-text);
+    filter: drop-shadow(0 0 3px var(--ds-glow));
+  }
+
+  @keyframes ds-symvibe-scan {
+    from {
+      transform: translateY(-100%);
+    }
+
+    to {
+      transform: translateY(300%);
+    }
+  }
+}
+
