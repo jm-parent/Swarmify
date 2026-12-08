@@ -1,5 +1,7 @@
+import { useEffect, useRef } from "react";
 import { useDashboardStore } from "./dashboardStore";
 import type { DashboardAction, DashboardActionStatus } from "./actionModel";
+import { animateRowsEnter, animateStepProgress } from "./dashboardMotion";
 
 const STATUS_LABEL: Record<DashboardActionStatus, string> = {
   "en attente": "En attente",
@@ -31,12 +33,60 @@ function formatHeure(timestamp: number): string {
   return new Date(timestamp).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 }
 
+// Position approximative dans le pipeline, pas un pourcentage mesuré.
+function progressFraction(kind: DashboardAction["kind"]): number {
+  switch (kind) {
+    case "review":
+      return 0.25;
+    case "correction":
+      return 0.5;
+    case "controle":
+      return 0.75;
+    case "merge":
+      return 1;
+  }
+}
+
+function StepProgress({ fraction }: { fraction: number }) {
+  const barRef = useRef<HTMLSpanElement>(null);
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    // Au montage, la position est posée sans animation : seul un changement d'étape joue.
+    const anim = mountedRef.current ? animateStepProgress(bar, fraction) : undefined;
+    mountedRef.current = true;
+    if (!anim) bar.style.transform = `scaleX(${fraction})`;
+  }, [fraction]);
+
+  return (
+    <span className="dashboard-action__progress" aria-hidden="true">
+      <span ref={barRef} className="dashboard-action__progress-bar" />
+    </span>
+  );
+}
+
 export function ActionList() {
   const actions = useDashboardStore((s) => s.actions);
   const selectedKey = useDashboardStore((s) => s.selectedKey);
   const select = useDashboardStore((s) => s.select);
+  const listRef = useRef<HTMLUListElement>(null);
+  const seenKeysRef = useRef<Set<string>>(new Set());
 
   const enCours = actions.filter(isInProgress).sort((a, b) => b.startedAt - a.startedAt);
+
+  // Le polling re-rend la liste : seules les lignes dont la clé apparaît pour la première fois sont animées.
+  useEffect(() => {
+    const freshKeys = new Set(enCours.map((action) => action.key).filter((key) => !seenKeysRef.current.has(key)));
+    for (const key of freshKeys) seenKeysRef.current.add(key);
+    const list = listRef.current;
+    if (!list || freshKeys.size === 0) return;
+    const rows = Array.from(list.children).filter(
+      (row): row is HTMLElement => row instanceof HTMLElement && freshKeys.has(row.dataset.key ?? ""),
+    );
+    animateRowsEnter(rows);
+  }, [enCours]);
 
   return (
     <section className="dashboard-actions" aria-labelledby="dashboard-actions-en-cours">
@@ -46,11 +96,11 @@ export function ActionList() {
       {enCours.length === 0 ? (
         <p className="dashboard-actions__empty">Aucune action en cours</p>
       ) : (
-        <ul className="dashboard-actions__list">
+        <ul ref={listRef} className="dashboard-actions__list">
           {enCours.map((action) => {
             const selected = action.key === selectedKey;
             return (
-              <li key={action.key}>
+              <li key={action.key} data-key={action.key}>
                 <button
                   type="button"
                   className={selected ? "dashboard-action dashboard-action--selected" : "dashboard-action"}
@@ -72,6 +122,7 @@ export function ActionList() {
                   <span className="dashboard-action__meta">
                     Démarrée {formatHeure(action.startedAt)} · Durée {formatDuree(action.durationMs)}
                   </span>
+                  <StepProgress fraction={progressFraction(action.kind)} />
                   {action.status === "en erreur" && action.errorMessage && (
                     <span className="dashboard-action__error">{action.errorMessage}</span>
                   )}

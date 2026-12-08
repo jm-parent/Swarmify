@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { ActionList } from "./ActionList";
 import { useDashboardStore } from "./dashboardStore";
 import { useDashboardData } from "./useDashboardData";
+import { animatePanelEnter } from "./dashboardMotion";
 
 // Monté seulement panneau ouvert : le hook (polling, réinitialisation) ne tourne jamais pour un panneau fermé.
 function DashboardBody({ workspaceId }: { workspaceId: string }) {
@@ -17,6 +18,12 @@ function DashboardBody({ workspaceId }: { workspaceId: string }) {
 export function DashboardPanel({ workspaceId }: { workspaceId: string }) {
   const open = useDashboardStore((s) => s.open);
   const setOpen = useDashboardStore((s) => s.setOpen);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open || !panelRef.current) return;
+    animatePanelEnter(panelRef.current);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -33,7 +40,7 @@ export function DashboardPanel({ workspaceId }: { workspaceId: string }) {
   if (!open) return null;
 
   return (
-    <div className="dashboard-panel" role="complementary" aria-label="Tableau de bord">
+    <div ref={panelRef} className="dashboard-panel" role="complementary" aria-label="Tableau de bord">
       <header className="dashboard-panel__head">
         <h2 className="dashboard-panel__title">Tableau de bord</h2>
         <button

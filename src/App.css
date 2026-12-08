@@ -1627,6 +1627,24 @@ body,
   overflow-wrap: anywhere;
 }
 
+.dashboard-action__progress {
+  display: block;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.dashboard-action__progress-bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--warn);
+  transform-origin: left;
+  transform: scaleX(0);
+}
+
 /* Bandeau de supervision (coin haut-droit du canvas). Le conteneur ne capte pas le pointeur ; seul le lien l'attrape. */
 .supervision-banner {
   display: flex;
