@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DashboardAction, DashboardActionStatus } from "./actionModel";
 import type { Constat, ConstatSeverity, ConstatStatus, ControlVerdict } from "../reviews/correction/types";
 import { animateDetailEnter } from "./dashboardMotion";
+import { formatDateHeure, formatDuree } from "./formatTime";
 
 const SEVERITIES: readonly ConstatSeverity[] = ["bloquant", "majeur", "mineur", "information"];
 
@@ -126,6 +127,15 @@ export function ActionDetail({ action }: { action: DashboardAction }) {
         {action.verdict && (
           <p className="dashboard-action-detail__meta">Verdict de contrôle : {VERDICT_LABEL[action.verdict]}</p>
         )}
+      </section>
+
+      <section className="dashboard-action-detail__section">
+        <h4 className="dashboard-action-detail__heading">Calendrier</h4>
+        <p className="dashboard-action-detail__meta">Démarrée {formatDateHeure(action.startedAt)}</p>
+        {action.endedAt !== undefined && (
+          <p className="dashboard-action-detail__meta">Fin {formatDateHeure(action.endedAt)}</p>
+        )}
+        <p className="dashboard-action-detail__meta">Durée {formatDuree(action.durationMs)}</p>
       </section>
 
       {(action.errorMessage || action.failedReviewers.length > 0) && (

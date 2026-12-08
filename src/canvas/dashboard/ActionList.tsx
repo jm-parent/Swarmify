@@ -3,6 +3,7 @@ import { useDashboardStore } from "./dashboardStore";
 import { applyFilters, type DashboardAction, type DashboardActionStatus } from "./actionModel";
 import type { ConstatSeverity, ControlVerdict } from "../reviews/correction/types";
 import { animateRowsEnter, animateStepProgress } from "./dashboardMotion";
+import { formatDateHeure, formatDuree, formatHeure } from "./formatTime";
 
 const STATUS_LABEL: Record<DashboardActionStatus, string> = {
   "en attente": "En attente",
@@ -32,18 +33,6 @@ const IN_PROGRESS: ReadonlySet<DashboardActionStatus> = new Set(["en attente", "
 // « En erreur » reste dans « En cours » : l'action peut encore être reprise.
 function isInProgress(action: DashboardAction): boolean {
   return IN_PROGRESS.has(action.status);
-}
-
-function formatDuree(durationMs: number | null): string {
-  return durationMs === null ? "—" : `${Math.round(durationMs / 1000)} s`;
-}
-
-function formatHeure(timestamp: number): string {
-  return new Date(timestamp).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-}
-
-function formatDateHeure(timestamp: number): string {
-  return new Date(timestamp).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
 // Position approximative dans le pipeline, pas un pourcentage mesuré.

@@ -145,4 +145,32 @@ describe("ActionDetail", () => {
     clickButton(container, "Voir les commentaires");
     expect(openUrl).toHaveBeenCalledWith(ACTION.github.commentsUrl);
   });
+
+  it("affiche la fin et la durée d'une action terminée dans le calendrier", () => {
+    const container = render({
+      ...ACTION,
+      status: "terminée",
+      step: "Merge fait",
+      endedAt: ACTION.startedAt + 600_000,
+      durationMs: 600_000,
+    });
+
+    const lignes = calendrierLignes(container);
+    expect(lignes.some((ligne) => ligne.startsWith("Fin "))).toBe(true);
+    expect(lignes).toContain("Durée 600 s");
+  });
+
+  it("affiche « Durée — » sans ligne de fin pour une action en cours", () => {
+    const container = render(ACTION);
+
+    const lignes = calendrierLignes(container);
+    expect(lignes).toContain("Durée —");
+    expect(lignes.some((ligne) => ligne.startsWith("Fin "))).toBe(false);
+  });
 });
+
+function calendrierLignes(container: HTMLElement): string[] {
+  const heading = Array.from(container.querySelectorAll("h4")).find((item) => item.textContent === "Calendrier");
+  if (!heading?.parentElement) throw new Error("section Calendrier introuvable");
+  return Array.from(heading.parentElement.querySelectorAll("p"), (item) => item.textContent ?? "");
+}
