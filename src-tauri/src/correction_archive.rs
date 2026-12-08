@@ -6,7 +6,8 @@ use tauri::{AppHandle, Manager};
 
 use crate::persistence::Db;
 use crate::review_correction::{
-    correction_lock_key, with_pr_lock, CorrectionLocks, CorrectionState, PR_LOCK_TIMEOUT,
+    correction_lock_key, read_correction, with_pr_lock, CorrectionLocks, CorrectionState,
+    PR_LOCK_TIMEOUT,
 };
 use crate::review_dispatch::path_str;
 use crate::reviews::review_dir;
@@ -156,6 +157,9 @@ pub async fn archive_correction(
         let locks = app.state::<CorrectionLocks>();
         let db = app.state::<Db>();
         let archived = with_pr_lock(&locks, &key, PR_LOCK_TIMEOUT, || -> Result<PathBuf, String> {
+            let state = read_correction(app.clone(), workspace_id.clone(), review_id.clone())?
+                .map(|record| record.state);
+            ensure_archivable(state)?;
             let desktop_dir = app.path().desktop_dir().map_err(|e| e.to_string())?;
             let archive_root = {
                 let conn = db.0.lock().map_err(|e| e.to_string())?;
