@@ -40,6 +40,11 @@ function actionFor(record: CorrectionRecord, startedAt = 1000, now = 10_000): Da
 }
 
 describe("buildDashboardActions", () => {
+  it("reprend le titre de la PR de la review dans la ligne d'action", () => {
+    const [action] = buildDashboardActions([{ ...review(1000), prTitle: "Ajoute le cache" }], new Map(), 10_000);
+    expect(action.prTitle).toBe("Ajoute le cache");
+  });
+
   it("affiche terminée quand la correction est terminée après une review terminée", () => {
     expect(actionFor(correction({ state: "terminée", updatedAt: 2000 })).status).toBe("terminée");
   });

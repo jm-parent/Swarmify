@@ -69,6 +69,8 @@ pub struct ReviewRecord {
     pub modified_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewed_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_title: Option<String>,
 }
 
 fn is_valid_id(id: &str) -> bool {
@@ -264,6 +266,17 @@ pub(crate) fn record_reviewed_commit(
     })
 }
 
+pub(crate) fn record_pr_title(
+    locks: &ReviewLocks,
+    review_id: &str,
+    dir: &Path,
+    title: &str,
+) -> Result<(), String> {
+    update_review_in(locks, review_id, dir, |record| {
+        record.pr_title = Some(title.to_string());
+    })
+}
+
 fn persist_review(path: &Path, record: &ReviewRecord) -> Result<(), String> {
     let mut body = serde_json::to_string_pretty(record).map_err(|err| err.to_string())?;
     body.push('\n');
@@ -421,6 +434,7 @@ fn create_review_in(
             dismissed: false,
             modified_files: Vec::new(),
             reviewed_commit: None,
+            pr_title: None,
         };
         persist_review(&path, &record)?;
         mark_review_active(review_id, true);
@@ -694,6 +708,17 @@ mod tests {
         assert!(!serde_json::to_string(&record)
             .unwrap()
             .contains("reviewedCommit"));
+    }
+
+    #[test]
+    fn pr_title_is_camel_case_and_absent_in_older_records() {
+        let mut record = record("done");
+        assert_eq!(record.pr_title, None);
+        record.pr_title = Some("Ajoute le cache".to_string());
+        let json = serde_json::to_string(&record).unwrap();
+        assert!(json.contains("\"prTitle\":\"Ajoute le cache\""));
+        let back: ReviewRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.pr_title.as_deref(), Some("Ajoute le cache"));
     }
 
     #[test]

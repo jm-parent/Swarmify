@@ -8,6 +8,7 @@ export interface DashboardAction {
   key: string;
   kind: "review" | "correction" | "controle" | "merge";
   prRef: PrRef;
+  prTitle?: string;
   groupId: string;
   status: DashboardActionStatus;
   step: string;
@@ -51,6 +52,7 @@ export function buildDashboardActions(
       key: review.reviewId,
       kind: stage.kind,
       prRef: review.prRef,
+      prTitle: review.prTitle,
       groupId: review.groupId,
       status,
       step: stage.step,

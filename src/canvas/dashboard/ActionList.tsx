@@ -57,6 +57,7 @@ export function ActionList() {
                 <span className="dashboard-action__head">
                   <span className="dashboard-action__pr">
                     #{action.prRef.number} {action.prRef.owner}/{action.prRef.repo}
+                    {action.prTitle && <> — {action.prTitle}</>}
                   </span>
                   <span className={`dashboard-action__status dashboard-action__status--${STATUS_TONE[action.status]}`}>
                     {STATUS_LABEL[action.status]}

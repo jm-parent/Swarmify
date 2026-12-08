@@ -83,6 +83,7 @@ export type ReviewRecord = Omit<ReviewData, "report" | "errorReason"> & {
   startedAt: number;
   errorReason: string | null;
   reviewedCommit?: string;
+  prTitle?: string;
 };
 
 // Forme de report renvoyée par read_review_report (tag `kind`).
