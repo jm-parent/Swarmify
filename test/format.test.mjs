@@ -11,6 +11,16 @@ test("formatCurrency throws RangeError for an unknown currency", () => {
   assert.throws(() => formatCurrency(1, "XYZ"), RangeError);
 });
 
+test("formatCurrency rejects inherited prototype keys as currencies", () => {
+  assert.throws(() => formatCurrency(1, "toString"), RangeError);
+  assert.throws(() => formatCurrency(1, "__proto__"), RangeError);
+});
+
+test("formatCurrency does not print a minus sign for amounts rounding to zero", () => {
+  assert.equal(formatCurrency(-0, "EUR"), "€0.00");
+  assert.equal(formatCurrency(-0.001, "EUR"), "€0.00");
+});
+
 test("formatPercent scales the ratio to a percentage", () => {
   assert.equal(formatPercent(0.25), "25.0%");
   assert.equal(formatPercent(0.5, 0), "50%");
@@ -22,4 +32,9 @@ test("truncate keeps short text unchanged", () => {
 
 test("truncate shortens long text with an ellipsis", () => {
   assert.equal(truncate("abcdefgh", 5), "abcd…");
+});
+
+test("truncate throws RangeError for a non-positive maxLength", () => {
+  assert.throws(() => truncate("abc", 0), RangeError);
+  assert.throws(() => truncate("abc", -2), RangeError);
 });

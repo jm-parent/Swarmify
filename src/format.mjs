@@ -4,12 +4,11 @@ export function formatCurrency(amount, currency) {
   if (typeof amount !== "number" || !Number.isFinite(amount)) {
     throw new TypeError("amount must be a finite number");
   }
-  const symbol = SYMBOLS[currency];
-  if (symbol === undefined) {
+  if (!Object.hasOwn(SYMBOLS, currency)) {
     throw new RangeError(`unsupported currency: ${currency}`);
   }
   const fixed = amount.toFixed(2);
-  return `${symbol}${fixed}`;
+  return `${SYMBOLS[currency]}${fixed === "-0.00" ? "0.00" : fixed}`;
 }
 
 export function formatPercent(ratio, digits = 1) {
@@ -20,6 +19,9 @@ export function formatPercent(ratio, digits = 1) {
 }
 
 export function truncate(text, maxLength) {
+  if (maxLength <= 0) {
+    throw new RangeError("maxLength must be positive");
+  }
   if (text.length <= maxLength) {
     return text;
   }
