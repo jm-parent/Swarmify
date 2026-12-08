@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 use crate::persistence::Db;
-use crate::review_correction::{correction_lock_key, with_pr_lock, CorrectionLocks, PR_LOCK_TIMEOUT};
+use crate::review_correction::{
+    correction_lock_key, with_pr_lock, CorrectionLocks, CorrectionState, PR_LOCK_TIMEOUT,
+};
 use crate::review_dispatch::path_str;
 use crate::reviews::review_dir;
 
@@ -132,6 +134,16 @@ fn entry_is_dir(entry: &fs::DirEntry, path: &Path) -> Result<bool, String> {
         .map_err(|e| format!("type de {} illisible : {e}", path.display()))
 }
 
+pub(crate) fn ensure_archivable(state: Option<CorrectionState>) -> Result<(), String> {
+    match state {
+        Some(CorrectionState::Done | CorrectionState::Stopped | CorrectionState::Interrupted) => {
+            Ok(())
+        }
+        Some(CorrectionState::Pending | CorrectionState::Running | CorrectionState::Alert)
+        | None => Err("Action en cours : arrêtez-la d'abord.".to_string()),
+    }
+}
+
 #[tauri::command]
 pub async fn archive_correction(
     app: AppHandle,
@@ -160,11 +172,14 @@ pub async fn archive_correction(
 
 #[cfg(test)]
 mod tests {
-    use super::archive_in;
+    use super::{archive_in, ensure_archivable};
+    use crate::review_correction::CorrectionState;
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    const ACTION_EN_COURS: &str = "Action en cours : arrêtez-la d'abord.";
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -331,5 +346,39 @@ mod tests {
             target,
             archive_root.join(source.file_name().expect("nom du dossier source"))
         );
+    }
+
+    #[test]
+    fn ensure_archivable_refuse_une_correction_en_cours() {
+        for state in [
+            CorrectionState::Pending,
+            CorrectionState::Running,
+            CorrectionState::Alert,
+        ] {
+            assert_eq!(
+                ensure_archivable(Some(state))
+                    .expect_err("une correction en cours doit être refusée"),
+                ACTION_EN_COURS
+            );
+        }
+    }
+
+    #[test]
+    fn ensure_archivable_refuse_sans_enregistrement() {
+        assert_eq!(
+            ensure_archivable(None).expect_err("une correction absente doit être refusée"),
+            ACTION_EN_COURS
+        );
+    }
+
+    #[test]
+    fn ensure_archivable_accepte_une_correction_terminee_ou_arretee() {
+        for state in [
+            CorrectionState::Done,
+            CorrectionState::Stopped,
+            CorrectionState::Interrupted,
+        ] {
+            assert_eq!(ensure_archivable(Some(state)), Ok(()));
+        }
     }
 }
