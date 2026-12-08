@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReviewRecord } from "../persistence";
 import type { CorrectionRecord } from "../reviews/correction/types";
-import { buildDashboardActions, type DashboardAction } from "./actionModel";
+import { buildDashboardActions, toThreadProgress, type DashboardAction } from "./actionModel";
 
 const PR = { owner: "acme", repo: "app", number: 7 };
 
@@ -106,5 +106,21 @@ describe("buildDashboardActions", () => {
     expect(action.constatList).toEqual([]);
     expect(action.decisions).toEqual([]);
     expect(action.failedReviewers).toEqual([]);
+  });
+});
+
+describe("toThreadProgress", () => {
+  it("reprend les trois compteurs et calcule les fils en attente", () => {
+    expect(toThreadProgress({ comments: 5, replies: 2, resolved: 3 }, "2026-12-08T10:00:00.000Z")).toEqual({
+      commentaires: 5,
+      reponses: 2,
+      resolus: 3,
+      enAttente: 2,
+      lectureAt: "2026-12-08T10:00:00.000Z",
+    });
+  });
+
+  it("ramène les fils en attente à 0 quand plus de fils sont résolus que de commentaires", () => {
+    expect(toThreadProgress({ comments: 1, replies: 0, resolved: 3 }, "t").enAttente).toBe(0);
   });
 });

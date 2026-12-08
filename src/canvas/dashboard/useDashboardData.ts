@@ -3,12 +3,18 @@ import { useEffect } from "react";
 import { listReviews, REVIEW_POLL_MS, toReportContent, type RawReport, type ReviewRecord } from "../persistence";
 import { readCorrection } from "../reviews/correction/correctionApi";
 import type { CorrectionRecord } from "../reviews/correction/types";
-import { buildDashboardActions, type DashboardAction } from "./actionModel";
+import { buildDashboardActions, toThreadProgress, type DashboardAction } from "./actionModel";
 import { useDashboardStore } from "./dashboardStore";
 
 interface LoadedActions {
   actions: DashboardAction[];
   availableReports: Set<string>;
+}
+
+interface ReviewThreadCounts {
+  comments: number;
+  replies: number;
+  resolved: number;
 }
 
 // Alimente le store du tableau de bord tant qu'il est ouvert. Rien ne tourne à l'import ni panneau fermé.
@@ -27,6 +33,8 @@ export function useDashboardData(workspaceId: string): void {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Un rapport déjà vu disponible ne sera pas relu : le texte complet ne doit pas transiter toutes les 2 s.
     let availableReports = new Set<string>();
+    // Clés dont la lecture des fils a déjà échoué : l'erreur n'est journalisée qu'une fois par épisode.
+    const threadErrorKeys = new Set<string>();
 
     const refresh = async () => {
       try {
@@ -37,6 +45,7 @@ export function useDashboardData(workspaceId: string): void {
       } catch (err) {
         console.error("Chargement du tableau de bord impossible :", err);
       }
+      if (!stopped) await refreshSelectedThreads(workspaceId, threadErrorKeys, () => stopped);
       if (!stopped) timer = setTimeout(refresh, REVIEW_POLL_MS);
     };
 
@@ -46,6 +55,26 @@ export function useDashboardData(workspaceId: string): void {
       clearTimeout(timer);
     };
   }, [open, workspaceId, setActions]);
+}
+
+// Lit les fils de la seule action sélectionnée au moment du tick ; la sélection est lue dans le store, donc le poll ne redémarre pas.
+async function refreshSelectedThreads(
+  workspaceId: string,
+  errorKeys: Set<string>,
+  isStopped: () => boolean,
+): Promise<void> {
+  const key = useDashboardStore.getState().selectedKey;
+  if (key === null) return;
+  try {
+    const counts = await invoke<ReviewThreadCounts>("read_review_thread_counts", { workspaceId, reviewId: key });
+    if (isStopped()) return;
+    useDashboardStore.getState().setThreads(key, toThreadProgress(counts, new Date().toISOString()));
+    errorKeys.delete(key);
+  } catch (err) {
+    if (isStopped() || errorKeys.has(key)) return;
+    errorKeys.add(key);
+    console.error("Lecture des fils de discussion impossible :", err);
+  }
 }
 
 async function loadActions(workspaceId: string, knownAvailable: ReadonlySet<string>): Promise<LoadedActions> {

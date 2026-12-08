@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { DashboardAction, DashboardActionStatus } from "./actionModel";
+import type { DashboardAction, DashboardActionStatus, ThreadProgress } from "./actionModel";
 
 export interface DashboardFilters {
   status: DashboardActionStatus | "all";
@@ -11,10 +11,12 @@ export interface DashboardState {
   selectedKey: string | null;
   filters: DashboardFilters;
   actions: DashboardAction[];
+  threads: Record<string, ThreadProgress>;
   setOpen: (open: boolean) => void;
   select: (key: string | null) => void;
   setFilters: (filters: Partial<DashboardFilters>) => void;
   setActions: (actions: DashboardAction[]) => void;
+  setThreads: (key: string, progress: ThreadProgress) => void;
 }
 
 export const useDashboardStore = create<DashboardState>()((set, get) => ({
@@ -22,6 +24,7 @@ export const useDashboardStore = create<DashboardState>()((set, get) => ({
   selectedKey: null,
   filters: { status: "all", repo: "all" },
   actions: [],
+  threads: {},
   setOpen: (open) => set({ open }),
   select: (key) => set({ selectedKey: key }),
   setFilters: (filters) => set({ filters: { ...get().filters, ...filters } }),
@@ -31,4 +34,5 @@ export const useDashboardStore = create<DashboardState>()((set, get) => ({
     const stillPresent = selectedKey !== null && actions.some((action) => action.key === selectedKey);
     set({ actions, selectedKey: stillPresent ? selectedKey : null });
   },
+  setThreads: (key, progress) => set({ threads: { ...get().threads, [key]: progress } }),
 }));

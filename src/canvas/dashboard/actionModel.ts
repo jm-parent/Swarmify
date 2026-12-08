@@ -30,6 +30,19 @@ export interface DashboardAction {
   github: { prUrl: string };
 }
 
+export type ThreadProgress = { commentaires: number; reponses: number; resolus: number; enAttente: number; lectureAt: string };
+
+// Stocké hors de DashboardAction : setActions remplace la liste à chaque tick, ce champ serait effacé.
+export function toThreadProgress(counts: { comments: number; replies: number; resolved: number }, lectureAt: string): ThreadProgress {
+  return {
+    commentaires: counts.comments,
+    reponses: counts.replies,
+    resolus: counts.resolved,
+    enAttente: Math.max(0, counts.comments - counts.resolved),
+    lectureAt,
+  };
+}
+
 const CYCLES_MAX = 2;
 
 type Stage = Pick<DashboardAction, "kind" | "status" | "step" | "errorMessage" | "mergeOutcome">;

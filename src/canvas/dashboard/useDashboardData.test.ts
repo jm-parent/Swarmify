@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+import { invoke } from "@tauri-apps/api/core";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ThreadProgress } from "./actionModel";
+import { useDashboardStore } from "./dashboardStore";
+import { useDashboardData } from "./useDashboardData";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+const invokeMock = vi.mocked(invoke);
+
+const REVIEW = {
+  reviewId: "rev-1",
+  groupId: "g-1",
+  prRef: { owner: "acme", repo: "app", number: 7 },
+  state: "done",
+  errorReason: null,
+  failedReviewers: [],
+  dismissed: false,
+  startedAt: 1000,
+};
+
+const PREVIOUS: ThreadProgress = {
+  commentaires: 4,
+  reponses: 1,
+  resolus: 2,
+  enAttente: 2,
+  lectureAt: "2026-12-08T09:00:00.000Z",
+};
+
+let root: Root | undefined;
+let container: HTMLElement | undefined;
+
+function Probe({ workspaceId }: { workspaceId: string }): null {
+  useDashboardData(workspaceId);
+  return null;
+}
+
+// Simule le serveur : la liste des reviews sélectionne l'action au premier appel quand selectOnList est vrai.
+function mockBackend(readThreads: () => Promise<unknown>, selectOnList: boolean): void {
+  invokeMock.mockImplementation(async (command: string) => {
+    switch (command) {
+      case "list_review_reports":
+        if (selectOnList) useDashboardStore.getState().select(REVIEW.reviewId);
+        return [REVIEW];
+      case "read_correction":
+        return null;
+      case "read_review_report":
+        return { report: { kind: "missing" } };
+      case "read_review_thread_counts":
+        return readThreads();
+      default:
+        throw new Error(`commande inattendue : ${command}`);
+    }
+  });
+}
+
+async function mountAndSettle(): Promise<void> {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(createElement(Probe, { workspaceId: "ws" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+function threadCallCount(): number {
+  return invokeMock.mock.calls.filter(([command]) => command === "read_review_thread_counts").length;
+}
+
+beforeAll(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+});
+
+beforeEach(() => {
+  invokeMock.mockReset();
+  useDashboardStore.setState({ open: true, selectedKey: null, actions: [], threads: {} });
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  container?.remove();
+  root = undefined;
+  container = undefined;
+  useDashboardStore.setState({ open: false });
+  vi.restoreAllMocks();
+});
+
+describe("useDashboardData : fils de discussion", () => {
+  it("n'appelle pas la commande des fils quand aucune action n'est sélectionnée", async () => {
+    mockBackend(async () => ({ comments: 1, replies: 0, resolved: 0 }), false);
+
+    await mountAndSettle();
+
+    expect(threadCallCount()).toBe(0);
+    expect(useDashboardStore.getState().threads).toEqual({});
+  });
+
+  it("lit les fils de l'action sélectionnée et les range sous sa clé", async () => {
+    mockBackend(async () => ({ comments: 5, replies: 2, resolved: 3 }), true);
+
+    await mountAndSettle();
+
+    expect(invokeMock).toHaveBeenCalledWith("read_review_thread_counts", { workspaceId: "ws", reviewId: "rev-1" });
+    expect(useDashboardStore.getState().threads["rev-1"]).toEqual({
+      commentaires: 5,
+      reponses: 2,
+      resolus: 3,
+      enAttente: 2,
+      lectureAt: expect.any(String),
+    });
+  });
+
+  it("garde la valeur précédente quand la lecture des fils échoue", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    useDashboardStore.getState().setThreads("rev-1", PREVIOUS);
+    mockBackend(async () => {
+      throw new Error("gh indisponible");
+    }, true);
+
+    await mountAndSettle();
+
+    expect(threadCallCount()).toBe(1);
+    expect(useDashboardStore.getState().threads["rev-1"]).toEqual(PREVIOUS);
+  });
+});
