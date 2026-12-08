@@ -22,8 +22,9 @@ export function truncate(text, maxLength) {
   if (maxLength <= 0) {
     throw new RangeError("maxLength must be positive");
   }
-  if (text.length <= maxLength) {
+  const chars = [...text];
+  if (chars.length <= maxLength) {
     return text;
   }
-  return text.slice(0, maxLength - 1) + "…";
+  return chars.slice(0, maxLength - 1).join("") + "…";
 }

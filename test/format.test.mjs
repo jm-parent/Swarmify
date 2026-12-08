@@ -34,6 +34,11 @@ test("truncate shortens long text with an ellipsis", () => {
   assert.equal(truncate("abcdefgh", 5), "abcd…");
 });
 
+test("truncate counts code points, never splitting a surrogate pair", () => {
+  assert.equal(truncate("😀😀x", 2), "😀…");
+  assert.equal(truncate("😀x", 2), "😀x");
+});
+
 test("truncate throws RangeError for a non-positive maxLength", () => {
   assert.throws(() => truncate("abc", 0), RangeError);
   assert.throws(() => truncate("abc", -2), RangeError);
