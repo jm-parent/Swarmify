@@ -34,7 +34,7 @@
 
 - [ ] T011 [US1] Créer `src/canvas/dashboard/useDashboardData.ts` : lit `list_review_reports(workspaceId)` puis `read_correction` pour chaque review, alimente `dashboardStore` via `buildDashboardActions`. Le polling suit `REVIEW_POLL_MS` (2000, `src/canvas/persistence.ts`) et n'est actif que panneau ouvert.
 - [ ] T012 [US1] Créer `src/canvas/dashboard/DashboardPanel.tsx` : panneau latéral (FR-001) avec en-tête « Tableau de bord » et bouton de fermeture. Fermé par défaut.
-- [ ] T013 [US1] Créer `src/canvas/dashboard/ActionList.tsx` : section « En cours » triée par `startedAt` décroissant. Chaque ligne affiche la PR (numéro, titre, dépôt), le groupe de canvas, l'étape courante, l'heure de début, la durée et le statut. Une action en erreur affiche son `errorReason` dans la ligne (FR-002, FR-009).
+- [ ] T013 [US1] Créer `src/canvas/dashboard/ActionList.tsx` : section « En cours » triée par `startedAt` décroissant. Chaque ligne affiche la PR (numéro, titre, dépôt), le groupe de canvas, l'étape courante, l'heure de début, la durée et le statut. Une action en erreur affiche son `errorMessage` dans la ligne (FR-002, FR-009).
 - [ ] T014 [US1] Dans `src/canvas/dashboard/ActionList.tsx`, afficher « Aucune action en cours » quand la liste est vide.
 - [ ] T015 [US1] Brancher `src/canvas/dashboard/dashboardMotion.ts` dans `DashboardPanel.tsx` et `ActionList.tsx` : entrée du panneau, apparition des lignes, progression lors d'un changement d'étape.
 - [ ] T016 [US1] Modifier `src/canvas/Board.tsx` : ajouter l'entrée « Tableau de bord » au menu radial, à côté de « Historique du chat » (vers l.356–357), et monter `DashboardPanel`.
