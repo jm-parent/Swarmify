@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
+import ReactMarkdown from "react-markdown";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DashboardAction, DashboardActionStatus, ThreadProgress } from "./actionModel";
 import type { Constat, ConstatSeverity, ConstatStatus, ControlVerdict } from "../reviews/correction/types";
+import type { ReportContent } from "../types";
 import { animateDetailEnter } from "./dashboardMotion";
 import { formatDateHeure, formatDuree } from "./formatTime";
 
@@ -30,7 +32,15 @@ function formatLocation(constat: Pick<Constat, "path" | "line">): string {
   return `${constat.path}:${constat.line}`;
 }
 
-export function ActionDetail({ action, progress }: { action: DashboardAction; progress?: ThreadProgress }) {
+export function ActionDetail({
+  action,
+  progress,
+  report,
+}: {
+  action: DashboardAction;
+  progress?: ThreadProgress;
+  report?: ReportContent;
+}) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     if (ref.current) animateDetailEnter(ref.current);
@@ -91,6 +101,21 @@ export function ActionDetail({ action, progress }: { action: DashboardAction; pr
           <p className="dashboard-action-detail__empty">Progression non lue</p>
         )}
       </section>
+
+      {action.reportAvailable && (
+        <section className="dashboard-action-detail__section">
+          <h4 className="dashboard-action-detail__heading">Rapport complet</h4>
+          {report === undefined ? (
+            <p className="dashboard-action-detail__empty">Chargement du rapport…</p>
+          ) : (
+            report.kind === "text" && (
+              <div className="dashboard-action-detail__report">
+                <ReactMarkdown>{report.raw}</ReactMarkdown>
+              </div>
+            )
+          )}
+        </section>
+      )}
 
       <section className="dashboard-action-detail__section">
         <h4 className="dashboard-action-detail__heading">Constats</h4>

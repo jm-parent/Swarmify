@@ -1758,6 +1758,11 @@ body,
   color: var(--text-muted);
 }
 
+.dashboard-action-detail__report {
+  max-height: 40vh;
+  overflow: auto;
+}
+
 .dashboard-action-detail__finding,
 .dashboard-action-detail__decision {
   display: flex;

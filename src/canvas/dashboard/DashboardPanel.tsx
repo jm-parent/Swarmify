@@ -4,6 +4,7 @@ import { ActionFilters } from "./ActionFilters";
 import { ActionList } from "./ActionList";
 import { useDashboardStore } from "./dashboardStore";
 import { useDashboardData } from "./useDashboardData";
+import { useReviewReport } from "./useReviewReport";
 import { animatePanelEnter } from "./dashboardMotion";
 
 // Overlays qui gèrent eux-mêmes Escape : le panneau ne doit pas se fermer par-dessus.
@@ -33,6 +34,7 @@ function DashboardBody({
   // Recherche dans toute la liste : une action sélectionnée qui se termine reste lisible jusqu'à sa fermeture.
   const selected = actions.find((action) => action.key === selectedKey);
   const progress = useDashboardStore((s) => (selected ? s.threads[selected.key] : undefined));
+  const report = useReviewReport(workspaceId, selected?.reportAvailable ? selected.key : undefined);
   return (
     <div className="dashboard-panel__body">
       <ActionFilters actions={actions} groupTitles={groupTitles} />
@@ -42,7 +44,7 @@ function DashboardBody({
           <button type="button" className="dashboard-action-link" onClick={() => select(null)}>
             Fermer le détail
           </button>
-          <ActionDetail key={selected.key} action={selected} progress={progress} />
+          <ActionDetail key={selected.key} action={selected} progress={progress} report={report} />
         </>
       )}
     </div>

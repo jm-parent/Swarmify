@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DashboardAction, ThreadProgress } from "./actionModel";
 import { ActionDetail } from "./ActionDetail";
 import { formatDateHeure } from "./formatTime";
+import type { ReportContent } from "../types";
 
 const { openUrl } = vi.hoisted(() => ({ openUrl: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
@@ -36,12 +37,12 @@ const ACTION: DashboardAction = {
 
 let unmounts: Array<() => void> = [];
 
-function render(action: DashboardAction, progress?: ThreadProgress): HTMLElement {
+function render(action: DashboardAction, progress?: ThreadProgress, report?: ReportContent): HTMLElement {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root: Root = createRoot(container);
   act(() => {
-    root.render(createElement(ActionDetail, { action, progress }));
+    root.render(createElement(ActionDetail, { action, progress, report }));
   });
   unmounts.push(() => {
     act(() => root.unmount());
@@ -194,7 +195,28 @@ describe("ActionDetail", () => {
 
     expect(progressionLignes(container)).toEqual(["Progression non lue"]);
   });
+
+  it("affiche le rapport complet en markdown quand il est disponible", () => {
+    const container = render(
+      { ...ACTION, reportAvailable: true },
+      undefined,
+      { kind: "text", raw: "# Titre du rapport\n\nCorps." },
+    );
+
+    expect(container.querySelector("h1")?.textContent).toBe("Titre du rapport");
+    expect(sectionTitres(container)).toContain("Rapport complet");
+  });
+
+  it("affiche « Chargement du rapport… » tant que le rapport complet n'est pas lu", () => {
+    const container = render({ ...ACTION, reportAvailable: true });
+
+    expect(container.textContent).toContain("Chargement du rapport…");
+  });
 });
+
+function sectionTitres(container: HTMLElement): string[] {
+  return Array.from(container.querySelectorAll("h4"), (item) => item.textContent ?? "");
+}
 
 function calendrierLignes(container: HTMLElement): string[] {
   return sectionLignes(container, "Calendrier");
