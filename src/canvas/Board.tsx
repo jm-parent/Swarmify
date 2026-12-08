@@ -36,7 +36,7 @@ import {
   type ImportedImage,
 } from "./images";
 import { importClipboardImage } from "./clipboardImage";
-import { dismissReviewReports } from "./persistence";
+import { dismissReviewReports, hideRetiredReportNodes } from "./persistence";
 import { useImportNotice } from "./ImportNotice";
 import { FIT_PADDING_PX, MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { ZoomBar } from "./ZoomBar";
@@ -61,9 +61,6 @@ import { GroupCard } from "./cards/GroupCard";
 import { GithubListCard } from "./github/GithubListCard";
 import { detectGithubRepo } from "./github/githubApi";
 import { AgentsPanelCard } from "./agentsPanel/AgentsPanelCard";
-import { PrReportCard } from "./reports/PrReportCard";
-import { PrProgressCard } from "./reports/PrProgressCard";
-import { reportEdgesOf } from "./reports/reportOps";
 import { SupervisionBanner } from "./supervision/SupervisionBanner";
 import { DashboardPanel } from "./dashboard/DashboardPanel";
 import { useDashboardStore } from "./dashboard/dashboardStore";
@@ -86,8 +83,6 @@ const nodeTypes = {
   "agents-panel": AgentsPanelCard,
   issues: IssuesCard,
   pulls: PullsCard,
-  "pr-report": PrReportCard,
-  "pr-progress": PrProgressCard,
 } satisfies NodeTypes;
 
 // Nœuds qui disparaissent avec la sélection. Sans withAgents, les agents d'un cadre supprimé sont libérés (FR-012) ; avec, ils disparaissent aussi.
@@ -228,8 +223,8 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const store = useBoardApi();
   useCardSignals();
   const nodes = useBoardStore((s) => s.nodes);
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const edges = useMemo(() => reportEdgesOf(nodes, reducedMotion), [nodes, reducedMotion]);
+  // Les cartes rapport restent dans le store (dispatch) mais ne sont pas rendues.
+  const visibleNodes = useMemo(() => hideRetiredReportNodes(nodes), [nodes]);
   const groupTitles = useMemo(
     () => new Map<string, string>(nodes.filter((n) => n.type === "group").map((n) => [n.id, n.data.title])),
     [nodes],
@@ -417,8 +412,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   return (
     <ReactFlow
       className={highlightType ? `radial-highlight-${highlightType}` : undefined}
-      nodes={nodes}
-      edges={edges}
+      nodes={visibleNodes}
       nodesFocusable={false}
       nodeTypes={nodeTypes}
       onNodesChange={onNodesChange}
