@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { serializeBoard } from "./boardFile";
 import { createBoardStore, createCard } from "./boardStore";
 import { createGroup } from "./groups/groupOps";
-import { attachAutosave, attachReviewDiscovery, dismissReviewReports, loadWorkspaceNodes, toReportContent, withFolder } from "./persistence";
+import { attachAutosave, attachReviewDiscovery, dismissReviewReports, hideRetiredReportNodes, loadWorkspaceNodes, toReportContent, withFolder } from "./persistence";
 import { createReportCard } from "./reports/reportOps";
 import type { BoardNode } from "./types";
 
@@ -138,6 +138,16 @@ describe("persistence", () => {
 
   it("renvoie undefined quand rien n'est sauvegardé", async () => {
     expect(await loadWorkspaceNodes("ws-1", "C:\\projet")).toBeUndefined();
+  });
+
+  it("hideRetiredReportNodes retire pr-report et pr-progress, garde les autres nœuds, sans modifier l'entrée", () => {
+    const retired = (id: string, type: string) => ({ ...agentNode(id, "C:\\projet"), id, type }) as BoardNode;
+    const input = [agentNode("a1", "C:\\projet"), retired("r1", "pr-report"), retired("p1", "pr-progress")];
+
+    const visible = hideRetiredReportNodes(input);
+
+    expect(visible.map((n) => n.id)).toEqual(["a1"]);
+    expect(input.map((n) => n.id)).toEqual(["a1", "r1", "p1"]);
   });
 
   it("lève une erreur quand le chargement échoue ou que le board ne se lit pas", async () => {
