@@ -1,5 +1,5 @@
 import type { ReviewRecord } from "../persistence";
-import type { ConstatSeverity, ControlVerdict, CorrectionRecord, Alerte } from "../reviews/correction/types";
+import type { Alerte, Constat, ConstatEcarte, ConstatSeverity, ControlVerdict, CorrectionRecord } from "../reviews/correction/types";
 import type { PrRef } from "../types";
 
 export type DashboardActionStatus = "en attente" | "en cours" | "terminée" | "en erreur" | "PR fermée";
@@ -17,6 +17,9 @@ export interface DashboardAction {
   durationMs: number | null;
   verdict?: ControlVerdict;
   constats: Record<ConstatSeverity, number>;
+  constatList: Constat[];
+  decisions: ConstatEcarte[];
+  failedReviewers: { name: string; reason: string }[];
   cycles: { used: number; max: number };
   alertes: Alerte[];
   errorMessage?: string;
@@ -61,6 +64,9 @@ export function buildDashboardActions(
       durationMs: dureeMs(status, review.startedAt, endedAt, now),
       verdict: record?.controlReview?.outcome?.verdict,
       constats,
+      constatList: record?.triage ?? [],
+      decisions: record?.rejected ?? [],
+      failedReviewers: review.failedReviewers,
       cycles: { used: record?.cycles ?? 0, max: CYCLES_MAX },
       alertes: record?.alertes ?? [],
       errorMessage: status === "en erreur" ? stage.errorMessage : undefined,

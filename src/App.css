@@ -1645,6 +1645,108 @@ body,
   transform: scaleX(0);
 }
 
+.dashboard-action-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.dashboard-action-detail__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dashboard-action-detail__pr {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-action-detail__status {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.dashboard-action-detail__dismissed {
+  margin: 0;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.dashboard-action-detail__section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dashboard-action-detail__section ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-action-detail__heading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.dashboard-action-detail__counts,
+.dashboard-action-detail__meta {
+  margin: 0;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-action-detail__empty {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.dashboard-action-detail__finding,
+.dashboard-action-detail__decision {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.dashboard-action-detail__severity {
+  font-weight: 600;
+}
+
+.dashboard-action-detail__location {
+  color: var(--text-secondary);
+  font-family: monospace;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-action-detail__finding-status {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.dashboard-action-detail__justification {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-action-detail__error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
 /* Bandeau de supervision (coin haut-droit du canvas). Le conteneur ne capte pas le pointeur ; seul le lien l'attrape. */
 .supervision-banner {
   display: flex;

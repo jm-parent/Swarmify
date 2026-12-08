@@ -1,0 +1,126 @@
+import type { DashboardAction } from "./actionModel";
+import type { Constat, ConstatSeverity, ConstatStatus, ControlVerdict } from "../reviews/correction/types";
+
+const SEVERITIES: readonly ConstatSeverity[] = ["bloquant", "majeur", "mineur", "information"];
+
+const FINDING_STATUS_LABEL: Record<ConstatStatus, string> = {
+  a_traiter: "en attente",
+  corrige: "corrigé",
+  ecarte: "écarté",
+  echec: "échec",
+};
+
+const VERDICT_LABEL: Record<ControlVerdict, string> = {
+  green: "vert",
+  red: "rouge",
+};
+
+function severityOf(constat: Constat): ConstatSeverity {
+  return constat.severity ?? "information";
+}
+
+function formatLocation(constat: Pick<Constat, "path" | "line">): string {
+  return `${constat.path}:${constat.line}`;
+}
+
+export function ActionDetail({ action }: { action: DashboardAction }) {
+  const locationById = new Map(action.constatList.map((constat) => [constat.id, formatLocation(constat)]));
+
+  return (
+    <article className="dashboard-action-detail">
+      <header className="dashboard-action-detail__head">
+        <h3 className="dashboard-action-detail__pr">
+          #{action.prRef.number} {action.prRef.owner}/{action.prRef.repo}
+          {action.prTitle && <> — {action.prTitle}</>}
+        </h3>
+        <span className="dashboard-action-detail__status">{action.status}</span>
+      </header>
+      {action.dismissed && <p className="dashboard-action-detail__dismissed">rapport ignoré</p>}
+
+      <section className="dashboard-action-detail__section">
+        <h4 className="dashboard-action-detail__heading">Constats</h4>
+        <p className="dashboard-action-detail__counts">
+          {SEVERITIES.map((severity) => `${severity} ${action.constats[severity]}`).join(" · ")}
+        </p>
+        {action.constatList.length === 0 ? (
+          <p className="dashboard-action-detail__empty">Aucun constat</p>
+        ) : (
+          SEVERITIES.map((severity) => {
+            const constats = action.constatList.filter((constat) => severityOf(constat) === severity);
+            if (constats.length === 0) return null;
+            return (
+              <ul key={severity}>
+                {constats.map((constat) => (
+                  <li key={constat.id} className="dashboard-action-detail__finding">
+                    <span className="dashboard-action-detail__severity">{severity}</span>
+                    <span className="dashboard-action-detail__location">{formatLocation(constat)}</span>
+                    <span className="dashboard-action-detail__finding-status">{FINDING_STATUS_LABEL[constat.status]}</span>
+                  </li>
+                ))}
+              </ul>
+            );
+          })
+        )}
+      </section>
+
+      <section className="dashboard-action-detail__section">
+        <h4 className="dashboard-action-detail__heading">Décisions prises</h4>
+        {action.decisions.length === 0 ? (
+          <p className="dashboard-action-detail__empty">Aucune décision prise</p>
+        ) : (
+          <ul>
+            {action.decisions.map((decision) => (
+              <li key={decision.constatId} className="dashboard-action-detail__decision">
+                <span className="dashboard-action-detail__location">
+                  {locationById.get(decision.constatId) ?? decision.constatId}
+                </span>
+                <span className="dashboard-action-detail__justification">{decision.justification}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="dashboard-action-detail__section">
+        <h4 className="dashboard-action-detail__heading">Cycles et contrôle</h4>
+        <p className="dashboard-action-detail__meta">
+          Cycles : {action.cycles.used}/{action.cycles.max}
+        </p>
+        {action.verdict && (
+          <p className="dashboard-action-detail__meta">Verdict de contrôle : {VERDICT_LABEL[action.verdict]}</p>
+        )}
+      </section>
+
+      {(action.errorMessage || action.failedReviewers.length > 0) && (
+        <section className="dashboard-action-detail__section">
+          <h4 className="dashboard-action-detail__heading">Erreur</h4>
+          {action.errorMessage && <p className="dashboard-action-detail__error">{action.errorMessage}</p>}
+          {action.failedReviewers.length > 0 && (
+            <ul>
+              {action.failedReviewers.map((reviewer, index) => (
+                <li key={index} className="dashboard-action-detail__error">
+                  {`${reviewer.name} : ${reviewer.reason}`}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      <section className="dashboard-action-detail__section">
+        <h4 className="dashboard-action-detail__heading">Alertes ouvertes</h4>
+        {action.alertes.length === 0 ? (
+          <p className="dashboard-action-detail__empty">Aucune alerte ouverte</p>
+        ) : (
+          <ul>
+            {action.alertes.map((alerte, index) => (
+              <li key={index} className="dashboard-action-detail__alerte">
+                {alerte.message}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </article>
+  );
+}

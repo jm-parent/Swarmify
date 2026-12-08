@@ -68,4 +68,43 @@ describe("buildDashboardActions", () => {
     expect(action.cycles).toEqual({ used: 5, max: 2 });
     expect(action.constats.information).toBe(1);
   });
+
+  it("reprend les constats dans l'ordre du triage avec fichier, ligne et statut", () => {
+    const action = actionFor(
+      correction({
+        triage: [
+          { id: "c-2", severity: "majeur", path: "src/b.ts", line: 9, status: "corrige" },
+          { id: "c-1", severity: "bloquant", path: "src/a.ts", line: 3, status: "echec" },
+        ],
+      }),
+    );
+
+    expect(action.constatList.map(({ id, path, line, status }) => ({ id, path, line, status }))).toEqual([
+      { id: "c-2", path: "src/b.ts", line: 9, status: "corrige" },
+      { id: "c-1", path: "src/a.ts", line: 3, status: "echec" },
+    ]);
+  });
+
+  it("reprend les constats écartés avec leur justification", () => {
+    const action = actionFor(
+      correction({ rejected: [{ constatId: "c-1", justification: "faux positif" }] }),
+    );
+
+    expect(action.decisions).toEqual([{ constatId: "c-1", justification: "faux positif" }]);
+  });
+
+  it("reprend les relecteurs en échec de la review", () => {
+    const failedReviewers = [{ name: "securite", reason: "timeout" }];
+    const [action] = buildDashboardActions([{ ...review(1000), failedReviewers }], new Map(), 10_000);
+
+    expect(action.failedReviewers).toEqual(failedReviewers);
+  });
+
+  it("donne des listes vides de constats, décisions et relecteurs sans correction enregistrée", () => {
+    const [action] = buildDashboardActions([review(1000)], new Map(), 10_000);
+
+    expect(action.constatList).toEqual([]);
+    expect(action.decisions).toEqual([]);
+    expect(action.failedReviewers).toEqual([]);
+  });
 });
