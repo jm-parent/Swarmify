@@ -1,5 +1,29 @@
 export function parseCsvLine(line) {
-  return line.split(",").map((cell) => cell.trim());
+  const cells = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      cells.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
 }
 
 export function parseKeyValue(line) {
@@ -14,7 +38,7 @@ export function parseKeyValue(line) {
 
 export function parseIntStrict(text) {
   const value = Number(text);
-  if (!Number.isInteger(value)) {
+  if (!/^[+-]?\d+$/.test(text) || !Number.isSafeInteger(value)) {
     throw new TypeError(`not an integer: ${text}`);
   }
   return value;

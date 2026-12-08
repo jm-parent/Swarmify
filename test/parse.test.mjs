@@ -6,6 +6,14 @@ test("parseCsvLine splits and trims cells", () => {
   assert.deepEqual(parseCsvLine("a, b ,c"), ["a", "b", "c"]);
 });
 
+test("parseCsvLine keeps commas inside quoted cells", () => {
+  assert.deepEqual(parseCsvLine('a,"b,c",d'), ["a", "b,c", "d"]);
+});
+
+test("parseCsvLine unescapes doubled quotes", () => {
+  assert.deepEqual(parseCsvLine('"x""y",z'), ['x"y', "z"]);
+});
+
 test("parseKeyValue splits on the first equal sign", () => {
   assert.deepEqual(parseKeyValue("url = http://x?a=b"), {
     key: "url",
@@ -24,4 +32,12 @@ test("parseIntStrict accepts integers", () => {
 test("parseIntStrict rejects non-integers", () => {
   assert.throws(() => parseIntStrict("4.2"), TypeError);
   assert.throws(() => parseIntStrict("abc"), TypeError);
+});
+
+test("parseIntStrict rejects empty, hex, exponent and unsafe integers", () => {
+  assert.throws(() => parseIntStrict(""), TypeError);
+  assert.throws(() => parseIntStrict("   "), TypeError);
+  assert.throws(() => parseIntStrict("0x1F"), TypeError);
+  assert.throws(() => parseIntStrict("1e3"), TypeError);
+  assert.throws(() => parseIntStrict("9007199254740993"), TypeError);
 });
