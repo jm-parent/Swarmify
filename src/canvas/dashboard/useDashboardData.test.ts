@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ThreadProgress } from "./actionModel";
 import { useDashboardStore } from "./dashboardStore";
+import { REVIEW_POLL_MS } from "../persistence";
 import { useDashboardData } from "./useDashboardData";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -71,6 +72,21 @@ function threadCallCount(): number {
   return invokeMock.mock.calls.filter(([command]) => command === "read_review_thread_counts").length;
 }
 
+function listCallCount(): number {
+  return invokeMock.mock.calls.filter(([command]) => command === "list_review_reports").length;
+}
+
+// Variante pour les tests à horloge simulée : mountAndSettle attend un setTimeout réel.
+async function mountWithFakeTimers(): Promise<void> {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(createElement(Probe, { workspaceId: "ws" }));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
+
 beforeAll(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 });
@@ -86,6 +102,7 @@ afterEach(() => {
   root = undefined;
   container = undefined;
   useDashboardStore.setState({ open: false });
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -125,5 +142,46 @@ describe("useDashboardData : fils de discussion", () => {
 
     expect(threadCallCount()).toBe(1);
     expect(useDashboardStore.getState().threads["rev-1"]).toEqual(PREVIOUS);
+  });
+
+  it("ne fait pas attendre le rafraîchissement de la liste à la lecture des fils", async () => {
+    vi.useFakeTimers();
+    mockBackend(() => new Promise(() => undefined), true);
+
+    await mountWithFakeTimers();
+    expect(listCallCount()).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS);
+    });
+
+    expect(listCallCount()).toBe(2);
+  });
+
+  it("ne relance pas une lecture de fils encore en cours pour la même action", async () => {
+    vi.useFakeTimers();
+    mockBackend(() => new Promise(() => undefined), true);
+
+    await mountWithFakeTimers();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS);
+    });
+
+    expect(listCallCount()).toBe(2);
+    expect(threadCallCount()).toBe(1);
+  });
+
+  it("n'applique pas un résultat tardif quand l'action n'est plus sélectionnée", async () => {
+    let resolveThreads: (value: unknown) => void = () => undefined;
+    mockBackend(() => new Promise((resolve) => (resolveThreads = resolve)), true);
+
+    await mountAndSettle();
+    act(() => useDashboardStore.getState().select(null));
+    await act(async () => {
+      resolveThreads({ comments: 5, replies: 2, resolved: 3 });
+      await Promise.resolve();
+    });
+
+    expect(useDashboardStore.getState().threads).toEqual({});
   });
 });

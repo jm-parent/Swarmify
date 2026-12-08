@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { listReviews, REVIEW_POLL_MS, toReportContent, type RawReport, type ReviewRecord } from "../persistence";
 import { readCorrection } from "../reviews/correction/correctionApi";
 import type { CorrectionRecord } from "../reviews/correction/types";
@@ -21,6 +21,8 @@ interface ReviewThreadCounts {
 export function useDashboardData(workspaceId: string): void {
   const open = useDashboardStore((s) => s.open);
   const setActions = useDashboardStore((s) => s.setActions);
+  // Clés dont une lecture des fils est en cours : une même clé n'est jamais demandée deux fois à la fois.
+  const threadsInFlight = useRef(new Set<string>());
 
   // Un changement d'espace de travail efface les actions et la sélection de l'espace précédent.
   useEffect(() => {
@@ -45,7 +47,7 @@ export function useDashboardData(workspaceId: string): void {
       } catch (err) {
         console.error("Chargement du tableau de bord impossible :", err);
       }
-      if (!stopped) await refreshSelectedThreads(workspaceId, threadErrorKeys, () => stopped);
+      if (!stopped) refreshSelectedThreads(workspaceId, threadErrorKeys, threadsInFlight.current, () => stopped);
       if (!stopped) timer = setTimeout(refresh, REVIEW_POLL_MS);
     };
 
@@ -57,24 +59,31 @@ export function useDashboardData(workspaceId: string): void {
   }, [open, workspaceId, setActions]);
 }
 
-// Lit les fils de la seule action sélectionnée au moment du tick ; la sélection est lue dans le store, donc le poll ne redémarre pas.
-async function refreshSelectedThreads(
+// Lance la lecture des fils de l'action sélectionnée sans l'attendre : un appel `gh` lent ne retarde pas la liste.
+function refreshSelectedThreads(
   workspaceId: string,
   errorKeys: Set<string>,
+  inFlight: Set<string>,
   isStopped: () => boolean,
-): Promise<void> {
+): void {
   const key = useDashboardStore.getState().selectedKey;
-  if (key === null) return;
-  try {
-    const counts = await invoke<ReviewThreadCounts>("read_review_thread_counts", { workspaceId, reviewId: key });
-    if (isStopped()) return;
-    useDashboardStore.getState().setThreads(key, toThreadProgress(counts, new Date().toISOString()));
-    errorKeys.delete(key);
-  } catch (err) {
-    if (isStopped() || errorKeys.has(key)) return;
-    errorKeys.add(key);
-    console.error("Lecture des fils de discussion impossible :", err);
-  }
+  if (key === null || inFlight.has(key)) return;
+  inFlight.add(key);
+  invoke<ReviewThreadCounts>("read_review_thread_counts", { workspaceId, reviewId: key })
+    .then((counts) => {
+      // Un résultat tardif (panneau fermé, autre espace ou autre action sélectionnée) n'est pas appliqué.
+      if (isStopped() || useDashboardStore.getState().selectedKey !== key) return;
+      useDashboardStore.getState().setThreads(key, toThreadProgress(counts, new Date().toISOString()));
+      errorKeys.delete(key);
+    })
+    .catch((err: unknown) => {
+      if (isStopped() || errorKeys.has(key)) return;
+      errorKeys.add(key);
+      console.error("Lecture des fils de discussion impossible :", err);
+    })
+    .finally(() => {
+      inFlight.delete(key);
+    });
 }
 
 async function loadActions(workspaceId: string, knownAvailable: ReadonlySet<string>): Promise<LoadedActions> {
