@@ -4,11 +4,16 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DashboardAction, ThreadProgress } from "./actionModel";
 import { ActionDetail } from "./ActionDetail";
+import { useDashboardStore } from "./dashboardStore";
 import { formatDateHeure } from "./formatTime";
 import type { ReportContent } from "../types";
 
-const { openUrl } = vi.hoisted(() => ({ openUrl: vi.fn(() => Promise.resolve()) }));
+const { openUrl, archiveAndRemove } = vi.hoisted(() => ({
+  openUrl: vi.fn(() => Promise.resolve()),
+  archiveAndRemove: vi.fn(),
+}));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
+vi.mock("./archiveAction", () => ({ archiveAndRemove }));
 
 const ACTION: DashboardAction = {
   key: "correction-42",
@@ -43,7 +48,7 @@ function render(action: DashboardAction, progress?: ThreadProgress, report?: Rep
   document.body.appendChild(container);
   const root: Root = createRoot(container);
   act(() => {
-    root.render(createElement(ActionDetail, { action, progress, report }));
+    root.render(createElement(ActionDetail, { workspaceId: "ws", action, progress, report }));
   });
   unmounts.push(() => {
     act(() => root.unmount());
@@ -58,6 +63,20 @@ function clickButton(container: HTMLElement, label: string): void {
   act(() => button.click());
 }
 
+async function clickButtonAsync(container: HTMLElement, label: string): Promise<void> {
+  const button = Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label);
+  if (!button) throw new Error(`bouton introuvable : ${label}`);
+  await act(async () => button.click());
+}
+
+function hasButton(container: HTMLElement, label: string): boolean {
+  return Array.from(container.querySelectorAll("button")).some((item) => item.textContent === label);
+}
+
+function buttonDisabled(container: HTMLElement, label: string): boolean | undefined {
+  return Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label)?.disabled;
+}
+
 beforeAll(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 });
@@ -66,6 +85,7 @@ afterEach(() => {
   unmounts.forEach((unmount) => unmount());
   unmounts = [];
   openUrl.mockClear();
+  archiveAndRemove.mockReset();
 });
 
 describe("ActionDetail", () => {
@@ -223,6 +243,56 @@ describe("ActionDetail", () => {
 
     expect(container.querySelector('[role="status"]')?.textContent).toBe("rapport indisponible");
     expect(sectionTitres(container)).not.toContain("Rapport complet");
+  });
+});
+
+describe("ActionDetail — archivage", () => {
+  const ARCHIVABLE: DashboardAction = { ...ACTION, status: "terminée", step: "Merge fait", archivable: true };
+
+  it("n'affiche le bouton « Archiver » que si l'action est archivable", () => {
+    expect(hasButton(render(ACTION), "Archiver")).toBe(false);
+    expect(hasButton(render(ARCHIVABLE), "Archiver")).toBe(true);
+  });
+
+  it("ouvre la confirmation sans appel IPC, et « Annuler » la referme sans appel", () => {
+    const container = render(ARCHIVABLE);
+
+    clickButton(container, "Archiver");
+    expect(container.textContent).toContain("Archiver cette correction ?");
+    expect(archiveAndRemove).not.toHaveBeenCalled();
+
+    clickButton(container, "Annuler");
+    expect(container.textContent).not.toContain("Archiver cette correction ?");
+    expect(hasButton(container, "Archiver")).toBe(true);
+    expect(archiveAndRemove).not.toHaveBeenCalled();
+  });
+
+  it("« Confirmer » archive l'action puis demande un rafraîchissement du tableau", async () => {
+    archiveAndRemove.mockResolvedValueOnce("/archives/correction-42");
+    const container = render(ARCHIVABLE);
+    const refreshBefore = useDashboardStore.getState().refreshToken;
+
+    clickButton(container, "Archiver");
+    await clickButtonAsync(container, "Confirmer");
+
+    expect(archiveAndRemove).toHaveBeenCalledWith("ws", "correction-42");
+    expect(useDashboardStore.getState().refreshToken).toBe(refreshBefore + 1);
+    expect(container.textContent).not.toContain("Archiver cette correction ?");
+  });
+
+  it("un échec affiche le message, garde l'action visible et ne demande pas de rafraîchissement", async () => {
+    archiveAndRemove.mockRejectedValueOnce(new Error("archive refusée par le backend"));
+    const container = render(ARCHIVABLE);
+    const refreshBefore = useDashboardStore.getState().refreshToken;
+
+    clickButton(container, "Archiver");
+    await clickButtonAsync(container, "Confirmer");
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("archive refusée par le backend");
+    expect(useDashboardStore.getState().refreshToken).toBe(refreshBefore);
+    expect(container.querySelector(".dashboard-action-detail__pr")).not.toBeNull();
+    expect(buttonDisabled(container, "Confirmer")).toBe(false);
+    expect(buttonDisabled(container, "Annuler")).toBe(false);
   });
 });
 

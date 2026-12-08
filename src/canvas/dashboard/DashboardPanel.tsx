@@ -55,7 +55,13 @@ function DashboardBody({
           <button type="button" className="dashboard-action-link" onClick={() => select(null)}>
             Fermer le détail
           </button>
-          <ActionDetail key={selected.key} action={selected} progress={progress} report={report} />
+          <ActionDetail
+            key={selected.key}
+            workspaceId={workspaceId}
+            action={selected}
+            progress={progress}
+            report={report}
+          />
         </>
       )}
     </div>

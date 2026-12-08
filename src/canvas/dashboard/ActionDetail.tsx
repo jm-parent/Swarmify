@@ -1,10 +1,12 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { STATUS_LABEL, type DashboardAction, type DashboardActionStatus, type ThreadProgress } from "./actionModel";
+import { archiveAndRemove } from "./archiveAction";
 import type { Constat, ConstatSeverity, ConstatStatus, ControlVerdict } from "../reviews/correction/types";
 import type { ReportContent } from "../types";
 import { animateDetailEnter } from "./dashboardMotion";
+import { useDashboardStore } from "./dashboardStore";
 import { formatDateHeure, formatDuree } from "./formatTime";
 
 const SEVERITIES: readonly ConstatSeverity[] = ["bloquant", "majeur", "mineur", "information"];
@@ -33,10 +35,12 @@ function formatLocation(constat: Pick<Constat, "path" | "line">): string {
 }
 
 export function ActionDetail({
+  workspaceId,
   action,
   progress,
   report,
 }: {
+  workspaceId: string;
   action: DashboardAction;
   progress?: ThreadProgress;
   report?: ReportContent;
@@ -45,6 +49,26 @@ export function ActionDetail({
   useEffect(() => {
     if (ref.current) animateDetailEnter(ref.current);
   }, []);
+
+  const requestRefresh = useDashboardStore((s) => s.requestRefresh);
+  const [confirming, setConfirming] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+
+  // En cas d'échec, la confirmation reste ouverte pour réessayer ou annuler ; l'action n'est pas retirée.
+  async function confirmArchive() {
+    setArchiving(true);
+    setArchiveError(null);
+    try {
+      await archiveAndRemove(workspaceId, action.key);
+      setConfirming(false);
+      requestRefresh();
+    } catch (err) {
+      setArchiveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setArchiving(false);
+    }
+  }
 
   const locationById = new Map(action.constatList.map((constat) => [constat.id, formatLocation(constat)]));
   const reportUnavailable =
@@ -85,6 +109,48 @@ export function ActionDetail({
           Voir les commentaires
         </button>
       </section>
+
+      {action.archivable && (
+        <section className="dashboard-action-detail__section">
+          {confirming ? (
+            <>
+              <p className="dashboard-action-detail__meta">Archiver cette correction ?</p>
+              <button
+                type="button"
+                className="dashboard-action-link"
+                disabled={archiving}
+                onClick={() => setConfirming(false)}
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                className="dashboard-action-link"
+                disabled={archiving}
+                onClick={() => void confirmArchive()}
+              >
+                Confirmer
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="dashboard-action-link"
+              onClick={() => {
+                setArchiveError(null);
+                setConfirming(true);
+              }}
+            >
+              Archiver
+            </button>
+          )}
+          {archiveError && (
+            <p role="alert" className="dashboard-action-detail__error">
+              {archiveError}
+            </p>
+          )}
+        </section>
+      )}
 
       <section className="dashboard-action-detail__section">
         <h4 className="dashboard-action-detail__heading">Progression PR</h4>
