@@ -67,7 +67,7 @@ function StepProgress({ fraction }: { fraction: number }) {
   );
 }
 
-export function ActionList() {
+export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, string> }) {
   const actions = useDashboardStore((s) => s.actions);
   const selectedKey = useDashboardStore((s) => s.selectedKey);
   const select = useDashboardStore((s) => s.select);
@@ -117,7 +117,7 @@ export function ActionList() {
                     </span>
                   </span>
                   <span className="dashboard-action__meta">
-                    Groupe {action.groupId} · Étape : {action.step}
+                    Groupe {groupTitles.get(action.groupId) ?? action.groupId} · Étape : {action.step}
                   </span>
                   <span className="dashboard-action__meta">
                     Démarrée {formatHeure(action.startedAt)} · Durée {formatDuree(action.durationMs)}

@@ -4,18 +4,40 @@ import { useDashboardStore } from "./dashboardStore";
 import { useDashboardData } from "./useDashboardData";
 import { animatePanelEnter } from "./dashboardMotion";
 
+// Overlays qui gèrent eux-mêmes Escape : le panneau ne doit pas se fermer par-dessus.
+const OVERLAY_SELECTOR = ".confirm-veil, .radial-backdrop, .settings-screen";
+
+function isEditable(target: EventTarget | null) {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+  );
+}
+
 // Monté seulement panneau ouvert : le hook (polling, réinitialisation) ne tourne jamais pour un panneau fermé.
-function DashboardBody({ workspaceId }: { workspaceId: string }) {
+function DashboardBody({
+  workspaceId,
+  groupTitles,
+}: {
+  workspaceId: string;
+  groupTitles: ReadonlyMap<string, string>;
+}) {
   useDashboardData(workspaceId);
   return (
     <div className="dashboard-panel__body">
-      <ActionList />
+      <ActionList groupTitles={groupTitles} />
     </div>
   );
 }
 
 // Panneau latéral non modal : le canvas reste visible et utilisable derrière.
-export function DashboardPanel({ workspaceId }: { workspaceId: string }) {
+export function DashboardPanel({
+  workspaceId,
+  groupTitles,
+}: {
+  workspaceId: string;
+  groupTitles: ReadonlyMap<string, string>;
+}) {
   const open = useDashboardStore((s) => s.open);
   const setOpen = useDashboardStore((s) => s.setOpen);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -29,7 +51,7 @@ export function DashboardPanel({ workspaceId }: { workspaceId: string }) {
     if (!open) return;
     // Phase de capture : Escape ferme seulement le panneau, sans atteindre le Board (qui vide la sélection).
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || isEditable(e.target) || document.querySelector(OVERLAY_SELECTOR)) return;
       e.stopPropagation();
       setOpen(false);
     };
@@ -53,7 +75,7 @@ export function DashboardPanel({ workspaceId }: { workspaceId: string }) {
           ×
         </button>
       </header>
-      <DashboardBody workspaceId={workspaceId} />
+      <DashboardBody workspaceId={workspaceId} groupTitles={groupTitles} />
     </div>
   );
 }
