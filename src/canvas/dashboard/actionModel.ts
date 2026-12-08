@@ -55,6 +55,30 @@ export function applyFilters(actions: DashboardAction[], filters: DashboardFilte
   );
 }
 
+export interface PrGroup {
+  key: string;
+  prRef: PrRef;
+  prTitle?: string;
+  actions: DashboardAction[];
+}
+
+// Une revue = une PR en v1. Groupes dans l'ordre de première apparition ; actions par startedAt croissant (ordre du pipeline).
+export function groupByPr(actions: DashboardAction[]): PrGroup[] {
+  const groups = new Map<string, PrGroup>();
+  for (const action of actions) {
+    const key = `${action.prRef.owner}/${action.prRef.repo}#${action.prRef.number}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, prRef: action.prRef, actions: [] };
+      groups.set(key, group);
+    }
+    group.prTitle ??= action.prTitle;
+    group.actions.push(action);
+  }
+  for (const group of groups.values()) group.actions.sort((a, b) => a.startedAt - b.startedAt);
+  return [...groups.values()];
+}
+
 const CYCLES_MAX = 2;
 
 type Stage = Pick<DashboardAction, "kind" | "status" | "step" | "errorMessage" | "mergeOutcome">;

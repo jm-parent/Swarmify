@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useDashboardStore } from "./dashboardStore";
-import { applyFilters, type DashboardAction, type DashboardActionStatus } from "./actionModel";
+import { applyFilters, groupByPr, type DashboardAction, type DashboardActionStatus } from "./actionModel";
 import type { ConstatSeverity, ControlVerdict } from "../reviews/correction/types";
 import { animateRowsEnter, animateStepProgress } from "./dashboardMotion";
 import { formatDateHeure, formatDuree, formatHeure } from "./formatTime";
@@ -69,12 +69,29 @@ function StepProgress({ fraction }: { fraction: number }) {
   );
 }
 
+// Une en-tête par PR ; les lignes gardent leur propre référence « #N owner/repo » (redondance acceptée en v1).
+function PrGroups({ actions, renderRow }: { actions: DashboardAction[]; renderRow: (action: DashboardAction) => ReactNode }) {
+  return (
+    <>
+      {groupByPr(actions).map((groupe) => (
+        <div key={groupe.key} className="dashboard-actions__group">
+          <h4 className="dashboard-actions__group-title">
+            #{groupe.prRef.number} {groupe.prRef.owner}/{groupe.prRef.repo}
+            {groupe.prTitle && <> — {groupe.prTitle}</>}
+          </h4>
+          <ul className="dashboard-actions__list">{groupe.actions.map(renderRow)}</ul>
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, string> }) {
   const actions = useDashboardStore((s) => s.actions);
   const filters = useDashboardStore((s) => s.filters);
   const selectedKey = useDashboardStore((s) => s.selectedKey);
   const select = useDashboardStore((s) => s.select);
-  const listRef = useRef<HTMLUListElement>(null);
+  const enCoursRef = useRef<HTMLElement>(null);
   const seenKeysRef = useRef<Set<string>>(new Set());
 
   const filtersActifs = filters.status !== "all" || filters.repo !== "all" || filters.group !== "all";
@@ -90,17 +107,93 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
   useEffect(() => {
     const freshKeys = new Set(enCours.map((action) => action.key).filter((key) => !seenKeysRef.current.has(key)));
     for (const key of freshKeys) seenKeysRef.current.add(key);
-    const list = listRef.current;
-    if (!list || freshKeys.size === 0) return;
-    const rows = Array.from(list.children).filter(
-      (row): row is HTMLElement => row instanceof HTMLElement && freshKeys.has(row.dataset.key ?? ""),
+    const section = enCoursRef.current;
+    if (!section || freshKeys.size === 0) return;
+    const rows = Array.from(section.querySelectorAll<HTMLElement>("li[data-key]")).filter((row) =>
+      freshKeys.has(row.dataset.key ?? ""),
     );
     animateRowsEnter(rows);
   }, [enCours]);
 
+  const renderEnCoursRow = (action: DashboardAction) => {
+    const selected = action.key === selectedKey;
+    return (
+      <li key={action.key} data-key={action.key}>
+        <button
+          type="button"
+          className={selected ? "dashboard-action dashboard-action--selected" : "dashboard-action"}
+          aria-pressed={selected}
+          onClick={() => select(action.key)}
+        >
+          <span className="dashboard-action__head">
+            <span className="dashboard-action__pr">
+              #{action.prRef.number} {action.prRef.owner}/{action.prRef.repo}
+              {action.prTitle && <> — {action.prTitle}</>}
+            </span>
+            <span className={`dashboard-action__status dashboard-action__status--${STATUS_TONE[action.status]}`}>
+              {STATUS_LABEL[action.status]}
+            </span>
+          </span>
+          <span className="dashboard-action__meta">
+            Groupe {groupTitles.get(action.groupId) ?? action.groupId} · Étape : {action.step}
+          </span>
+          <span className="dashboard-action__meta">
+            Démarrée {formatHeure(action.startedAt)} · Durée {formatDuree(action.durationMs)}
+          </span>
+          <StepProgress fraction={progressFraction(action.kind)} />
+          {action.status === "en erreur" && action.errorMessage && (
+            <span className="dashboard-action__error">{action.errorMessage}</span>
+          )}
+        </button>
+      </li>
+    );
+  };
+
+  const renderHistoriqueRow = (action: DashboardAction) => {
+    const selected = action.key === selectedKey;
+    const constats = SEVERITIES.filter((severity) => action.constats[severity] > 0)
+      .map((severity) => `${severity} ${action.constats[severity]}`)
+      .join(" · ");
+    return (
+      <li key={action.key} data-key={action.key}>
+        <button
+          type="button"
+          className={selected ? "dashboard-action dashboard-action--selected" : "dashboard-action"}
+          aria-pressed={selected}
+          onClick={() => select(action.key)}
+        >
+          <span className="dashboard-action__head">
+            <span className="dashboard-action__pr">
+              #{action.prRef.number} {action.prRef.owner}/{action.prRef.repo}
+              {action.prTitle && <> — {action.prTitle}</>}
+            </span>
+            <span className={`dashboard-action__status dashboard-action__status--${STATUS_TONE[action.status]}`}>
+              {STATUS_LABEL[action.status]}
+            </span>
+          </span>
+          {action.verdict && <span className="dashboard-action__meta">Verdict : {VERDICT_LABEL[action.verdict]}</span>}
+          {constats && <span className="dashboard-action__meta">Constats : {constats}</span>}
+          <span className="dashboard-action__meta">
+            Cycles {action.cycles.used}/{action.cycles.max}
+          </span>
+          {action.mergeOutcome && (
+            <span className="dashboard-action__meta">
+              Merge : {action.mergeOutcome.result}
+              {action.mergeOutcome.reason && <> — {action.mergeOutcome.reason}</>}
+            </span>
+          )}
+          <span className="dashboard-action__meta">
+            {action.endedAt !== undefined && <>Fin {formatDateHeure(action.endedAt)} · </>}
+            Durée {formatDuree(action.durationMs)}
+          </span>
+        </button>
+      </li>
+    );
+  };
+
   return (
     <>
-      <section className="dashboard-actions" aria-labelledby="dashboard-actions-en-cours">
+      <section ref={enCoursRef} className="dashboard-actions" aria-labelledby="dashboard-actions-en-cours">
         <h3 id="dashboard-actions-en-cours" className="dashboard-actions__title">
           En cours
         </h3>
@@ -109,41 +202,7 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
             {aucuneCorrespondance ? "Aucune action ne correspond aux filtres." : "Aucune action en cours"}
           </p>
         ) : (
-          <ul ref={listRef} className="dashboard-actions__list">
-            {enCours.map((action) => {
-              const selected = action.key === selectedKey;
-              return (
-                <li key={action.key} data-key={action.key}>
-                  <button
-                    type="button"
-                    className={selected ? "dashboard-action dashboard-action--selected" : "dashboard-action"}
-                    aria-pressed={selected}
-                    onClick={() => select(action.key)}
-                  >
-                    <span className="dashboard-action__head">
-                      <span className="dashboard-action__pr">
-                        #{action.prRef.number} {action.prRef.owner}/{action.prRef.repo}
-                        {action.prTitle && <> — {action.prTitle}</>}
-                      </span>
-                      <span className={`dashboard-action__status dashboard-action__status--${STATUS_TONE[action.status]}`}>
-                        {STATUS_LABEL[action.status]}
-                      </span>
-                    </span>
-                    <span className="dashboard-action__meta">
-                      Groupe {groupTitles.get(action.groupId) ?? action.groupId} · Étape : {action.step}
-                    </span>
-                    <span className="dashboard-action__meta">
-                      Démarrée {formatHeure(action.startedAt)} · Durée {formatDuree(action.durationMs)}
-                    </span>
-                    <StepProgress fraction={progressFraction(action.kind)} />
-                    {action.status === "en erreur" && action.errorMessage && (
-                      <span className="dashboard-action__error">{action.errorMessage}</span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          <PrGroups actions={enCours} renderRow={renderEnCoursRow} />
         )}
       </section>
       <section className="dashboard-actions" aria-labelledby="dashboard-actions-historique">
@@ -154,51 +213,7 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
           // Quand la liste filtrée est vide, le message est déjà affiché dans « En cours ».
           aucuneCorrespondance ? null : <p className="dashboard-actions__empty">Aucune action terminée</p>
         ) : (
-          <ul className="dashboard-actions__list">
-            {historique.map((action) => {
-              const selected = action.key === selectedKey;
-              const constats = SEVERITIES.filter((severity) => action.constats[severity] > 0)
-                .map((severity) => `${severity} ${action.constats[severity]}`)
-                .join(" · ");
-              return (
-                <li key={action.key} data-key={action.key}>
-                  <button
-                    type="button"
-                    className={selected ? "dashboard-action dashboard-action--selected" : "dashboard-action"}
-                    aria-pressed={selected}
-                    onClick={() => select(action.key)}
-                  >
-                    <span className="dashboard-action__head">
-                      <span className="dashboard-action__pr">
-                        #{action.prRef.number} {action.prRef.owner}/{action.prRef.repo}
-                        {action.prTitle && <> — {action.prTitle}</>}
-                      </span>
-                      <span className={`dashboard-action__status dashboard-action__status--${STATUS_TONE[action.status]}`}>
-                        {STATUS_LABEL[action.status]}
-                      </span>
-                    </span>
-                    {action.verdict && (
-                      <span className="dashboard-action__meta">Verdict : {VERDICT_LABEL[action.verdict]}</span>
-                    )}
-                    {constats && <span className="dashboard-action__meta">Constats : {constats}</span>}
-                    <span className="dashboard-action__meta">
-                      Cycles {action.cycles.used}/{action.cycles.max}
-                    </span>
-                    {action.mergeOutcome && (
-                      <span className="dashboard-action__meta">
-                        Merge : {action.mergeOutcome.result}
-                        {action.mergeOutcome.reason && <> — {action.mergeOutcome.reason}</>}
-                      </span>
-                    )}
-                    <span className="dashboard-action__meta">
-                      {action.endedAt !== undefined && <>Fin {formatDateHeure(action.endedAt)} · </>}
-                      Durée {formatDuree(action.durationMs)}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          <PrGroups actions={historique} renderRow={renderHistoriqueRow} />
         )}
       </section>
     </>

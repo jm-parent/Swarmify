@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReviewRecord } from "../persistence";
 import type { CorrectionRecord } from "../reviews/correction/types";
-import { applyFilters, buildDashboardActions, toThreadProgress, type DashboardAction } from "./actionModel";
+import { applyFilters, buildDashboardActions, groupByPr, toThreadProgress, type DashboardAction } from "./actionModel";
 import type { DashboardFilters } from "./dashboardStore";
 
 const PR = { owner: "acme", repo: "app", number: 7 };
@@ -178,6 +178,37 @@ describe("applyFilters", () => {
 
     expect(entree).toEqual(avant);
     expect(keys(filtrees)).toEqual(["d", "c", "a"]);
+  });
+});
+
+describe("groupByPr", () => {
+  it("regroupe par PR, groupes dans l'ordre de première apparition, actions par startedAt croissant", () => {
+    const reviews: ReviewRecord[] = [
+      { ...review(3000), reviewId: "x", prRef: { owner: "acme", repo: "app", number: 2 } },
+      { ...review(2000), reviewId: "y", prRef: { owner: "acme", repo: "app", number: 1 } },
+      { ...review(1000), reviewId: "z", prRef: { owner: "acme", repo: "app", number: 2 } },
+    ];
+    const groupes = groupByPr(buildDashboardActions(reviews, new Map(), 10_000));
+
+    expect(groupes.map((groupe) => groupe.key)).toEqual(["acme/app#2", "acme/app#1"]);
+    expect(groupes[0].actions.map((action) => action.key)).toEqual(["z", "x"]);
+    expect(groupes[1].actions.map((action) => action.key)).toEqual(["y"]);
+  });
+
+  it("ne mute pas le tableau d'entrée", () => {
+    const actions = buildDashboardActions(
+      [
+        { ...review(2000), reviewId: "p", prRef: { owner: "acme", repo: "app", number: 5 } },
+        { ...review(1000), reviewId: "q", prRef: { owner: "acme", repo: "app", number: 5 } },
+      ],
+      new Map(),
+      10_000,
+    );
+    const avant = actions.map((action) => action.key);
+
+    groupByPr(actions);
+
+    expect(actions.map((action) => action.key)).toEqual(avant);
   });
 });
 

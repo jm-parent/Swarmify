@@ -1583,6 +1583,19 @@ body,
   list-style: none;
 }
 
+.dashboard-actions__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dashboard-actions__group-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 .dashboard-actions__empty {
   margin: 0;
   color: var(--text-muted);
