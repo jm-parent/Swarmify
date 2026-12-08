@@ -41,12 +41,18 @@ function DashboardBody({
   const report = useReviewReport(workspaceId, selected?.reportAvailable ? selected.key : undefined);
   const loadFailed = useDashboardStore((s) => s.loadFailed);
   const loadedAt = useDashboardStore((s) => s.loadedAt);
+  const lastArchivePath = useDashboardStore((s) => s.lastArchivePath);
   return (
     <div className="dashboard-panel__body">
       <ActionFilters actions={actions} groupTitles={groupTitles} />
       {loadFailed && (
         <p role="alert" className="dashboard-panel__alert">
           Impossible de charger, dernière mise à jour {formatTime(loadedAt)}
+        </p>
+      )}
+      {lastArchivePath && (
+        <p role="status" className="dashboard-panel__archived">
+          Correction archivée dans : {lastArchivePath}
         </p>
       )}
       <ActionList groupTitles={groupTitles} />

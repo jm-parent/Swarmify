@@ -276,6 +276,7 @@ describe("ActionDetail — archivage", () => {
     await clickButtonAsync(container, "Confirmer");
 
     expect(archiveAndRemove).toHaveBeenCalledWith("ws", "correction-42");
+    expect(useDashboardStore.getState().lastArchivePath).toBe("/archives/correction-42");
     expect(useDashboardStore.getState().refreshToken).toBe(refreshBefore + 1);
     expect(container.textContent).not.toContain("Archiver cette correction ?");
   });
@@ -284,11 +285,13 @@ describe("ActionDetail — archivage", () => {
     archiveAndRemove.mockRejectedValueOnce(new Error("archive refusée par le backend"));
     const container = render(ARCHIVABLE);
     const refreshBefore = useDashboardStore.getState().refreshToken;
+    useDashboardStore.getState().setLastArchivePath("/archives/ancienne");
 
     clickButton(container, "Archiver");
     await clickButtonAsync(container, "Confirmer");
 
     expect(container.querySelector('[role="alert"]')?.textContent).toBe("archive refusée par le backend");
+    expect(useDashboardStore.getState().lastArchivePath).toBeNull();
     expect(useDashboardStore.getState().refreshToken).toBe(refreshBefore);
     expect(container.querySelector(".dashboard-action-detail__pr")).not.toBeNull();
     expect(buttonDisabled(container, "Confirmer")).toBe(false);

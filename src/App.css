@@ -1608,6 +1608,13 @@ body,
   font-size: 13px;
 }
 
+.dashboard-panel__archived {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 .dashboard-action {
   display: flex;
   flex-direction: column;

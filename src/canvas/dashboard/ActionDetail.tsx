@@ -51,17 +51,21 @@ export function ActionDetail({
   }, []);
 
   const requestRefresh = useDashboardStore((s) => s.requestRefresh);
+  const setLastArchivePath = useDashboardStore((s) => s.setLastArchivePath);
   const [confirming, setConfirming] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
 
   // En cas d'échec, la confirmation reste ouverte pour réessayer ou annuler ; l'action n'est pas retirée.
   async function confirmArchive() {
+    setLastArchivePath(null);
     setArchiving(true);
     setArchiveError(null);
     try {
-      await archiveAndRemove(workspaceId, action.key);
+      const archivePath = await archiveAndRemove(workspaceId, action.key);
       setConfirming(false);
+      // Le chemin vit dans le store : ce composant est démonté dès que le rafraîchissement retire l'action.
+      setLastArchivePath(archivePath);
       requestRefresh();
     } catch (err) {
       setArchiveError(err instanceof Error ? err.message : String(err));

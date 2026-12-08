@@ -99,7 +99,14 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   if (originalOffsetParent) Object.defineProperty(HTMLElement.prototype, "offsetParent", originalOffsetParent);
-  useDashboardStore.setState({ open: false, actions: [], selectedKey: null, loadFailed: false, loadedAt: null });
+  useDashboardStore.setState({
+    open: false,
+    actions: [],
+    selectedKey: null,
+    loadFailed: false,
+    loadedAt: null,
+    lastArchivePath: null,
+  });
 });
 
 describe("DashboardPanel : position sous le bandeau de supervision", () => {
@@ -275,5 +282,28 @@ describe("DashboardPanel : chargement en échec", () => {
     useDashboardStore.setState({ open: true, actions: [], selectedKey: null, loadFailed: false, loadedAt: Date.now() });
     const panel = render(false);
     expect(panel.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
+describe("DashboardPanel : confirmation d'archive", () => {
+  it("affiche le chemin complet de la correction archivée dans un message de statut", () => {
+    useDashboardStore.setState({ open: true, actions: [], selectedKey: null, lastArchivePath: "/archives/correction-42" });
+    const panel = render(false);
+    expect(panel.querySelector('[role="status"]')?.textContent).toBe(
+      "Correction archivée dans : /archives/correction-42",
+    );
+  });
+
+  it("n'affiche aucun message de statut sans archive récente", () => {
+    useDashboardStore.setState({ open: true, actions: [], selectedKey: null, lastArchivePath: null });
+    const panel = render(false);
+    expect(panel.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("efface le message à la fermeture du tableau", () => {
+    useDashboardStore.setState({ open: true, actions: [], selectedKey: null, lastArchivePath: "/archives/correction-42" });
+    render(false);
+    act(() => useDashboardStore.getState().setOpen(false));
+    expect(useDashboardStore.getState().lastArchivePath).toBeNull();
   });
 });

@@ -18,6 +18,8 @@ export interface DashboardState {
   loadFailed: boolean;
   // Incrémenté pour demander un rechargement immédiat (ex. après une archive) ; sans persistance.
   refreshToken: number;
+  // Chemin du dossier de la dernière archive réussie ; effacé à une nouvelle archive et à la fermeture du tableau.
+  lastArchivePath: string | null;
   setOpen: (open: boolean) => void;
   select: (key: string | null) => void;
   setFilters: (filters: Partial<DashboardFilters>) => void;
@@ -27,6 +29,7 @@ export interface DashboardState {
   markLoadFailed: () => void;
   resetLoad: () => void;
   requestRefresh: () => void;
+  setLastArchivePath: (path: string | null) => void;
 }
 
 export const useDashboardStore = create<DashboardState>()((set, get) => ({
@@ -38,7 +41,8 @@ export const useDashboardStore = create<DashboardState>()((set, get) => ({
   loadedAt: null,
   loadFailed: false,
   refreshToken: 0,
-  setOpen: (open) => set({ open }),
+  lastArchivePath: null,
+  setOpen: (open) => set(open ? { open } : { open, lastArchivePath: null }),
   select: (key) => set({ selectedKey: key }),
   setFilters: (filters) => set({ filters: { ...get().filters, ...filters } }),
   // La sélection survit à une mise à jour live tant que son action existe encore ; sinon elle est effacée.
@@ -52,4 +56,5 @@ export const useDashboardStore = create<DashboardState>()((set, get) => ({
   markLoadFailed: () => set({ loadFailed: true }),
   resetLoad: () => set({ loadedAt: null, loadFailed: false }),
   requestRefresh: () => set({ refreshToken: get().refreshToken + 1 }),
+  setLastArchivePath: (path) => set({ lastArchivePath: path }),
 }));
