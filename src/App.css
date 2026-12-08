@@ -1527,6 +1527,10 @@ body,
   gap: 8px;
 }
 
+.dashboard-actions + .dashboard-actions {
+  margin-top: 16px;
+}
+
 .dashboard-actions__title {
   margin: 0;
   font-size: 12px;
