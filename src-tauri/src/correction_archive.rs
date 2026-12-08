@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
 
@@ -145,8 +146,82 @@ pub(crate) fn ensure_archivable(state: Option<CorrectionState>) -> Result<(), St
     }
 }
 
-pub(crate) fn validate_archive_dir(_path: &str, _app_data_dir: &Path) -> Result<PathBuf, String> {
-    unimplemented!()
+pub(crate) fn validate_archive_dir(path: &str, app_data_dir: &Path) -> Result<PathBuf, String> {
+    let trimmed = path.trim();
+    let target = PathBuf::from(trimmed);
+    if trimmed.is_empty() || !target.is_absolute() {
+        return Err("Dossier d'archive invalide : le chemin doit être absolu.".to_string());
+    }
+    if is_under(&target, app_data_dir) {
+        return Err(
+            "Dossier d'archive invalide : il ne peut pas être dans les données de Swarmify."
+                .to_string(),
+        );
+    }
+    let unwritable = || {
+        "Dossier d'archive invalide : impossible de créer ou d'écrire dans ce dossier.".to_string()
+    };
+    fs::create_dir_all(&target).map_err(|_| unwritable())?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let probe = target.join(format!(
+        ".swarmify-write-probe-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::write(&probe, b"ok").map_err(|_| unwritable())?;
+    fs::remove_file(&probe).map_err(|_| unwritable())?;
+    Ok(target)
+}
+
+fn is_under(path: &Path, base: &Path) -> bool {
+    let path_parts = comparable_parts(&resolve_for_comparison(path));
+    let base_parts = comparable_parts(&resolve_for_comparison(base));
+    path_parts.starts_with(&base_parts)
+}
+
+fn resolve_for_comparison(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::CurDir => {}
+            other => normalized.push(other),
+        }
+    }
+    let mut missing = Vec::new();
+    let mut current = normalized.as_path();
+    loop {
+        if let Ok(canonical) = fs::canonicalize(current) {
+            return missing
+                .iter()
+                .rev()
+                .fold(canonical, |acc, part: &&OsStr| acc.join(part));
+        }
+        match (current.parent(), current.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name);
+                current = parent;
+            }
+            _ => return normalized,
+        }
+    }
+}
+
+fn comparable_parts(path: &Path) -> Vec<String> {
+    path.components()
+        .map(|c| {
+            let text = c.as_os_str().to_string_lossy();
+            if cfg!(windows) {
+                text.to_lowercase()
+            } else {
+                text.into_owned()
+            }
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -165,10 +240,12 @@ pub async fn archive_correction(
                 .map(|record| record.state);
             ensure_archivable(state)?;
             let desktop_dir = app.path().desktop_dir().map_err(|e| e.to_string())?;
+            let app_data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
             let archive_root = {
                 let conn = db.0.lock().map_err(|e| e.to_string())?;
                 resolve_archive_dir(&conn, &desktop_dir)?
             };
+            let archive_root = validate_archive_dir(path_str(&archive_root)?, &app_data_dir)?;
             archive_in(&dir, &archive_root)
         })??;
         let absolute = std::path::absolute(&archived).map_err(|e| e.to_string())?;
@@ -436,9 +513,8 @@ mod tests {
         let external = TempDir::new("validate-trim-external");
         let archive = external.path().join("archive");
 
-        let validated =
-            validate_archive_dir(&format!("  {}  ", archive.display()), &app_data)
-                .expect("les espaces autour du chemin doivent être ignorés");
+        let validated = validate_archive_dir(&format!("  {}  ", archive.display()), &app_data)
+            .expect("les espaces autour du chemin doivent être ignorés");
 
         assert!(archive.is_dir(), "le dossier doit exister après validation");
         assert_eq!(validated, archive);
