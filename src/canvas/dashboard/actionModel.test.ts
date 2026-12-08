@@ -64,6 +64,18 @@ describe("buildDashboardActions", () => {
     expect(terminee.status).toBe("terminée");
   });
 
+  it("garde en erreur et son message quand la PR est fermée sans fusion", () => {
+    const [action] = buildDashboardActions(
+      [{ ...review(1000), errorReason: "Interrompue par le réseau" }],
+      new Map([["rev-1", correction({ state: "interrompue" })]]),
+      10_000,
+      () => true,
+    );
+
+    expect(action.status).toBe("en erreur");
+    expect(action.errorMessage).toBe("Interrompue par le réseau");
+  });
+
   it("affiche en attente de démarrage pour une correction en cours sans tâche lancée", () => {
     const action = actionFor(correction({ state: "en cours", tasks: [] }));
 
