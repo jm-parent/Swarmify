@@ -1,0 +1,122 @@
+import type { ReviewRecord } from "../persistence";
+import type { ConstatSeverity, ControlVerdict, CorrectionRecord, Alerte } from "../reviews/correction/types";
+import type { PrRef } from "../types";
+
+export type DashboardActionStatus = "en attente" | "en cours" | "terminée" | "en erreur" | "PR fermée";
+
+export interface DashboardAction {
+  key: string;
+  kind: "review" | "correction" | "controle" | "merge";
+  prRef: PrRef;
+  groupId: string;
+  status: DashboardActionStatus;
+  step: string;
+  startedAt: number;
+  endedAt?: number;
+  durationMs: number | null;
+  verdict?: ControlVerdict;
+  constats: Record<ConstatSeverity, number>;
+  cycles: { used: number; max: number };
+  alertes: Alerte[];
+  errorMessage?: string;
+  dismissed: boolean;
+  mergeOutcome?: NonNullable<CorrectionRecord["mergeOutcome"]>;
+  github: { prUrl: string };
+}
+
+const CYCLES_MAX = 2;
+
+type Stage = Pick<DashboardAction, "kind" | "status" | "step" | "errorMessage" | "mergeOutcome">;
+
+// Une correction absente de la map n'a pas été lancée ; « illisible » signale une lecture en échec.
+export function buildDashboardActions(
+  reviews: readonly ReviewRecord[],
+  corrections: ReadonlyMap<string, CorrectionRecord | "illisible">,
+  now: number,
+  isPrClosed: (prRef: PrRef) => boolean = () => false,
+): DashboardAction[] {
+  return reviews.map((review) => {
+    const entry = corrections.get(review.reviewId);
+    const record = entry === undefined || entry === "illisible" ? undefined : entry;
+    const stage = stageOf(review, entry);
+    const status = isPrClosed(review.prRef) ? "PR fermée" : stage.status;
+    const endedAt = status === "terminée" ? record?.updatedAt : undefined;
+    const constats: Record<ConstatSeverity, number> = { bloquant: 0, majeur: 0, mineur: 0, information: 0 };
+    for (const constat of record?.triage ?? []) constats[constat.severity ?? "information"] += 1;
+
+    return {
+      key: review.reviewId,
+      kind: stage.kind,
+      prRef: review.prRef,
+      groupId: review.groupId,
+      status,
+      step: stage.step,
+      startedAt: review.startedAt,
+      endedAt,
+      durationMs: dureeMs(status, review.startedAt, endedAt, now),
+      verdict: record?.controlReview?.outcome?.verdict,
+      constats,
+      cycles: { used: record?.cycles ?? 0, max: CYCLES_MAX },
+      alertes: record?.alertes ?? [],
+      errorMessage: status === "en erreur" ? stage.errorMessage : undefined,
+      dismissed: review.dismissed,
+      mergeOutcome: stage.mergeOutcome,
+      github: { prUrl: `https://github.com/${review.prRef.owner}/${review.prRef.repo}/pull/${review.prRef.number}` },
+    };
+  });
+}
+
+function stageOf(review: ReviewRecord, entry: CorrectionRecord | "illisible" | undefined): Stage {
+  const reviewError = review.errorReason ?? review.failedReviewers[0]?.reason;
+  if (entry === "illisible") {
+    const status = review.state === "error" ? "en erreur" : review.state === "running" ? "en cours" : "terminée";
+    return { kind: "review", status, step: "rapport indisponible", errorMessage: reviewError };
+  }
+  if (review.state === "error") return { kind: "review", status: "en erreur", step: "Review en erreur", errorMessage: reviewError };
+  if (review.state === "running") return { kind: "review", status: "en cours", step: "Review en cours" };
+  if (entry === undefined) return { kind: "review", status: "terminée", step: "Review terminée, correction non lancée" };
+  return correctionStage(entry, reviewError);
+}
+
+function correctionStage(record: CorrectionRecord, reviewError: string | undefined): Stage {
+  switch (record.state) {
+    case "terminée":
+      return {
+        kind: "merge",
+        status: "terminée",
+        step: "Merge fait",
+        mergeOutcome: record.mergeOutcome?.result === "merged" ? record.mergeOutcome : undefined,
+      };
+    case "en attente":
+      return { kind: "correction", status: "en attente", step: "En attente de démarrage" };
+    case "en cours":
+      return enControle(record)
+        ? { kind: "controle", status: "en cours", step: "Contrôle en cours" }
+        : { kind: "correction", status: "en cours", step: "Correction par le dev en cours" };
+    case "alerte":
+      return { kind: enControle(record) ? "controle" : "correction", status: "en cours", step: "Décision ouverte, à traiter" };
+    case "arrêtée":
+    case "interrompue":
+      return {
+        kind: enControle(record) ? "controle" : "correction",
+        status: "en erreur",
+        step: record.state === "arrêtée" ? "Correction arrêtée" : "Correction interrompue",
+        errorMessage: record.alertes?.[0]?.message ?? reviewError,
+      };
+    default:
+      return { kind: "correction", status: "en attente", step: "En attente de démarrage" };
+  }
+}
+
+// Le contrôle est l'étape suivante quand tous les devs ont fini et qu'aucun verdict n'existe encore.
+function enControle(record: CorrectionRecord): boolean {
+  if (record.controlReview?.status === "pending") return true;
+  return record.controlReview === undefined && record.tasks.length > 0 && record.tasks.every((task) => task.state === "terminée");
+}
+
+function dureeMs(status: DashboardActionStatus, startedAt: number, endedAt: number | undefined, now: number): number | null {
+  const fin = status === "en cours" ? now : status === "terminée" ? endedAt : undefined;
+  if (fin === undefined) return null;
+  const duree = fin - startedAt;
+  return duree < 0 ? null : duree;
+}
