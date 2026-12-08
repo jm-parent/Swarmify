@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { MarkerType, type Edge, type XYPosition } from "@xyflow/react";
+import type { XYPosition } from "@xyflow/react";
 import { errorMessage } from "../images";
 import { toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
-import type { BoardNode, ReportContent, ReviewData, ReviewState } from "../types";
+import type { BoardNode, ReportContent, ReviewData } from "../types";
 
 export const REPORT_CARD_GAP = 12;
 export const REPORT_CARD_SIZE = { width: 440, height: 320 };
@@ -120,15 +120,4 @@ export function followReportCards(
 
 export function removeReportCards(nodes: BoardNode[], groupId: string): BoardNode[] {
   return nodes.filter((n) => !isReportOf(n, groupId) && !isProgressOf(n, groupId));
-}
-
-// Une revue figée (done, error) ou un mouvement réduit gardent la flèche immobile (FR-002).
-export function createReportEdge(groupId: string, cardId: string, state: ReviewState, reducedMotion: boolean): Edge {
-  return {
-    id: `report-edge-${cardId}`,
-    source: groupId,
-    target: cardId,
-    animated: state === "running" && !reducedMotion,
-    markerEnd: { type: MarkerType.ArrowClosed },
-  };
 }
