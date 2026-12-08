@@ -35,7 +35,11 @@ beforeAll(() => {
 });
 
 afterEach(() => {
-  useDashboardStore.setState({ actions: [], selectedKey: null });
+  useDashboardStore.setState({
+    actions: [],
+    selectedKey: null,
+    filters: { status: "all", repo: "all", group: "all" },
+  });
 });
 
 describe("ActionList : segment de fin dans l'historique", () => {
@@ -66,6 +70,32 @@ describe("ActionList : segment de fin dans l'historique", () => {
 
       expect(dureeLigne("review-9")).toBe("Durée —");
       expect(dureeLigne("merge-7")).toMatch(/^Fin .+ · Durée 600 s$/);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+});
+
+describe("ActionList : filtres", () => {
+  it("affiche la ligne « Aucune action ne correspond aux filtres. » quand les filtres actifs ne laissent rien", () => {
+    useDashboardStore.setState({
+      actions: [BASE],
+      selectedKey: null,
+      filters: { status: "en cours", repo: "all", group: "all" },
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() => {
+        root.render(createElement(ActionList, { groupTitles: new Map() }));
+      });
+      const enCours = container.querySelector('section[aria-labelledby="dashboard-actions-en-cours"]');
+
+      expect(enCours?.querySelector(".dashboard-actions__empty")?.textContent).toBe("Aucune action ne correspond aux filtres.");
+      expect(container.querySelector('li[data-key="review-9"]')).toBeNull();
     } finally {
       act(() => root.unmount());
       container.remove();

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useDashboardStore } from "./dashboardStore";
-import type { DashboardAction, DashboardActionStatus } from "./actionModel";
+import { applyFilters, type DashboardAction, type DashboardActionStatus } from "./actionModel";
 import type { ConstatSeverity, ControlVerdict } from "../reviews/correction/types";
 import { animateRowsEnter, animateStepProgress } from "./dashboardMotion";
 
@@ -82,13 +82,16 @@ function StepProgress({ fraction }: { fraction: number }) {
 
 export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, string> }) {
   const actions = useDashboardStore((s) => s.actions);
+  const filters = useDashboardStore((s) => s.filters);
   const selectedKey = useDashboardStore((s) => s.selectedKey);
   const select = useDashboardStore((s) => s.select);
   const listRef = useRef<HTMLUListElement>(null);
   const seenKeysRef = useRef<Set<string>>(new Set());
 
-  const enCours = actions.filter(isInProgress).sort((a, b) => b.startedAt - a.startedAt);
-  const historique = actions
+  const filtersActifs = filters.status !== "all" || filters.repo !== "all" || filters.group !== "all";
+  const visibles = applyFilters(actions, filters);
+  const enCours = visibles.filter(isInProgress).sort((a, b) => b.startedAt - a.startedAt);
+  const historique = visibles
     .filter((action) => !isInProgress(action))
     .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt));
 
@@ -111,7 +114,9 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
           En cours
         </h3>
         {enCours.length === 0 ? (
-          <p className="dashboard-actions__empty">Aucune action en cours</p>
+          <p className="dashboard-actions__empty">
+            {filtersActifs ? "Aucune action ne correspond aux filtres." : "Aucune action en cours"}
+          </p>
         ) : (
           <ul ref={listRef} className="dashboard-actions__list">
             {enCours.map((action) => {
@@ -155,7 +160,9 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
           Historique
         </h3>
         {historique.length === 0 ? (
-          <p className="dashboard-actions__empty">Aucune action terminée</p>
+          <p className="dashboard-actions__empty">
+            {filtersActifs ? "Aucune action ne correspond aux filtres." : "Aucune action terminée"}
+          </p>
         ) : (
           <ul className="dashboard-actions__list">
             {historique.map((action) => {

@@ -1,6 +1,7 @@
 import type { ReviewRecord } from "../persistence";
 import type { Alerte, Constat, ConstatEcarte, ConstatSeverity, ControlVerdict, CorrectionRecord } from "../reviews/correction/types";
 import type { PrRef } from "../types";
+import type { DashboardFilters } from "./dashboardStore";
 
 export type DashboardActionStatus = "en attente" | "en cours" | "terminée" | "en erreur" | "PR fermée";
 
@@ -42,6 +43,16 @@ export function toThreadProgress(counts: { comments: number; replies: number; re
     enAttente: Math.max(0, counts.comments - counts.resolved),
     lectureAt,
   };
+}
+
+// Un filtre « all » ne restreint pas ; les actions gardent l'ordre d'entrée.
+export function applyFilters(actions: DashboardAction[], filters: DashboardFilters): DashboardAction[] {
+  return actions.filter(
+    (action) =>
+      (filters.status === "all" || action.status === filters.status) &&
+      (filters.repo === "all" || `${action.prRef.owner}/${action.prRef.repo}` === filters.repo) &&
+      (filters.group === "all" || action.groupId === filters.group),
+  );
 }
 
 const CYCLES_MAX = 2;

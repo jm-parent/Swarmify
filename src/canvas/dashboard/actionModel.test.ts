@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ReviewRecord } from "../persistence";
 import type { CorrectionRecord } from "../reviews/correction/types";
-import { buildDashboardActions, toThreadProgress, type DashboardAction } from "./actionModel";
+import { applyFilters, buildDashboardActions, toThreadProgress, type DashboardAction } from "./actionModel";
+import type { DashboardFilters } from "./dashboardStore";
 
 const PR = { owner: "acme", repo: "app", number: 7 };
 
@@ -123,6 +124,53 @@ describe("buildDashboardActions", () => {
 
   it("ne signale pas de correction illisible pour une correction lisible", () => {
     expect(actionFor(correction({ state: "en cours" })).correctionUnreadable).toBe(false);
+  });
+});
+
+describe("applyFilters", () => {
+  const TOUS: DashboardFilters = { status: "all", repo: "all", group: "all" };
+
+  // a : terminée, acme/app, g-1 · b : en cours, acme/app, g-2 · c : terminée, acme/web, g-1 · d : terminée, other/lib, g-2
+  function actionsDeTest(): DashboardAction[] {
+    const reviews: ReviewRecord[] = [
+      { ...review(1000), reviewId: "a", groupId: "g-1", prRef: { owner: "acme", repo: "app", number: 1 } },
+      { ...review(2000), reviewId: "b", groupId: "g-2", prRef: { owner: "acme", repo: "app", number: 2 }, state: "running" },
+      { ...review(3000), reviewId: "c", groupId: "g-1", prRef: { owner: "acme", repo: "web", number: 3 } },
+      { ...review(4000), reviewId: "d", groupId: "g-2", prRef: { owner: "other", repo: "lib", number: 4 } },
+    ];
+    return buildDashboardActions(reviews, new Map(), 10_000);
+  }
+
+  const keys = (actions: DashboardAction[]) => actions.map((action) => action.key);
+
+  it("laisse passer toutes les actions avec des filtres à « all »", () => {
+    expect(keys(applyFilters(actionsDeTest(), TOUS))).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("filtre sur le statut seul", () => {
+    expect(keys(applyFilters(actionsDeTest(), { ...TOUS, status: "en cours" }))).toEqual(["b"]);
+  });
+
+  it("filtre sur le dépôt seul, au format owner/repo", () => {
+    expect(keys(applyFilters(actionsDeTest(), { ...TOUS, repo: "acme/web" }))).toEqual(["c"]);
+  });
+
+  it("filtre sur le groupe seul", () => {
+    expect(keys(applyFilters(actionsDeTest(), { ...TOUS, group: "g-2" }))).toEqual(["b", "d"]);
+  });
+
+  it("combine les trois filtres par intersection", () => {
+    expect(keys(applyFilters(actionsDeTest(), { status: "terminée", repo: "acme/app", group: "g-1" }))).toEqual(["a"]);
+  });
+
+  it("ne mute pas le tableau d'entrée et garde son ordre", () => {
+    const entree = [...actionsDeTest()].reverse();
+    const avant = [...entree];
+
+    const filtrees = applyFilters(entree, { ...TOUS, status: "terminée" });
+
+    expect(entree).toEqual(avant);
+    expect(keys(filtrees)).toEqual(["d", "c", "a"]);
   });
 });
 
