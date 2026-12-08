@@ -1764,6 +1764,10 @@ body,
   cursor: pointer;
 }
 
+.dashboard-panel__body > .dashboard-action-link {
+  margin: 12px 0 8px;
+}
+
 /* Bandeau de supervision (coin haut-droit du canvas). Le conteneur ne capte pas le pointeur ; seul le lien l'attrape. */
 .supervision-banner {
   display: flex;

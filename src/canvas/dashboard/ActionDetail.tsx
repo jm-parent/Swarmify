@@ -1,6 +1,8 @@
+import { useEffect, useRef } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DashboardAction, DashboardActionStatus } from "./actionModel";
 import type { Constat, ConstatSeverity, ConstatStatus, ControlVerdict } from "../reviews/correction/types";
+import { animateDetailEnter } from "./dashboardMotion";
 
 const SEVERITIES: readonly ConstatSeverity[] = ["bloquant", "majeur", "mineur", "information"];
 
@@ -28,13 +30,18 @@ function formatLocation(constat: Pick<Constat, "path" | "line">): string {
 }
 
 export function ActionDetail({ action }: { action: DashboardAction }) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (ref.current) animateDetailEnter(ref.current);
+  }, []);
+
   const locationById = new Map(action.constatList.map((constat) => [constat.id, formatLocation(constat)]));
   const reportUnavailable =
     action.correctionUnreadable ||
     (!action.reportAvailable && REPORT_EXPECTED_STATUSES.includes(action.status));
 
   return (
-    <article className="dashboard-action-detail">
+    <article ref={ref} className="dashboard-action-detail">
       <header className="dashboard-action-detail__head">
         <h3 className="dashboard-action-detail__pr">
           #{action.prRef.number} {action.prRef.owner}/{action.prRef.repo}

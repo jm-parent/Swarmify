@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ActionDetail } from "./ActionDetail";
 import { ActionList } from "./ActionList";
 import { useDashboardStore } from "./dashboardStore";
 import { useDashboardData } from "./useDashboardData";
@@ -25,9 +26,22 @@ function DashboardBody({
   groupTitles: ReadonlyMap<string, string>;
 }) {
   useDashboardData(workspaceId);
+  const actions = useDashboardStore((s) => s.actions);
+  const selectedKey = useDashboardStore((s) => s.selectedKey);
+  const select = useDashboardStore((s) => s.select);
+  // Recherche dans toute la liste : une action sélectionnée qui se termine reste lisible jusqu'à sa fermeture.
+  const selected = actions.find((action) => action.key === selectedKey);
   return (
     <div className="dashboard-panel__body">
       <ActionList groupTitles={groupTitles} />
+      {selected && (
+        <>
+          <button type="button" className="dashboard-action-link" onClick={() => select(null)}>
+            Fermer le détail
+          </button>
+          <ActionDetail key={selected.key} action={selected} />
+        </>
+      )}
     </div>
   );
 }

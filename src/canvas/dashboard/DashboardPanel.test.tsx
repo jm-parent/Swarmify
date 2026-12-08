@@ -168,4 +168,30 @@ describe("DashboardPanel : contenu", () => {
     const panel = render(false);
     expect(panel.querySelector(".dashboard-actions__empty")?.textContent).toBe("Aucune action en cours");
   });
+
+  it("affiche le détail de l'action sélectionnée sous la liste", () => {
+    useDashboardStore.setState({ open: true, actions: [ACTION_EN_COURS], selectedKey: "review-42" });
+    const panel = render(false);
+    expect(panel.querySelector(".dashboard-action-detail__pr")?.textContent).toBe(
+      "#42 jm-parent/Swarmify — Ajouter le tableau de bord",
+    );
+  });
+
+  it("« Fermer le détail » efface le détail et la sélection", () => {
+    useDashboardStore.setState({ open: true, actions: [ACTION_EN_COURS], selectedKey: "review-42" });
+    const panel = render(false);
+    const close = Array.from(panel.querySelectorAll("button")).find((b) => b.textContent === "Fermer le détail");
+    if (!close) throw new Error("bouton « Fermer le détail » introuvable");
+    act(() => close.click());
+    expect(panel.querySelector(".dashboard-action-detail")).toBeNull();
+    expect(useDashboardStore.getState().selectedKey).toBeNull();
+  });
+
+  it("garde le détail d'une action terminée sélectionnée, hors de la liste « En cours »", () => {
+    const terminee: DashboardAction = { ...ACTION_EN_COURS, key: "review-7", status: "terminée", step: "Merge fait" };
+    useDashboardStore.setState({ open: true, actions: [terminee], selectedKey: "review-7" });
+    const panel = render(false);
+    expect(panel.querySelector(".dashboard-action-detail__pr")).not.toBeNull();
+    expect(panel.querySelector(".dashboard-actions__empty")?.textContent).toBe("Aucune action en cours");
+  });
 });

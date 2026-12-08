@@ -4,6 +4,7 @@ const PANEL_MS = 280;
 const ROW_MS = 320;
 const ROW_STAGGER_MS = 40;
 const PROGRESS_MS = 450;
+const DETAIL_MS = 300;
 
 // Sans matchMedia (jsdom), le mouvement est autorisé.
 function prefersReducedMotion(): boolean {
@@ -28,6 +29,16 @@ export function animateRowsEnter(elements: HTMLElement[]): JSAnimation | undefin
     translateY: [8, 0],
     duration: ROW_MS,
     delay: stagger(ROW_STAGGER_MS),
+    ease: "outCubic",
+  });
+}
+
+export function animateDetailEnter(element: HTMLElement): JSAnimation | undefined {
+  if (prefersReducedMotion()) return undefined;
+  return animate(element, {
+    opacity: [0, 1],
+    translateY: [12, 0],
+    duration: DETAIL_MS,
     ease: "outCubic",
   });
 }
