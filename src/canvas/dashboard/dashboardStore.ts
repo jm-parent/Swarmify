@@ -16,6 +16,8 @@ export interface DashboardState {
   // Horodatage du dernier chargement réussi ; un échec garde l'ancien horodatage et lève `loadFailed`.
   loadedAt: number | null;
   loadFailed: boolean;
+  // Incrémenté pour demander un rechargement immédiat (ex. après une archive) ; sans persistance.
+  refreshToken: number;
   setOpen: (open: boolean) => void;
   select: (key: string | null) => void;
   setFilters: (filters: Partial<DashboardFilters>) => void;
@@ -24,6 +26,7 @@ export interface DashboardState {
   markLoaded: (at: number) => void;
   markLoadFailed: () => void;
   resetLoad: () => void;
+  requestRefresh: () => void;
 }
 
 export const useDashboardStore = create<DashboardState>()((set, get) => ({
@@ -34,6 +37,7 @@ export const useDashboardStore = create<DashboardState>()((set, get) => ({
   threads: {},
   loadedAt: null,
   loadFailed: false,
+  refreshToken: 0,
   setOpen: (open) => set({ open }),
   select: (key) => set({ selectedKey: key }),
   setFilters: (filters) => set({ filters: { ...get().filters, ...filters } }),
@@ -47,4 +51,5 @@ export const useDashboardStore = create<DashboardState>()((set, get) => ({
   markLoaded: (at) => set({ loadedAt: at, loadFailed: false }),
   markLoadFailed: () => set({ loadFailed: true }),
   resetLoad: () => set({ loadedAt: null, loadFailed: false }),
+  requestRefresh: () => set({ refreshToken: get().refreshToken + 1 }),
 }));

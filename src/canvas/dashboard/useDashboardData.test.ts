@@ -292,3 +292,22 @@ describe("useDashboardData : état des PR", () => {
     expect(useDashboardStore.getState().actions[0].status).toBe("PR fermée");
   });
 });
+
+describe("useDashboardData : rafraîchissement sur demande", () => {
+  it("relit la liste tout de suite après requestRefresh, sans attendre le sondage, et remplace la boucle précédente", async () => {
+    vi.useFakeTimers();
+    mockBackend(async () => ({ comments: 0, replies: 0, resolved: 0 }), false);
+
+    await mountWithFakeTimers();
+    expect(listCallCount()).toBe(1);
+
+    act(() => useDashboardStore.getState().requestRefresh());
+    expect(listCallCount()).toBe(2);
+    expect(useDashboardStore.getState().refreshToken).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS);
+    });
+    expect(listCallCount()).toBe(3);
+  });
+});

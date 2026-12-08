@@ -35,6 +35,8 @@ export function useDashboardData(workspaceId: string): void {
   const markLoaded = useDashboardStore((s) => s.markLoaded);
   const markLoadFailed = useDashboardStore((s) => s.markLoadFailed);
   const resetLoad = useDashboardStore((s) => s.resetLoad);
+  // Un incrément (ex. après archive) relance l'effet de sondage : lecture immédiate, sans attendre REVIEW_POLL_MS.
+  const refreshToken = useDashboardStore((s) => s.refreshToken);
   // Clés dont une lecture des fils est en cours : une même clé n'est jamais demandée deux fois à la fois.
   const threadsInFlight = useRef(new Set<string>());
 
@@ -84,7 +86,7 @@ export function useDashboardData(workspaceId: string): void {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [open, workspaceId, setActions, markLoaded, markLoadFailed]);
+  }, [open, workspaceId, refreshToken, setActions, markLoaded, markLoadFailed]);
 }
 
 // Lit les fils des actions par lots de THREADS_CONCURRENCY appels `gh` simultanés, sans attendre le résultat.
