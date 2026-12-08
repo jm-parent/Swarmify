@@ -23,8 +23,9 @@ use crate::review_dispatch::{
     read_review_reviewers, remove_detached_worktree, run_git_scoped, validate_pr_ref,
 };
 use crate::review_merge::{
-    MergeDecision, MergeGate, StepOutcome, StopReason, ThreadFailure, ThreadStep, rebase_onto,
-    reply_task_threads, resolve_corrected_threads, resolve_validated_threads, run_step,
+    MergeDecision, MergeGate, StepOutcome, StopReason, ThreadFailure, ThreadStep, ThreadTarget,
+    rebase_onto, rejected_threads, reply_task_threads, resolve_corrected_threads,
+    resolve_on_github, resolve_validated_threads, run_step,
     sensitive_files, should_merge, verify,
 };
 use crate::reviews::{
@@ -1465,7 +1466,7 @@ pub(crate) fn dispatch_dev_plan_in(
             return Err(message);
         }
     };
-    dev_dispatch_plan_with(
+    let dispatch = dev_dispatch_plan_with(
         &dir,
         workspace_id,
         review_id,
@@ -1478,7 +1479,19 @@ pub(crate) fn dispatch_dev_plan_in(
         },
         |record| emit_correction_updated(app, record),
         |alerte| emit_correction_alert(app, review_id, alerte),
-    )
+    );
+    log_emit_failure(
+        "fils écartés",
+        settle_rejected_threads_in(
+            &dir,
+            workspace_id,
+            review_id,
+            locks,
+            |record| emit_correction_updated(app, record),
+            |alerte| emit_correction_alert(app, review_id, alerte),
+        ),
+    );
+    dispatch
 }
 
 #[tauri::command]
@@ -2056,6 +2069,48 @@ fn reply_task_threads_in(
     let published = validated_proposals(dir).unwrap_or_default();
     let triage = triage_after_task_result(record, result, &published)?;
     let failures = reply_task_threads(&pr, &triage, &task.constat_ids, &task.agent);
+    if failures.is_empty() {
+        return Ok(());
+    }
+    let orchestrator = orchestrator_name(workspace_id, review_id, dir);
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    let (updated, alertes) = with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<(CorrectionRecord, Vec<Alerte>), String> {
+        let mut current = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        let alertes = open_thread_alertes(&mut current, &failures, orchestrator.clone(), now_ms());
+        current.updated_at = now_ms();
+        write_correction_record(dir, &current)?;
+        Ok((current, alertes))
+    })??;
+    log_emit_failure("correction", emit_updated(&updated));
+    for alerte in &alertes {
+        log_emit_failure("alerte", emit_alert(alerte));
+    }
+    Ok(())
+}
+
+/// Pose l'écart et résout les fils des constats écartés dès le dispatch : la revue de contrôle ne les valide pas.
+/// Un fil en échec devient un blocage ; la passe de fusion ne fait que reprendre ceux qui restent ouverts.
+fn settle_rejected_threads_in(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl Fn(&Alerte) -> Result<(), String>,
+) -> Result<(), String> {
+    let Some(pr) = read_pr_ref(dir) else {
+        return Ok(());
+    };
+    let Some(record) = read_correction_in(dir)? else {
+        return Ok(());
+    };
+    if record.rejected.is_empty() {
+        return Ok(());
+    }
+    let published = validated_proposals(dir).unwrap_or_default();
+    let targets = rejected_dispatch_targets(&record.triage, &record.rejected, &published);
+    let failures = resolve_on_github(&pr, &targets);
     if failures.is_empty() {
         return Ok(());
     }
@@ -3090,6 +3145,17 @@ fn published_comment_id(published: &[Proposal], constat_id: &str) -> Option<Stri
         .iter()
         .find(|proposal| proposal.id == constat_id)
         .and_then(|proposal| proposal.comment_id.clone())
+}
+
+/// Fils des constats écartés, avec le `comment_id` publié : la réponse est posée dès le dispatch, sans attendre la fusion.
+fn rejected_dispatch_targets(
+    triage: &[Constat],
+    rejected: &[ConstatEcarte],
+    published: &[Proposal],
+) -> Vec<ThreadTarget> {
+    let mut triage = triage.to_vec();
+    fill_published_comment_ids(&mut triage, published);
+    rejected_threads(&triage, rejected)
 }
 
 /// Alerte `blocage` d'un fil resté ouvert (FR-022) : fusion, ou décision impossible au push.
@@ -8717,6 +8783,45 @@ mod tests {
         assert_eq!(triage[1].comment_id, None);
         let targets = crate::review_merge::task_thread_targets(&triage, &["a".to_string()], "dev");
         assert_eq!(targets.len(), 1);
+    }
+
+    #[test]
+    fn rejected_targets_at_dispatch_take_the_published_comment_id() {
+        let triage = vec![Constat {
+            id: "c1".into(),
+            severity: Some(Severity::Majeur),
+            path: "src/a.mjs".into(),
+            line: 3,
+            comment_id: None,
+            status: ConstatStatus::Rejected,
+            reponse: None,
+            duplicate_comment_ids: Vec::new(),
+        }];
+        let rejected = vec![ConstatEcarte {
+            constat_id: "c1".into(),
+            justification: "hors périmètre".into(),
+        }];
+        let proposal = |comment_id: Option<&str>| crate::review_comments::Proposal {
+            id: "c1".into(),
+            reviewer: "correctness".into(),
+            path: "src/a.mjs".into(),
+            line: 3,
+            body: "Corps".into(),
+            placement: crate::review_comments::Placement::Inline,
+            state: crate::review_comments::ProposalState::Published,
+            reason: None,
+            link: None,
+            reviewed_commit: "c0ffee".into(),
+            severity: Some(Severity::Majeur),
+            comment_id: comment_id.map(str::to_string),
+        };
+
+        let targets = super::rejected_dispatch_targets(&triage, &rejected, &[proposal(Some("777"))]);
+
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].comment_id, "777");
+        assert_eq!(targets[0].reply, "Écarté : hors périmètre");
+        assert!(super::rejected_dispatch_targets(&triage, &rejected, &[proposal(None)]).is_empty());
     }
 
     #[test]

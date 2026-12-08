@@ -864,7 +864,8 @@ pub fn validated_thread_targets(triage: &[Constat], validated: &[String]) -> Vec
         .collect()
 }
 
-/// Traite les fils des constats écartés (justification) après une fusion réussie, avec les appels gh réels (T049).
+/// Reprise au merge des fils des constats écartés (justification), avec les appels gh réels (T049).
+/// Les fils déjà résolus au dispatch sont ignorés ; ce passage ne rattrape que ceux restés ouverts.
 /// Les fils corrigés ne sont pas touchés : la revue de contrôle les résout une fois la correction validée (FR-021).
 pub fn resolve_corrected_threads(
     pr: &PrRef,
@@ -917,7 +918,7 @@ fn reply_on_github(pr: &PrRef, targets: &[ThreadTarget]) -> Vec<ThreadFailure> {
     )
 }
 
-fn resolve_on_github(pr: &PrRef, targets: &[ThreadTarget]) -> Vec<ThreadFailure> {
+pub(crate) fn resolve_on_github(pr: &PrRef, targets: &[ThreadTarget]) -> Vec<ThreadFailure> {
     reply_and_resolve_threads(
         targets,
         |target| find_review_thread(pr, &target.comment_id),
