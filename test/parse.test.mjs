@@ -41,3 +41,7 @@ test("parseIntStrict rejects empty, hex, exponent and unsafe integers", () => {
   assert.throws(() => parseIntStrict("1e3"), TypeError);
   assert.throws(() => parseIntStrict("9007199254740993"), TypeError);
 });
+
+test("parseIntStrict normalizes negative zero to zero", () => {
+  assert.ok(Object.is(parseIntStrict("-0"), 0));
+});

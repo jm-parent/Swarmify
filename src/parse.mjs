@@ -41,5 +41,6 @@ export function parseIntStrict(text) {
   if (!/^[+-]?\d+$/.test(text) || !Number.isSafeInteger(value)) {
     throw new TypeError(`not an integer: ${text}`);
   }
-  return value;
+  // Adding 0 turns -0 into 0 so "-0" never leaks as a negative zero.
+  return value + 0;
 }
