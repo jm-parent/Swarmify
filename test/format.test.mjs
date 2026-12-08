@@ -1,0 +1,25 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { formatCurrency, formatPercent, truncate } from "../src/format.mjs";
+
+test("formatCurrency prefixes the symbol and keeps two decimals", () => {
+  assert.equal(formatCurrency(12, "EUR"), "€12.00");
+  assert.equal(formatCurrency(3.5, "USD"), "$3.50");
+});
+
+test("formatCurrency throws RangeError for an unknown currency", () => {
+  assert.throws(() => formatCurrency(1, "XYZ"), RangeError);
+});
+
+test("formatPercent scales the ratio to a percentage", () => {
+  assert.equal(formatPercent(0.25), "25.0%");
+  assert.equal(formatPercent(0.5, 0), "50%");
+});
+
+test("truncate keeps short text unchanged", () => {
+  assert.equal(truncate("abc", 5), "abc");
+});
+
+test("truncate shortens long text with an ellipsis", () => {
+  assert.equal(truncate("abcdefgh", 5), "abcd…");
+});
