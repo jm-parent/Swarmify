@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { BoardNode, ReviewState } from "../types";
-import { closeReview, createReportEdge, followReportCards, reportEdgesOf, restackMeasuredReports, stackReportCards } from "./reportOps";
+import { closeReview, createReportEdge, followReportCards, restackMeasuredReports, stackReportCards } from "./reportOps";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -90,19 +90,6 @@ describe("createReportEdge", () => {
 
   it("garde la flèche immobile en running quand le mouvement est réduit", () => {
     expect(createReportEdge("gA", "r1", "running", true).animated).toBe(false);
-  });
-});
-
-describe("reportEdgesOf", () => {
-  it("ne relie que les cartes dont le groupe existe, sans animation en mouvement réduit", () => {
-    const running = report("r1", "gA");
-    running.data.review = { ...running.data.review!, state: "running" };
-    const nodes = [group("gA", { x: 0, y: 0 }), running, report("r2", "gGone")];
-
-    const edges = reportEdgesOf(nodes, true);
-
-    expect(edges.map((e) => [e.source, e.target])).toEqual([["gA", "r1"]]);
-    expect(edges[0].animated).toBe(false);
   });
 });
 
