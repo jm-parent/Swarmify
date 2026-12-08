@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CardSignal } from "../boardStore";
 import type { BoardNode, CardStatus } from "../types";
+import type { Alerte, CorrectionRecord, CorrectionState } from "../reviews/correction/types";
 import { agentSupervisionState, deriveSupervision } from "./deriveSupervision";
 
 function agent(id: string, title: string, status: CardStatus): BoardNode {
@@ -182,6 +183,103 @@ describe("deriveSupervision", () => {
 
     expect(result.entries).toEqual([]);
     expect(result.counts).toEqual({ active: 0, waiting: 0, error: 0 });
+  });
+});
+
+function correction(reviewId: string, state: CorrectionState, alertes?: Alerte[]): CorrectionRecord {
+  return {
+    version: 1,
+    reviewId,
+    headSha: "abc123",
+    state,
+    cycles: 1,
+    triage: [],
+    tasks: [],
+    rejected: [],
+    alertes,
+    createdAt: at,
+    updatedAt: at,
+  };
+}
+
+describe("deriveSupervision, alertes de correction", () => {
+  it("produit une entrée en attente pour une alerte blocage", () => {
+    const corrections = [
+      correction("rev-1", "arrêtée", [{ kind: "blocage", message: "Terminal perdu", agent: "orchestrateur" }]),
+    ];
+
+    const result = deriveSupervision([], {}, undefined, true, corrections);
+
+    expect(result.counts).toEqual({ active: 0, waiting: 1, error: 0 });
+    expect(result.entries).toEqual([
+      {
+        cardId: null,
+        title: "Terminal perdu",
+        group: "waiting",
+        groupId: null,
+        groupTitle: null,
+        alerte: { reviewId: "rev-1", kind: "blocage", agent: "orchestrateur" },
+      },
+    ]);
+  });
+
+  it("produit une entrée en attente pour une alerte decision ouverte", () => {
+    const corrections = [
+      correction("rev-2", "alerte", [
+        {
+          kind: "decision",
+          message: "Style du bouton",
+          agent: "dev-1",
+          question: "Quelle variante ?",
+          options: [{ id: "a", libelle: "Plein" }],
+        },
+      ]),
+    ];
+
+    const result = deriveSupervision([], {}, undefined, true, corrections);
+
+    expect(result.counts).toEqual({ active: 0, waiting: 1, error: 0 });
+    expect(result.entries[0]).toMatchObject({
+      group: "waiting",
+      title: "Style du bouton",
+      alerte: { reviewId: "rev-2", kind: "decision", agent: "dev-1" },
+    });
+  });
+
+  it("ne garde pas en attente une décision déjà répondue", () => {
+    const corrections = [
+      correction("rev-2", "alerte", [
+        {
+          kind: "decision",
+          message: "Style du bouton",
+          question: "Quelle variante ?",
+          options: [{ id: "a", libelle: "Plein" }],
+          reponse: "a",
+        },
+      ]),
+    ];
+
+    const result = deriveSupervision([], {}, undefined, true, corrections);
+
+    expect(result.entries).toEqual([]);
+    expect(result.counts).toEqual({ active: 0, waiting: 0, error: 0 });
+  });
+
+  it("ne produit aucune entrée pour un succès", () => {
+    const corrections = [correction("rev-3", "terminée")];
+
+    const result = deriveSupervision([], {}, undefined, true, corrections);
+
+    expect(result.entries).toEqual([]);
+    expect(result.counts).toEqual({ active: 0, waiting: 0, error: 0 });
+  });
+
+  it("garde l'alerte en attente même quand les hooks sont désactivés", () => {
+    const corrections = [correction("rev-1", "arrêtée", [{ kind: "blocage", message: "Échec persistant" }])];
+
+    const result = deriveSupervision([], {}, undefined, false, corrections);
+
+    expect(result.counts.waiting).toBe(1);
   });
 });
 

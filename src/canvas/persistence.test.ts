@@ -206,6 +206,20 @@ describe("persistence", () => {
       expect(invoke).not.toHaveBeenCalledWith("read_review_report", expect.anything());
     });
 
+    it("ne crée pas de carte pour la revue de contrôle d'une PR, et ne la lit pas", async () => {
+      const CONTROL = { ...REVIEW, reviewId: "rev-1-control-1" };
+      vi.mocked(invoke).mockImplementation(async (command: string) => {
+        if (command === "load_board") return serializeBoard([groupNode("g1")]);
+        if (command === "list_review_reports") return [CONTROL];
+        return null;
+      });
+
+      const nodes = await loadWorkspaceNodes("ws-review-control", "C:\\projet");
+
+      expect(nodes?.some((n) => n.type === "pr-report")).toBe(false);
+      expect(invoke).not.toHaveBeenCalledWith("read_review_report", expect.anything());
+    });
+
     it("ne duplique pas la carte d'une review à la passe de découverte suivante", async () => {
       vi.useFakeTimers();
       vi.mocked(invoke).mockImplementation(async (command: string) => {

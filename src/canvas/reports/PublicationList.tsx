@@ -117,13 +117,21 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
     );
   }
   const shownProposals = view.proposals.filter((p) => p.state === "rejetée" || p.state === "échec");
-  if (shownProposals.length === 0 && view.rejected.length === 0 && actionError === undefined) return null;
+  // Une proposition publiée ne porte un motif que comme avertissement (placement ou diff illisible).
+  const warnedProposals = view.proposals.filter((p) => p.state === "publiée" && p.reason !== undefined);
+  if (
+    shownProposals.length === 0 &&
+    warnedProposals.length === 0 &&
+    view.rejected.length === 0 &&
+    actionError === undefined
+  )
+    return null;
   const publishable = canPublish && target !== undefined && targetRefusal === undefined;
   const checkingTarget =
     canPublish && target === undefined && targetRefusal === undefined && shownProposals.some(isRetryable);
 
   return (
-    <section className="publication-list" aria-label="Commentaires non publiés">
+    <section className="publication-list" aria-label="Publications">
       {actionError && <p role="alert" className="report-error-reason">{actionError}</p>}
       {shownProposals.length > 0 && (
         <>
@@ -180,6 +188,18 @@ export function PublicationList({ reviewId, knownReviewers, canPublish }: Public
                 </li>
               );
             })}
+          </ul>
+        </>
+      )}
+      {warnedProposals.length > 0 && (
+        <>
+          <p className="publication-title">Avertissements</p>
+          <ul className="publication-warnings">
+            {warnedProposals.map((proposal) => (
+              <li key={proposal.id} className="state-color-warn">
+                Avertissement : {proposal.reviewer} sur {proposal.path}:{proposal.line} : {proposal.reason}
+              </li>
+            ))}
           </ul>
         </>
       )}

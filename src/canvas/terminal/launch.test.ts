@@ -34,14 +34,25 @@ describe("buildLaunch", () => {
     expect(spec).toEqual({ file: "wsl.exe", args: [] });
   });
 
-  it("borne l'orchestrateur Copilot à son dossier de revue, en autopilot et sans question ni shell", () => {
+  it("borne l'orchestrateur Copilot à son dossier de revue, en autopilot, avec git diff, log, show et rev-parse en lecture seule", () => {
     const scope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo" };
     const spec = buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
     const command = spec.args[spec.args.length - 1];
     expect(command).toBe(
       'copilot --session-id=abc --model claude-haiku-5.5 --autopilot --no-ask-user --allow-all-paths ' +
         '--add-dir "C:\\rev\\r1" --allow-tool=read --allow-tool="write(C:\\rev\\r1\\**)" ' +
-        '--deny-tool="write(C:\\repo\\**)" --deny-tool="write(C:\\rev\\r1\\worktree\\**)" --deny-tool=shell',
+        '--deny-tool="write(C:\\repo\\**)" --deny-tool="write(C:\\rev\\r1\\worktree\\**)" ' +
+        '--allow-tool="shell(git diff:*)" --allow-tool="shell(git log:*)" ' +
+        '--allow-tool="shell(git show:*)" --allow-tool="shell(git rev-parse:*)"',
     );
+  });
+
+  it("donne le shell au dev, sauf git push", () => {
+    const scope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo", shell: true };
+    const spec = buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
+    const command = spec.args[spec.args.length - 1];
+    expect(command).toContain("--allow-tool=shell");
+    expect(command).toContain('--deny-tool="shell(git push)"');
+    expect(command).not.toContain("--deny-tool=shell ");
   });
 });

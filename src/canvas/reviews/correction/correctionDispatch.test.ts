@@ -1,0 +1,226 @@
+import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import "../../../chat/commands";
+import type { ChatContext } from "../../../chat/commands";
+import { forgetChat, setChatContext } from "../../../chat/chatRegistry";
+import { createBoardStore } from "../../boardStore";
+import { startCorrectionDispatch } from "./correctionDispatch";
+import { CORRECTION_DISPATCH_EVENT, type CorrectionRecord, type DispatchPlan } from "./types";
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined) }));
+
+type Handler = (event: { payload: DispatchPlan }) => void;
+let handler: Handler;
+
+beforeAll(async () => {
+  await startCorrectionDispatch();
+  expect(listen).toHaveBeenCalledWith(CORRECTION_DISPATCH_EVENT, expect.any(Function));
+  handler = vi.mocked(listen).mock.calls[0][1] as unknown as Handler;
+});
+
+const IMAGES_DIR = "C:\\Users\\dev\\AppData\\Roaming\\com.jm.swarmify\\workspaces\\ws-correction\\images";
+
+// Répond à images_dir (dossier de la review, lu avant chaque dispatch) et aux commandes données ; les autres renvoient undefined.
+function mockInvoke(answers: Record<string, unknown> = {}) {
+  vi.mocked(invoke).mockImplementation(async (command) => (command === "images_dir" ? IMAGES_DIR : answers[command]));
+}
+
+beforeEach(() => {
+  vi.mocked(invoke).mockClear();
+  mockInvoke();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  forgetChat("ws-correction");
+});
+
+function reviewPlan(workspaceId: string, reviewId: string, ...agents: DispatchPlan["agents"]): DispatchPlan {
+  return { kind: "review", workspaceId, reviewId, agents, worktree: null };
+}
+
+function plan(...agents: DispatchPlan["agents"]): DispatchPlan {
+  return reviewPlan("ws-correction", "rev-1", ...agents);
+}
+
+function reports() {
+  return vi.mocked(invoke).mock.calls.filter(([command]) => command === "report_correction_dispatch");
+}
+
+function context(): ChatContext {
+  const store = createBoardStore("ws-correction", "C:\\projet", []);
+  return {
+    store,
+    screenCenter: () => ({ x: 0, y: 0 }),
+    fitView: vi.fn(),
+    resetZoom: vi.fn(),
+    centerOn: vi.fn(),
+    setZoom: vi.fn(),
+    reorganize: vi.fn(() => true),
+    openImagePicker: vi.fn(),
+  };
+}
+
+const ORCH = { role: "orchestrateur" as const, name: "Orchestrateur", brief: "C:\\rev\\briefs\\orchestrateur.md" };
+const ARCHI = { role: "architecte" as const, name: "Architecte", brief: "C:\\rev\\briefs\\architecte.md" };
+const DEV = (n: number) => ({ role: "dev" as const, name: `Dev ${n}`, brief: `C:\\rev\\briefs\\dev-${n}.md` });
+
+function agentCards(ctx: ChatContext) {
+  return ctx.store.getState().nodes.filter((node) => node.type === "agent");
+}
+
+// Seules les tâches et leur agent comptent pour le dispatch dev ; le reste du record n'est pas lu ici.
+function devRecord(): CorrectionRecord {
+  const task = (n: number) => ({ id: `tache-c${n}`, constatIds: [`c${n}`], agent: `Dev ${n}`, state: "en attente" as const });
+  return { tasks: [task(1), task(2), task(3)] } as unknown as CorrectionRecord;
+}
+
+describe("dispatch de correction", () => {
+  it("lance les tâches d'un plan dev, crée ses cartes dans le worktree, sans rapporter", async () => {
+    mockInvoke({ read_correction: devRecord() });
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: { ...plan(DEV(1), DEV(2), DEV(3)), kind: "dev", worktree: "C:\\projet\\correction", headRefName: "feat/x" } });
+
+    await vi.waitFor(() => expect(agentCards(ctx)).toHaveLength(3));
+    expect(agentCards(ctx).every((node) => node.data.workdir === "C:\\projet\\correction")).toBe(true);
+    expect(invoke).toHaveBeenCalledWith("start_task", { workspaceId: "ws-correction", reviewId: "rev-1", taskId: "tache-c1" });
+    expect(reports()).toEqual([]);
+  });
+
+  it("refuse un plan dev dont un agent n'a plus de tâche en attente, sans créer de carte", async () => {
+    mockInvoke({ read_correction: devRecord() });
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: { ...plan(DEV(1), DEV(4)), kind: "dev", worktree: "C:\\projet\\correction" } });
+
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalled());
+    expect(agentCards(ctx)).toHaveLength(0);
+    expect(invoke).not.toHaveBeenCalledWith("start_task", expect.anything());
+    expect(invoke).toHaveBeenCalledWith("report_dev_dispatch_refusal", {
+      workspaceId: "ws-correction",
+      reviewId: "rev-1",
+      motif: expect.stringContaining("Dev 4"),
+    });
+    expect(reports()).toEqual([]);
+  });
+
+  it("refuse 4 agents dev sans créer de carte et signale le refus avec son motif", () => {
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: plan(ORCH, DEV(1), DEV(2), DEV(3), DEV(4)) });
+
+    expect(agentCards(ctx)).toHaveLength(0);
+    expect(ctx.reorganize).not.toHaveBeenCalled();
+    expect(reports()).toEqual([
+      [
+        "report_correction_dispatch",
+        expect.objectContaining({ reviewId: "rev-1", outcome: "refused", message: expect.stringContaining("4 agents dev") }),
+      ],
+    ]);
+  });
+
+  it("refuse 2 architectes sans créer de carte", () => {
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: plan(ORCH, ARCHI, { ...ARCHI, name: "Architecte 2" }) });
+
+    expect(agentCards(ctx)).toHaveLength(0);
+    expect(reports()[0][1]).toMatchObject({ outcome: "refused" });
+  });
+
+  it("crée une carte par agent d'un plan valide puis réorganise", async () => {
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: plan(ORCH, ARCHI) });
+
+    await vi.waitFor(() => expect(reports()).toHaveLength(1));
+    expect(agentCards(ctx).map((node) => node.data.title)).toEqual(["Orchestrateur", "Architecte"]);
+    expect(ctx.reorganize).toHaveBeenCalledOnce();
+    expect(reports()).toEqual([
+      ["report_correction_dispatch", { workspaceId: "ws-correction", reviewId: "rev-1", outcome: "started" }],
+    ]);
+  });
+
+  it("diffère le plan tant que le board du workspace n'est pas ouvert, sans rien signaler", () => {
+    const ctx = context();
+
+    handler({ payload: reviewPlan("ws-closed", "rev-closed", ORCH, ARCHI) });
+
+    expect(agentCards(ctx)).toHaveLength(0);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("dispatche deux reviews différées d'un même workspace sans que l'une écrase l'autre", async () => {
+    const ctx = context();
+
+    handler({ payload: reviewPlan("ws-correction", "rev-1", ORCH) });
+    handler({ payload: reviewPlan("ws-correction", "rev-2", ARCHI) });
+    setChatContext("ws-correction", ctx);
+
+    await vi.waitFor(() => expect(reports()).toHaveLength(2));
+    expect(agentCards(ctx).map((node) => node.data.title)).toEqual(["Orchestrateur", "Architecte"]);
+    expect(reports().map(([, input]) => (input as { reviewId: string }).reviewId)).toEqual(["rev-1", "rev-2"]);
+  });
+
+  it("refuse un brief au chemin dangereux pour PowerShell, sans carte, et le signale", async () => {
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: plan({ ...ORCH, brief: 'C:\\rev\\"x".md' }, ARCHI) });
+
+    await vi.waitFor(() => expect(reports()).toHaveLength(1));
+    expect(agentCards(ctx)).toHaveLength(0);
+    expect(reports()[0][1]).toMatchObject({ outcome: "refused" });
+  });
+
+  it("ne crée aucun groupe pour un plan dev sans agent : la correction est déjà terminée côté Rust", () => {
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: { ...plan(), kind: "dev", worktree: "C:\\projet\\correction" } });
+
+    expect(ctx.store.getState().nodes).toHaveLength(0);
+    expect(invoke).not.toHaveBeenCalledWith("read_correction", expect.anything());
+  });
+});
+
+describe("plan dev de l'orchestrateur", () => {
+  const input = { workspaceId: "ws-correction", reviewId: "rev-1" };
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("dispatche le plan dev dès que plan-dev.json est prêt", async () => {
+    mockInvoke({ dev_plan_ready: true });
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: plan(ORCH, ARCHI) });
+    await vi.waitFor(() => expect(reports()).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(invoke).toHaveBeenCalledWith("dispatch_dev_plan", input);
+  });
+
+  it("délègue à Rust quand l'orchestrateur termine sans plan dev, pour qu'il rapporte la vraie cause", async () => {
+    mockInvoke({ dev_plan_ready: false });
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: plan(ORCH, ARCHI) });
+    await vi.waitFor(() => expect(reports()).toHaveLength(1));
+    ctx.store.getState().removeCard(agentCards(ctx)[0].id);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(invoke).toHaveBeenCalledWith("dispatch_dev_plan", input);
+    expect(invoke).not.toHaveBeenCalledWith("report_dev_dispatch_refusal", expect.anything());
+  });
+});

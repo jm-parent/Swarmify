@@ -145,6 +145,26 @@ describe("PublicationList", () => {
     expect(container.querySelector("button")).toBeNull();
   });
 
+  it("affiche un avertissement publié sans la classe d'erreur ni bouton d'action", async () => {
+    await render([
+      proposal({
+        state: "publiée",
+        reason: "diff de la PR illisible, commentaire général : introuvable",
+        placement: "general",
+        link: "https://github.com/o/r/pull/1#issuecomment-1",
+      }),
+    ]);
+
+    const warning = Array.from(container.querySelectorAll("li")).find((li) => li.textContent?.includes("Avertissement"));
+    expect(warning?.textContent).toBe(
+      "Avertissement : security sur src/a.ts:3 : diff de la PR illisible, commentaire général : introuvable",
+    );
+    expect(container.querySelector(".report-error-reason")).toBeNull();
+    expect(container.querySelector(".publication-button")).toBeNull();
+    expect(container.querySelector(".publication-title")?.textContent).toBe("Avertissements");
+    expect(warning?.classList.contains("state-color-warn")).toBe(true);
+  });
+
   it("affiche l'erreur quand GitHub refuse la nouvelle tentative", async () => {
     await render([proposal({ state: "échec", reason: "refusé par GitHub" })]);
     vi.mocked(invoke).mockImplementation(async (command: string) => {

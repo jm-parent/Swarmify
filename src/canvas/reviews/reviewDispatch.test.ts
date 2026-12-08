@@ -169,6 +169,18 @@ function findingsReplies(replies: Array<string[] | Error>) {
   });
 }
 
+// Présence de commentaires.json : la revue ne se clôt que lorsque le fichier existe.
+function commentsFileMissing(missing: boolean) {
+  const base = vi.mocked(invoke).getMockImplementation();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const paths = (args as { paths?: string[] } | undefined)?.paths ?? [];
+    if (command === "review_files_exist" && paths[0] === "commentaires.json") {
+      return missing ? ["commentaires.json"] : [];
+    }
+    return base?.(command, args);
+  });
+}
+
 async function poll(ms = POLL_MS) {
   await vi.advanceTimersByTimeAsync(ms);
 }
@@ -217,6 +229,34 @@ describe("startReviewDispatch : plan valide", () => {
     expect(first).toContain(`Review ${reviewId}`);
     expect(first).toContain(reviewFolder(reviewId));
     expect(first).toContain("acme/app#42");
+  });
+
+  it("enregistre la liste des reviewers validés avant de créer les cartes", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+
+    const [[, args]] = calls("record_review_reviewers");
+    expect(args).toEqual({ workspaceId: "ws-dispatch", reviewId, reviewers: ["securite", "perf"] });
+    expect(agentCards(store, reviewId)).toHaveLength(2);
+  });
+
+  it("un échec d'enregistrement des reviewers passe la review en erreur sans carte", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "record_review_reviewers") throw new Error("disque plein");
+      return base(command, args);
+    });
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+
+    expect(outcomes()).toEqual([
+      expect.objectContaining({ state: "error", errorReason: expect.stringContaining("disque plein") }),
+    ]);
+    expect(agentCards(store, reviewId)).toHaveLength(0);
   });
 });
 
@@ -602,6 +642,19 @@ describe("startReviewDispatch : demande de rapport", () => {
     expect(report).toMatch(/Ne réponds qu'une fois le fichier écrit\.\r?$/);
   });
 
+  it("la demande de rapport exige une gravité par commentaire parmi les quatre valeurs", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    setHook(store, cardOf(store, reviewId, "securite"), "idle");
+    await poll();
+
+    expect(sent()[1]).toContain('"severity":"<bloquant|majeur|mineur|information>"');
+  });
+
   it("ne envoie pas le message 2 quand la review a été close pendant le tour des reviewers", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
     findingsPresent(["findings/securite.md"]);
@@ -644,6 +697,169 @@ async function finishReviewers(store: ReturnType<typeof setup>["store"], reviewI
   await poll();
 }
 
+describe("startReviewDispatch : revue de contrôle (T029)", () => {
+  const target = { workspaceId: WS, worktree: "C:\\wt\\correction", branch: "swarmify/correction-c1", headSha: "abc1234def", retryDelayMs: RETRY_DELAY_MS };
+
+  it("le brief de contrôle nomme le commit à relire et le worktree, pas la branche principale", async () => {
+    const { reviewId } = setup();
+
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: `${reviewId}-control-1` });
+
+    const line = sent().find((s) => s.includes("Revue de contrôle"));
+    expect(line).toContain("abc1234def");
+    expect(line).toContain(target.worktree);
+    expect(line).toContain("Ne lis jamais la branche principale");
+  });
+
+  it.each([
+    [0, "green"],
+    [2, "red"],
+  ])("une revue de contrôle avec %i commentaire(s) bloquant(s) rapporte %s à la correction", async (blocking, verdict) => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    const controlId = `${reviewId}-control-1`;
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "read_review_blocking_count" ? blocking : base?.(command, args),
+    );
+
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: controlId });
+    await finishReviewers(store, controlId, ["securite"]);
+    await poll();
+
+    expect(calls("create_review")[0][1]).toEqual(expect.objectContaining({ reviewId: controlId }));
+    expect(calls("prepare_review_worktree")).toHaveLength(0);
+    expect(calls("record_control_review_outcome")).toEqual([
+      [
+        "record_control_review_outcome",
+        {
+          workspaceId: WS,
+          reviewId,
+          outcome: { verdict, blockingFindings: blocking, reviewFolder: reviewFolder(controlId) },
+        },
+      ],
+    ]);
+    expect(calls("record_review_outcome").slice(-1)[0][1]).toEqual({
+      workspaceId: WS,
+      reviewId: controlId,
+      outcome: { state: "done" },
+    });
+  });
+
+  it("la carte orchestrateur garde l'id de la revue source et porte la revue de contrôle (R5)", async () => {
+    const orchestrator = (reviewId: string) =>
+      [
+        { id: ORCH_CARD, type: "agent", position: { x: 0, y: 0 }, data: { orchestrator: { reviewId, reviewFolder: reviewFolder(reviewId), assignedAt: 0 } } },
+      ] as unknown as BoardNode[];
+    const { reviewId, store } = setup([planOf(reviewer("securite"))], orchestrator);
+    const controlId = `${reviewId}-control-1`;
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(controlId, [{ report: { kind: "text", raw: EMPTY_REPORT } }]);
+
+    const started = startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: controlId });
+    started.catch(() => {});
+    await vi.waitFor(() =>
+      expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.orchestrator?.controlReviewId).toBe(controlId),
+    );
+    store.getState().updateCard(ORCH_CARD, { spawnedAt: Date.now() });
+    await poll();
+
+    const card = store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.orchestrator;
+    expect(card).toEqual(expect.objectContaining({ reviewId, controlReviewId: controlId }));
+  });
+
+  it("un échec de lecture du décompte signale le blocage sur la revue source (R3)", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    const controlId = `${reviewId}-control-1`;
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "read_review_blocking_count" ? Promise.reject(new Error("décompte illisible")) : base?.(command, args),
+    );
+
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: controlId });
+    await finishReviewers(store, controlId, ["securite"]);
+    await vi.waitFor(() => expect(calls("report_control_review_failure")).toHaveLength(1), { timeout: 15000 });
+
+    expect(calls("report_control_review_failure")[0][1]).toEqual({
+      workspaceId: WS,
+      reviewId,
+      motif: expect.stringContaining("décompte illisible"),
+    });
+  }, 20000);
+
+  it("un résultat déjà enregistré avec le même verdict n'est pas un échec (R7)", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    const controlId = `${reviewId}-control-1`;
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    const recorded = {
+      controlReview: { status: "done", outcome: { verdict: "green", blockingFindings: 0, reviewFolder: reviewFolder(controlId) } },
+    };
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "read_review_blocking_count") return 0;
+      if (command === "record_control_review_outcome") throw new Error("Aucune revue de contrôle en attente");
+      if (command === "read_correction") return recorded;
+      return base?.(command, args);
+    });
+
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: controlId });
+    await finishReviewers(store, controlId, ["securite"]);
+    await vi.waitFor(() => expect(outcomes().slice(-1)).toEqual([{ state: "done" }]), { timeout: 15000 });
+
+    expect(calls("report_control_review_failure")).toHaveLength(0);
+  }, 20000);
+
+  it("le cycle de contrôle suivant lance sa propre revue au lieu d'être écarté (fix1)", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite")), planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+    const first = `${reviewId}-control-1`;
+    const second = `${reviewId}-control-2`;
+    reportReplies(first, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    reportReplies(second, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "read_review_blocking_count" ? 2 : base?.(command, args),
+    );
+
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: first });
+    await finishReviewers(store, first, ["securite"]);
+    await poll();
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: second });
+    await finishReviewers(store, second, ["securite"]);
+    await poll();
+
+    const created = calls("create_review").map(([, args]) => (args as { reviewId: string }).reviewId);
+    expect(created).toEqual([first, second]);
+    expect(calls("record_control_review_outcome")).toHaveLength(2);
+  });
+
+  it("une revue de contrôle publie ses commentaires, attendus, avant d'enregistrer l'issue (FR-013)", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    const controlId = `${reviewId}-control-1`;
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "read_review_blocking_count" ? 0 : base?.(command, args),
+    );
+
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: controlId });
+    await finishReviewers(store, controlId, ["securite"]);
+    await poll();
+
+    expect(calls("publish_review_comments_now")).toEqual([
+      ["publish_review_comments_now", { workspaceId: WS, reviewId: controlId, knownReviewers: ["securite"] }],
+    ]);
+    const order = vi.mocked(invoke).mock.calls.map(([name]) => name);
+    expect(order.indexOf("publish_review_comments_now")).toBeGreaterThan(-1);
+    expect(order.indexOf("publish_review_comments_now")).toBeLessThan(order.indexOf("record_control_review_outcome"));
+  });
+});
+
 describe("startReviewDispatch : rapport et fin de review (US4)", () => {
   it("un rapport vide laisse la review en running et continue de le sonder", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
@@ -670,6 +886,40 @@ describe("startReviewDispatch : rapport et fin de review (US4)", () => {
     expect(outcomes()).toEqual([expect.objectContaining({ state: "running" }), { state: "done" }]);
     const [, doneArgs] = calls("record_review_outcome").slice(-1)[0];
     expect(doneArgs).toEqual({ workspaceId: WS, reviewId, outcome: { state: "done" } });
+  });
+
+  it("un rapport valide sans commentaires.json reste running tant que le fichier est absent", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    commentsFileMissing(true);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll(POLL_MS * 3);
+
+    expect(outcomes()).toEqual([expect.objectContaining({ state: "running" })]);
+
+    commentsFileMissing(false);
+    await poll(POLL_MS * 2);
+
+    expect(outcomes().slice(-1)).toEqual([{ state: "done" }]);
+  });
+
+  it("un commentaires.json toujours absent passe la review en error avec la raison (pas de blocage)", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    commentsFileMissing(true);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll(POLL_MS * 40);
+
+    expect(outcomes().slice(-1)).toEqual([
+      expect.objectContaining({ state: "error", errorReason: expect.stringContaining("commentaires.json") }),
+    ]);
+    expect(outcomes().some((o) => o.state === "done")).toBe(false);
   });
 
   it("une review fermée (dismissed) reste enregistrée en done", async () => {

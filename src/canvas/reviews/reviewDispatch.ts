@@ -8,7 +8,9 @@ import { toReportContent, type RawReport, type ReviewRecord } from "../persisten
 import { sessionForCard } from "../terminal/ptyBridge";
 import { awaitPtyQuiet, ptySubmitConfirmed } from "../terminal/submit";
 import type { FailedReviewer, ReviewData } from "../types";
-import { publishReviewCommentsAuto } from "./commentsApi";
+import { publishReviewCommentsAuto, publishReviewCommentsNow } from "./commentsApi";
+import { readCorrection } from "./correction/correctionApi";
+import type { ControlReviewOutcome } from "./correction/types";
 import { validatePlan } from "./planValidation";
 import { reviewerStatus, type ReviewerStatus } from "./reviewerTracking";
 
@@ -19,6 +21,8 @@ const READY_POLL_MS = 250;
 const READY_CAP_MS = 60_000;
 const MAX_INVALID_READS = 5;
 const MAX_UNKNOWN_CHECKS = 3;
+// Lectures du rapport sans commentaires.json : ≈ 60 s, l'écart observé entre les deux fichiers étant de 13 s.
+const MAX_MISSING_COMMENTS = 30;
 const RETRY_ATTEMPTS = 2;
 const RETRY_DELAY_MS = 5000;
 // Phase en mémoire : elle n'est pas persistée, elle repart de « awaiting_plan » au rechargement.
@@ -30,10 +34,26 @@ interface Reviewer {
   name: string;
 }
 
+// Cible d'une revue de contrôle : la branche corrigée d'une correction, et non la PR.
+export interface ControlTarget {
+  workspaceId: string;
+  // Identifiant propre au cycle (`<source>-control-<cycle>`), attribué par le backend.
+  reviewId: string;
+  worktree: string;
+  branch: string;
+  // Commit corrigé à relire : la tête de la branche corrigée au moment de la revue.
+  headSha: string;
+  retryDelayMs: number;
+}
+
 interface Dispatch {
   workspaceId: string;
   store: BoardStore;
+  // Clé de la revue dispatchée : la revue source, ou `<source>-control-<cycle>` pour un contrôle.
   reviewId: string;
+  sourceReviewId: string;
+  control?: ControlTarget;
+  retryDelayMs: number;
   orchestratorCardId: string;
   groupId: string;
   prRef: ReviewData["prRef"];
@@ -43,6 +63,8 @@ interface Dispatch {
   reviewers: Reviewer[];
   // Appels review_files_exist consécutifs en échec, par reviewer.
   unknownChecks: Map<string, number>;
+  // Lectures consécutives du rapport sans commentaires.json.
+  missingComments: number;
 }
 
 // Pas de helper frontend pour reviews/ : le dossier est dérivé de images_dir, qui vit dans le même workspace_dir.
@@ -56,28 +78,43 @@ export async function reviewFolder(workspaceId: string, reviewId: string): Promi
 
 function planRequest(d: Dispatch): string {
   const { owner, repo, number } = d.prRef;
+  const reviewerShell = d.control
+    ? "Les reviewers de contrôle n'ont que git en lecture (diff, log, show, rev-parse) et lisent le worktree."
+    : "Les reviewers n'ont pas le shell : ils lisent pr.md, pr.diff et le worktree.";
+  const context = d.control
+    ? `Revue de contrôle ${d.reviewId} de la branche corrigée ${d.control.branch}, issue de la review ${d.sourceReviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Le commit à relire est ${d.control.headSha}. Lis en lecture seule le worktree ${d.control.worktree}, qui doit être sur ce commit (git -C <worktree> rev-parse HEAD) : c'est le code corrigé à reviewer. Ne lis jamais la branche principale.`
+    : `Review ${d.reviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Lis ${d.folder}${d.sep}pr.md (titre, description, stats) et ${d.folder}${d.sep}pr.diff (diff complet) ; le worktree en lecture seule ${d.folder}${d.sep}worktree sert à lire le code complet.`;
+  const controlFils = d.control
+    ? [`${d.folder}${d.sep}fils-a-verifier.json liste les fils à vérifier (constatId, path, line, reponse). Chaque brief doit demander au reviewer de vérifier, dans le worktree, si la correction de chaque constatId est présente, et de le consigner dans son findings.`]
+    : [];
   return [
-    `Review ${d.reviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Lis ${d.folder}${d.sep}pr.md (titre, description, stats) et ${d.folder}${d.sep}pr.diff (diff complet) ; le worktree en lecture seule ${d.folder}${d.sep}worktree sert à lire le code complet. Tu es l'orchestrateur : tu ne fais PAS la revue, tu ne rédiges aucun finding. Tu es autonome : ne pose aucune question, tranche seul et consigne tes hypothèses dans les briefs.`,
+    `${context} Tu es l'orchestrateur : tu ne fais PAS la revue, tu ne rédiges aucun finding. Tu es autonome : ne pose aucune question, tranche seul et consigne tes hypothèses dans les briefs.`,
     `Écris d'abord un brief par reviewer dans ${d.folder}${d.sep}briefs${d.sep}<reviewer>.md, puis ${d.folder}${d.sep}plan.json en dernier ;`,
     `les dossiers briefs/ et findings/ existent déjà : n'en crée aucun. Écris chaque fichier directement sous son nom final avec l'outil d'écriture, sans shell ni fichier temporaire ; un brief existant n'est jamais réécrit.`,
     `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
     `Swarmify crée les reviewers à partir de ton plan : ce sont eux qui lisent le code et font la revue, chacun sur un axe précis décrit dans son brief, et chacun écrit son constat dans ${d.folder}${d.sep}findings${d.sep}<reviewer>.md.`,
-    `Les reviewers n'ont pas le shell : ils lisent pr.md, pr.diff et le worktree. Ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
+    `${reviewerShell} Ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
+    ...controlFils,
   ].join(" ");
 }
 
 function reportRequest(d: Dispatch): string {
-  return `Tu es autonome : ne pose aucune question. Lis OBLIGATOIREMENT chaque fichier ${d.folder}${d.sep}findings${d.sep}*.md (un par reviewer) et ${d.folder}${d.sep}memory.md s'il existe. Écris seul ${d.folder}${d.sep}rapport.md en Markdown : un titre #, une synthèse, puis les constats de tous les reviewers sans en omettre aucun. En plus de rapport.md, écris ${d.folder}${d.sep}commentaires.json dans le dossier de la revue, au format {"version":1,"comments":[{"reviewer":"<nom présent dans plan.json>","path":"<chemin relatif au dépôt, sans .. ni chemin absolu>","line":<entier au moins égal à 1>,"body":"<texte Markdown non vide>"}]} : une entrée par point à commenter sur une ligne précise de la PR. Chaque reviewer doit correspondre à un reviewer de plan.json. N'écris pas de commentaire pour un point général : il reste dans le rapport. Si aucun point ne mérite un commentaire, écris "comments": []. Ne demande rien à l'utilisateur. Ne réponds qu'une fois le fichier écrit.`;
+  const controlFils = d.control
+    ? ` Écris aussi ${d.folder}${d.sep}fils.json : {"fils":[{"constatId":"<constatId de fils-a-verifier.json>","corrige":<true|false>,"motif":"<texte non vide>"}]}, une entrée par fil de fils-a-verifier.json, d'après les findings. Un fil n'est "corrige":true que si les findings confirment que la correction est présente.`
+    : "";
+  return `Tu es autonome : ne pose aucune question. Lis OBLIGATOIREMENT chaque fichier ${d.folder}${d.sep}findings${d.sep}*.md (un par reviewer) et ${d.folder}${d.sep}memory.md s'il existe. Écris seul ${d.folder}${d.sep}rapport.md en Markdown : un titre #, une synthèse, puis les constats de tous les reviewers sans en omettre aucun. En plus de rapport.md, écris ${d.folder}${d.sep}commentaires.json dans le dossier de la revue, au format {"version":1,"comments":[{"reviewer":"<nom présent dans plan.json>","path":"<chemin relatif au dépôt, sans .. ni chemin absolu>","line":<entier au moins égal à 1>,"body":"<texte Markdown non vide>","severity":"<bloquant|majeur|mineur|information>"}]} : une entrée par point à commenter sur une ligne précise de la PR. Chaque reviewer doit correspondre à un reviewer de plan.json. N'écris pas de commentaire pour un point général : il reste dans le rapport. Si aucun point ne mérite un commentaire, écris "comments": [].${controlFils} Ne demande rien à l'utilisateur. Ne réponds qu'une fois le fichier écrit.`;
 }
 
-// Reprise des erreurs transitoires : deux nouvelles tentatives espacées de RETRY_DELAY_MS, puis l'erreur remonte.
-async function withRetry<T>(action: () => Promise<T>): Promise<T> {
+
+// Reprise des erreurs transitoires : deux nouvelles tentatives espacées de delayMs, puis l'erreur remonte.
+// Une revue de contrôle passe son délai configuré (retryDelayMs) ; les autres gardent RETRY_DELAY_MS.
+async function withRetry<T>(action: () => Promise<T>, delayMs = RETRY_DELAY_MS): Promise<T> {
   for (let retry = 0; ; retry += 1) {
     try {
       return await action();
     } catch (err) {
       if (retry >= RETRY_ATTEMPTS) throw err;
-      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
 }
@@ -162,6 +199,15 @@ interface Verdict {
 // Un échec d'appel est « unknown » : il ne prouve ni la présence ni l'absence des findings.
 type FindingsCheck = "present" | "absent" | "unknown";
 
+async function commentsFileExists(d: Dispatch): Promise<boolean> {
+  const missing = await invoke<string[]>("review_files_exist", {
+    workspaceId: d.workspaceId,
+    reviewId: d.reviewId,
+    paths: ["commentaires.json"],
+  });
+  return missing.length === 0;
+}
+
 // Un fichier findings/<reviewer>.md n'est vérifié que si le hook est idle.
 async function checkFindings(d: Dispatch, name: string): Promise<FindingsCheck> {
   try {
@@ -229,6 +275,7 @@ async function monitor(d: Dispatch) {
 // La review close depuis la carte de rapport n'est plus « running » sur le plateau : pas de demande de rapport.
 // Sans carte de rapport, la review garde le comportement antérieur.
 function reviewRunning(d: Dispatch): boolean {
+  if (d.control) return true;
   const review = d.store
     .getState()
     .nodes.find((n) => n.type === "pr-report" && n.data.review?.reviewId === d.reviewId)?.data.review;
@@ -238,30 +285,33 @@ function reviewRunning(d: Dispatch): boolean {
 // La phase passe à « awaiting_report » avant le premier await : monitor ne relance plus de demande.
 async function requestReport(d: Dispatch) {
   phases.set(d.reviewId, "awaiting_report");
-  let modifiedFiles: string[];
-  try {
-    modifiedFiles = await withRetry(() =>
-      invoke<string[]>("check_review_worktree", { workspaceId: d.workspaceId, reviewId: d.reviewId }),
-    );
-  } catch (err) {
-    markError(d, `Vérification du worktree impossible : ${errorMessage(err)}`);
-    return;
-  }
-  try {
-    await withRetry(() =>
-      invoke("record_review_outcome", {
-        workspaceId: d.workspaceId,
-        reviewId: d.reviewId,
-        outcome: { state: "running", modifiedFiles },
-      }),
-    );
-  } catch (err) {
-    markError(d, `Enregistrement des fichiers modifiés impossible : ${errorMessage(err)}`);
-    return;
+  // Le worktree d'une revue de contrôle est celui de la correction : il n'appartient pas à la revue, rien n'y est suivi.
+  if (!d.control) {
+    let modifiedFiles: string[];
+    try {
+      modifiedFiles = await withRetry(() =>
+        invoke<string[]>("check_review_worktree", { workspaceId: d.workspaceId, reviewId: d.reviewId }),
+      );
+    } catch (err) {
+      markError(d, `Vérification du worktree impossible : ${errorMessage(err)}`);
+      return;
+    }
+    try {
+      await withRetry(() =>
+        invoke("record_review_outcome", {
+          workspaceId: d.workspaceId,
+          reviewId: d.reviewId,
+          outcome: { state: "running", modifiedFiles },
+        }),
+      );
+    } catch (err) {
+      markError(d, `Enregistrement des fichiers modifiés impossible : ${errorMessage(err)}`);
+      return;
+    }
   }
   if (!reviewRunning(d)) return;
   try {
-    await withRetry(() => sendLine(d, d.orchestratorCardId, cleanLine(reportRequest(d))));
+    await withRetry(() => sendLine(d, d.orchestratorCardId, cleanLine(reportRequest(d))), d.retryDelayMs);
   } catch (err) {
     markError(d, `Demande de rapport non envoyée : ${errorMessage(err)}`);
     return;
@@ -287,6 +337,20 @@ async function pollReport(d: Dispatch) {
       scheduleReport(d);
       return;
     }
+    if (d.control) {
+      await finishControlReview(d);
+      return;
+    }
+    // Le rapport peut être écrit avant commentaires.json : la revue n'est terminée qu'avec ce fichier.
+    if (!(await commentsFileExists(d))) {
+      d.missingComments += 1;
+      if (d.missingComments >= MAX_MISSING_COMMENTS) {
+        markError(d, `commentaires.json absent après ${MAX_MISSING_COMMENTS} lectures du rapport.`);
+        return;
+      }
+      scheduleReport(d);
+      return;
+    }
     await invoke("record_review_outcome", {
       workspaceId: d.workspaceId,
       reviewId: d.reviewId,
@@ -297,6 +361,68 @@ async function pollReport(d: Dispatch) {
   } catch {
     scheduleReport(d);
   }
+}
+
+// Issue de la revue de contrôle : le verdict vient des constats bloquants ; ses commentaires sont publiés une fois l'issue enregistrée.
+async function finishControlReview(d: Dispatch) {
+  let blockingFindings: number;
+  try {
+    blockingFindings = await withRetry(
+      () => invoke<number>("read_review_blocking_count", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId, controlReviewId: d.reviewId }),
+      d.retryDelayMs,
+    );
+  } catch (err) {
+    await failControlReview(d, `Lecture des constats de la revue de contrôle impossible : ${errorMessage(err)}`);
+    return;
+  }
+  // Publication attendue avant l'issue : la résolution des fils et l'import du cycle suivant lisent leurs identifiants (FR-013).
+  await publishReviewCommentsNow(d.workspaceId, d.reviewId, reviewerNames(d)).catch(console.error);
+  try {
+    await recordControlOutcome(d, {
+      verdict: blockingFindings === 0 ? "green" : "red",
+      blockingFindings,
+      reviewFolder: d.folder,
+    });
+  } catch (err) {
+    await failControlReview(d, `Enregistrement de la revue de contrôle impossible : ${errorMessage(err)}`);
+    return;
+  }
+  try {
+    await withRetry(
+      () => invoke("record_review_outcome", { workspaceId: d.workspaceId, reviewId: d.reviewId, outcome: { state: "done" } }),
+      d.retryDelayMs,
+    );
+  } catch (err) {
+    markError(d, `Clôture de la revue de contrôle impossible : ${errorMessage(err)}`);
+  }
+}
+
+const NO_PENDING_CONTROL = "Aucune revue de contrôle en attente";
+
+// Un appel relancé après une réponse perdue : « aucune revue en attente » n'est un succès que si le verdict est déjà enregistré.
+async function recordControlOutcome(d: Dispatch, outcome: ControlReviewOutcome): Promise<void> {
+  try {
+    await withRetry(
+      () => invoke("record_control_review_outcome", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId, outcome }),
+      d.retryDelayMs,
+    );
+  } catch (err) {
+    if (!errorMessage(err).includes(NO_PENDING_CONTROL)) throw err;
+    const stored = await readCorrection(d.workspaceId, d.sourceReviewId);
+    if (stored?.controlReview?.status === "done" && stored.controlReview.outcome?.verdict === outcome.verdict) return;
+    throw err;
+  }
+}
+
+// La correction s'arrête sur un blocage nommant l'orchestrateur (FR-025) ; si le blocage ne s'enregistre pas, le motif le dit.
+async function failControlReview(d: Dispatch, reason: string) {
+  let message = reason;
+  try {
+    await invoke("report_control_review_failure", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId, motif: reason });
+  } catch (err) {
+    message = `${reason} (blocage non enregistré : ${errorMessage(err)})`;
+  }
+  markError(d, message);
 }
 
 function invalidRead(d: Dispatch) {
@@ -376,11 +502,17 @@ async function handlePlan(d: Dispatch, raw: string) {
         reviewId: d.reviewId,
         paths: briefs,
       }),
+      d.retryDelayMs,
     );
     if (missing.length > 0) {
       fail(d, `Plan refusé : brief absent (${missing.join(", ")}).`);
       return;
     }
+    await invoke("record_review_reviewers", {
+      workspaceId: d.workspaceId,
+      reviewId: d.reviewId,
+      reviewers: validation.reviewers.map((r) => r.reviewer),
+    });
     const ctx = getChatContext(d.workspaceId);
     if (!ctx) throw new Error("le board de ce workspace n'est pas ouvert.");
     const lot: LotAction[] = validation.reviewers.map((r) => ({
@@ -423,25 +555,45 @@ async function handlePlan(d: Dispatch, raw: string) {
   }
 }
 
-export async function startReviewDispatch(reviewId: string, orchestratorCardId: string): Promise<void> {
-  if (phases.has(reviewId)) return;
+export async function startReviewDispatch(reviewId: string, orchestratorCardId: string, control?: ControlTarget): Promise<void> {
+  const dispatchId = control ? control.reviewId : reviewId;
+  if (phases.has(dispatchId)) return;
   const { activeId, open } = useWorkspaceStore.getState();
-  if (!activeId || !open[activeId]) throw new Error("Aucun board ouvert : la review ne peut pas être dispatchée.");
-  const store = open[activeId].store;
+  const workspaceId = control?.workspaceId ?? activeId;
+  if (!workspaceId || !open[workspaceId]) throw new Error("Aucun board ouvert : la review ne peut pas être dispatchée.");
+  const store = open[workspaceId].store;
   const review = store
     .getState()
     .nodes.find((n) => n.type === "pr-report" && n.data.review?.reviewId === reviewId)?.data.review;
   if (!review) throw new Error(`Review introuvable sur le board : ${reviewId}.`);
   // Posée avant le premier await : un appel concurrent voit la phase et sort.
-  phases.set(reviewId, "awaiting_plan");
-  const { folder, sep } = await reviewFolder(activeId, reviewId).catch((err: unknown) => {
-    phases.delete(reviewId);
+  phases.set(dispatchId, "awaiting_plan");
+  let folder: string;
+  let sep: string;
+  try {
+    if (control) {
+      await invoke("create_review", { workspaceId, reviewId: dispatchId, groupId: review.groupId, prRef: review.prRef });
+    }
+    ({ folder, sep } = await reviewFolder(workspaceId, dispatchId));
+  } catch (err) {
+    phases.delete(dispatchId);
     throw err;
-  });
+  }
+  // L'orchestrateur de la PR reçoit l'affectation de la revue de contrôle : son terminal est relancé avant le message 1.
+  if (control) {
+    // reviewId reste celui de la revue source : les recherches par orchestrateur la suivent (FR-032).
+    store.getState().updateCard(orchestratorCardId, {
+      orchestrator: { reviewId, reviewFolder: folder, assignedAt: Date.now(), controlReviewId: dispatchId },
+      pendingLaunch: true,
+    });
+  }
   const d: Dispatch = {
-    workspaceId: activeId,
+    workspaceId,
     store,
-    reviewId,
+    reviewId: dispatchId,
+    sourceReviewId: reviewId,
+    control,
+    retryDelayMs: control?.retryDelayMs ?? RETRY_DELAY_MS,
     orchestratorCardId,
     groupId: review.groupId,
     prRef: review.prRef,
@@ -450,27 +602,30 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     invalidReads: 0,
     reviewers: [],
     unknownChecks: new Map(),
+    missingComments: 0,
   };
-  // Le worktree doit exister avant le message 1, qui en transmet le chemin à l'orchestrateur.
-  try {
-    const { owner, repo, number } = d.prRef;
-    await withRetry(() =>
-      invoke<string>("prepare_review_worktree", {
-        workspaceId: activeId,
-        reviewId,
-        folder: store.getState().folder,
-        owner,
-        repo,
-        number,
-      }),
-    );
-  } catch (err) {
-    markError(d, `Worktree de review non préparé : ${errorMessage(err)}`);
-    return;
+  // Le worktree doit exister avant le message 1, qui en transmet le chemin à l'orchestrateur. Une correction le fournit déjà.
+  if (!control) {
+    try {
+      const { owner, repo, number } = d.prRef;
+      await withRetry(() =>
+        invoke<string>("prepare_review_worktree", {
+          workspaceId,
+          reviewId,
+          folder: store.getState().folder,
+          owner,
+          repo,
+          number,
+        }),
+      );
+    } catch (err) {
+      markError(d, `Worktree de review non préparé : ${errorMessage(err)}`);
+      return;
+    }
   }
   try {
     await awaitOrchestratorReady(store, orchestratorCardId);
-    await withRetry(() => sendLine(d, orchestratorCardId, planRequest(d)));
+    await withRetry(() => sendLine(d, orchestratorCardId, planRequest(d)), d.retryDelayMs);
   } catch (err) {
     fail(d, `Demande de plan non envoyée : ${errorMessage(err)}`);
     return;

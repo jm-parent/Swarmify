@@ -61,6 +61,7 @@ import { GithubListCard } from "./github/GithubListCard";
 import { detectGithubRepo } from "./github/githubApi";
 import { AgentsPanelCard } from "./agentsPanel/AgentsPanelCard";
 import { PrReportCard } from "./reports/PrReportCard";
+import { PrProgressCard } from "./reports/PrProgressCard";
 import { reportEdgesOf } from "./reports/reportOps";
 import { SupervisionBanner } from "./supervision/SupervisionBanner";
 import { useCardSignals } from "./supervision/useCardSignals";
@@ -83,6 +84,7 @@ const nodeTypes = {
   issues: IssuesCard,
   pulls: PullsCard,
   "pr-report": PrReportCard,
+  "pr-progress": PrProgressCard,
 } satisfies NodeTypes;
 
 // Nœuds qui disparaissent avec la sélection. Sans withAgents, les agents d'un cadre supprimé sont libérés (FR-012) ; avec, ils disparaissent aussi.

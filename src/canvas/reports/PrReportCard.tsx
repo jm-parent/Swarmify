@@ -12,6 +12,7 @@ import { validatePlan } from "../reviews/planValidation";
 import type { BoardNode, PrRef, ReportContent, ReviewState } from "../types";
 import { closeReview, ReviewReloadError } from "./reportOps";
 import { PublicationList } from "./PublicationList";
+import { CorrectionReport } from "../reviews/correction/CorrectionReport";
 
 const STATE_LABEL: Record<ReviewState, string> = {
   running: "review en cours",
@@ -20,7 +21,7 @@ const STATE_LABEL: Record<ReviewState, string> = {
   error: "terminée avec erreur",
 };
 
-function formatPrRef({ owner, repo, number }: PrRef): string {
+export function formatPrRef({ owner, repo, number }: PrRef): string {
   return `${owner}/${repo}#${number}`;
 }
 
@@ -198,7 +199,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
   }, [state, reviewId, id, store]);
 
   return (
-    <CardFrame id={id} data={data} selected={selected} resizable={false}>
+    <CardFrame id={id} data={data} selected={selected} resizable={false} tint="rapport">
       {review === undefined ? (
         <div role="status" className="nodrag report-body">
           <p className="report-message">Rapport introuvable.</p>
@@ -240,7 +241,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
               {closeError}
             </p>
           )}
-          <div className="nodrag report-body">
+          <div className="nodrag nowheel report-body">
             {review.state === "running" && <AgentActivityList activities={reviewActivities(review, nodes, signals)} />}
             {review.state === "error" && (
               <>
@@ -273,6 +274,7 @@ export function PrReportCard({ id, data, selected }: NodeProps<BoardNode>) {
                 canPublish={review.state === "done"}
               />
             )}
+            <CorrectionReport workspaceId={store.getState().workspaceId} reviewId={review.reviewId} />
           </div>
         </>
       )}

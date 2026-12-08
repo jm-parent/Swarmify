@@ -10,7 +10,8 @@ export type CardType =
   | "agents-panel"
   | "issues"
   | "pulls"
-  | "pr-report";
+  | "pr-report"
+  | "pr-progress";
 export type CardStatus = "idle" | "active" | "running" | "waiting" | "error";
 export type ImageFormat = "png" | "jpeg" | "gif" | "webp" | "svg";
 export type GithubKind = "issues" | "pulls";
@@ -38,6 +39,13 @@ export type ReportContent =
   | { kind: "text"; raw: string }
   | { kind: "missing"; expectedPath: string }
   | { kind: "unreadable"; reason: string };
+// Carte d'avancement : compteurs GitHub de la revue, suivie avec sa carte de rapport.
+export interface ProgressData {
+  reviewId: string;
+  groupId: string;
+  prRef: PrRef;
+}
+
 export interface ReviewData {
   reviewId: string;
   groupId: string;
@@ -105,11 +113,17 @@ export interface CardData extends Record<string, unknown> {
   github?: GithubModuleData;
   // Présent uniquement sur les nœuds de type "pr-report".
   review?: ReviewData;
+  // Présent uniquement sur les nœuds de type "pr-progress".
+  progress?: ProgressData;
   // Présents uniquement sur les cartes reviewer créées par le plan d'orchestration.
   reviewId?: string;
   reviewer?: string;
   // Dossier de la revue d'un reviewer : son périmètre d'écriture (cf. copilotScopeFlags).
   reviewFolder?: string;
+  // Dossier de travail d'un agent dev : le worktree de correction, où il committe.
+  workdir?: string;
+  // Présent uniquement sur les agents de l'équipe de correction d'une review.
+  correction?: { reviewId: string; role: "orchestrateur" | "dev" | "architecte" };
   // Horodatage (ms) du dernier lancement de la carte.
   spawnedAt?: number;
   // Présent uniquement sur l'orchestrateur d'une review affectée.
@@ -123,6 +137,8 @@ export interface OrchestratorRole {
   reviewFolder: string;
   // Instant (ms) de l'affectation : une session lancée avant ne compte pas comme prête.
   assignedAt: number;
+  // Revue de contrôle en cours sur cette carte (`<reviewId>-control-<cycle>`) ; reviewId reste celui de la revue source.
+  controlReviewId?: string;
 }
 
 export type BoardNode = Node<CardData, CardType>;

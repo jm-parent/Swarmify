@@ -2,10 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { MarkerType, type Edge, type XYPosition } from "@xyflow/react";
 import { errorMessage } from "../images";
 import { toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
-import type { BoardNode, ReportContent, ReviewData, ReviewState } from "../types";
+import type { BoardNode, PrRef, ReportContent, ReviewData, ReviewState } from "../types";
 
 export const REPORT_CARD_GAP = 12;
-export const REPORT_CARD_SIZE = { width: 360, height: 320 };
+export const REPORT_CARD_SIZE = { width: 440, height: 320 };
+export const PROGRESS_CARD_SIZE = { width: 260, height: 170 };
 
 type ReviewWithoutReport = Omit<ReviewData, "report">;
 
@@ -46,6 +47,28 @@ function heightOf(card: BoardNode): number {
 
 function isReportOf(node: BoardNode, groupId: string): boolean {
   return node.type === "pr-report" && node.data.review?.groupId === groupId;
+}
+
+function isProgressOf(node: BoardNode, groupId: string): boolean {
+  return node.type === "pr-progress" && node.data.progress?.groupId === groupId;
+}
+
+// Carte d'avancement posée à droite de la pile de rapports, à la hauteur de son ancre.
+export function createProgressCard(group: BoardNode, reviewId: string, prRef: PrRef): BoardNode {
+  const anchor = anchorOf(group);
+  return {
+    id: crypto.randomUUID(),
+    type: "pr-progress",
+    position: { x: anchor.x + REPORT_CARD_SIZE.width + REPORT_CARD_GAP, y: anchor.y },
+    width: PROGRESS_CARD_SIZE.width,
+    selected: false,
+    data: {
+      title: "Avancement PR",
+      status: "idle",
+      collapsed: false,
+      progress: { reviewId, groupId: group.id, prRef },
+    },
+  };
 }
 
 export function createReportCard(group: BoardNode, review: ReviewWithoutReport, report: ReportContent): BoardNode {
@@ -104,14 +127,14 @@ export function followReportCards(
   skip: ReadonlySet<string> = new Set(),
 ): BoardNode[] {
   return nodes.map((n) =>
-    isReportOf(n, groupId) && !skip.has(n.id)
+    (isReportOf(n, groupId) || isProgressOf(n, groupId)) && !skip.has(n.id)
       ? { ...n, position: { x: n.position.x + delta.x, y: n.position.y + delta.y } }
       : n,
   );
 }
 
 export function removeReportCards(nodes: BoardNode[], groupId: string): BoardNode[] {
-  return nodes.filter((n) => !isReportOf(n, groupId));
+  return nodes.filter((n) => !isReportOf(n, groupId) && !isProgressOf(n, groupId));
 }
 
 // Une revue figée (done, error) ou un mouvement réduit gardent la flèche immobile (FR-002).

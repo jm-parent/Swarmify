@@ -1,8 +1,19 @@
+import { useState } from "react";
 import { Panel } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
+import { resumeCorrection } from "../reviews/correction/correctionApi";
+import { RESUMABLE_STATES } from "../reviews/correction/CorrectionReport";
+import { DECISION_REOPEN_EVENT, DecisionPopup } from "../reviews/correction/DecisionPopup";
+import type { CorrectionRecord } from "../reviews/correction/types";
 import { cardStateView, type CardStateView } from "./cardStateView";
-import { deriveSupervision, type SupervisionGroup } from "./deriveSupervision";
+import { deriveSupervision, type SupervisionEntry, type SupervisionGroup } from "./deriveSupervision";
+import { useCorrectionRecords } from "./useCorrectionRecords";
 import { useHooksEnabled } from "./useHooksEnabled";
+
+const ALERTE_LABEL: Record<"decision" | "blocage", string> = {
+  decision: "Décision",
+  blocage: "Blocage",
+};
 
 const GROUP_TEXT: Record<SupervisionGroup, string> = {
   waiting: "En attente",
@@ -13,10 +24,53 @@ const GROUP_TEXT: Record<SupervisionGroup, string> = {
 const COUNTED_GROUPS = ["waiting", "active", "error"] as const;
 
 const GROUP_HINT: Record<(typeof COUNTED_GROUPS)[number], string> = {
-  waiting: "un agent attend votre réponse",
+  waiting: "agents ou corrections en attente de votre réponse ou d'une relance",
   active: "agents en cours d'exécution",
   error: "agents en erreur",
 };
+
+// Relance possible seulement si la correction est arrêtée et qu'aucune décision n'attend de réponse (même règle que le rapport).
+function peutRelancer(correction: CorrectionRecord | undefined): boolean {
+  if (!correction || !RESUMABLE_STATES.includes(correction.state)) return false;
+  return !(correction.alertes ?? []).some((alerte) => alerte.kind === "decision" && !alerte.reponse);
+}
+
+function RelancerOrchestrateur({ workspaceId, reviewId }: { workspaceId: string; reviewId: string }) {
+  const [resuming, setResuming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function relancer() {
+    setResuming(true);
+    setError(null);
+    resumeCorrection(workspaceId, reviewId)
+      .catch((err: unknown) => {
+        console.error("Relance de l'orchestrateur impossible :", err);
+        setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => setResuming(false));
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="supervision-banner__reply"
+        style={{ pointerEvents: "auto" }}
+        disabled={resuming}
+        aria-busy={resuming}
+        onClick={relancer}
+      >
+        {resuming ? "Relance…" : "Relancer l'orchestrateur"}
+      </button>
+      {error && <span role="alert">{error}</span>}
+    </>
+  );
+}
+
+// Une alerte bloquante passe avant une décision ; à rang égal, l'ordre du texte départage.
+function rangAlerte(entry: SupervisionEntry): number {
+  return entry.alerte?.kind === "blocage" ? 0 : 1;
+}
 
 // Mêmes forme et couleur que l'indicateur d'état de la carte (cardStateView), pour que le bandeau et la carte se lisent pareil.
 const GROUP_STATE: Record<SupervisionGroup, CardStateView> = {
@@ -39,10 +93,36 @@ export function SupervisionBanner() {
   const nodes = useBoardStore((s) => s.nodes);
   const signals = useBoardStore((s) => s.signals);
   const launchedAt = useBoardStore((s) => s.launchedAt);
+  const workspaceId = useBoardStore((s) => s.workspaceId);
   const setSettingsOpen = useBoardStore((s) => s.setSettingsOpen);
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
-  const { counts } = deriveSupervision(nodes, signals, launchedAt, hooksEnabled !== false);
+  const { records: corrections, readError } = useCorrectionRecords();
+  const { counts, entries } = deriveSupervision(
+    nodes,
+    signals,
+    launchedAt,
+    hooksEnabled !== false,
+    Object.values(corrections),
+  );
+  const alertes = entries
+    .filter((entry) => entry.alerte !== undefined)
+    .sort((a, b) => rangAlerte(a) - rangAlerte(b) || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
+  // La clé reste stable au tri ; l'occurrence distingue deux alertes identiques (même type, revue et message).
+  const occurrences = new Map<string, number>();
+  const alertesAvecClé = alertes.map((entry) => {
+    const base = `${entry.alerte?.kind}-${entry.alerte?.reviewId}-${entry.title}`;
+    const occurrence = occurrences.get(base) ?? 0;
+    occurrences.set(base, occurrence + 1);
+    return { entry, key: `${base}-${occurrence}` };
+  });
+  const reviewIdsDecision = Array.from(
+    new Set(
+      alertesAvecClé.flatMap(({ entry }) =>
+        entry.alerte?.kind === "decision" ? [entry.alerte.reviewId] : [],
+      ),
+    ),
+  );
 
   return (
     <Panel
@@ -66,6 +146,7 @@ export function SupervisionBanner() {
               className={`supervision-banner__count ${modifiers}`}
               role="group"
               aria-label={`${GROUP_TEXT[group]} : ${counts[group]}`}
+              aria-describedby={`supervision-hint-${group}`}
               title={`${GROUP_TEXT[group]} : ${GROUP_HINT[group]}`}
               style={{ pointerEvents: "auto" }}
             >
@@ -74,7 +155,51 @@ export function SupervisionBanner() {
             </span>
           );
         })}
+        {COUNTED_GROUPS.map((group) => (
+          <span key={group} id={`supervision-hint-${group}`} hidden>
+            {GROUP_HINT[group]}
+          </span>
+        ))}
       </div>
+      {alertes.length > 0 && (
+        <ul className="supervision-banner__entries" aria-label="Alertes de correction">
+          {alertesAvecClé.map(({ entry, key }) => {
+            const alerte = entry.alerte;
+            if (!alerte) return null;
+            const modifier = alerte.kind === "blocage" ? " supervision-banner__entry--blocage" : "";
+            return (
+              <li key={key} className={`supervision-banner__entry${modifier}`}>
+
+                <span className="supervision-banner__entry-kind">{ALERTE_LABEL[alerte.kind]}</span>
+                {alerte.agent && <span className="supervision-banner__entry-agent">{alerte.agent}</span>}
+                <span className="supervision-banner__entry-message">{entry.title}</span>
+                {alerte.kind === "decision" && (
+                  <button
+                    type="button"
+                    className="supervision-banner__reply"
+                    style={{ pointerEvents: "auto" }}
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent(DECISION_REOPEN_EVENT, { detail: { reviewId: alerte.reviewId } }),
+                      )
+                    }
+                  >
+                    Répondre
+                  </button>
+                )}
+                {alerte.kind === "blocage" && peutRelancer(corrections[alerte.reviewId]) && (
+                  <RelancerOrchestrateur workspaceId={workspaceId} reviewId={alerte.reviewId} />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {readError && (
+        <div role="status" className="supervision-banner__entry supervision-banner__entry--failure">
+          Lecture des alertes de correction impossible
+        </div>
+      )}
       {hooksEnabled === false && (
         <button
           type="button"
@@ -85,6 +210,9 @@ export function SupervisionBanner() {
           Hooks désactivés — ouvrir les réglages
         </button>
       )}
+      {reviewIdsDecision.map((reviewId) => (
+        <DecisionPopup key={reviewId} workspaceId={workspaceId} reviewId={reviewId} />
+      ))}
     </Panel>
   );
 }

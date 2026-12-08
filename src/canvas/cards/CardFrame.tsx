@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { NodeResizer } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
 import type { CardData } from "../types";
@@ -19,14 +19,22 @@ interface CardFrameProps {
   leading?: ReactNode;
   // Affiche l'indicateur d'état texte + forme + couleur (cartes agent).
   showState?: boolean;
+  // Teinte de fond propre à certaines cartes de correction (cf. App.css).
+  tint?: "dev" | "rapport";
   children: ReactNode;
 }
 
 // Cadre commun à tous les types de cartes : titre, statut, redimensionnement.
-export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, resizable = true, leading, showState, children }: CardFrameProps) {
+export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, resizable = true, leading, showState, tint, children }: CardFrameProps) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const refitGroupOf = useBoardStore((s) => s.refitGroupOf);
+  // Rôle du groupe parent : la carte reprend sa couleur de fond.
+  const groupRole = useBoardStore((s) => {
+    const parentId = s.nodes.find((n) => n.id === id)?.parentId;
+    const parent = s.nodes.find((n) => n.id === parentId);
+    return parent?.type === "group" ? parent.data.group?.role : undefined;
+  });
   const hooksEnabled = useHooksEnabled(showState === true);
   const state = cardStateView(data.status, hooksEnabled !== false);
 
@@ -34,6 +42,9 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, r
     <div
       className={`card status-${data.status}${selected ? " selected" : ""}`}
       data-tone={showState ? state.tone : undefined}
+      data-tint={tint}
+      data-group-role={groupRole}
+      style={groupRole ? { "--card-role": `var(--role-${groupRole})` } as CSSProperties : undefined}
     >
       {resizable && (
         <NodeResizer

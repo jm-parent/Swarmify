@@ -28,14 +28,14 @@
   --danger-tint: #402018;
 
   /* Couleurs des rôles de groupe (DESIGN.md, « Rôles de groupe »). */
-  --role-frontend: #e0a060;
-  --role-backend: #b48ce0;
-  --role-testers: #7fbf6a;
-  --role-reviewers: #7fa8e8;
-  --role-design: #e07a9a;
-  --role-docs: #6dbebe;
-  --role-security: #e0705a;
-  --role-general: #9a9a94;
+  --role-frontend: #ebc197;
+  --role-backend: #ceb4eb;
+  --role-testers: #abd59d;
+  --role-reviewers: #abc6f0;
+  --role-design: #eba8bd;
+  --role-docs: #9fd5d5;
+  --role-security: #eba193;
+  --role-general: #bdbdb9;
 
   /* forme */
   --r-card: 6px;
@@ -324,14 +324,14 @@ body,
 
 /* Cadre de groupe (DESIGN.md) : rayon 8 px, trait 1,5 px à la couleur du rôle, sans effet lumineux ni dégradé. Seule exception : la lumière d'activité (.group-frame.active::before). */
 .group-frame {
-  --role-color: #9a9a94;
+  --role-color: #bdbdb9;
   position: relative;
   width: 100%;
   height: 100%;
   box-sizing: border-box;
   border: 1.5px solid var(--role-color);
   border-radius: 8px;
-  background: transparent;
+  background: color-mix(in srgb, var(--role-color) 16%, transparent);
 }
 
 .group-frame[data-role="frontend"] { --role-color: var(--role-frontend); }
@@ -1345,6 +1345,16 @@ body,
   overflow: hidden;
 }
 
+/* Cartes dev et rapport de correction : fond teinté pour ressortir sur le canevas. */
+.card[data-tint] {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-surface));
+}
+
+/* Carte placée dans un groupe : fond de la couleur du rôle du groupe, comme le cadre du groupe. */
+.card[data-group-role] {
+  background: color-mix(in srgb, var(--card-role) 16%, var(--bg-surface));
+}
+
 /* Bordure selon l'état de l'agent. Avant .card.selected pour que la sélection l'emporte. */
 .card[data-tone="warn"] {
   border-color: var(--warn);
@@ -1491,6 +1501,58 @@ body,
   color: var(--text-muted);
 }
 
+.supervision-banner__entries {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  list-style: none;
+}
+
+.supervision-banner__entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--warn);
+  /* --r-card et non --r-pill : le message peut tenir sur plusieurs lignes, une pilule s'y déformerait. */
+  border-radius: var(--r-card);
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px);
+  color: var(--text-primary);
+}
+
+.supervision-banner__entry--blocage {
+  border-color: var(--danger);
+}
+
+.supervision-banner__entry--blocage .supervision-banner__entry-kind {
+  color: #EE6A5D;
+}
+
+.supervision-banner__entry--failure {
+  margin: 0;
+}
+
+.supervision-banner__entry-kind {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.supervision-banner__entry-agent {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.supervision-banner__entry-message {
+  overflow-wrap: anywhere;
+}
+
 .supervision-banner__settings {
   padding: 4px 12px;
   border: 1px solid var(--warn);
@@ -1506,6 +1568,25 @@ body,
 }
 
 .supervision-banner__settings:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.supervision-banner__reply {
+  padding: 2px 10px;
+  border: 1px solid var(--warn);
+  border-radius: var(--r-pill);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.supervision-banner__reply:hover {
+  background: var(--bg-surface-2);
+}
+
+.supervision-banner__reply:focus-visible {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
@@ -2078,6 +2159,36 @@ body,
   grid-column: 1 / -1;
 }
 
+/* Popup de décision : question en premier, une option par ligne, libellés qui se retournent à la ligne. */
+.confirm-card.decision-card {
+  width: min(375px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.decision-question {
+  margin: 0 0 8px;
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.confirm-actions.decision-actions {
+  flex-direction: column;
+}
+
+.confirm-actions.decision-actions button {
+  flex: none;
+  white-space: normal;
+  text-align: center;
+}
+
+.decision-card button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .provider-tip code {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -2365,6 +2476,25 @@ body,
   color: var(--danger);
 }
 
+.progress-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 0;
+}
+
+.progress-counts dt {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.progress-counts dd {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
 .report-close,
 .publication-button {
   flex: none;
@@ -2443,6 +2573,8 @@ body,
 .report-body {
   overflow-wrap: anywhere;
   cursor: text;
+  max-height: 420px;
+  overflow-y: auto;
 }
 
 .report-body :first-child {
@@ -2464,6 +2596,22 @@ body,
 }
 
 .report-failed-reviewers {
+  margin: 4px 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+}
+
+.publication-warnings {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.correction-report {
+  margin-top: 12px;
+  font-size: 12px;
+}
+
+.correction-report ul {
   margin: 4px 0;
   padding-left: 18px;
   color: var(--text-secondary);

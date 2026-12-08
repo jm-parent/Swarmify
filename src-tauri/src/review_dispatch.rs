@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::windows::process::CommandExt;
@@ -5,14 +6,17 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::github::{
     CREATE_NO_WINDOW, GithubError, GithubErrorKind, classify_gh_error, is_valid_name, origin_url,
     parse_github_remote, run_gh,
 };
-use crate::reviews::{ReviewLocks, record_reviewed_commit, review_dir};
+use crate::hooks::write_atomic;
+use crate::reviews::{
+    ReviewLocks, record_reviewed_commit, review_dir, is_valid_reviewer_name,
+};
 use crate::workspaces::workspace_dir;
 
 #[tauri::command]
@@ -32,6 +36,69 @@ fn read_review_plan_in(dir: &Path) -> Result<Option<String>, String> {
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
         Err(err) => Err(format!("plan.json illisible : {err}")),
     }
+}
+
+const REVIEWERS_FILE: &str = "reviewers.json";
+const REVIEWERS_VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+struct ReviewersFile {
+    version: u32,
+    reviewers: Vec<String>,
+}
+
+// Écrit par le front une fois le plan des reviewers validé, avant le lancement de la revue : la correction
+// s'en sert pour accepter ou refuser les commentaires de `commentaires.json`.
+#[tauri::command]
+pub fn record_review_reviewers(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    reviewers: Vec<String>,
+) -> Result<(), String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    record_review_reviewers_in(&dir, &reviewers)
+}
+
+fn record_review_reviewers_in(dir: &Path, reviewers: &[String]) -> Result<(), String> {
+    if reviewers.is_empty() {
+        return Err("Aucun reviewer à enregistrer.".into());
+    }
+    let mut seen = HashSet::new();
+    for name in reviewers {
+        if !is_valid_reviewer_name(name) {
+            return Err(format!("Nom de reviewer invalide : {name}"));
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(format!("Reviewer en double : {name}"));
+        }
+    }
+    let file = ReviewersFile {
+        version: REVIEWERS_VERSION,
+        reviewers: reviewers.to_vec(),
+    };
+    let body = serde_json::to_string_pretty(&file).map_err(|err| err.to_string())?;
+    write_atomic(&dir.join(REVIEWERS_FILE), &body)
+}
+
+// Une liste absente ou illisible est une erreur : sans elle, les commentaires ne peuvent pas être vérifiés.
+pub(crate) fn read_review_reviewers(dir: &Path) -> Result<Vec<String>, String> {
+    let raw = match fs::read_to_string(dir.join(REVIEWERS_FILE)) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            return Err("reviewers.json absent : liste des reviewers inconnue.".into());
+        }
+        Err(err) => return Err(format!("reviewers.json illisible : {err}")),
+    };
+    let file: ReviewersFile =
+        serde_json::from_str(&raw).map_err(|err| format!("reviewers.json invalide : {err}"))?;
+    if file.version != REVIEWERS_VERSION {
+        return Err(format!(
+            "version de reviewers.json non prise en charge : {}",
+            file.version
+        ));
+    }
+    Ok(file.reviewers)
 }
 
 #[tauri::command]
@@ -68,7 +135,7 @@ pub(crate) fn is_confined_relative(raw: &str) -> bool {
 }
 
 // Sérialise les opérations git sur les caches bare (verrous git par dépôt).
-static CACHE_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static CACHE_LOCK: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
 pub async fn prepare_review_worktree(
@@ -100,7 +167,7 @@ pub async fn prepare_review_worktree(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prepare_worktree(
+pub(crate) fn prepare_worktree(
     folder: &str,
     workspace_root: &Path,
     worktree: &Path,
@@ -147,11 +214,17 @@ fn prepare_worktree(
     let cache_str = path_str(&cache)?;
     let _guard = CACHE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     sync_bare_cache(&origin, &cache, &head.ref_name)?;
-    run_git_bare(
-        cache_str,
-        &["worktree", "add", "--detach", worktree, &head.oid],
-    )?;
+    add_detached_worktree(cache_str, Path::new(worktree), &head.oid)?;
     Ok(worktree.to_string())
+}
+
+// Le verrou `CACHE_LOCK` doit être tenu par l'appelant : le cache bare est partagé entre les reviews d'un même dépôt.
+pub(crate) fn add_detached_worktree(git_dir: &str, worktree: &Path, sha: &str) -> Result<(), String> {
+    run_git_bare(git_dir, &["worktree", "add", "--detach", path_str(worktree)?, sha])
+}
+
+pub(crate) fn remove_detached_worktree(git_dir: &str, worktree: &Path) -> Result<(), String> {
+    run_git_bare(git_dir, &["worktree", "remove", "--force", path_str(worktree)?])
 }
 
 // Le reviewer n'a pas de shell : le contexte de la PR est posé à côté du worktree, hors du dépôt.
@@ -244,7 +317,7 @@ fn remote_points_to(url: &str, owner: &str, repo: &str) -> bool {
     })
 }
 
-fn bare_cache_path(workspace_root: &Path, owner: &str, repo: &str) -> PathBuf {
+pub(crate) fn bare_cache_path(workspace_root: &Path, owner: &str, repo: &str) -> PathBuf {
     workspace_root
         .join("repos")
         .join(owner)
@@ -293,7 +366,7 @@ fn remove_leftover(path: &Path) -> Result<(), String> {
     fs::remove_dir_all(path).map_err(|err| format!("Nettoyage du clone partiel impossible : {err}"))
 }
 
-fn path_str(path: &Path) -> Result<&str, String> {
+pub(crate) fn path_str(path: &Path) -> Result<&str, String> {
     path.to_str()
         .ok_or_else(|| format!("Chemin non UTF-8 : {}", path.display()))
 }
@@ -319,7 +392,7 @@ fn run_git_stdout(folder: &str, args: &[&str]) -> Result<String, String> {
     run_git_scoped(&["-C", folder], args)
 }
 
-fn run_git_scoped(scope: &[&str], args: &[&str]) -> Result<String, String> {
+pub(crate) fn run_git_scoped(scope: &[&str], args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .args(scope)
         .args(args)
@@ -432,8 +505,8 @@ mod tests {
 
     use super::{
         PrHead, bare_cache_path, check_worktree_in, parse_porcelain_paths, parse_pr_head,
-        partial_cache_path, pr_markdown, read_review_plan_in, remote_points_to,
-        review_files_exist_in, validate_pr_ref,
+        partial_cache_path, pr_markdown, read_review_plan_in, read_review_reviewers,
+        record_review_reviewers_in, remote_points_to, review_files_exist_in, validate_pr_ref,
     };
     use serde_json::{Value, json};
     use std::process::Command;
@@ -469,6 +542,31 @@ mod tests {
         let body = "{\"version\":";
         fs::write(dir.0.join("plan.json"), body).unwrap();
         assert_eq!(read_review_plan_in(&dir.0), Ok(Some(body.to_string())));
+    }
+
+    #[test]
+    fn reviewers_round_trip_through_reviewers_file() {
+        let dir = TempDir::new("reviewers-round-trip");
+        let names = vec!["securite".to_string(), "perf".to_string()];
+        record_review_reviewers_in(&dir.0, &names).unwrap();
+        assert_eq!(read_review_reviewers(&dir.0), Ok(names));
+    }
+
+    #[test]
+    fn reviewers_are_refused_when_empty_duplicated_or_invalid() {
+        let dir = TempDir::new("reviewers-refused");
+        assert!(record_review_reviewers_in(&dir.0, &[]).is_err());
+        let duplicated = vec!["perf".to_string(), "perf".to_string()];
+        assert!(record_review_reviewers_in(&dir.0, &duplicated).is_err());
+        let invalid = vec!["../evil".to_string()];
+        assert!(record_review_reviewers_in(&dir.0, &invalid).is_err());
+        assert!(!dir.0.join("reviewers.json").exists());
+    }
+
+    #[test]
+    fn reading_reviewers_fails_when_the_file_is_missing() {
+        let dir = TempDir::new("reviewers-missing");
+        assert!(read_review_reviewers(&dir.0).unwrap_err().contains("absent"));
     }
 
     #[test]

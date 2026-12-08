@@ -4,7 +4,7 @@ import { dedupeGithubModules, parseBoard, parseBoardNodes, serializeBoard } from
 import type { BoardStore } from "./boardStore";
 import { errorMessage, imagesFolderFor, importImageAsset, joinImagePath } from "./images";
 import { useImportNotice } from "./ImportNotice";
-import { createReportCard, stackReportCards } from "./reports/reportOps";
+import { createProgressCard, createReportCard, stackReportCards } from "./reports/reportOps";
 import type { BoardNode, ImageAsset, ReportContent, ReviewData } from "./types";
 
 const SAVE_DEBOUNCE_MS = 500;
@@ -136,18 +136,33 @@ async function readDiscoveredReview(workspaceId: string, record: ReviewRecord): 
   }
 }
 
+// Carte d'avancement sans carte de rapport sur le canvas (rapport fermé ou supprimé) : elle disparaît avec lui.
+function pruneProgressCards(nodes: BoardNode[]): BoardNode[] {
+  const onBoard = reviewIdsOnBoard(nodes);
+  const kept = nodes.filter(
+    (n) => n.type !== "pr-progress" || (n.data.progress !== undefined && onBoard.has(n.data.progress.reviewId)),
+  );
+  return kept.length === nodes.length ? nodes : kept;
+}
+
 function reviewIdsOnBoard(nodes: BoardNode[]): Set<string> {
   return new Set(nodes.flatMap((n) => (n.type === "pr-report" && n.data.review ? [n.data.review.reviewId] : [])));
 }
 
 // Reviews sans carte sur le canvas dont le groupe existe, dans l'ordre de création.
+// Une revue de contrôle (`<source>-control-<n>`, n = nombre de lancements) vit sur la carte de la PR source : elle n'est jamais une carte à part.
+const CONTROL_REVIEW_ID = /-control-\d+$/;
+
 function missingReviews(nodes: BoardNode[], listed: ReviewRecord[]): ReviewRecord[] {
   const onBoard = reviewIdsOnBoard(nodes);
   const groupIds = new Set(nodes.filter((n) => n.type === "group").map((n) => n.id));
   return listed
     .filter(
       (record) =>
-        !onBoard.has(record.reviewId) && !dismissedReviewIds.has(record.reviewId) && groupIds.has(record.groupId),
+        !onBoard.has(record.reviewId) &&
+        !CONTROL_REVIEW_ID.test(record.reviewId) &&
+        !dismissedReviewIds.has(record.reviewId) &&
+        groupIds.has(record.groupId),
     )
     .sort((a, b) => a.startedAt - b.startedAt);
 }
@@ -162,18 +177,22 @@ async function readNewReports(workspaceId: string, nodes: BoardNode[]): Promise<
 function addReportCards(nodes: BoardNode[], discovered: DiscoveredReview[]): BoardNode[] {
   const onBoard = reviewIdsOnBoard(nodes);
   const groups = new Map(nodes.filter((n) => n.type === "group").map((n): [string, BoardNode] => [n.id, n]));
-  const fresh: { group: BoardNode; card: BoardNode }[] = [];
+  const fresh: { group: BoardNode; card: BoardNode; progress: BoardNode }[] = [];
   for (const { review, report } of discovered) {
     const group = groups.get(review.groupId);
     // Une lecture déjà en cours avant la fermeture peut encore ramener la review : le contrôle se fait ici.
     if (!group || onBoard.has(review.reviewId) || dismissedReviewIds.has(review.reviewId)) continue;
     onBoard.add(review.reviewId);
-    fresh.push({ group, card: createReportCard(group, review, report) });
+    fresh.push({
+      group,
+      card: createReportCard(group, review, report),
+      progress: createProgressCard(group, review.reviewId, review.prRef),
+    });
   }
   if (fresh.length === 0) return nodes;
 
   // Une carte nouvelle est placée après les existantes du tableau : inverser donne la plus récente en tête.
-  const all = [...nodes, ...fresh.map(({ card }) => card)];
+  const all = [...nodes, ...fresh.flatMap(({ card, progress }) => [card, progress])];
   const stacked = new Map<string, BoardNode>();
   for (const group of new Set(fresh.map(({ group }) => group))) {
     const cards = all.filter((n) => n.type === "pr-report" && n.data.review?.groupId === group.id).reverse();
@@ -215,7 +234,7 @@ export function attachReviewDiscovery(store: BoardStore): () => void {
     try {
       const entries = await readNewReports(workspaceId, store.getState().nodes);
       if (stopped) return;
-      const nodes = addReportCards(store.getState().nodes, entries);
+      const nodes = pruneProgressCards(addReportCards(store.getState().nodes, entries));
       if (nodes !== store.getState().nodes) store.setState({ nodes });
     } catch (err) {
       if (!stopped) console.error("Découverte des rapports de revue impossible :", err);
