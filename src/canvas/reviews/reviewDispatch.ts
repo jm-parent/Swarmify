@@ -21,6 +21,8 @@ const READY_POLL_MS = 250;
 const READY_CAP_MS = 60_000;
 const MAX_INVALID_READS = 5;
 const MAX_UNKNOWN_CHECKS = 3;
+// Lectures du rapport sans commentaires.json : ≈ 60 s, l'écart observé entre les deux fichiers étant de 13 s.
+const MAX_MISSING_COMMENTS = 30;
 const RETRY_ATTEMPTS = 2;
 const RETRY_DELAY_MS = 5000;
 // Phase en mémoire : elle n'est pas persistée, elle repart de « awaiting_plan » au rechargement.
@@ -61,6 +63,8 @@ interface Dispatch {
   reviewers: Reviewer[];
   // Appels review_files_exist consécutifs en échec, par reviewer.
   unknownChecks: Map<string, number>;
+  // Lectures consécutives du rapport sans commentaires.json.
+  missingComments: number;
 }
 
 // Pas de helper frontend pour reviews/ : le dossier est dérivé de images_dir, qui vit dans le même workspace_dir.
@@ -195,6 +199,15 @@ interface Verdict {
 // Un échec d'appel est « unknown » : il ne prouve ni la présence ni l'absence des findings.
 type FindingsCheck = "present" | "absent" | "unknown";
 
+async function commentsFileExists(d: Dispatch): Promise<boolean> {
+  const missing = await invoke<string[]>("review_files_exist", {
+    workspaceId: d.workspaceId,
+    reviewId: d.reviewId,
+    paths: ["commentaires.json"],
+  });
+  return missing.length === 0;
+}
+
 // Un fichier findings/<reviewer>.md n'est vérifié que si le hook est idle.
 async function checkFindings(d: Dispatch, name: string): Promise<FindingsCheck> {
   try {
@@ -326,6 +339,16 @@ async function pollReport(d: Dispatch) {
     }
     if (d.control) {
       await finishControlReview(d);
+      return;
+    }
+    // Le rapport peut être écrit avant commentaires.json : la revue n'est terminée qu'avec ce fichier.
+    if (!(await commentsFileExists(d))) {
+      d.missingComments += 1;
+      if (d.missingComments >= MAX_MISSING_COMMENTS) {
+        markError(d, `commentaires.json absent après ${MAX_MISSING_COMMENTS} lectures du rapport.`);
+        return;
+      }
+      scheduleReport(d);
       return;
     }
     await invoke("record_review_outcome", {
@@ -579,6 +602,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     invalidReads: 0,
     reviewers: [],
     unknownChecks: new Map(),
+    missingComments: 0,
   };
   // Le worktree doit exister avant le message 1, qui en transmet le chemin à l'orchestrateur. Une correction le fournit déjà.
   if (!control) {

@@ -169,6 +169,18 @@ function findingsReplies(replies: Array<string[] | Error>) {
   });
 }
 
+// Présence de commentaires.json : la revue ne se clôt que lorsque le fichier existe.
+function commentsFileMissing(missing: boolean) {
+  const base = vi.mocked(invoke).getMockImplementation();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const paths = (args as { paths?: string[] } | undefined)?.paths ?? [];
+    if (command === "review_files_exist" && paths[0] === "commentaires.json") {
+      return missing ? ["commentaires.json"] : [];
+    }
+    return base?.(command, args);
+  });
+}
+
 async function poll(ms = POLL_MS) {
   await vi.advanceTimersByTimeAsync(ms);
 }
@@ -874,6 +886,40 @@ describe("startReviewDispatch : rapport et fin de review (US4)", () => {
     expect(outcomes()).toEqual([expect.objectContaining({ state: "running" }), { state: "done" }]);
     const [, doneArgs] = calls("record_review_outcome").slice(-1)[0];
     expect(doneArgs).toEqual({ workspaceId: WS, reviewId, outcome: { state: "done" } });
+  });
+
+  it("un rapport valide sans commentaires.json reste running tant que le fichier est absent", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    commentsFileMissing(true);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll(POLL_MS * 3);
+
+    expect(outcomes()).toEqual([expect.objectContaining({ state: "running" })]);
+
+    commentsFileMissing(false);
+    await poll(POLL_MS * 2);
+
+    expect(outcomes().slice(-1)).toEqual([{ state: "done" }]);
+  });
+
+  it("un commentaires.json toujours absent passe la review en error avec la raison (pas de blocage)", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    commentsFileMissing(true);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll(POLL_MS * 40);
+
+    expect(outcomes().slice(-1)).toEqual([
+      expect.objectContaining({ state: "error", errorReason: expect.stringContaining("commentaires.json") }),
+    ]);
+    expect(outcomes().some((o) => o.state === "done")).toBe(false);
   });
 
   it("une review fermée (dismissed) reste enregistrée en done", async () => {
