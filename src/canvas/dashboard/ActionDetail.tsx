@@ -1,8 +1,11 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { DashboardAction } from "./actionModel";
+import type { DashboardAction, DashboardActionStatus } from "./actionModel";
 import type { Constat, ConstatSeverity, ConstatStatus, ControlVerdict } from "../reviews/correction/types";
 
 const SEVERITIES: readonly ConstatSeverity[] = ["bloquant", "majeur", "mineur", "information"];
+
+// Une review encore en cours n'a pas encore de rapport : son absence n'est pas une anomalie.
+const REPORT_EXPECTED_STATUSES: readonly DashboardActionStatus[] = ["terminée", "en erreur", "PR fermée"];
 
 const FINDING_STATUS_LABEL: Record<ConstatStatus, string> = {
   a_traiter: "en attente",
@@ -26,6 +29,9 @@ function formatLocation(constat: Pick<Constat, "path" | "line">): string {
 
 export function ActionDetail({ action }: { action: DashboardAction }) {
   const locationById = new Map(action.constatList.map((constat) => [constat.id, formatLocation(constat)]));
+  const reportUnavailable =
+    action.correctionUnreadable ||
+    (!action.reportAvailable && REPORT_EXPECTED_STATUSES.includes(action.status));
 
   return (
     <article className="dashboard-action-detail">
@@ -36,6 +42,11 @@ export function ActionDetail({ action }: { action: DashboardAction }) {
         </h3>
         <span className="dashboard-action-detail__status">{action.status}</span>
       </header>
+      {reportUnavailable && (
+        <p className="dashboard-action-detail__notice" role="status">
+          rapport indisponible
+        </p>
+      )}
       {action.dismissed && <p className="dashboard-action-detail__dismissed">rapport ignoré</p>}
 
       <section className="dashboard-action-detail__section">

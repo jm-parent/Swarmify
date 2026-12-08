@@ -113,6 +113,17 @@ describe("buildDashboardActions", () => {
     expect(action.decisions).toEqual([]);
     expect(action.failedReviewers).toEqual([]);
   });
+
+  it("signale une correction illisible sans retirer l'action", () => {
+    const [action] = buildDashboardActions([review(1000)], new Map([["rev-1", "illisible"]]), 10_000);
+
+    expect(action.correctionUnreadable).toBe(true);
+    expect(action.step).toBe("rapport indisponible");
+  });
+
+  it("ne signale pas de correction illisible pour une correction lisible", () => {
+    expect(actionFor(correction({ state: "en cours" })).correctionUnreadable).toBe(false);
+  });
 });
 
 describe("toThreadProgress", () => {

@@ -1678,6 +1678,12 @@ body,
   font-style: italic;
 }
 
+.dashboard-action-detail__notice {
+  margin: 0;
+  color: var(--danger);
+  font-weight: 600;
+}
+
 .dashboard-action-detail__section {
   display: flex;
   flex-direction: column;

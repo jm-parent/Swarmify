@@ -26,6 +26,7 @@ export interface DashboardAction {
   dismissed: boolean;
   // Faux quand read_review_report ne renvoie ni texte ni rien : le rapport est absent ou illisible.
   reportAvailable: boolean;
+  correctionUnreadable: boolean;
   mergeOutcome?: NonNullable<CorrectionRecord["mergeOutcome"]>;
   github: { prUrl: string; commentsUrl: string };
 }
@@ -85,6 +86,7 @@ export function buildDashboardActions(
       errorMessage: status === "en erreur" ? stage.errorMessage : undefined,
       dismissed: review.dismissed,
       reportAvailable: availableReports.has(review.reviewId),
+      correctionUnreadable: entry === "illisible",
       mergeOutcome: stage.mergeOutcome,
       github: githubLinks(review.prRef),
     };

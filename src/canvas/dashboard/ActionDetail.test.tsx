@@ -26,6 +26,7 @@ const ACTION: DashboardAction = {
   alertes: [],
   dismissed: false,
   reportAvailable: false,
+  correctionUnreadable: false,
   github: {
     prUrl: "https://github.com/jm-parent/Swarmify/pull/42",
     commentsUrl: "https://github.com/jm-parent/Swarmify/pull/42/files",
@@ -80,6 +81,31 @@ describe("ActionDetail", () => {
   it("signale un rapport ignoré", () => {
     const container = render({ ...ACTION, dismissed: true });
     expect(container.textContent).toContain("rapport ignoré");
+  });
+
+  it("affiche « rapport indisponible » pour une correction illisible sans retirer le détail", () => {
+    const container = render({ ...ACTION, correctionUnreadable: true });
+
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("rapport indisponible");
+    expect(container.querySelector(".dashboard-action-detail__counts")).not.toBeNull();
+  });
+
+  it("n'affiche pas « rapport indisponible » pendant une review en cours", () => {
+    const container = render(ACTION);
+
+    expect(container.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("affiche « rapport indisponible » pour une action terminée sans rapport", () => {
+    const container = render({ ...ACTION, status: "terminée", step: "Merge fait" });
+
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("rapport indisponible");
+  });
+
+  it("affiche « rapport indisponible » pour une PR fermée sans rapport", () => {
+    const container = render({ ...ACTION, status: "PR fermée" });
+
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("rapport indisponible");
   });
 
   it("liste chaque relecteur en échec avec sa raison", () => {
