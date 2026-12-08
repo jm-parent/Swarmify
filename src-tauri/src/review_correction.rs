@@ -3124,6 +3124,10 @@ fn complete_merged_record(
         Vec::new()
     };
     record.alertes.extend(thread_alertes.iter().cloned());
+    record.merge_outcome = Some(MergeOutcome {
+        result: MergeResult::Merged,
+        reason: None,
+    });
     let record = complete_record(dir, record, emitters.updated)?;
     for alerte in &thread_alertes {
         log_emit_failure("alerte de blocage", (emitters.alert)(alerte));
@@ -3255,6 +3259,15 @@ fn stop_phrase(reason: &StopReason) -> String {
     }
 }
 
+fn refused(record: &mut CorrectionRecord, reason: &StopReason) -> String {
+    let message = stop_phrase(reason);
+    record.merge_outcome = Some(MergeOutcome {
+        result: MergeResult::Refused,
+        reason: Some(message.clone()),
+    });
+    message
+}
+
 /// Le record attend encore la porte : `en cours` avec exactement cette issue de revue de contrôle.
 fn is_still_gated(record: &CorrectionRecord, outcome: &ControlReviewOutcome) -> bool {
     record.state == CorrectionState::Running
@@ -3298,7 +3311,13 @@ fn apply_control_gate_decision(
                             emitters,
                         );
                     }
-                    Err(motif) => motif,
+                    Err(motif) => {
+                        record.merge_outcome = Some(MergeOutcome {
+                            result: MergeResult::Failed,
+                            reason: Some(motif.clone()),
+                        });
+                        motif
+                    }
                 }
             }
             Ok(GateStep::Decide(MergeDecision::Stop(StopReason::BlockingRemaining(_)), _))
@@ -3313,10 +3332,10 @@ fn apply_control_gate_decision(
                     Some(agent) => {
                         return ask_cycle_extension(dir, workspace_id, review_id, record, &agent, emitters);
                     }
-                    None => stop_phrase(&reason),
+                    None => refused(&mut record, &reason),
                 }
             }
-            Ok(GateStep::Decide(MergeDecision::Stop(reason), _)) => stop_phrase(&reason),
+            Ok(GateStep::Decide(MergeDecision::Stop(reason), _)) => refused(&mut record, &reason),
             Ok(GateStep::Rebase { target, new_head }) => {
                 match rebase_correction(dir, &target, &new_head) {
                     Ok(Ok(rebased_head)) => {
