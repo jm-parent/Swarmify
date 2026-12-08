@@ -217,6 +217,49 @@ describe("useDashboardData : fils de discussion", () => {
 
     expect(useDashboardStore.getState().threads).toEqual({});
   });
+
+  it("lit au plus 4 fils à la fois, même avec davantage d'actions", async () => {
+    const reviews = Array.from({ length: 6 }, (_, i) => ({ ...REVIEW, reviewId: `rev-${i}` }));
+    const finishers: Array<() => void> = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    invokeMock.mockImplementation(async (command: string) => {
+      switch (command) {
+        case "list_review_reports":
+          return reviews;
+        case "read_correction":
+          return null;
+        case "read_review_report":
+          return { report: { kind: "missing" } };
+        case "read_review_thread_counts":
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          return new Promise((resolve) => {
+            finishers.push(() => {
+              inFlight -= 1;
+              resolve({ comments: 0, replies: 0, resolved: 0 });
+            });
+          });
+        case "read_pr_states":
+          return [];
+        default:
+          throw new Error(`commande inattendue : ${command}`);
+      }
+    });
+
+    await mountAndSettle();
+    expect(threadCallCount()).toBe(4);
+
+    for (let round = 0; round < 3; round++) {
+      await act(async () => {
+        finishers.splice(0).forEach((finish) => finish());
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+
+    expect(threadCallCount()).toBe(6);
+    expect(maxInFlight).toBe(4);
+  });
 });
 
 describe("useDashboardData : état des PR", () => {

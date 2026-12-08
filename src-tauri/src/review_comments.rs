@@ -779,24 +779,45 @@ pub struct PrStateEntry {
     pub state: String,
 }
 
+// Nombre maximal d'appels `gh` simultanés pour l'état des PR.
+const PR_STATE_CONCURRENCY: usize = 4;
+
 // Une PR en erreur est ignorée : elle n'apparaît pas dans le résultat, sans faire échouer les autres.
 fn pr_states_in(
     prs: &[PrRef],
-    run: impl Fn(&[&str]) -> Result<String, String>,
+    run: impl Fn(&[&str]) -> Result<String, String> + Sync,
 ) -> Vec<PrStateEntry> {
-    prs.iter()
-        .filter_map(|pr| {
-            validate_pr_ref(&pr.owner, &pr.repo, pr.number).ok()?;
-            let number = pr.number.to_string();
-            let repo = format!("{}/{}", pr.owner, pr.repo);
-            let stdout = run(&["pr", "view", &number, "--repo", &repo, "--json", "state"]).ok()?;
-            let state = parse_pr_state(&stdout).ok()?;
-            Some(PrStateEntry {
-                pr: pr.clone(),
-                state,
-            })
-        })
-        .collect()
+    let mut states = Vec::with_capacity(prs.len());
+    for batch in prs.chunks(PR_STATE_CONCURRENCY) {
+        std::thread::scope(|scope| {
+            let run = &run;
+            let handles: Vec<_> = batch
+                .iter()
+                .map(|pr| scope.spawn(move || pr_state_of(pr, run)))
+                .collect();
+            states.extend(
+                handles
+                    .into_iter()
+                    .filter_map(|handle| handle.join().ok().flatten()),
+            );
+        });
+    }
+    states
+}
+
+fn pr_state_of(
+    pr: &PrRef,
+    run: &impl Fn(&[&str]) -> Result<String, String>,
+) -> Option<PrStateEntry> {
+    validate_pr_ref(&pr.owner, &pr.repo, pr.number).ok()?;
+    let number = pr.number.to_string();
+    let repo = format!("{}/{}", pr.owner, pr.repo);
+    let stdout = run(&["pr", "view", &number, "--repo", &repo, "--json", "state"]).ok()?;
+    let state = parse_pr_state(&stdout).ok()?;
+    Some(PrStateEntry {
+        pr: pr.clone(),
+        state,
+    })
 }
 
 fn parse_pr_state(stdout: &str) -> Result<String, String> {

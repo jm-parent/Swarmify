@@ -25,6 +25,8 @@ interface PrStateEntry {
 
 // Chaque action avec PR fait un appel gh pour ses fils et un pour l'état de sa PR : la cadence reste plus lente que la liste.
 const THREADS_POLL_MS = 10_000;
+// Au plus 4 appels `gh` simultanés pour les fils, pour ne pas lancer un processus par action.
+const THREADS_CONCURRENCY = 4;
 
 // Alimente le store du tableau de bord tant qu'il est ouvert. Rien ne tourne à l'import ni panneau fermé.
 export function useDashboardData(workspaceId: string): void {
@@ -85,7 +87,7 @@ export function useDashboardData(workspaceId: string): void {
   }, [open, workspaceId, setActions, markLoaded, markLoadFailed]);
 }
 
-// Lance la lecture des fils de chaque action sans l'attendre : un appel `gh` lent ne retarde pas la liste.
+// Lit les fils des actions par lots de THREADS_CONCURRENCY appels `gh` simultanés, sans attendre le résultat.
 function refreshThreads(
   workspaceId: string,
   actions: readonly DashboardAction[],
@@ -93,9 +95,17 @@ function refreshThreads(
   inFlight: Set<string>,
   isStopped: () => boolean,
 ): void {
-  for (const { key } of actions) {
-    if (inFlight.has(key)) continue;
-    inFlight.add(key);
+  const queue = actions.map(({ key }) => key).filter((key) => !inFlight.has(key));
+  for (const key of queue) inFlight.add(key);
+  const drain = (): void => {
+    if (isStopped()) {
+      // Panneau fermé : les clés non lues sont libérées pour être relues à la réouverture.
+      for (const key of queue) inFlight.delete(key);
+      queue.length = 0;
+      return;
+    }
+    const key = queue.shift();
+    if (key === undefined) return;
     invoke<ReviewThreadCounts>("read_review_thread_counts", { workspaceId, reviewId: key })
       .then((counts) => {
         // Un résultat tardif (panneau fermé ou autre espace) n'est pas appliqué.
@@ -110,8 +120,10 @@ function refreshThreads(
       })
       .finally(() => {
         inFlight.delete(key);
+        drain();
       });
-  }
+  };
+  for (let i = 0; i < THREADS_CONCURRENCY; i++) drain();
 }
 
 function prKey({ owner, repo, number }: PrRef): string {
