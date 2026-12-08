@@ -255,7 +255,10 @@ pub async fn archive_correction(
     .map_err(|err| err.to_string())?
 }
 
-pub(crate) fn get_archive_in(conn: &rusqlite::Connection, desktop_dir: &Path) -> Result<String, String> {
+pub(crate) fn get_archive_in(
+    conn: &rusqlite::Connection,
+    desktop_dir: &Path,
+) -> Result<String, String> {
     let dir = resolve_archive_dir(conn, desktop_dir)?;
     Ok(path_str(&dir)?.to_string())
 }
@@ -648,4 +651,3 @@ mod tests {
         );
     }
 }
-
