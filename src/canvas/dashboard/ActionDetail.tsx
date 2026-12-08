@@ -1,3 +1,4 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DashboardAction } from "./actionModel";
 import type { Constat, ConstatSeverity, ConstatStatus, ControlVerdict } from "../reviews/correction/types";
 
@@ -36,6 +37,24 @@ export function ActionDetail({ action }: { action: DashboardAction }) {
         <span className="dashboard-action-detail__status">{action.status}</span>
       </header>
       {action.dismissed && <p className="dashboard-action-detail__dismissed">rapport ignoré</p>}
+
+      <section className="dashboard-action-detail__section">
+        <h4 className="dashboard-action-detail__heading">Liens GitHub</h4>
+        <button
+          type="button"
+          className="dashboard-action-link"
+          onClick={() => void openUrl(action.github.prUrl).catch(() => {})}
+        >
+          Voir la PR
+        </button>
+        <button
+          type="button"
+          className="dashboard-action-link"
+          onClick={() => void openUrl(action.github.commentsUrl).catch(() => {})}
+        >
+          Voir les commentaires
+        </button>
+      </section>
 
       <section className="dashboard-action-detail__section">
         <h4 className="dashboard-action-detail__heading">Constats</h4>

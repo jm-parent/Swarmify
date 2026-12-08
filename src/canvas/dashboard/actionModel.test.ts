@@ -100,6 +100,12 @@ describe("buildDashboardActions", () => {
     expect(action.failedReviewers).toEqual(failedReviewers);
   });
 
+  it("donne aux commentaires de la PR l'onglet Files de la PR", () => {
+    const [action] = buildDashboardActions([review(1000)], new Map(), 10_000);
+
+    expect(action.github.commentsUrl).toBe(`${action.github.prUrl}/files`);
+  });
+
   it("donne des listes vides de constats, décisions et relecteurs sans correction enregistrée", () => {
     const [action] = buildDashboardActions([review(1000)], new Map(), 10_000);
 

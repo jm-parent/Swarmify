@@ -27,7 +27,7 @@ export interface DashboardAction {
   // Faux quand read_review_report ne renvoie ni texte ni rien : le rapport est absent ou illisible.
   reportAvailable: boolean;
   mergeOutcome?: NonNullable<CorrectionRecord["mergeOutcome"]>;
-  github: { prUrl: string };
+  github: { prUrl: string; commentsUrl: string };
 }
 
 export type ThreadProgress = { commentaires: number; reponses: number; resolus: number; enAttente: number; lectureAt: string };
@@ -86,9 +86,15 @@ export function buildDashboardActions(
       dismissed: review.dismissed,
       reportAvailable: availableReports.has(review.reviewId),
       mergeOutcome: stage.mergeOutcome,
-      github: { prUrl: `https://github.com/${review.prRef.owner}/${review.prRef.repo}/pull/${review.prRef.number}` },
+      github: githubLinks(review.prRef),
     };
   });
+}
+
+function githubLinks({ owner, repo, number }: PrRef): DashboardAction["github"] {
+  const prUrl = `https://github.com/${owner}/${repo}/pull/${number}`;
+  // Les commentaires inline de Swarmify se lisent dans l'onglet Files.
+  return { prUrl, commentsUrl: `${prUrl}/files` };
 }
 
 function stageOf(review: ReviewRecord, entry: CorrectionRecord | "illisible" | undefined): Stage {

@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DashboardAction } from "./actionModel";
 import { ActionDetail } from "./ActionDetail";
+
+const { openUrl } = vi.hoisted(() => ({ openUrl: vi.fn(() => Promise.resolve()) }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
 
 const ACTION: DashboardAction = {
   key: "correction-42",
@@ -23,7 +26,10 @@ const ACTION: DashboardAction = {
   alertes: [],
   dismissed: false,
   reportAvailable: false,
-  github: { prUrl: "https://github.com/jm-parent/Swarmify/pull/42" },
+  github: {
+    prUrl: "https://github.com/jm-parent/Swarmify/pull/42",
+    commentsUrl: "https://github.com/jm-parent/Swarmify/pull/42/files",
+  },
 };
 
 let unmounts: Array<() => void> = [];
@@ -42,6 +48,12 @@ function render(action: DashboardAction): HTMLElement {
   return container;
 }
 
+function clickButton(container: HTMLElement, label: string): void {
+  const button = Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label);
+  if (!button) throw new Error(`bouton introuvable : ${label}`);
+  act(() => button.click());
+}
+
 beforeAll(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 });
@@ -49,6 +61,7 @@ beforeAll(() => {
 afterEach(() => {
   unmounts.forEach((unmount) => unmount());
   unmounts = [];
+  openUrl.mockClear();
 });
 
 describe("ActionDetail", () => {
@@ -91,5 +104,19 @@ describe("ActionDetail", () => {
 
     expect(container.textContent).toContain("Aucun constat");
     expect(container.textContent).toContain("Cycles : 0/2");
+  });
+
+  it("ouvre la PR dans le navigateur par le bouton « Voir la PR »", () => {
+    const container = render(ACTION);
+
+    clickButton(container, "Voir la PR");
+    expect(openUrl).toHaveBeenCalledWith(ACTION.github.prUrl);
+  });
+
+  it("ouvre les commentaires dans le navigateur par le bouton « Voir les commentaires »", () => {
+    const container = render(ACTION);
+
+    clickButton(container, "Voir les commentaires");
+    expect(openUrl).toHaveBeenCalledWith(ACTION.github.commentsUrl);
   });
 });
