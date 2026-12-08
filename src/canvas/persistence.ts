@@ -117,7 +117,7 @@ export function toReportContent(report: RawReport): ReportContent {
 }
 
 // Un résultat qui n'est pas un tableau compte comme une liste vide.
-async function listReviews(workspaceId: string): Promise<ReviewRecord[]> {
+export async function listReviews(workspaceId: string): Promise<ReviewRecord[]> {
   const listed = await invoke<unknown>("list_review_reports", { workspaceId });
   return Array.isArray(listed) ? (listed as ReviewRecord[]) : [];
 }
