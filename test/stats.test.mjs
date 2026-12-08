@@ -18,8 +18,18 @@ test("median of an even count averages the two middle values", () => {
   assert.equal(median([4, 1, 3, 2]), 2.5);
 });
 
+test("median does not mutate its input", () => {
+  const values = [3, 1, 2];
+  median(values);
+  assert.deepEqual(values, [3, 1, 2]);
+});
+
 test("variance of a constant list is 0", () => {
   assert.equal(variance([5, 5, 5]), 0);
+});
+
+test("variance of a non-constant list divides by n", () => {
+  assert.equal(variance([1, 2, 3, 4]), 1.25);
 });
 
 test("clamp keeps values inside the bounds", () => {

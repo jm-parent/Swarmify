@@ -2,8 +2,8 @@ export function mean(values) {
   if (values.length === 0) {
     throw new RangeError("values must not be empty");
   }
-  var sum = 0;
-  for (var i = 0; i < values.length; i++) {
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
     sum += values[i];
   }
   return sum / values.length;
@@ -13,7 +13,7 @@ export function median(values) {
   if (values.length === 0) {
     throw new RangeError("values must not be empty");
   }
-  const sorted = values.sort((a, b) => a - b);
+  const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   if (sorted.length % 2 === 1) {
     return sorted[middle];
