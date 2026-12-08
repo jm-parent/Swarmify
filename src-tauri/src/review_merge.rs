@@ -864,16 +864,20 @@ pub fn validated_thread_targets(triage: &[Constat], validated: &[String]) -> Vec
         .collect()
 }
 
-/// Traite les fils des constats corrigés (réponse du dev) et écartés (justification) après une fusion réussie,
-/// avec les appels gh réels (T049).
+/// Traite les fils des constats écartés (justification) après une fusion réussie, avec les appels gh réels (T049).
+/// Les fils corrigés ne sont pas touchés : la revue de contrôle les résout une fois la correction validée (FR-021).
 pub fn resolve_corrected_threads(
     pr: &PrRef,
     triage: &[Constat],
     rejected: &[ConstatEcarte],
 ) -> Vec<ThreadFailure> {
-    let mut targets = corrected_threads(triage);
-    targets.extend(rejected_threads(triage, rejected));
+    let targets = merge_targets(triage, rejected);
     resolve_on_github(pr, &targets)
+}
+
+/// Fils touchés au merge : ceux des constats écartés uniquement.
+pub fn merge_targets(triage: &[Constat], rejected: &[ConstatEcarte]) -> Vec<ThreadTarget> {
+    rejected_threads(triage, rejected)
 }
 
 /// Pose la réponse du dev dans les fils des constats corrigés d'une seule tâche, dès que son push est vérifié.
@@ -1978,6 +1982,22 @@ deleted file mode 100644\n\
 
         assert!(failures.is_empty());
         assert_eq!(resolves.get(), 0);
+    }
+
+    #[test]
+    fn merge_targets_leave_corrected_threads_for_the_control_review() {
+        let mut fixed = constat("c1", ConstatStatus::Fixed, Some("101"));
+        fixed.reponse = Some("corrigé".to_string());
+        let rejected = constat("c2", ConstatStatus::Rejected, Some("201"));
+        let triage = vec![fixed, rejected];
+        let ecartes = vec![ConstatEcarte {
+            constat_id: "c2".to_string(),
+            justification: "hors périmètre".to_string(),
+        }];
+
+        let targets = merge_targets(&triage, &ecartes);
+        let ids: Vec<&str> = targets.iter().map(|t| t.comment_id.as_str()).collect();
+        assert_eq!(ids, vec!["201"]);
     }
 
     #[test]
