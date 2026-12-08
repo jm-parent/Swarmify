@@ -41,7 +41,7 @@ Date : 2026-12-08. Entrée : [spec.md](./spec.md). Décisions utilisateur tranch
 - **Decision (choix utilisateur : masquer sans toucher au fichier)** :
   - **Rendu** : `Board.tsx` filtre les nœuds `pr-report` et `pr-progress` au moment du rendu. Le store garde ces nœuds, donc la sauvegarde du canvas reste identique.
   - **Création** : `persistence.ts` cesse de créer des cartes (`addReportCards`, `pruneProgressCards`, et la ré-ajout de `missingReviews` dans `attachReviewDiscovery`). Le suivi des reviews ne dépend plus des cartes.
-  - **Code** : retirer `PrReportCard.tsx`, `PrProgressCard.tsx` et les fonctions de création de `reportOps.ts` ainsi que leurs tests. Garder `PublicationList.tsx` si le détail du tableau de bord le réutilise.
+  - **Code** : retirer `PrReportCard.tsx`, `PrProgressCard.tsx` et les fonctions de création de `reportOps.ts` ainsi que leurs tests. `PublicationList.tsx` supprimé aussi : il n'avait aucun appelant hors de son test (décision de l'utilisateur).
   - Les fichiers de rapport et de correction restent sur le disque (FR-012).
 - **Alternative rejetée (B)** : retirer ces nœuds du fichier du canvas à la prochaine sauvegarde.
 - **Point d'attention** : le IPC `dismiss_review_report` reste en place, mais aucune interface ne l'appelle plus. Le tableau de bord étant en lecture seule (FR-014), c'est acceptable pour cette version.
