@@ -1,0 +1,74 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { DashboardAction } from "./actionModel";
+import { ActionList } from "./ActionList";
+import { useDashboardStore } from "./dashboardStore";
+
+const BASE: DashboardAction = {
+  key: "review-9",
+  kind: "review",
+  prRef: { owner: "jm-parent", repo: "Swarmify", number: 9 },
+  groupId: "groupe-1",
+  status: "PR fermée",
+  step: "Review terminée, correction non lancée",
+  startedAt: 1_700_000_000_000,
+  durationMs: null,
+  constats: { bloquant: 0, majeur: 0, mineur: 0, information: 0 },
+  constatList: [],
+  decisions: [],
+  failedReviewers: [],
+  cycles: { used: 0, max: 2 },
+  alertes: [],
+  dismissed: false,
+  reportAvailable: false,
+  correctionUnreadable: false,
+  github: {
+    prUrl: "https://github.com/jm-parent/Swarmify/pull/9",
+    commentsUrl: "https://github.com/jm-parent/Swarmify/pull/9/files",
+  },
+};
+
+beforeAll(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+});
+
+afterEach(() => {
+  useDashboardStore.setState({ actions: [], selectedKey: null });
+});
+
+describe("ActionList : segment de fin dans l'historique", () => {
+  it("n'affiche pas « Fin » pour une PR fermée sans fin, et l'affiche pour une action terminée", () => {
+    const fermee: DashboardAction = { ...BASE };
+    const terminee: DashboardAction = {
+      ...BASE,
+      key: "merge-7",
+      status: "terminée",
+      step: "Merge fait",
+      endedAt: 1_700_000_600_000,
+      durationMs: 600_000,
+    };
+    useDashboardStore.setState({ actions: [fermee, terminee], selectedKey: null });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() => {
+        root.render(createElement(ActionList, { groupTitles: new Map() }));
+      });
+      const historique = container.querySelector('section[aria-labelledby="dashboard-actions-historique"]');
+      const dureeLigne = (key: string) =>
+        Array.from(historique?.querySelectorAll<HTMLElement>(`li[data-key="${key}"] .dashboard-action__meta`) ?? [])
+          .map((meta) => meta.textContent)
+          .find((text) => text.includes("Durée")) ?? "";
+
+      expect(dureeLigne("review-9")).toBe("Durée —");
+      expect(dureeLigne("merge-7")).toMatch(/^Fin .+ · Durée 600 s$/);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+});

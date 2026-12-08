@@ -160,7 +160,6 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
           <ul className="dashboard-actions__list">
             {historique.map((action) => {
               const selected = action.key === selectedKey;
-              const fin = action.endedAt ?? action.startedAt;
               const constats = SEVERITIES.filter((severity) => action.constats[severity] > 0)
                 .map((severity) => `${severity} ${action.constats[severity]}`)
                 .join(" · ");
@@ -195,7 +194,8 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
                       </span>
                     )}
                     <span className="dashboard-action__meta">
-                      Fin {formatDateHeure(fin)} · Durée {formatDuree(action.durationMs)}
+                      {action.endedAt !== undefined && <>Fin {formatDateHeure(action.endedAt)} · </>}
+                      Durée {formatDuree(action.durationMs)}
                     </span>
                   </button>
                 </li>
