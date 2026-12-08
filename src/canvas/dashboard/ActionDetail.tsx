@@ -102,17 +102,15 @@ export function ActionDetail({
         )}
       </section>
 
-      {action.reportAvailable && (
+      {action.reportAvailable && (report === undefined || report.kind === "text") && (
         <section className="dashboard-action-detail__section">
           <h4 className="dashboard-action-detail__heading">Rapport complet</h4>
           {report === undefined ? (
             <p className="dashboard-action-detail__empty">Chargement du rapport…</p>
           ) : (
-            report.kind === "text" && (
-              <div className="dashboard-action-detail__report">
-                <ReactMarkdown>{report.raw}</ReactMarkdown>
-              </div>
-            )
+            <div className="dashboard-action-detail__report">
+              <ReactMarkdown>{report.raw}</ReactMarkdown>
+            </div>
           )}
         </section>
       )}
