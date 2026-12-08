@@ -2,12 +2,15 @@
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DashboardAction } from "./actionModel";
 import { DashboardPanel } from "./DashboardPanel";
 import { useDashboardStore } from "./dashboardStore";
 
-vi.mock("./ActionList", () => ({ ActionList: () => null }));
 vi.mock("./useDashboardData", () => ({ useDashboardData: () => undefined }));
-vi.mock("./dashboardMotion", () => ({ animatePanelEnter: vi.fn() }));
+vi.mock("./dashboardMotion", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./dashboardMotion")>()),
+  animatePanelEnter: vi.fn(),
+}));
 
 interface FakeObserver {
   callback: () => void;
@@ -96,7 +99,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   if (originalOffsetParent) Object.defineProperty(HTMLElement.prototype, "offsetParent", originalOffsetParent);
-  useDashboardStore.setState({ open: false });
+  useDashboardStore.setState({ open: false, actions: [], selectedKey: null });
 });
 
 describe("DashboardPanel : position sous le bandeau de supervision", () => {
@@ -124,5 +127,38 @@ describe("DashboardPanel : position sous le bandeau de supervision", () => {
     expect(observer.observe).toHaveBeenCalledTimes(1);
     unmounts.splice(0).forEach((unmount) => unmount());
     expect(observer.disconnect).toHaveBeenCalledTimes(1);
+  });
+});
+
+const ACTION_EN_COURS: DashboardAction = {
+  key: "review-42",
+  kind: "review",
+  prRef: { owner: "jm-parent", repo: "Swarmify", number: 42 },
+  prTitle: "Ajouter le tableau de bord",
+  groupId: "groupe-1",
+  status: "en cours",
+  step: "Review en cours",
+  startedAt: 1_700_000_000_000,
+  durationMs: null,
+  constats: { bloquant: 0, majeur: 0, mineur: 0, information: 0 },
+  cycles: { used: 0, max: 2 },
+  alertes: [],
+  dismissed: false,
+  reportAvailable: false,
+  github: { prUrl: "https://github.com/jm-parent/Swarmify/pull/42" },
+};
+
+describe("DashboardPanel : contenu", () => {
+  it("affiche une action en cours", () => {
+    useDashboardStore.setState({ open: true, actions: [ACTION_EN_COURS], selectedKey: null });
+    const panel = render(false);
+    const pr = panel.querySelector(".dashboard-action__pr");
+    expect(pr?.textContent).toBe("#42 jm-parent/Swarmify — Ajouter le tableau de bord");
+  });
+
+  it("affiche l'état vide quand aucune action n'est en cours", () => {
+    useDashboardStore.setState({ open: true, actions: [], selectedKey: null });
+    const panel = render(false);
+    expect(panel.querySelector(".dashboard-actions__empty")?.textContent).toBe("Aucune action en cours");
   });
 });
