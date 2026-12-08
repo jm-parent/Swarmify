@@ -50,7 +50,7 @@ Un fichier par review corrigée. Il porte le compteur de cycles et l'état du ve
 
 ## Alerte
 
-Pas de fichier dédié : les alertes sont stockées dans `correction.json`, dans le champ `alertes` (absent tant qu'il est vide). Une alerte est une entrée dans la supervision (`deriveSupervision.ts`) avec un `kind` de `decision` ou `blocage`. Tout arrêt crée une alerte `blocage` avec son rapport (FR-025). Un échec de fil après merge (FR-022) crée aussi une alerte `blocage`. Un agent qui demande une décision crée une alerte `decision` immédiatement, sans délai ni retry (FR-026, FR-035). Les succès n'alertent pas (FR-027). Une alerte `blocage` reste active jusqu'à une relance humaine acceptée, qui la retire de `correction.json` ; aucune commande dédiée ne la retire (FR-028).
+Pas de fichier dédié : les alertes sont stockées dans `correction.json`, dans le champ `alertes` (absent tant qu'il est vide). Une alerte est une entrée dans la supervision (`deriveSupervision.ts`) avec un `kind` de `decision` ou `blocage`. Tout arrêt crée une alerte `blocage` avec son rapport (FR-025). Un échec de réponse au push ou de résolution après contrôle (FR-022) ouvre une décision à l'orchestrateur. Un échec de fil au merge crée aussi une alerte `blocage`. Un agent qui demande une décision crée une alerte `decision` immédiatement, sans délai ni retry (FR-026, FR-035). Les succès n'alertent pas (FR-027). Une alerte `blocage` reste active jusqu'à une relance humaine acceptée, qui la retire de `correction.json` ; aucune commande dédiée ne la retire (FR-028).
 
 | Champ | Type | Règle |
 |-------|------|-------|
@@ -81,6 +81,8 @@ en attente ──(relance humaine, plan réémis)──▶ en attente
 ```
 
 Règle : `cycles` n'augmente qu'au lancement d'un cycle. Il passe de 1 à 2 au second cycle. Si un troisième est demandé, la correction passe à `arrêtée` avec une alerte `blocage` (FR-025).
+
+Verdicts par fil (FR-021) : le reviewer de contrôle écrit `fils.json` dans le dossier de contrôle, au format `{ "fils": [{ "constatId", "corrige": bool, "motif" }] }`. À l'enregistrement de l'issue de contrôle, Swarmify résout le fil de chaque constat `corrige: true` qui a un fil publié ; les autres fils restent ouverts. Un fichier absent ne résout rien. Un fichier invalide ne résout rien et écrit une erreur dans le rapport. La résolution a lieu même si le verdict est rouge, et n'attend pas la fusion.
 
 ## Config du workspace
 

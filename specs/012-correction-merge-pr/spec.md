@@ -17,7 +17,7 @@
 - Q: Que se passe-t-il si un commit arrive sur la PR pendant la correction ? → A: Rebase automatique sur le nouveau head, puis tests et review de contrôle à nouveau. Un conflit de rebase arrête le cycle et le signale.
 - Q: Quels constats sont corrigés ? → A: Les constats de gravité bloquant, majeur et mineur. Les mineurs sont corrigés d'office, sans décision de l'orchestrateur. Les informatifs restent dans le rapport.
 - Q: Qui attribue la gravité ? → A: Le reviewer, dans son fichier de constats. Le format de constat de 008 et le contrat de 009 gagnent donc un champ de gravité.
-- Q: Que fait Swarmify des fils de commentaires GitHub après correction ? → A: Il répond dans le fil puis le résout. Cela sort du périmètre de 011, qui excluait les threads (voir FR-021).
+- Q: Que fait Swarmify des fils de commentaires GitHub après correction ? → A: Le dev répond dans le fil à son push, sans le résoudre. La revue de contrôle décide fil par fil si le correctif est présent ; Swarmify ne résout que les fils validés (voir FR-021). Cela sort du périmètre de 011, qui excluait les threads.
 - Q: Comment sont trouvés build et tests ? → A: Détection automatique (scripts de `package.json`, `Makefile`, etc.), surchargeable par un fichier de configuration du workspace.
 - Q: Que fait Swarmify si le repo n'a aucun test ? → A: Il s'arrête et signale. Aucun merge sans filet de tests.
 - Q: Que fait Swarmify si une zone sensible est modifiée ? → A: Il s'arrête et signale, même si tout est vert. Aucun merge automatique.
@@ -102,16 +102,17 @@ Un commit peut arriver sur la PR pendant que la correction travaille. Swarmify r
 
 ### User Story 5 - Répondre aux fils GitHub après correction (Priority: P2)
 
-Dès qu'un dev a poussé un commit vérifié sur la PR, Swarmify répond dans le fil de chaque commentaire GitHub correspondant à un constat corrigé par ce commit, puis résout le fil. Les constats non corrigés ne sont pas touchés.
+Dès qu'un dev a poussé un commit vérifié sur la PR, Swarmify publie la réponse du dev dans le fil de chaque commentaire GitHub correspondant à un constat corrigé par ce commit, sans résoudre le fil. Après la revue de contrôle, Swarmify résout les fils dont le reviewer de contrôle a validé le correctif. Les constats non corrigés ne sont pas touchés.
 
 **Why this priority**: Sans ce retour, les commentaires restent ouverts sur une PR déjà corrigée, et l'humain doit faire le ménage à la main.
 
-**Independent Test**: Après le push vérifié d'un dev, chaque fil lié à un constat corrigé par ce commit porte une réponse et est résolu ; les fils des constats hors périmètre restent ouverts.
+**Independent Test**: Après le push vérifié d'un dev, chaque fil lié à un constat corrigé par ce commit porte une réponse et reste ouvert ; après la revue de contrôle, seuls les fils validés sont résolus ; les fils des constats hors périmètre restent intacts.
 
 **Acceptance Scenarios**:
 
-1. **Given** un dev a poussé un commit vérifié sur la PR, **When** Swarmify enregistre ce résultat, **Then** chaque fil d'un constat corrigé par ce commit reçoit une réponse puis est résolu.
-2. **Given** un constat hors périmètre, **When** la correction se termine, **Then** son fil n'est ni répondu ni résolu.
+1. **Given** un dev a poussé un commit vérifié sur la PR, **When** Swarmify enregistre ce résultat, **Then** chaque fil d'un constat corrigé par ce commit reçoit une réponse et reste ouvert.
+2. **Given** le reviewer de contrôle a validé un constat dans `fils.json`, **When** l'issue de contrôle est enregistrée, **Then** son fil est résolu.
+3. **Given** un constat hors périmètre, **When** la correction se termine, **Then** son fil n'est ni répondu ni résolu.
 
 ---
 
@@ -178,8 +179,8 @@ Dès qu'un dev a poussé un commit vérifié sur la PR, Swarmify répond dans le
 
 **Réponse aux fils GitHub**
 
-- **FR-021**: Après qu'un dev a poussé un commit et que Swarmify a vérifié qu'il est sur la PR, Swarmify DOIT répondre dans le fil de chaque commentaire publié pour un constat corrigé par ce commit, puis résoudre ce fil. La réponse est celle du dev, avec « Corrigé : … » en repli. Les fils des constats non corrigés NE DOIVENT pas être modifiés.
-- **FR-022**: La réponse et la résolution suivent la politique d'échec de 011 (trois tentatives). L'échec ne bloque pas la correction en cours. Si la réponse ou la résolution d'un fil échoue après trois tentatives au push d'un dev, Swarmify DOIT écrire l'échec dans le rapport et ouvrir une décision à l'orchestrateur (continuer ou arrêter) qui nomme le fil concerné ; si la décision est impossible, une alerte de blocage nomme le fil. Le choix « arrêter » fait passer la correction à `arrêtée` avec une alerte de blocage, sans relancer l'orchestrateur ; cet identifiant (`arreter`) est réservé aux décisions ouvertes par Swarmify, un dev ne peut pas le proposer dans son bloc `decision`. Le choix « continuer » relance l'orchestrateur, qui mène la correction à son terme. Au merge, l'échec crée une alerte de blocage.
+- **FR-021**: Après qu'un dev a poussé un commit et que Swarmify a vérifié qu'il est sur la PR, Swarmify DOIT répondre dans le fil de chaque commentaire publié pour un constat corrigé par ce commit : la réponse est celle du dev, préfixée par « [dev: <agent>] », avec « Corrigé : … » en repli. Ce fil NE DOIT PAS être résolu à ce moment. Après la revue de contrôle, Swarmify DOIT résoudre les fils des constats que le reviewer de contrôle a marqués corrigés dans `fils.json`. Les fils des constats non corrigés NE DOIVENT pas être modifiés, et un fil déjà résolu ne l'est plus une seconde fois.
+- **FR-022**: La réponse et la résolution suivent la politique d'échec de 011 (trois tentatives). L'échec ne bloque pas la correction en cours. Si la réponse d'un fil échoue après trois tentatives au push d'un dev, ou si la résolution d'un fil validé échoue après trois tentatives après le contrôle, Swarmify DOIT écrire l'échec dans le rapport et ouvrir une décision à l'orchestrateur (continuer ou arrêter) qui nomme le fil concerné ; si la décision est impossible, une alerte de blocage nomme le fil. Le choix « arrêter » fait passer la correction à `arrêtée` avec une alerte de blocage, sans relancer l'orchestrateur ; cet identifiant (`arreter`) est réservé aux décisions ouvertes par Swarmify, un dev ne peut pas le proposer dans son bloc `decision`. Le choix « continuer » relance l'orchestrateur, qui mène la correction à son terme. La résolution d'un fil validé n'attend pas la fusion : une fusion refusée laisse ces fils résolus, et le rapport le dit. Au merge, l'échec crée une alerte de blocage.
 
 **Rapport et alertes**
 
@@ -217,7 +218,7 @@ Dès qu'un dev a poussé un commit vérifié sur la PR, Swarmify répond dans le
 - **SC-003**: Sur une PR de test sans zone sensible, avec des tests et un constat bloquant, la correction se termine par un merge sans aucune action de l'utilisateur.
 - **SC-004**: Zéro force-push sur la branche de la PR.
 - **SC-005**: Un cycle de correction n'utilise jamais plus de 4 agents actifs en même temps, Architecte compris, orchestrateur non compté.
-- **SC-006**: Chaque constat corrigé a un fil répondu et résolu, ou un échec écrit dans le rapport.
+- **SC-006**: Chaque constat corrigé a un fil répondu au push et résolu après validation du contrôle, ou un échec écrit dans le rapport.
 
 ## Out of Scope
 

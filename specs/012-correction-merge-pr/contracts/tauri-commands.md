@@ -29,6 +29,10 @@ Toutes les commandes ont `workspaceId` et `reviewId` validés par `is_valid_work
 
 Un arrêt émet `correction://updated` avec `state: "arrêtée"` et `correction://alert` de type `blocage` (FR-025). L'alerte porte `reviewId`, car le frontend garde ses plans en attente par review.
 
+## Verdicts par fil
+
+Le reviewer de contrôle écrit `fils.json` dans le dossier de contrôle : `{ "fils": [{ "constatId", "corrige": bool, "motif" }] }`, un élément par constat qui a un fil publié. À l'enregistrement de l'issue de contrôle (`record_control_review_outcome`), Swarmify résout le fil de chaque constat `corrige: true` ; un fichier absent ou invalide ne résout rien (l'invalidité est écrite dans le rapport). Aucune commande n'est ajoutée.
+
 ## Compatibilité
 
 - `correction.json` porte `version: 1`. Une autre version est refusée à la lecture, comme `review.json` (`reviews.rs:440`).
