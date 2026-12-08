@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect } from "react";
-import { useBoardStore } from "../boardStore";
 import { listReviews, REVIEW_POLL_MS, toReportContent, type RawReport, type ReviewRecord } from "../persistence";
 import { readCorrection } from "../reviews/correction/correctionApi";
 import type { CorrectionRecord } from "../reviews/correction/types";
@@ -13,10 +12,9 @@ interface LoadedActions {
 }
 
 // Alimente le store du tableau de bord tant qu'il est ouvert. Rien ne tourne à l'import ni panneau fermé.
-export function useDashboardData(): void {
+export function useDashboardData(workspaceId: string): void {
   const open = useDashboardStore((s) => s.open);
   const setActions = useDashboardStore((s) => s.setActions);
-  const workspaceId = useBoardStore((s) => s.workspaceId);
 
   // Un changement d'espace de travail efface les actions et la sélection de l'espace précédent.
   useEffect(() => {

@@ -1457,6 +1457,70 @@ body,
 /* #E5483A sur le fond de carte est sous 4,5:1 pour du texte 9 px ; le libellé prend la variante claire, les formes gardent --danger. */
 .state-color-danger .card-state-label { color: #EE6A5D; }
 
+/* Tableau de bord : panneau latéral à droite du canvas, non modal (le canvas reste visible). */
+.dashboard-panel {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 20;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(380px, calc(100vw - 16px));
+  padding: 16px 18px;
+  border-radius: var(--r-panel);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+}
+
+.dashboard-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dashboard-panel__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.dashboard-panel__close {
+  padding: 2px 8px;
+  border: none;
+  border-radius: var(--r-card);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dashboard-panel__close:hover {
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+}
+
+.dashboard-panel__close:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.dashboard-panel__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* Bandeau de supervision (coin haut-droit du canvas). Le conteneur ne capte pas le pointeur ; seul le lien l'attrape. */
 .supervision-banner {
   display: flex;
