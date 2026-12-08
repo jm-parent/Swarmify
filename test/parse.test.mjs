@@ -37,6 +37,7 @@ test("parseIntStrict rejects non-integers", () => {
 test("parseIntStrict rejects empty, hex, exponent and unsafe integers", () => {
   assert.throws(() => parseIntStrict(""), TypeError);
   assert.throws(() => parseIntStrict("   "), TypeError);
+  assert.throws(() => parseIntStrict(" 12 "), TypeError);
   assert.throws(() => parseIntStrict("0x1F"), TypeError);
   assert.throws(() => parseIntStrict("1e3"), TypeError);
   assert.throws(() => parseIntStrict("9007199254740993"), TypeError);
