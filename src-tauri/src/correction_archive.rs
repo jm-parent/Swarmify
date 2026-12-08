@@ -21,3 +21,140 @@ pub(crate) fn resolve_archive_dir(
         _ => Ok(desktop_dir.join(DEFAULT_ARCHIVE_DIRNAME)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::archive_in;
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "swarmify-archive-{}-{n}-{name}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("création du dossier temporaire");
+            TempDir(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn build_review_dir(parent: &Path) -> PathBuf {
+        let source = parent.join("review-1");
+        fs::create_dir_all(source.join("sub")).expect("création du dossier de revue");
+        fs::write(source.join("review.json"), r#"{"review":true}"#).expect("écriture review.json");
+        fs::write(source.join("correction.json"), r#"{"correction":"corrige le bug"}"#)
+            .expect("écriture correction.json");
+        fs::write(source.join("sub").join("notes.txt"), "notes").expect("écriture notes.txt");
+        source
+    }
+
+    fn tree_sizes(root: &Path) -> BTreeMap<PathBuf, u64> {
+        fn walk(dir: &Path, base: &Path, out: &mut BTreeMap<PathBuf, u64>) {
+            for entry in fs::read_dir(dir).expect("lecture du dossier") {
+                let path = entry.expect("entrée de dossier").path();
+                if path.is_dir() {
+                    walk(&path, base, out);
+                } else {
+                    let size = fs::metadata(&path).expect("métadonnées du fichier").len();
+                    let relative = path.strip_prefix(base).expect("chemin relatif").to_path_buf();
+                    out.insert(relative, size);
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(root, root, &mut out);
+        out
+    }
+
+    #[test]
+    fn archive_in_deplace_le_dossier_entier() {
+        let tmp = TempDir::new("move");
+        let source = build_review_dir(tmp.path());
+        let archive_root = tmp.path().join("archive");
+        fs::create_dir_all(&archive_root).expect("création de la racine d'archive");
+        let sizes_before = tree_sizes(&source);
+
+        let target = archive_in(&source, &archive_root).expect("archive_in doit réussir");
+
+        assert!(!source.exists(), "la source doit avoir disparu");
+        assert!(target.is_dir(), "la cible doit exister");
+        assert_eq!(tree_sizes(&target), sizes_before);
+    }
+
+    #[test]
+    fn archive_in_refuse_une_cible_existante_sans_la_modifier() {
+        let tmp = TempDir::new("exists");
+        let source = build_review_dir(tmp.path());
+        let archive_root = tmp.path().join("archive");
+        let target = archive_root.join("review-1");
+        fs::create_dir_all(&target).expect("création de la cible existante");
+        fs::write(target.join("sentinelle.txt"), "garde").expect("écriture de la sentinelle");
+        let sizes_before = tree_sizes(&source);
+
+        assert!(archive_in(&source, &archive_root).is_err());
+
+        assert_eq!(tree_sizes(&source), sizes_before, "la source doit rester intacte");
+        let entries: Vec<_> = fs::read_dir(&target)
+            .expect("lecture de la cible")
+            .map(|e| e.expect("entrée de cible").file_name())
+            .collect();
+        assert_eq!(entries, vec!["sentinelle.txt"]);
+        assert_eq!(
+            fs::read_to_string(target.join("sentinelle.txt")).expect("lecture de la sentinelle"),
+            "garde"
+        );
+    }
+
+    #[test]
+    fn archive_in_echec_de_copie_laisse_la_source_intacte() {
+        // Racine d'archive qui est un fichier : create_dir de la cible échoue avant toute copie.
+        let tmp = TempDir::new("copy-fail");
+        let source = build_review_dir(tmp.path());
+        let archive_root = tmp.path().join("archive-is-a-file");
+        fs::write(&archive_root, "pas un dossier").expect("écriture de la racine factice");
+        let sizes_before = tree_sizes(&source);
+
+        assert!(archive_in(&source, &archive_root).is_err());
+
+        assert_eq!(tree_sizes(&source), sizes_before, "la source doit rester intacte");
+        assert!(!archive_root.join("review-1").exists(), "aucune cible ne doit être créée");
+        assert_eq!(
+            fs::read_to_string(&archive_root).expect("lecture de la racine factice"),
+            "pas un dossier"
+        );
+    }
+
+    #[test]
+    fn archive_in_garde_le_nom_du_dossier_source() {
+        let tmp = TempDir::new("name");
+        let source = build_review_dir(tmp.path());
+        let archive_root = tmp.path().join("archive");
+        fs::create_dir_all(&archive_root).expect("création de la racine d'archive");
+
+        let target = archive_in(&source, &archive_root).expect("archive_in doit réussir");
+
+        assert_eq!(
+            target,
+            archive_root.join(source.file_name().expect("nom du dossier source"))
+        );
+    }
+}
