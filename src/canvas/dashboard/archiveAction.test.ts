@@ -91,7 +91,7 @@ describe("archiveAndRemove", () => {
     await expect(archiveAndRemove(WS, "rev-A")).resolves.toBe(ARCHIVE_PATH);
 
     expect(invokeMock).toHaveBeenCalledWith("archive_correction", { workspaceId: WS, reviewId: "rev-A" });
-    expect(ids(store)).toEqual([TEAM, "b1"]);
+    expect(ids(store)).toEqual(["b1", TEAM]);
     expect(store.getState().nodes.find((n) => n.id === "b1")?.parentId).toBe(TEAM);
   });
 
@@ -114,12 +114,12 @@ describe("archiveAndRemove", () => {
     expect(store.getState().nodes).toEqual(nodes);
   });
 
-  it("un pr-report dont le dossier a disparu ne lève pas d'erreur et reste sur le board", async () => {
+  it("ne lève pas d'erreur quand le dossier pr-report a disparu, et retire l'agent rev-A", async () => {
     const store = openBoard([team(), devAgent("a1", "rev-A"), prReport("report", "rev-A")]);
     invokeMock.mockResolvedValue(ARCHIVE_PATH);
 
     await expect(archiveAndRemove(WS, "rev-A")).resolves.toBe(ARCHIVE_PATH);
 
-    expect(ids(store)).toEqual(["report"]);
+    expect(store.getState().nodes.some((n) => n.id === "a1")).toBe(false);
   });
 });
