@@ -65,6 +65,11 @@ Date : 2026-12-08. Entrée : [spec.md](./spec.md). Décisions utilisateur tranch
 - Fin : `CorrectionRecord.updatedAt` quand l'action est terminée. Pour une review sans correction, aucune heure de fin identifiée. Afficher « — ».
 - **À vérifier** : si une fin de review doit être persistée. Aujourd'hui non trouvée.
 
+## 11. Maquette retenue : panneau latéral en liste (FR-001, FR-005, FR-008, FR-009) : décision utilisateur
+
+- **Decision** : option A de la maquette. Panneau latéral à droite du canvas. Actions en cours en tête, historique en dessous, filtres par état et par dépôt en haut, détail dépliable (constats, cycles, fils). Les erreurs sont affichées dans la ligne, pas seulement dans le détail.
+- **Rejeté** : option B (colonnes par étape, défilement horizontal gênant pour l'historique long) et option C (regroupement par PR, réservé à un écran dédié). La timeline de l'option C peut être reprise dans le détail.
+
 ## Points restant ouverts pour l'implémentation
 
 - Forme de `read_review_thread_counts` (voir 3).
