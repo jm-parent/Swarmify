@@ -50,6 +50,13 @@ describe("buildDashboardActions", () => {
     expect(actionFor(correction({ state: "terminée", updatedAt: 2000 })).status).toBe("terminée");
   });
 
+  it("affiche en attente de démarrage pour une correction en cours sans tâche lancée", () => {
+    const action = actionFor(correction({ state: "en cours", tasks: [] }));
+
+    expect(action.status).toBe("en cours");
+    expect(action.step).toBe("En attente de démarrage");
+  });
+
   it("affiche en cours quand la correction attend une décision ouverte", () => {
     expect(actionFor(correction({ state: "alerte" })).status).toBe("en cours");
   });

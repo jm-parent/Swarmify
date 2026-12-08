@@ -131,6 +131,7 @@ export function ActionDetail({ action }: { action: DashboardAction }) {
 
       <section className="dashboard-action-detail__section">
         <h4 className="dashboard-action-detail__heading">Calendrier</h4>
+        <p className="dashboard-action-detail__meta">Étape : {action.step}</p>
         <p className="dashboard-action-detail__meta">Démarrée {formatDateHeure(action.startedAt)}</p>
         {action.endedAt !== undefined && (
           <p className="dashboard-action-detail__meta">Fin {formatDateHeure(action.endedAt)}</p>

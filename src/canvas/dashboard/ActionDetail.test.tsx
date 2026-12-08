@@ -160,6 +160,12 @@ describe("ActionDetail", () => {
     expect(lignes).toContain("Durée 600 s");
   });
 
+  it("affiche l'étape courante de l'action", () => {
+    const container = render({ ...ACTION, step: "En attente de démarrage" });
+
+    expect(calendrierLignes(container)).toContain("Étape : En attente de démarrage");
+  });
+
   it("affiche « Durée — » sans ligne de fin pour une action en cours", () => {
     const container = render(ACTION);
 

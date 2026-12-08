@@ -134,9 +134,12 @@ function correctionStage(record: CorrectionRecord, reviewError: string | undefin
     case "en attente":
       return { kind: "correction", status: "en attente", step: "En attente de démarrage" };
     case "en cours":
-      return enControle(record)
-        ? { kind: "controle", status: "en cours", step: "Contrôle en cours" }
-        : { kind: "correction", status: "en cours", step: "Correction par le dev en cours" };
+      if (enControle(record)) return { kind: "controle", status: "en cours", step: "Contrôle en cours" };
+      return {
+        kind: "correction",
+        status: "en cours",
+        step: record.tasks.length === 0 ? "En attente de démarrage" : "Correction par le dev en cours",
+      };
     case "alerte":
       return { kind: enControle(record) ? "controle" : "correction", status: "en cours", step: "Décision ouverte, à traiter" };
     case "arrêtée":
