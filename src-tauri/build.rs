@@ -67,6 +67,9 @@ fn main() {
             "answer_decision",
             "report_correction_dispatch",
             "report_dev_dispatch_refusal",
+            "archive_correction",
+            "get_archive_dir",
+            "set_archive_dir",
         ])),
     )
     .expect("échec de la génération des permissions Tauri");
