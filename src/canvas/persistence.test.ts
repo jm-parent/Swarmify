@@ -190,6 +190,7 @@ describe("persistence", () => {
         groupId: "g1",
         report: { kind: "text", raw: "# Rapport" },
       });
+      expect(nodes?.some((n) => n.type === "pr-progress")).toBe(false);
       expect(invoke).toHaveBeenCalledWith("read_review_report", { workspaceId: "ws-review", reviewId: "rev-1" });
     });
 
