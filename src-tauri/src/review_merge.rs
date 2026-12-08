@@ -760,7 +760,8 @@ fn open_thread(
 }
 
 /// Pour chaque fil ouvert : recherche, réponse, puis résolution (FR-021). Un fil déjà résolu est ignoré :
-/// sa réponse a été posée au push du dev. Un fil en échec n'arrête pas les autres. Renvoie un échec par fil en panne (FR-022).
+/// sa réponse a été posée au push du dev. Une réponse déjà présente dans le fil n'est pas reposée (reprise après un échec de résolution).
+/// Un fil en échec n'arrête pas les autres. Renvoie un échec par fil en panne (FR-022).
 pub fn reply_and_resolve_threads(
     targets: &[ThreadTarget],
     lookup: impl Fn(&ThreadTarget) -> Result<Option<ReviewThread>, String>,
@@ -778,10 +779,13 @@ pub fn reply_and_resolve_threads(
                 continue;
             }
         };
-        if let Err(reason) = with_three_attempts(|| reply(&target.comment_id, &target.reply), &pause)
-        {
-            failures.push(target.failure(ThreadStep::Reply, reason));
-            continue;
+        if !thread.bodies.contains(&target.reply) {
+            if let Err(reason) =
+                with_three_attempts(|| reply(&target.comment_id, &target.reply), &pause)
+            {
+                failures.push(target.failure(ThreadStep::Reply, reason));
+                continue;
+            }
         }
         if let Err(reason) = with_three_attempts(|| resolve(&thread.id), &pause) {
             failures.push(target.failure(ThreadStep::Resolve, reason));
@@ -800,13 +804,16 @@ pub fn reply_threads(
 ) -> Vec<ThreadFailure> {
     let mut failures = Vec::new();
     for target in targets {
-        match open_thread(target, &lookup) {
-            Ok(Some(_)) => {}
+        let thread = match open_thread(target, &lookup) {
+            Ok(Some(thread)) => thread,
             Ok(None) => continue,
             Err(failure) => {
                 failures.push(failure);
                 continue;
             }
+        };
+        if thread.bodies.contains(&target.reply) {
+            continue;
         }
         if let Err(reason) = with_three_attempts(|| reply(&target.comment_id, &target.reply), &pause)
         {
@@ -1630,6 +1637,7 @@ deleted file mode 100644\n\
         ReviewThread {
             id: id.to_string(),
             resolved,
+            bodies: Vec::new(),
         }
     }
 
@@ -1733,6 +1741,35 @@ deleted file mode 100644\n\
             posted.into_inner(),
             vec!["Ajout de la vérification de borne.".to_string()]
         );
+    }
+
+    #[test]
+    fn a_reply_already_in_an_open_thread_is_not_posted_again() {
+        let log = RefCell::new(Vec::new());
+        let mut rejected = target("c1", "101");
+        rejected.reply = "Écarté : hors périmètre".to_string();
+        let open_with_reply = ReviewThread {
+            id: "T1".to_string(),
+            resolved: false,
+            bodies: vec!["Écarté : hors périmètre".to_string()],
+        };
+
+        let failures = reply_and_resolve_threads(
+            &[rejected],
+            |_| Ok(Some(open_with_reply.clone())),
+            |comment, _| {
+                log.borrow_mut().push(format!("reply {comment}"));
+                Ok(())
+            },
+            |id| {
+                log.borrow_mut().push(format!("resolve {id}"));
+                Ok(())
+            },
+            |_| {},
+        );
+
+        assert!(failures.is_empty());
+        assert_eq!(log.into_inner(), vec!["resolve T1"]);
     }
 
     #[test]

@@ -1198,14 +1198,15 @@ pub fn reject_review_comment(
     reject_in(&locks, &review_id, &dir, &known_reviewers, &id)
 }
 
-/// Fil de revue GitHub : id GraphQL et état de résolution (spec 012, U19).
+/// Fil de revue GitHub : id GraphQL, état de résolution et corps des 100 premiers commentaires (spec 012, U19).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReviewThread {
     pub(crate) id: String,
     pub(crate) resolved: bool,
+    pub(crate) bodies: Vec<String>,
 }
 
-const REVIEW_THREADS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String){ repository(owner:$owner,name:$name){ pullRequest(number:$number){ reviewThreads(first:100, after:$after){ pageInfo{hasNextPage endCursor} nodes{ id isResolved comments(first:1){ totalCount nodes{ fullDatabaseId } } } } } } }";
+const REVIEW_THREADS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String){ repository(owner:$owner,name:$name){ pullRequest(number:$number){ reviewThreads(first:100, after:$after){ pageInfo{hasNextPage endCursor} nodes{ id isResolved comments(first:100){ totalCount nodes{ fullDatabaseId body } } } } } } }";
 
 const RESOLVE_THREAD_MUTATION: &str = "mutation($id:ID!){ resolveReviewThread(input:{threadId:$id}){ thread{ id isResolved } } }";
 
@@ -1237,7 +1238,13 @@ fn find_review_thread_with(
             if id_matches(&node["comments"]["nodes"][0]["fullDatabaseId"], comment_id) {
                 let id = node["id"].as_str().ok_or("fil sans id")?.to_string();
                 let resolved = node["isResolved"].as_bool().unwrap_or(false);
-                return Ok(Some(ReviewThread { id, resolved }));
+                let bodies = node["comments"]["nodes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|comment| comment["body"].as_str().map(str::to_string))
+                    .collect();
+                return Ok(Some(ReviewThread { id, resolved, bodies }));
             }
         }
         let page = &threads["pageInfo"];
@@ -2664,7 +2671,7 @@ diff --git "a/x y.rs" "b/x y.rs"
                     serde_json::json!({
                         "pageInfo": {"hasNextPage": false, "endCursor": null},
                         "nodes": [{"id": "T2", "isResolved": true,
-                            "comments": {"nodes": [{"fullDatabaseId": "42"}]}}]
+                            "comments": {"nodes": [{"fullDatabaseId": "42", "body": "Écarté : doublon"}]}}]
                     })
                 }
             };
@@ -2676,6 +2683,7 @@ diff --git "a/x y.rs" "b/x y.rs"
             Ok(Some(super::ReviewThread {
                 id: "T2".into(),
                 resolved: true,
+                bodies: vec!["Écarté : doublon".into()],
             }))
         );
         assert_eq!(calls.get(), 2);
