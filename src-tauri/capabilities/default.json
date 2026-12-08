@@ -53,6 +53,7 @@
     "allow-check-review-target",
     "allow-publish-review-comment",
     "allow-publish-review-comments-auto",
+    "allow-publish-review-comments-now",
     "allow-reject-review-comment",
     "allow-start-correction",
     "allow-read-correction",
