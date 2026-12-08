@@ -50,6 +50,20 @@ describe("buildDashboardActions", () => {
     expect(actionFor(correction({ state: "terminée", updatedAt: 2000 })).status).toBe("terminée");
   });
 
+  it("affiche PR fermée pour une action non terminée dont la PR est fermée, et garde terminée sinon", () => {
+    const fermee = () => true;
+    const [enCours] = buildDashboardActions([review(1000)], new Map([["rev-1", correction({ state: "en cours" })]]), 10_000, fermee);
+    const [terminee] = buildDashboardActions(
+      [review(1000)],
+      new Map([["rev-1", correction({ state: "terminée", updatedAt: 2000 })]]),
+      10_000,
+      fermee,
+    );
+
+    expect(enCours.status).toBe("PR fermée");
+    expect(terminee.status).toBe("terminée");
+  });
+
   it("affiche en attente de démarrage pour une correction en cours sans tâche lancée", () => {
     const action = actionFor(correction({ state: "en cours", tasks: [] }));
 

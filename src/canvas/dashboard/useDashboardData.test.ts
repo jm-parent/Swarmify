@@ -33,6 +33,8 @@ const PREVIOUS: ThreadProgress = {
 
 let root: Root | undefined;
 let container: HTMLElement | undefined;
+// Correction renvoyée par read_correction : nulle (review non lancée) sauf dans les tests qui en ont besoin.
+let storedCorrection: unknown = null;
 
 function Probe({ workspaceId }: { workspaceId: string }): null {
   useDashboardData(workspaceId);
@@ -40,18 +42,24 @@ function Probe({ workspaceId }: { workspaceId: string }): null {
 }
 
 // Simule le serveur : la liste des reviews sélectionne l'action au premier appel quand selectOnList est vrai.
-function mockBackend(readThreads: () => Promise<unknown>, selectOnList: boolean): void {
+function mockBackend(
+  readThreads: () => Promise<unknown>,
+  selectOnList: boolean,
+  readPrStates: () => Promise<unknown> = async () => [],
+): void {
   invokeMock.mockImplementation(async (command: string) => {
     switch (command) {
       case "list_review_reports":
         if (selectOnList) useDashboardStore.getState().select(REVIEW.reviewId);
         return [REVIEW];
       case "read_correction":
-        return null;
+        return storedCorrection;
       case "read_review_report":
         return { report: { kind: "missing" } };
       case "read_review_thread_counts":
         return readThreads();
+      case "read_pr_states":
+        return readPrStates();
       default:
         throw new Error(`commande inattendue : ${command}`);
     }
@@ -94,6 +102,7 @@ beforeAll(() => {
 beforeEach(() => {
   invokeMock.mockReset();
   useDashboardStore.setState({ open: true, selectedKey: null, actions: [], threads: {} });
+  storedCorrection = null;
 });
 
 afterEach(() => {
@@ -207,5 +216,36 @@ describe("useDashboardData : fils de discussion", () => {
     });
 
     expect(useDashboardStore.getState().threads).toEqual({});
+  });
+});
+
+describe("useDashboardData : état des PR", () => {
+  it("affiche PR fermée pour une action non terminée dont la PR est fermée", async () => {
+    vi.useFakeTimers();
+    storedCorrection = {
+      version: 1,
+      reviewId: "rev-1",
+      headSha: "abc123",
+      state: "en cours",
+      cycles: 0,
+      triage: [],
+      tasks: [],
+      rejected: [],
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    mockBackend(
+      async () => ({ comments: 0, replies: 0, resolved: 0 }),
+      false,
+      async () => [{ pr: REVIEW.prRef, state: "CLOSED" }],
+    );
+
+    await mountWithFakeTimers();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS);
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith("read_pr_states", { prs: [REVIEW.prRef] });
+    expect(useDashboardStore.getState().actions[0].status).toBe("PR fermée");
   });
 });

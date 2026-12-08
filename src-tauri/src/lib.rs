@@ -84,6 +84,7 @@ pub fn run() {
             review_comments::publish_review_comments_now,
             review_comments::reject_review_comment,
             review_comments::check_review_target,
+            review_comments::read_pr_states,
             review_correction::start_correction,
             review_correction::dispatch_dev_plan,
             review_correction::dev_plan_ready,

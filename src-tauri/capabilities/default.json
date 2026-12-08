@@ -51,6 +51,7 @@
     "allow-check-review-worktree",
     "allow-read-review-comments",
     "allow-check-review-target",
+    "allow-read-pr-states",
     "allow-publish-review-comment",
     "allow-publish-review-comments-auto",
     "allow-publish-review-comments-now",

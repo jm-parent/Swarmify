@@ -103,7 +103,7 @@ export function buildDashboardActions(
     const entry = corrections.get(review.reviewId);
     const record = entry === undefined || entry === "illisible" ? undefined : entry;
     const stage = stageOf(review, entry);
-    const status = isPrClosed(review.prRef) ? "PR fermée" : stage.status;
+    const status = isPrClosed(review.prRef) && stage.status !== "terminée" ? "PR fermée" : stage.status;
     const endedAt = status === "terminée" ? record?.updatedAt : undefined;
     const constats: Record<ConstatSeverity, number> = { bloquant: 0, majeur: 0, mineur: 0, information: 0 };
     for (const constat of record?.triage ?? []) constats[constat.severity ?? "information"] += 1;

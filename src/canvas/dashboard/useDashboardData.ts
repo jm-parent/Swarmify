@@ -5,6 +5,7 @@ import { readCorrection } from "../reviews/correction/correctionApi";
 import type { CorrectionRecord } from "../reviews/correction/types";
 import { buildDashboardActions, toThreadProgress, type DashboardAction } from "./actionModel";
 import { useDashboardStore } from "./dashboardStore";
+import type { PrRef } from "../types";
 
 interface LoadedActions {
   actions: DashboardAction[];
@@ -17,7 +18,12 @@ interface ReviewThreadCounts {
   resolved: number;
 }
 
-// Chaque action avec PR fait un appel gh par relecture des fils : la cadence reste plus lente que la liste.
+interface PrStateEntry {
+  pr: PrRef;
+  state: string;
+}
+
+// Chaque action avec PR fait un appel gh pour ses fils et un pour l'état de sa PR : la cadence reste plus lente que la liste.
 const THREADS_POLL_MS = 10_000;
 
 // Alimente le store du tableau de bord tant qu'il est ouvert. Rien ne tourne à l'import ni panneau fermé.
@@ -42,10 +48,13 @@ export function useDashboardData(workspaceId: string): void {
     const threadErrorKeys = new Set<string>();
     // Le premier tick lit les fils tout de suite ; les suivants attendent THREADS_POLL_MS.
     let lastThreadsAt = 0;
+    // Clés `owner/repo#n` des PR fermées sans fusion, mises à jour à la cadence lente.
+    const closedPrs = new Set<string>();
+    const prStatesInFlight = { current: false };
 
     const refresh = async () => {
       try {
-        const loaded = await loadActions(workspaceId, availableReports);
+        const loaded = await loadActions(workspaceId, availableReports, (prRef) => closedPrs.has(prKey(prRef)));
         if (stopped) return;
         availableReports = loaded.availableReports;
         setActions(loaded.actions);
@@ -54,7 +63,9 @@ export function useDashboardData(workspaceId: string): void {
       }
       if (!stopped && Date.now() - lastThreadsAt >= THREADS_POLL_MS) {
         lastThreadsAt = Date.now();
-        refreshThreads(workspaceId, useDashboardStore.getState().actions, threadErrorKeys, threadsInFlight.current, () => stopped);
+        const { actions } = useDashboardStore.getState();
+        refreshThreads(workspaceId, actions, threadErrorKeys, threadsInFlight.current, () => stopped);
+        refreshPrStates(actions, closedPrs, prStatesInFlight, () => stopped);
       }
       if (!stopped) timer = setTimeout(refresh, REVIEW_POLL_MS);
     };
@@ -96,7 +107,60 @@ function refreshThreads(
   }
 }
 
-async function loadActions(workspaceId: string, knownAvailable: ReadonlySet<string>): Promise<LoadedActions> {
+function prKey({ owner, repo, number }: PrRef): string {
+  return `${owner}/${repo}#${number}`;
+}
+
+// Lit l'état de chaque PR des actions sans l'attendre. Une PR absente du résultat (erreur gh) garde son état précédent.
+function refreshPrStates(
+  actions: readonly DashboardAction[],
+  closed: Set<string>,
+  inFlight: { current: boolean },
+  isStopped: () => boolean,
+): void {
+  if (inFlight.current) return;
+  const prs = uniquePrs(actions);
+  if (prs.length === 0) {
+    closed.clear();
+    return;
+  }
+  inFlight.current = true;
+  invoke<PrStateEntry[]>("read_pr_states", { prs })
+    .then((entries) => {
+      if (isStopped()) return;
+      applyPrStates(closed, prs, entries);
+    })
+    .catch((err: unknown) => {
+      console.error("Lecture de l'état des PR impossible :", err);
+    })
+    .finally(() => {
+      inFlight.current = false;
+    });
+}
+
+function uniquePrs(actions: readonly DashboardAction[]): PrRef[] {
+  const byKey = new Map<string, PrRef>();
+  for (const { prRef } of actions) byKey.set(prKey(prRef), prRef);
+  return [...byKey.values()];
+}
+
+// Une PR fusionnée n'est jamais tenue pour fermée ; une PR qui n'est plus affichée est oubliée.
+function applyPrStates(closed: Set<string>, queried: readonly PrRef[], entries: readonly PrStateEntry[]): void {
+  const queriedKeys = new Set(queried.map(prKey));
+  for (const key of closed) {
+    if (!queriedKeys.has(key)) closed.delete(key);
+  }
+  for (const { pr, state } of entries) {
+    if (state === "CLOSED") closed.add(prKey(pr));
+    else closed.delete(prKey(pr));
+  }
+}
+
+async function loadActions(
+  workspaceId: string,
+  knownAvailable: ReadonlySet<string>,
+  isPrClosed: (prRef: PrRef) => boolean,
+): Promise<LoadedActions> {
   const reviews: ReviewRecord[] = await listReviews(workspaceId);
   const [corrections, availability] = await Promise.all([
     readCorrections(workspaceId, reviews),
@@ -108,8 +172,7 @@ async function loadActions(workspaceId: string, knownAvailable: ReadonlySet<stri
     ),
   ]);
   const availableReports = new Set(availability.filter(([, available]) => available).map(([reviewId]) => reviewId));
-  // Aucune donnée de l'app ne porte l'état de la PR : aucune n'est tenue pour fermée. Une PR fusionnée ne doit jamais l'être (seule une PR fermée sans fusion compte).
-  const actions = buildDashboardActions(reviews, corrections, Date.now(), () => false, availableReports);
+  const actions = buildDashboardActions(reviews, corrections, Date.now(), isPrClosed, availableReports);
   return { actions, availableReports };
 }
 
