@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::github::{CREATE_NO_WINDOW, is_valid_name, run_gh};
 use crate::hooks::{now_ms, write_atomic};
 use crate::review_comments::{
-    ProposalState, control_reviewed_commit, read_publications, review_thread_counts,
+    Proposal, ProposalState, control_reviewed_commit, read_publications, review_thread_counts,
     validated_proposals, write_control_publication_source, ReviewThreadCounts,
 };
 use crate::review_dispatch::{
@@ -1938,6 +1938,8 @@ fn record_task_result_with(
     with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
         let mut record = read_correction_in(dir)?
             .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        let published = validated_proposals(dir).unwrap_or_default();
+        fill_published_comment_ids(&mut record.triage, &published);
         apply_task_result(&mut record, result, now_ms())?;
         let nothing_running = !record.tasks.iter().any(|task| task.state == TaskState::Running);
         if cycle_finished(&record) {
@@ -2038,7 +2040,10 @@ fn reply_task_threads_in(
     let Some(task) = record.tasks.iter().find(|task| task.id == result.task_id) else {
         return Ok(());
     };
-    let failures = reply_task_threads(&pr, &record.triage, &task.constat_ids, &task.agent);
+    let mut triage = record.triage.clone();
+    let published = validated_proposals(dir).unwrap_or_default();
+    fill_published_comment_ids(&mut triage, &published);
+    let failures = reply_task_threads(&pr, &triage, &task.constat_ids, &task.agent);
     if failures.is_empty() {
         return Ok(());
     }
@@ -3017,10 +3022,7 @@ fn complete_merged_record(
     let thread_alertes: Vec<Alerte> = if pushed {
         let published = validated_proposals(dir).unwrap_or_default();
         let mut failures = fill_comment_ids(&mut record.triage, |id| {
-            published
-                .iter()
-                .find(|proposal| proposal.id == id)
-                .and_then(|proposal| proposal.comment_id.clone())
+            published_comment_id(&published, id)
         });
         failures.extend(resolve_corrected_threads(pr, &record.triage, &record.rejected));
         failures
@@ -3063,6 +3065,19 @@ fn fill_comment_ids(
         }
     }
     failures
+}
+
+/// Renseigne les `comment_id` manquants depuis les publications déjà faites : la réponse du dev et la revue de contrôle
+/// doivent trouver le fil avant la fusion. Un échec n'est pas remonté ici, la fusion le signale (`complete_merged_record`).
+fn fill_published_comment_ids(triage: &mut [Constat], published: &[Proposal]) {
+    fill_comment_ids(triage, |id| published_comment_id(published, id));
+}
+
+fn published_comment_id(published: &[Proposal], constat_id: &str) -> Option<String> {
+    published
+        .iter()
+        .find(|proposal| proposal.id == constat_id)
+        .and_then(|proposal| proposal.comment_id.clone())
 }
 
 /// Alerte `blocage` d'un fil resté ouvert (FR-022) : fusion, ou décision impossible au push.
@@ -4211,6 +4226,29 @@ pub async fn record_task_result(
             emit_alert: &emit_alert,
         };
         let result = checked_task_result(result, |sha| verify_task_commit_pushed(&dir, &root, sha));
+        let current = read_correction_in(&dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        // Répondre avant `record_task_result_with` : son `finish_cycle` lance la revue de contrôle, qui doit voir les réponses.
+        let accepted = result.state == TaskState::Done
+            && current
+                .tasks
+                .iter()
+                .any(|task| task.id == result.task_id && task.state == TaskState::Running);
+        if accepted {
+            log_emit_failure(
+                "résolution des fils",
+                reply_task_threads_in(
+                    &dir,
+                    &workspace_id,
+                    &review_id,
+                    &locks,
+                    &result,
+                    &current,
+                    |record| emit_correction_updated(&app, record),
+                    &emit_alert,
+                ),
+            );
+        }
         let record = record_task_result_with(
             &dir,
             &workspace_id,
@@ -4220,21 +4258,6 @@ pub async fn record_task_result(
             &hooks,
             |record| emit_correction_updated(&app, record),
         )?;
-        if result.state == TaskState::Done {
-            log_emit_failure(
-                "résolution des fils",
-                reply_task_threads_in(
-                    &dir,
-                    &workspace_id,
-                    &review_id,
-                    &locks,
-                    &result,
-                    &record,
-                    |record| emit_correction_updated(&app, record),
-                    &emit_alert,
-                ),
-            );
-        }
         Ok(record)
     })
     .await
@@ -8595,6 +8618,46 @@ mod tests {
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].constat_id, "b");
         assert_eq!(failures[0].step, crate::review_merge::ThreadStep::Lookup);
+    }
+
+    #[test]
+    fn fill_published_comment_ids_gives_fixed_constats_the_thread_the_reply_needs() {
+        let constat = |id: &str, status| Constat {
+            id: id.into(),
+            severity: Some(Severity::Majeur),
+            path: "src/a.mjs".into(),
+            line: 3,
+            comment_id: None,
+            status,
+            reponse: Some("Ajout de la borne.".into()),
+            duplicate_comment_ids: Vec::new(),
+        };
+        let proposal = |id: &str, comment_id: Option<&str>| crate::review_comments::Proposal {
+            id: id.into(),
+            reviewer: "correctness".into(),
+            path: "src/a.mjs".into(),
+            line: 3,
+            body: "Corps".into(),
+            placement: crate::review_comments::Placement::Inline,
+            state: crate::review_comments::ProposalState::Published,
+            reason: None,
+            link: None,
+            reviewed_commit: "c0ffee".into(),
+            severity: Some(Severity::Majeur),
+            comment_id: comment_id.map(str::to_string),
+        };
+        let mut triage = vec![
+            constat("a", ConstatStatus::Fixed),
+            constat("b", ConstatStatus::Rejected),
+        ];
+        let published = vec![proposal("a", Some("11")), proposal("b", None)];
+
+        super::fill_published_comment_ids(&mut triage, &published);
+
+        assert_eq!(triage[0].comment_id.as_deref(), Some("11"));
+        assert_eq!(triage[1].comment_id, None);
+        let targets = crate::review_merge::task_thread_targets(&triage, &["a".to_string()], "dev");
+        assert_eq!(targets.len(), 1);
     }
 
     #[test]
