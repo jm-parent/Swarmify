@@ -230,8 +230,28 @@ pub struct CorrectionRecord {
     /// Relance issue d'une décision : elle poursuit le cycle interrompu au lieu d'en ouvrir un (FR-016).
     #[serde(default)]
     pub relance_decision: bool,
+    /// Résultat du merge ; absent tant que le merge n'a pas tourné.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_outcome: Option<MergeOutcome>,
     pub created_at: u64,
     pub updated_at: u64,
+}
+
+/// Résultat persisté du merge, miroir de `MergeDecision`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeOutcome {
+    pub result: MergeResult,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MergeResult {
+    Merged,
+    Refused,
+    Failed,
 }
 
 /// Revue de contrôle de la branche corrigée : lancée par le front avec l'équipe de revue 009.
@@ -305,6 +325,7 @@ impl CorrectionRecord {
             target_head: None,
             control_runs: 0,
             relance_decision: false,
+            merge_outcome: None,
             created_at: now,
             updated_at: now,
         }
@@ -9826,5 +9847,26 @@ mod tests {
         assert_eq!(stored.alertes.len(), 1);
         assert_eq!(stored.alertes[0].kind, AlerteKind::Blocage);
         assert_eq!(alerts.borrow().len(), 1);
+    }
+
+    #[test]
+    fn merge_outcome_is_optional_and_serialized_as_camel_case() {
+        let mut record = CorrectionRecord::new("rev-1", "sha-1", 1);
+        let legacy = serde_json::to_value(&record).unwrap();
+        assert!(legacy.get("mergeOutcome").is_none());
+        let parsed: CorrectionRecord = serde_json::from_value(legacy).unwrap();
+        assert_eq!(parsed.merge_outcome, None);
+
+        record.merge_outcome = Some(super::MergeOutcome {
+            result: super::MergeResult::Refused,
+            reason: Some("stop phrase".into()),
+        });
+        let value = serde_json::to_value(&record).unwrap();
+        assert_eq!(
+            value["mergeOutcome"],
+            serde_json::json!({ "result": "refused", "reason": "stop phrase" })
+        );
+        let back: CorrectionRecord = serde_json::from_value(value).unwrap();
+        assert_eq!(back.merge_outcome, record.merge_outcome);
     }
 }
