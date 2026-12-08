@@ -77,6 +77,41 @@ describe("ActionList : segment de fin dans l'historique", () => {
   });
 });
 
+describe("ActionList : mise à jour en direct", () => {
+  it("garde la sélection, le filtre et les lignes déjà montées quand les actions sont republiées", () => {
+    const premiere: DashboardAction = { ...BASE, status: "en cours", step: "Review en cours" };
+    const autre: DashboardAction = { ...premiere, key: "review-10", prRef: { ...BASE.prRef, number: 10 } };
+    useDashboardStore.setState({
+      actions: [premiere, autre],
+      selectedKey: "review-9",
+      filters: { status: "en cours", repo: "all", group: "all" },
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() => {
+        root.render(createElement(ActionList, { groupTitles: new Map() }));
+      });
+      const ligne = container.querySelector('li[data-key="review-9"]');
+
+      // Un tick de polling republie des objets neufs avec les mêmes clés.
+      act(() => {
+        useDashboardStore.getState().setActions([{ ...premiere }, { ...autre }]);
+      });
+
+      expect(useDashboardStore.getState().selectedKey).toBe("review-9");
+      expect(useDashboardStore.getState().filters.status).toBe("en cours");
+      expect(container.querySelector('li[data-key="review-9"] button')?.getAttribute("aria-pressed")).toBe("true");
+      expect(container.querySelector('li[data-key="review-9"]')).toBe(ligne);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+});
+
 describe("ActionList : filtres", () => {
   it("affiche la ligne « Aucune action ne correspond aux filtres. » quand les filtres actifs ne laissent rien", () => {
     useDashboardStore.setState({
