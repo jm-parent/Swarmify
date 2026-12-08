@@ -2,6 +2,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use tauri::{AppHandle, Manager};
+
+use crate::persistence::Db;
+use crate::review_correction::{correction_lock_key, with_pr_lock, CorrectionLocks, PR_LOCK_TIMEOUT};
+use crate::review_dispatch::path_str;
+use crate::reviews::review_dir;
+
 const ARCHIVE_DIR_KEY: &str = "archive_dir";
 const DEFAULT_ARCHIVE_DIRNAME: &str = "swarmify-archive";
 
@@ -114,6 +121,32 @@ fn entry_is_dir(entry: &fs::DirEntry, path: &Path) -> Result<bool, String> {
         .file_type()
         .map(|t| t.is_dir())
         .map_err(|e| format!("type de {} illisible : {e}", path.display()))
+}
+
+#[tauri::command]
+pub async fn archive_correction(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let key = correction_lock_key(&dir, &workspace_id, &review_id);
+        let locks = app.state::<CorrectionLocks>();
+        let db = app.state::<Db>();
+        let archived = with_pr_lock(&locks, &key, PR_LOCK_TIMEOUT, || -> Result<PathBuf, String> {
+            let desktop_dir = app.path().desktop_dir().map_err(|e| e.to_string())?;
+            let archive_root = {
+                let conn = db.0.lock().map_err(|e| e.to_string())?;
+                resolve_archive_dir(&conn, &desktop_dir)?
+            };
+            archive_in(&dir, &archive_root)
+        })??;
+        let absolute = std::path::absolute(&archived).map_err(|e| e.to_string())?;
+        Ok(path_str(&absolute)?.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[cfg(test)]

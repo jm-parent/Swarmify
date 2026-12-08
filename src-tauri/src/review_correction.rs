@@ -58,7 +58,7 @@ const INTERRUPTED_MESSAGE: &str =
 const CORRECTION_CONFIG_PATH: &str = ".swarmify/correction.json";
 const CORRECTION_VERSION: u32 = 1;
 /// Attente maximale d'une correction derrière celle qui tient le verrou de la PR (FR-033).
-const PR_LOCK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+pub(crate) const PR_LOCK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const PR_LOCK_POLL: Duration = Duration::from_millis(50);
 /// Nombre de cycles de correction par `headSha` (FR-032).
 const CYCLE_LIMIT: u32 = 2;
@@ -416,7 +416,7 @@ fn retry_with_pause<T>(
 pub struct CorrectionLocks(Mutex<HashMap<String, Arc<Mutex<()>>>>);
 
 // ponytail: lock entries are never evicted; one small entry per PR seen by this process.
-fn with_pr_lock<T>(
+pub(crate) fn with_pr_lock<T>(
     locks: &CorrectionLocks,
     key: &str,
     timeout: Duration,
@@ -1157,7 +1157,7 @@ fn read_pr_ref(dir: &Path) -> Option<PrRef> {
 
 /// Clé du verrou : l'identité de la PR (FR-033), pour que deux reviews d'une même PR partagent un verrou.
 /// Sans `prRef` lisible, la clé retombe sur la review.
-fn correction_lock_key(dir: &Path, workspace_id: &str, review_id: &str) -> String {
+pub(crate) fn correction_lock_key(dir: &Path, workspace_id: &str, review_id: &str) -> String {
     read_pr_ref(dir)
         .map(|pr| {
             format!(
