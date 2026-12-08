@@ -2022,6 +2022,19 @@ fn verify_task_commit_pushed(dir: &Path, workspace_root: &Path, sha: &str) -> Re
     }
 }
 
+/// Triage tel qu'il sera après le résultat de la tâche : les constats corrigés passent `corrigé`, ce qui ouvre leurs fils à la réponse.
+fn triage_after_task_result(
+    record: &CorrectionRecord,
+    result: &TaskResult,
+    published: &[Proposal],
+) -> Result<Vec<Constat>, String> {
+    let mut applied = record.clone();
+    apply_task_result(&mut applied, result, now_ms())?;
+    let mut triage = applied.triage;
+    fill_published_comment_ids(&mut triage, published);
+    Ok(triage)
+}
+
 /// Pose la réponse du dev dans les fils d'une tâche dès son push vérifié, sans les résoudre. Un fil qui échoue ne stoppe pas
 /// la correction : il reste ouvert, l'orchestrateur en est saisi par décision, et la revue de contrôle le reprend.
 fn reply_task_threads_in(
@@ -2040,9 +2053,8 @@ fn reply_task_threads_in(
     let Some(task) = record.tasks.iter().find(|task| task.id == result.task_id) else {
         return Ok(());
     };
-    let mut triage = record.triage.clone();
     let published = validated_proposals(dir).unwrap_or_default();
-    fill_published_comment_ids(&mut triage, &published);
+    let triage = triage_after_task_result(record, result, &published)?;
     let failures = reply_task_threads(&pr, &triage, &task.constat_ids, &task.agent);
     if failures.is_empty() {
         return Ok(());
@@ -4442,7 +4454,7 @@ mod tests {
         ControlReviewOutcome, ControlReviewStatus, ControlVerdict, DispatchAgent, DispatchOutcome,
         DEV_PLAN_FILE, DispatchKind, DispatchPlan,
         PrState, RETRY_DELAY_MS, TRIAGE_FILE, Tache, TaskState,
-        TaskResult, apply_task_result, base_correction_inputs, base_correction_settings,
+        TaskResult, apply_task_result, triage_after_task_result, base_correction_inputs, base_correction_settings,
         check_resume, clear_blocage_on_close,
         correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
         fils_a_verifier, read_validated_constats,
@@ -8658,6 +8670,39 @@ mod tests {
         assert_eq!(triage[1].comment_id, None);
         let targets = crate::review_merge::task_thread_targets(&triage, &["a".to_string()], "dev");
         assert_eq!(targets.len(), 1);
+    }
+
+    #[test]
+    fn the_dev_reply_targets_the_constats_the_result_has_just_fixed() {
+        let mut task = dev_task("t1", "dev-a", TaskState::Running);
+        task.constat_ids = vec!["a".into()];
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.tasks = vec![task];
+        record.triage = vec![Constat {
+            id: "a".into(),
+            severity: Some(Severity::Majeur),
+            path: "src/a.mjs".into(),
+            line: 3,
+            comment_id: Some("11".into()),
+            status: ConstatStatus::ToProcess,
+            reponse: None,
+            duplicate_comment_ids: Vec::new(),
+        }];
+        let result = TaskResult {
+            task_id: "t1".into(),
+            agent: "dev-a".into(),
+            state: TaskState::Done,
+            commit_sha: Some("c0ffee".into()),
+            motif: None,
+            reponse: Some("Ajout de la borne.".into()),
+        };
+
+        let triage = triage_after_task_result(&record, &result, &[]).unwrap();
+        let targets = crate::review_merge::task_thread_targets(&triage, &["a".to_string()], "dev-a");
+
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].comment_id, "11");
     }
 
     #[test]
