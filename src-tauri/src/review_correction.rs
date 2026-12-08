@@ -2481,8 +2481,8 @@ fn finish_cycle(
         log_emit_failure("correction", emit_updated(record));
         return Ok(());
     }
-    let head_sha = match last_task_commit(record) {
-        Ok(head_sha) => head_sha,
+    let head_sha = match git_stdout(&dir.join(CORRECTION_WORKTREE), &["rev-parse", "HEAD"]) {
+        Ok(head_sha) => head_sha.trim().to_string(),
         Err(err) => {
             return stop_control_review(
                 dir,
@@ -4462,7 +4462,7 @@ mod tests {
         control_review_id, correction_branch,
         complete_record, finish_merge, git_stdout, head_step, gate_head_step, checked_task_result, open_thread_alertes, GateStep,
         HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
-        cycle_folder, dev_agents_for, dev_dispatch_plan_with, import_control_constats, dev_plan_ready_in, ensure_cycle_briefs, parse_dev_plan, recycle_failed_constats, TriageOutcome,
+        cycle_folder, dev_agents_for, dev_dispatch_plan_with, finish_cycle, import_control_constats, dev_plan_ready_in, ensure_cycle_briefs, parse_dev_plan, recycle_failed_constats, TriageOutcome,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
         merge_target, MergeSnapshot, MergeTarget, order_tasks, push_fast_forward,
         parse_correction_config,
@@ -4512,6 +4512,14 @@ mod tests {
 
     /// Passe de contrôle `runs` : la correction a une tête réelle, et le dossier de la passe relit cette tête.
     fn seed_control_pass(review: &Path, runs: u32) {
+        let head = correction_worktree_head(review);
+        let folder = control_folder(review, &control_review_id("rev-1", runs));
+        fs::create_dir_all(&folder).unwrap();
+        write_control_publication_source(&folder, &pr_ref(), &head, "rev-1").unwrap();
+    }
+
+    /// Worktree de correction réel, avec un commit : `finish_cycle` lit sa tête.
+    fn correction_worktree_head(review: &Path) -> String {
         let worktree = review.join(CORRECTION_WORKTREE);
         fs::create_dir_all(&worktree).unwrap();
         git_stdout(&worktree, &["init", "-q"]).unwrap();
@@ -4520,10 +4528,7 @@ mod tests {
             &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "correction"],
         )
         .unwrap();
-        let head = git_stdout(&worktree, &["rev-parse", "HEAD"]).unwrap();
-        let folder = control_folder(review, &control_review_id("rev-1", runs));
-        fs::create_dir_all(&folder).unwrap();
-        write_control_publication_source(&folder, &pr_ref(), head.trim(), "rev-1").unwrap();
+        git_stdout(&worktree, &["rev-parse", "HEAD"]).unwrap().trim().to_string()
     }
 
     fn no_emit_control(_: &ControlReviewEvent) -> Result<(), String> {
@@ -6015,6 +6020,7 @@ mod tests {
         let dir = TempDir::new("alerts-success");
         let review = review_in(&dir);
         fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        correction_worktree_head(&review);
         write_correction_record(&review, &running_with_task()).unwrap();
         let locks = CorrectionLocks::default();
         let result = TaskResult {
@@ -6292,6 +6298,45 @@ mod tests {
         assert_eq!(resumed.alertes[0].message, "Cycles épuisés");
         assert_eq!(resumed.alertes[1].kind, AlerteKind::Blocage);
         assert_eq!(read_correction_record(&dir.0).unwrap(), resumed);
+    }
+
+    #[test]
+    fn finish_cycle_sends_the_worktree_head_when_the_listed_last_task_finished_first() {
+        let dir = TempDir::new("finish-cycle-head");
+        let review = review_in(&dir);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        let worktree = review.join(CORRECTION_WORKTREE);
+        fs::create_dir_all(&worktree).unwrap();
+        git_stdout(&worktree, &["init", "-q"]).unwrap();
+        let commit = |message: &str| {
+            git_stdout(
+                &worktree,
+                &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", message],
+            )
+            .unwrap();
+            git_stdout(&worktree, &["rev-parse", "HEAD"]).unwrap().trim().to_string()
+        };
+        let older = commit("[dev: dev-1] premier");
+        let head = commit("[dev: dev-2] second");
+        let mut record = running_with_task();
+        record.tasks = vec![
+            Tache { commit_sha: Some(head.clone()), ..dev_task("tache-a", "dev-2", TaskState::Done) },
+            Tache { commit_sha: Some(older), ..dev_task("tache-b", "dev-1", TaskState::Done) },
+        ];
+        let heads = RefCell::new(Vec::new());
+        let emit_control = |event: &ControlReviewEvent| {
+            heads.borrow_mut().push(event.head_sha.clone());
+            Ok(())
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &emit_control,
+            emit_alert: &no_emit_alert,
+        };
+
+        finish_cycle(&review, "ws-1", "rev-1", &mut record, &hooks, &mut |_| Ok(())).unwrap();
+
+        assert_eq!(heads.into_inner(), [head]);
     }
 
     fn interrupted_control_pending_in(review: &Path, head_sha: Option<&str>) -> CorrectionRecord {
@@ -7566,6 +7611,7 @@ mod tests {
         let dir = TempDir::new("control-launch");
         let review = review_in(&dir);
         fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        let head = correction_worktree_head(&review);
         let mut running = running_with_task();
         running.cycles = 1;
         write_correction_record(&review, &running).unwrap();
@@ -7600,7 +7646,7 @@ mod tests {
             Some(ControlReview {
                 status: ControlReviewStatus::Pending,
                 outcome: None,
-                head_sha: Some("def456".into()),
+                head_sha: Some(head.clone()),
             })
         );
         assert!(matches!(
@@ -7617,7 +7663,7 @@ mod tests {
         assert_eq!(events[0].review_id, "rev-1");
         assert_eq!(events[0].control_review_id, "rev-1-control-1");
         assert_eq!(events[0].branch, correction_branch("rev-1"));
-        assert_eq!(events[0].head_sha, "def456");
+        assert_eq!(events[0].head_sha, head);
         assert!(dir.0.join("rev-1-control-1").join("briefs").is_dir());
         assert!(dir.0.join("rev-1-control-1").join("findings").is_dir());
     }
@@ -7627,6 +7673,7 @@ mod tests {
         let dir = TempDir::new("control-stop");
         let review = review_in(&dir);
         fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        correction_worktree_head(&review);
         write_correction_record(&review, &running_with_task()).unwrap();
         let attempts = Cell::new(0);
         let alerts = RefCell::new(Vec::new());
