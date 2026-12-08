@@ -1,11 +1,16 @@
 import { useEffect } from "react";
+import { ActionList } from "./ActionList";
 import { useDashboardStore } from "./dashboardStore";
 import { useDashboardData } from "./useDashboardData";
 
 // Monté seulement panneau ouvert : le hook (polling, réinitialisation) ne tourne jamais pour un panneau fermé.
 function DashboardBody({ workspaceId }: { workspaceId: string }) {
   useDashboardData(workspaceId);
-  return <div className="dashboard-panel__body" />;
+  return (
+    <div className="dashboard-panel__body">
+      <ActionList />
+    </div>
+  );
 }
 
 // Panneau latéral non modal : le canvas reste visible et utilisable derrière.
