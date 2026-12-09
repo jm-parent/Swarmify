@@ -20,7 +20,7 @@ Les corrections terminées, arrêtées ou interrompues restent dans l'espace de 
 
 - Q: Les actions au statut « en erreur » et « PR fermée » doivent-elles être archivables, en plus de `arrêtée`, `interrompue` et `terminée` ? → A: Oui (option A). Archivables : `arrêtée`, `interrompue`, `terminée`, `en erreur`, `PR fermée` (hors correction en cours : « arrêter d'abord »). Non archivables : `en attente`, `en cours`, et une correction au statut `alerte` (non archivable en v1).
 - Q: Les revues sans correction associée peuvent-elles être archivées ? → A: Non en v1 (option A). Seules les corrections sont archivables. Une revue sans correction reste visible.
-- Q: Que devient la carte du canvas d'une correction archivée ? → A: Elle est retirée du canvas (option A). Aucun nœud ne pointe vers un dossier absent.
+- Q: Que devient la carte du canvas d'une correction archivée ? → A: Elle est retirée du canvas (option A). Les nœuds de rapport PR (`pr-report`) sont conservés, même après archivage : seuls les nœuds d'agent sont retirés.
 - Q: Le dossier d'archive est-il fixe ou configurable ? → A: Configurable dans les paramètres de l'application (option B). La valeur par défaut est `Bureau\swarmify-archive\`.
 
 ## User Scenarios & Testing *(mandatory)*
