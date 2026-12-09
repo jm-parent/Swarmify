@@ -13,6 +13,8 @@ export type CardType =
   | "pr-report"
   | "pr-progress";
 export type CardStatus = "idle" | "active" | "running" | "waiting" | "error";
+export type PersonAssignment = "libre" | "en mission";
+export type PersonRole = "orchestrateur" | "architecte" | "reviewer" | "dev";
 export type ImageFormat = "png" | "jpeg" | "gif" | "webp" | "svg";
 export type GithubKind = "issues" | "pulls";
 export type GithubStateFilter = "open" | "closed" | "all";
@@ -130,6 +132,15 @@ export interface CardData extends Record<string, unknown> {
   orchestrator?: OrchestratorRole;
   // Relance la carte avec son rôle orchestrateur (agent réutilisé) ; retiré au lancement.
   pendingLaunch?: boolean;
+  // Identité d'une personne recrutée (feature 015) : personId généré une fois, jamais modifié ;
+  // displayName est libre et modifiable, mais n'entre jamais dans un chemin.
+  personId?: string;
+  displayName?: string;
+  assignment?: PersonAssignment;
+  // Vide quand la personne est libre.
+  role?: PersonRole;
+  // Absente tant qu'aucune ligne d'état n'existe.
+  statusLine?: string;
 }
 
 export interface OrchestratorRole {
