@@ -17,4 +17,5 @@ Pour toute feature, suivre `docs/dev-workflow.md` et la constitution `.specify/m
 
 ## Subagents
 
-- Pour les subagents (y compris ceux des workflows Superpowers), utiliser `claude-haiku-5.5` par défaut.
+- Pour les subagents (y compris ceux des workflows Superpowers), utiliser `claude-haiku-5.5` par défaut.
+- Haiku consulte un Advisor (`claude-sonnet-5.5`, ou `claude-opus-5.5` pour les cas très complexes) selon [docs/superpowers/advisor-rules.md](docs/superpowers/advisor-rules.md). La consultation est lancée par le contrôleur, pas par le subagent.

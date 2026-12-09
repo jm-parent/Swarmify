@@ -30,10 +30,14 @@ Une équipe d'agents revoit une pull request :
 **Dossier de review** `reviews/<reviewId>/` (emplacement fixé en 008, R-001 : sous le dossier de données de l'espace de travail, hors du worktree) :
 
 - `plan.json` : lot d'actions émis par l'orchestrateur ;
-- `briefs/<reviewer>.md` : brief de chaque reviewer ;
-- `findings/<reviewer>.md` : résultats de chaque reviewer ;
+- `briefs/<personId>.md` : brief de chaque personne (orchestrateur, architecte, reviewer, dev) ;
+- `findings/<personId>.md` : résultats de chaque reviewer ;
+- `status/<personId>.md` : ligne de statut écrite par l'agent (015) ;
+- `logs/<personId>.log` : sortie brute du CLI, plafonnée (015) ;
 - `memory.md` : mémoire d'équipe ;
 - `rapport.md` : rapport final, lu par la carte `pr-report`.
+
+**Identifiant de personne** : `<personId>` est l'identifiant ASCII stable d'une personne (015). Le nom affiché (ex. « Léo 2 ») peut contenir des accents et des espaces, il n'est jamais utilisé dans un chemin, car `is_valid_id` (`src-tauri/src/reviews.rs`) n'accepte que les caractères ASCII alphanumériques, `-` et `_`.
 
 **Action `add_reviewer`** : groupe cible, titre, CLI, chemin du brief. Elle passe par le pipeline de lot. Le `startCommand` de la carte pointe vers son brief.
 
@@ -52,8 +56,9 @@ Une équipe d'agents revoit une pull request :
 | 012 | Correction des constats et merge automatique (équipe de dev, contrôle, alertes) | 008, 009, 011 | spécifiée et clarifiée (`specs/012-correction-merge-pr/`), implémentée et validée (scénarios de `quickstart.md` joués, T055), mergée sur `main` via PR #21 |
 | 013 | Dashboard animé des actions PR Review/Dev (en cours, terminées, détail) ; remplace les cartes « rapport de PR » et « avancement » | 012 | spécifiée, planifiée et implémentée (`specs/013-dashboard-actions/`), tâches T001–T044 |
 | 014 | Archivage humain des corrections depuis le dashboard (déplacement vers un dossier d'archive, réglage du dossier dans les paramètres) | 013 | spécifiée, clarifiée, planifiée, implémentation en cours (`specs/014-archive-corrections/`), tâches T001–T028 |
+| 015 | Recrutement des personnes : noms par workspace, réutilisation des agents libres entre cycles, journal CLI par personne, menu radial et modale de brief | 009, 012 | spécifiée, clarifiée, planifiée (`specs/015-agent-recruitment-roster/`), tâches à générer |
 
-Ordre d'implémentation : 008, puis 009, 010, 011, 012, 013, 014. Les features 008 et 009 peuvent être spécifiées en parallèle, mais la spec 009 doit lire le contrat de dossier de review défini ici.
+Ordre d'implémentation : 008, puis 009, 010, 011, 012, 013, 014, 015. Les features 008 et 009 peuvent être spécifiées en parallèle, mais la spec 009 doit lire le contrat de dossier de review défini ici.
 
 ## Zones de code touchées
 
@@ -63,8 +68,9 @@ Ordre d'implémentation : 008, puis 009, 010, 011, 012, 013, 014. Les features 0
 | 009 | `src/chat/commands.ts`, `src/chat/executor.ts`, `src/canvas/boardStore.ts`, `src-tauri/src/pty.rs`, `src-tauri/src/hooks.rs`, création de worktree |
 | 010 | `src/canvas/boardStore.ts`, `src/canvas/groupOps.ts`, glisser-déposer du canvas |
 | 011 | `src-tauri/src/github.rs`, `specs/007-github-issues-prs/spec.md` (FR-014) |
+| 015 | `src/canvas/agentNames.ts`, `src/canvas/types.ts`, `src/canvas/reviews/`, `src/chat/commands.ts`, `src-tauri/src/review_correction.rs`, `src-tauri/src/pty.rs`, nouveau `src-tauri/src/agent_log.rs` |
 
-**Chevauchement** : `boardStore.ts` est touché par 009 et 010. Ne pas démarrer leur implémentation en parallèle.
+**Chevauchement** : `boardStore.ts` est touché par 009, 010 et 015. Ne pas démarrer leur implémentation en parallèle. `pty.rs` est touché par 009 et 015.
 
 ## Points ouverts
 

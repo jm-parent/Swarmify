@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Maquette : recrutement des agents (spec 015)</title>
+  <style>
+    :root {
+      --bg-canvas: #0e0e09;
+      --bg-pane: #141414;
+      --bg-dot: #46463c;
+      --bg-card: #0c0c08;
+      --bg-surface: #151714;
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text-primary: #f2f2ec;
+      --text-secondary: #bec4b7;
+      --text-muted: #878784;
+      --text-faint: #494b48;
+      --accent: #fa6232;
+      --accent-border: #9f442b;
+      --accent-tint: #2a1a12;
+      --ok: #7fbf7f;
+      --ok-tint: #17261a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      min-height: 100vh;
+    }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 16px; border-bottom: 1px solid var(--border-subtle);
+      background: var(--bg-pane);
+    }
+    .topbar strong { font-size: 14px; }
+    .topbar .meta { color: var(--text-muted); font-size: 12px; }
+    .toolbar { display: flex; gap: 6px; }
+    .tool {
+      border: 1px solid var(--border-strong); background: var(--bg-surface);
+      color: var(--text-secondary); border-radius: 6px; padding: 4px 10px; font-size: 12px;
+    }
+    .tool.primary { border-color: var(--accent-border); color: var(--accent); background: var(--accent-tint); }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 280px;
+      min-height: calc(100vh - 45px);
+    }
+
+    /* Canvas */
+    .canvas {
+      position: relative; padding: 24px;
+      background-image: radial-gradient(var(--bg-dot) 1px, transparent 1px);
+      background-size: 22px 22px;
+    }
+    .group {
+      border: 1px dashed var(--border-strong); border-radius: 12px;
+      background: rgba(20, 20, 20, 0.6); padding: 14px; margin-bottom: 22px;
+    }
+    .group-title {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 12px; color: var(--text-muted); margin-bottom: 12px; text-transform: uppercase; letter-spacing: .06em;
+    }
+    .group-title span.count { color: var(--text-faint); }
+    .row { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+
+    .card {
+      width: 300px; background: var(--bg-card);
+      border: 1px solid var(--border-strong); border-radius: 10px; padding: 12px 14px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    }
+    .card.orch { border-color: var(--accent-border); width: 340px; }
+    .card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .logo {
+      width: 30px; height: 30px; flex: none; color: var(--accent);
+      border: 1px solid var(--accent-border); border-radius: 8px; padding: 4px; background: var(--accent-tint);
+    }
+    .who { min-width: 0; flex: 1; }
+    .name { font-size: 15px; font-weight: 600; margin: 0; }
+    .role { font-size: 12px; color: var(--text-muted); }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+    .dot.mission { background: var(--accent); }
+    .dot.free { background: var(--ok); }
+    .cli-logo { width: 18px; height: 18px; flex: none; margin-left: auto; color: var(--text-secondary); }
+    .mini-head { display: flex; align-items: center; gap: 8px; }
+    .mini-head .name { flex: 1; }
+    dl { display: grid; grid-template-columns: 62px 1fr; gap: 3px 10px; margin: 0; font-size: 12px; }
+    dt { color: var(--text-muted); }
+    dd { margin: 0; color: var(--text-secondary); }
+    .sub { margin-top: 10px; border-top: 1px solid var(--border-subtle); padding-top: 8px; font-size: 12px; }
+    .sub h4 { margin: 0 0 4px; font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+    .sub ul { margin: 0; padding: 0; list-style: none; color: var(--text-secondary); }
+    .sub li { display: flex; justify-content: space-between; padding: 2px 0; }
+    .sub li b { color: var(--text-primary); font-weight: 500; }
+    .live .now { margin: 0; font-size: 13px; color: var(--text-primary); }
+    .live .meta { margin: 4px 0 0; font-size: 11px; color: var(--text-muted); }
+
+    /* Mini cards (reviewers, free people) */
+    .mini { width: 210px; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px 12px; }
+    .mini .name { font-size: 13px; }
+    .mini .role { font-size: 11px; }
+    .mini.free { opacity: .85; }
+
+    /* Registre */
+    .roster {
+      border-left: 1px solid var(--border-subtle); background: var(--bg-pane);
+      padding: 16px 14px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .roster h2 { font-size: 13px; margin: 0; }
+    .roster .sub-title { font-size: 11px; color: var(--text-muted); margin-top: -8px; }
+    .person {
+      display: grid; grid-template-columns: 1fr auto; gap: 2px 8px;
+      border: 1px solid var(--border-subtle); border-radius: 8px; padding: 8px 10px; background: var(--bg-surface);
+    }
+    .person .pn { font-size: 13px; font-weight: 600; }
+    .person .pr { font-size: 11px; color: var(--text-muted); grid-column: 1 / 2; }
+    .person .st { font-size: 11px; grid-row: 1 / 3; grid-column: 2 / 3; align-self: center; }
+    .st.mission { color: var(--accent); }
+    .st.free { color: var(--ok); }
+    .pool { font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+    .legend { font-size: 11px; color: var(--text-muted); line-height: 1.6; }
+
+
+    .modal-demo { padding: 0 24px 24px; }
+    .modal { max-width: 560px; background: var(--surface-2, #1b1d22); border: 1px solid var(--border-subtle); border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+    .modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border-subtle); }
+    .modal-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+    .modal-body { padding: 16px; font-size: 13px; line-height: 1.6; }
+    .modal-body p { margin: 0 0 10px; }
+    .modal-body p:last-child { margin-bottom: 0; }
+
+    .caption { font-size: 12px; color: var(--text-muted); padding: 0 24px 24px; }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+      .roster { border-left: none; border-top: 1px solid var(--border-subtle); }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="logo-copilot" viewBox="0 0 24 24">
+        <path fill="currentColor" d="M16.295 5.29l-0.242 0.986h-2.32c-1.721 0-3.22 1.197-3.638 2.902l-2.101 8.593H3.798c-2.44 0-4.229-2.342-3.637-4.761l2.106-8.612c0.557-2.274 2.556-3.87 4.85-3.87h5.54c2.44 0 4.23 2.343 3.638 4.761"/>
+        <path fill="currentColor" d="M7.752 18.758l0.242-0.986h2.321c1.72 0 3.22-1.197 3.637-2.903l2.102-8.593h4.196c2.439 0 4.228 2.343 3.637 4.762l-2.107 8.611c-0.556 2.274-2.555 3.87-4.85 3.87h-5.54c-2.44 0-4.229-2.342-3.638-4.761"/>
+      </symbol>
+    </defs>
+  </svg>
+  <header class="topbar">
+    <div>
+      <strong>Swarmify</strong> <span class="meta">· Espace de travail « Swarmify » · Revue PR #42 · Cycle 2</span>
+    </div>
+    <div class="toolbar">
+      <button class="tool">Réorganiser</button>
+      <button class="tool">Ajouter un agent</button>
+      <button class="tool primary">Lancer le contrôle</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <main class="canvas" aria-label="Canvas des agents">
+      <!-- Encadrement de la revue -->
+      <section class="group" aria-label="Revue PR #42">
+        <div class="group-title">
+          <span>Revue PR #42 · encadrement</span>
+          <span class="count">2 relecteurs en mission sur 4</span>
+        </div>
+        <div class="row">
+          <article class="card orch" id="carte-orchestrateur" aria-labelledby="orch-name">
+            <div class="card-head">
+              <svg class="logo" viewBox="0 0 24 24" role="img" aria-label="Logo rôle orchestrateur">
+                <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/>
+                <path d="M12 5 L14.5 12 L12 19 L9.5 12 Z" fill="currentColor"/>
+              </svg>
+              <div class="who">
+                <p class="name" id="orch-name"><span class="dot mission" title="En mission"></span>Camille</p>
+                <div class="role">Orchestrateur de revue</div>
+              </div>
+              <svg class="cli-logo" role="img" aria-label="Copilot CLI"><use href="#logo-copilot"/></svg>
+            </div>
+            <dl>
+              <dt>Mission</dt><dd>Piloter la revue de la PR #42</dd>
+              <dt>Cycle</dt><dd>2 sur 2 (contrôle après les devs)</dd>
+              <dt>Session</dt><dd>Reprise, contexte conservé</dd>
+            </dl>
+          </article>
+
+          <article class="mini" aria-label="Léo, relecteur">
+                        <div class="mini-head"><p class="name"><span class="dot mission" title="En mission"></span>Léo</p><svg class="cli-logo" role="img" aria-label="Copilot CLI"><use href="#logo-copilot"/></svg></div>
+            <div class="role">Relecteur · sécurité</div>
+          </article>
+
+          <article class="mini free" aria-label="Inès, relectrice libre">
+            <div class="mini-head"><p class="name"><span class="dot free" title="Libre"></span>Inès</p><svg class="cli-logo" role="img" aria-label="Copilot CLI"><use href="#logo-copilot"/></svg></div>
+            <div class="role">Relectrice · tests</div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Équipe de développement -->
+      <section class="group" aria-label="Développement">
+        <div class="group-title">
+          <span>Développement · registre des personnes</span>
+          <span class="count">1 dev en mission, 1 libre</span>
+        </div>
+        <div class="row">
+          <article class="card" id="carte-dev" aria-labelledby="dev-name">
+            <div class="card-head">
+              <div class="who">
+                <p class="name" id="dev-name"><span class="dot mission" title="En mission"></span>Nora</p>
+                <div class="role">Développeuse</div>
+              </div>
+              <svg class="cli-logo" role="img" aria-label="Copilot CLI"><use href="#logo-copilot"/></svg>
+            </div>
+            <dl>
+              <dt>Mission</dt><dd>Ajouter le registre des personnes</dd>
+              <dt>Brief</dt><dd>briefs/dev-registre.md</dd>
+              <dt>Branche</dt><dd>agents/recrutement-registre</dd>
+            </dl>
+            <div class="sub live">
+              <h4>En direct</h4>
+              <p class="now">Lance les tests du registre, 3 fichiers sur 5</p>
+              <p class="meta">mis à jour il y a 20 s</p>
+            </div>
+          </article>
+
+          <article class="mini free" aria-label="Tom, dev libre">
+            <div class="mini-head"><p class="name"><span class="dot free" title="Libre"></span>Tom</p><svg class="cli-logo" role="img" aria-label="Copilot CLI"><use href="#logo-copilot"/></svg></div>
+            <div class="role">Développeur · a commité</div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Modale ouverte depuis « Voir le brief » -->
+      <section class="modal-demo" aria-label="Modale brief de Camille">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          <header class="modal-head">
+            <h3 id="modal-title">Brief de Camille · briefs/a7k2.md</h3>
+            <button class="tool">Fermer</button>
+          </header>
+          <div class="modal-body">
+            <p>Piloter la revue de la PR #42 : lancer les relecteurs sur les 4 axes de revue.</p>
+            <p>Consolider les constats dans <code>findings/</code>, puis préparer le contrôle du cycle 2 après les devs.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <aside class="roster" aria-label="Registre des personnes">
+      <h2>Registre de l'espace de travail</h2>
+      <p class="sub-title">Persiste entre les revues. Une carte supprimée retire la personne.</p>
+
+      <div class="person">
+        <span class="pn">Camille</span><span class="st mission">en mission</span>
+        <span class="pr">Orchestrateur · carte liée</span>
+      </div>
+      <div class="person">
+        <span class="pn">Léo</span><span class="st mission">en mission</span>
+        <span class="pr">Relecteur · carte liée</span>
+      </div>
+      <div class="person">
+        <span class="pn">Inès</span><span class="st free">libre</span>
+        <span class="pr">Relectrice · peut faire le contrôle</span>
+      </div>
+      <div class="person">
+        <span class="pn">Nora</span><span class="st mission">en mission</span>
+        <span class="pr">Dev · carte liée</span>
+      </div>
+      <div class="person">
+        <span class="pn">Tom</span><span class="st free">libre</span>
+        <span class="pr">Dev · a commité, carte visible</span>
+      </div>
+
+      <div class="pool">Prénoms disponibles : 7 sur 12. Quand le pool est épuisé, un chiffre est ajouté (ex. « Léo 2 »).</div>
+
+      <div class="legend">
+        <div><span class="st mission">■</span> en mission : une mission est confiée, la personne ne peut pas être réaffectée</div>
+        <div><span class="st free">■</span> libre : réaffectable au cycle suivant, avec un nouveau brief et sa session</div>
+      </div>
+    </aside>
+  </div>
+
+  <p class="caption">Maquette statique, sans interaction. Les données (prénoms, états, branche, cycle) sont des exemples.</p>
+</body>
+</html>
