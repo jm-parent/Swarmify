@@ -70,6 +70,9 @@ fn main() {
             "archive_correction",
             "get_archive_dir",
             "set_archive_dir",
+            "append_agent_log",
+            "read_agent_log",
+            "delete_agent_log",
         ])),
     )
     .expect("échec de la génération des permissions Tauri");
