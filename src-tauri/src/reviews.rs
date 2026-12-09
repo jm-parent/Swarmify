@@ -73,7 +73,7 @@ pub struct ReviewRecord {
     pub pr_title: Option<String>,
 }
 
-fn is_valid_id(id: &str) -> bool {
+pub(crate) fn is_valid_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .bytes()

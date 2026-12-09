@@ -1,7 +1,13 @@
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+
+use tauri::{AppHandle, Manager};
+
+use crate::reviews::is_valid_id;
+use crate::workspaces;
 
 const KEEP_BYTES: u64 = 1024 * 1024;
 const REWRITE_THRESHOLD: u64 = 2 * 1024 * 1024;
@@ -19,7 +25,6 @@ fn io_error(path: &Path, err: std::io::Error) -> String {
     format!("{}: {err}", path.display())
 }
 
-#[allow(dead_code)]
 pub fn append_capped(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let _guard = lock();
     if let Some(parent) = path.parent() {
@@ -72,7 +77,6 @@ fn rewrite_tail(path: &Path, len: u64) -> Result<(), String> {
     fs::rename(&tmp, path).map_err(|e| io_error(path, e))
 }
 
-#[allow(dead_code)]
 pub fn read_log(path: &Path) -> Result<String, String> {
     let _guard = lock();
     match fs::read(path) {
@@ -80,6 +84,85 @@ pub fn read_log(path: &Path) -> Result<String, String> {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(io_error(path, e)),
     }
+}
+
+fn delete_file(path: &Path) -> Result<(), String> {
+    let _guard = lock();
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io_error(path, e)),
+    }
+}
+
+fn workspaces_root(app: &AppHandle) -> Result<PathBuf, String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(root.join("workspaces"))
+}
+
+fn outside_root(path: &Path) -> String {
+    format!("{}: chemin hors des workspaces", path.display())
+}
+
+// Vérification lexicale : le fichier peut ne pas exister encore, donc pas de `canonicalize`. Les `..` sont refusés d'office.
+fn check_inside(root: &Path, path: &Path) -> Result<(), String> {
+    let escapes = path.components().any(|c| matches!(c, Component::ParentDir));
+    if escapes || !path.starts_with(root) {
+        return Err(outside_root(path));
+    }
+    Ok(())
+}
+
+fn check_person_file(path: &Path) -> Result<(), String> {
+    let stem = path.file_stem().and_then(OsStr::to_str).unwrap_or("");
+    if is_valid_id(stem) {
+        Ok(())
+    } else {
+        Err(format!("{}: identifiant de personne invalide", path.display()))
+    }
+}
+
+fn check_log_path(root: &Path, path: &Path) -> Result<(), String> {
+    check_inside(root, path)?;
+    check_person_file(path)
+}
+
+fn check_delete_target(root: &Path, path: &Path) -> Result<(), String> {
+    check_log_path(root, path)?;
+    let rel = path.strip_prefix(root).map_err(|_| outside_root(path))?;
+    let segments: Vec<Option<&str>> = rel.iter().map(OsStr::to_str).collect();
+    let ext = path.extension().and_then(OsStr::to_str);
+    let allowed = match segments.as_slice() {
+        [Some(ws), Some("logs"), Some(_)] => workspaces::valid_id(ws).is_ok() && ext == Some("log"),
+        [Some(ws), Some("status"), Some(_)] => workspaces::valid_id(ws).is_ok() && ext == Some("md"),
+        _ => false,
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}: suppression limitée aux journaux et statuts d'un workspace",
+            path.display()
+        ))
+    }
+}
+
+#[tauri::command]
+pub fn append_agent_log(app: AppHandle, path: PathBuf, text: String) -> Result<(), String> {
+    check_log_path(&workspaces_root(&app)?, &path)?;
+    append_capped(&path, text.as_bytes())
+}
+
+#[tauri::command]
+pub fn read_agent_log(app: AppHandle, path: PathBuf) -> Result<String, String> {
+    check_log_path(&workspaces_root(&app)?, &path)?;
+    read_log(&path)
+}
+
+#[tauri::command]
+pub fn delete_agent_log(app: AppHandle, path: PathBuf) -> Result<(), String> {
+    check_delete_target(&workspaces_root(&app)?, &path)?;
+    delete_file(&path)
 }
 
 #[cfg(test)]
@@ -138,5 +221,38 @@ mod tests {
     fn read_log_returns_empty_string_for_missing_file() {
         let dir = scratch_dir("missing");
         assert_eq!(read_log(&dir.join("absent.log")).unwrap(), "");
+    }
+
+    const WS: &str = "3f2a9c1e-0000-4000-8000-000000000001";
+
+    #[test]
+    fn person_stem_must_pass_is_valid_id() {
+        let root = Path::new("/data/workspaces");
+        let logs = root.join(WS).join("logs");
+        assert!(check_log_path(root, &logs.join("leo-1.log")).is_ok());
+        assert!(check_log_path(root, &logs.join("Léo.log")).is_err());
+        assert!(check_log_path(root, &logs.join("a.b.log")).is_err());
+    }
+
+    #[test]
+    fn paths_escaping_workspaces_root_are_rejected() {
+        let root = Path::new("/data/workspaces");
+        assert!(check_log_path(root, &root.join(WS).join("..").join("..").join("x.log")).is_err());
+        assert!(check_log_path(root, Path::new("/data/workspaces-evil/x.log")).is_err());
+        assert!(check_log_path(root, Path::new("/data/other/x.log")).is_err());
+    }
+
+    #[test]
+    fn delete_only_targets_log_and_status_files() {
+        let root = Path::new("/data/workspaces");
+        assert!(check_delete_target(root, &root.join(WS).join("logs").join("leo.log")).is_ok());
+        assert!(check_delete_target(root, &root.join(WS).join("status").join("leo.md")).is_ok());
+        assert!(check_delete_target(root, &root.join(WS).join("briefs").join("leo.md")).is_err());
+        assert!(check_delete_target(root, &root.join(WS).join("logs").join("leo.md")).is_err());
+    }
+
+    #[test]
+    fn delete_of_missing_file_succeeds() {
+        assert!(delete_file(Path::new("absent-dir/absent.log")).is_ok());
     }
 }
