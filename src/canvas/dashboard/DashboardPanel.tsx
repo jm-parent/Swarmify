@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActionDetail } from "./ActionDetail";
 import { ActionFilters } from "./ActionFilters";
 import { ActionList } from "./ActionList";
+import type { DashboardAction } from "./actionModel";
 import { useDashboardStore } from "./dashboardStore";
 import { useDashboardData } from "./useDashboardData";
 import { useReviewReport } from "./useReviewReport";
@@ -42,6 +43,15 @@ function DashboardBody({
   const loadFailed = useDashboardStore((s) => s.loadFailed);
   const loadedAt = useDashboardStore((s) => s.loadedAt);
   const lastArchivePath = useDashboardStore((s) => s.lastArchivePath);
+  // Le détail vit dans la carte de sa PR : ActionList ne l'appelle que pour l'action sélectionnée.
+  const renderDetail = (action: DashboardAction) => (
+    <>
+      <button type="button" className="dashboard-action-link" onClick={() => select(null)}>
+        Fermer le détail
+      </button>
+      <ActionDetail key={action.key} workspaceId={workspaceId} action={action} progress={progress} report={report} />
+    </>
+  );
   return (
     <div className="dashboard-panel__body">
       <ActionFilters actions={actions} groupTitles={groupTitles} />
@@ -55,21 +65,7 @@ function DashboardBody({
           Correction archivée dans : {lastArchivePath}
         </p>
       )}
-      <ActionList groupTitles={groupTitles} />
-      {selected && (
-        <>
-          <button type="button" className="dashboard-action-link" onClick={() => select(null)}>
-            Fermer le détail
-          </button>
-          <ActionDetail
-            key={selected.key}
-            workspaceId={workspaceId}
-            action={selected}
-            progress={progress}
-            report={report}
-          />
-        </>
-      )}
+      <ActionList groupTitles={groupTitles} renderDetail={renderDetail} />
     </div>
   );
 }

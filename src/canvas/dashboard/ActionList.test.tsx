@@ -36,6 +36,12 @@ beforeAll(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 });
 
+const NO_DETAIL = () => null;
+
+function statDe(container: HTMLElement, key: string, label: string) {
+  return container.querySelector(`li[data-key="${key}"] .dashboard-action__stat[title="${label}"] .dashboard-action__stat-value`)?.textContent;
+}
+
 afterEach(() => {
   useDashboardStore.setState({
     actions: [],
@@ -44,8 +50,8 @@ afterEach(() => {
   });
 });
 
-describe("ActionList : segment de fin dans l'historique", () => {
-  it("n'affiche pas « Fin » pour une PR fermée sans fin, et l'affiche pour une action terminée", () => {
+describe("ActionList : durée dans la grille", () => {
+  it("affiche « — » sans durée, et la durée d'une action terminée sans heure de fin", () => {
     const fermee: DashboardAction = { ...BASE };
     const terminee: DashboardAction = {
       ...BASE,
@@ -62,16 +68,12 @@ describe("ActionList : segment de fin dans l'historique", () => {
     const root = createRoot(container);
     try {
       act(() => {
-        root.render(createElement(ActionList, { groupTitles: new Map() }));
+        root.render(createElement(ActionList, { groupTitles: new Map(), renderDetail: NO_DETAIL }));
       });
-      const historique = container.querySelector('section[aria-labelledby="dashboard-actions-historique"]');
-      const dureeLigne = (key: string) =>
-        Array.from(historique?.querySelectorAll<HTMLElement>(`li[data-key="${key}"] .dashboard-action__meta`) ?? [])
-          .map((meta) => meta.textContent)
-          .find((text) => text.includes("Durée")) ?? "";
 
-      expect(dureeLigne("review-9")).toBe("Durée —");
-      expect(dureeLigne("merge-7")).toMatch(/^Fin .+ · Durée 600 s$/);
+      expect(statDe(container, "review-9", "Durée")).toBe("—");
+      expect(statDe(container, "merge-7", "Durée")).toBe("600 s");
+      expect(container.querySelector('li[data-key="merge-7"]')?.textContent).not.toContain("Fin");
     } finally {
       act(() => root.unmount());
       container.remove();
@@ -80,7 +82,7 @@ describe("ActionList : segment de fin dans l'historique", () => {
 });
 
 describe("ActionList : progression des fils", () => {
-  it("affiche le décompte des fils dans la ligne quand il est connu, au singulier comme au pluriel", () => {
+  it("affiche « résolus/total » et l'heure de lecture dans la grille quand la progression est connue", () => {
     const avecFils: DashboardAction = { ...BASE, key: "review-9", status: "en cours" };
     const sansFils: DashboardAction = { ...BASE, key: "review-10", prRef: { ...BASE.prRef, number: 10 }, status: "en cours" };
     const lecture = "2026-12-08T09:00:00.000Z";
@@ -98,15 +100,12 @@ describe("ActionList : progression des fils", () => {
     const root = createRoot(container);
     try {
       act(() => {
-        root.render(createElement(ActionList, { groupTitles: new Map() }));
+        root.render(createElement(ActionList, { groupTitles: new Map(), renderDetail: NO_DETAIL }));
       });
-      const metasDe = (key: string) =>
-        Array.from(container.querySelectorAll<HTMLElement>(`li[data-key="${key}"] .dashboard-action__meta`)).map(
-          (meta) => meta.textContent,
-        );
 
-      expect(metasDe("review-9")).toContain("3 commentaires · 1 réponse · 2 résolus");
-      expect(metasDe("review-10")).toContain("1 commentaire · 0 réponse · 0 résolu");
+      expect(statDe(container, "review-9", "Fils résolus")).toBe("2/3");
+      expect(statDe(container, "review-10", "Fils résolus")).toBe("0/1");
+      expect(statDe(container, "review-9", "Dernière lecture")).toMatch(/^\d{2}:\d{2}$/);
     } finally {
       act(() => root.unmount());
       container.remove();
@@ -114,7 +113,7 @@ describe("ActionList : progression des fils", () => {
     }
   });
 
-  it("n'affiche aucune ligne de fils sans lecture pour l'action", () => {
+  it("affiche « — » pour les fils et la lecture quand aucune progression n'est connue", () => {
     const sansFils: DashboardAction = { ...BASE, key: "review-11", status: "en cours" };
     useDashboardStore.setState({ actions: [sansFils], selectedKey: null, threads: {} });
 
@@ -123,13 +122,11 @@ describe("ActionList : progression des fils", () => {
     const root = createRoot(container);
     try {
       act(() => {
-        root.render(createElement(ActionList, { groupTitles: new Map() }));
+        root.render(createElement(ActionList, { groupTitles: new Map(), renderDetail: NO_DETAIL }));
       });
-      const textes = Array.from(container.querySelectorAll<HTMLElement>('li[data-key="review-11"] .dashboard-action__meta')).map(
-        (meta) => meta.textContent ?? "",
-      );
 
-      expect(textes.some((text) => /commentaire|réponse|résolu/.test(text))).toBe(false);
+      expect(statDe(container, "review-11", "Fils résolus")).toBe("—");
+      expect(statDe(container, "review-11", "Dernière lecture")).toBe("—");
     } finally {
       act(() => root.unmount());
       container.remove();
@@ -152,7 +149,7 @@ describe("ActionList : mise à jour en direct", () => {
     const root = createRoot(container);
     try {
       act(() => {
-        root.render(createElement(ActionList, { groupTitles: new Map() }));
+        root.render(createElement(ActionList, { groupTitles: new Map(), renderDetail: NO_DETAIL }));
       });
       const ligne = container.querySelector('li[data-key="review-9"]');
 
@@ -185,7 +182,7 @@ describe("ActionList : filtres", () => {
     const root = createRoot(container);
     try {
       act(() => {
-        root.render(createElement(ActionList, { groupTitles: new Map() }));
+        root.render(createElement(ActionList, { groupTitles: new Map(), renderDetail: NO_DETAIL }));
       });
       const enCours = container.querySelector('section[aria-labelledby="dashboard-actions-en-cours"]');
 
@@ -217,7 +214,7 @@ describe("ActionList : filtres", () => {
     const root = createRoot(container);
     try {
       act(() => {
-        root.render(createElement(ActionList, { groupTitles: new Map() }));
+        root.render(createElement(ActionList, { groupTitles: new Map(), renderDetail: NO_DETAIL }));
       });
       const enCours = container.querySelector('section[aria-labelledby="dashboard-actions-en-cours"]');
       const historique = container.querySelector('section[aria-labelledby="dashboard-actions-historique"]');
@@ -243,7 +240,7 @@ describe("ActionList : filtres", () => {
     const root = createRoot(container);
     try {
       act(() => {
-        root.render(createElement(ActionList, { groupTitles: new Map() }));
+        root.render(createElement(ActionList, { groupTitles: new Map(), renderDetail: NO_DETAIL }));
       });
 
       const messages = Array.from(container.querySelectorAll(".dashboard-actions__empty")).filter(

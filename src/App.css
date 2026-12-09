@@ -1583,17 +1583,30 @@ body,
   list-style: none;
 }
 
-.dashboard-actions__group {
+.dashboard-pr-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-card);
+}
+
+.dashboard-pr-card__summary {
+  cursor: pointer;
+}
+
+.dashboard-pr-card__summary:focus-visible,
+.dashboard-action-detail__more > summary:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
 }
 
 .dashboard-actions__group-title {
   margin: 0;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text-primary);
 }
 
 .dashboard-actions__empty {
@@ -1652,10 +1665,55 @@ body,
   gap: 8px;
 }
 
-.dashboard-action__pr {
-  font-family: var(--font-mono);
+.dashboard-action__group {
+  min-width: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+.dashboard-action__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px 10px;
+}
+
+.dashboard-action__stat {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-action__stat svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.dashboard-action__stat--wide {
+  grid-column: 1 / -1;
+}
+
+.dashboard-action__stat-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Libellé lu par les lecteurs d'écran seulement ; l'infobulle (title) le montre au survol. */
+.dashboard-action__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .dashboard-action__status {
@@ -1838,8 +1896,10 @@ body,
   cursor: pointer;
 }
 
-.dashboard-panel__body > .dashboard-action-link {
-  margin: 12px 0 8px;
+.dashboard-action-detail__more > summary {
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
 }
 
 /* Bandeau de supervision (coin haut-droit du canvas). Le conteneur ne capte pas le pointeur ; seul le lien l'attrape. */

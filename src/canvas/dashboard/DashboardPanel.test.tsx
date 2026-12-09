@@ -168,8 +168,11 @@ describe("DashboardPanel : contenu", () => {
   it("affiche une action en cours", () => {
     useDashboardStore.setState({ open: true, actions: [ACTION_EN_COURS], selectedKey: null });
     const panel = render(false);
-    const pr = panel.querySelector(".dashboard-action__pr");
-    expect(pr?.textContent).toBe("#42 jm-parent/Swarmify — Ajouter le tableau de bord");
+    const card = panel.querySelector(".dashboard-pr-card");
+    expect(card?.querySelector(".dashboard-pr-card__summary")?.textContent).toBe(
+      "#42 jm-parent/Swarmify — Ajouter le tableau de bord",
+    );
+    expect(card?.querySelector(".dashboard-action__stat[title='Étape']")).not.toBeNull();
   });
 
   it("affiche l'état vide quand aucune action n'est en cours", () => {
@@ -178,10 +181,10 @@ describe("DashboardPanel : contenu", () => {
     expect(panel.querySelector(".dashboard-actions__empty")?.textContent).toBe("Aucune action en cours");
   });
 
-  it("affiche le détail de l'action sélectionnée sous la liste", () => {
+  it("affiche le détail de l'action sélectionnée dans la carte de sa PR", () => {
     useDashboardStore.setState({ open: true, actions: [ACTION_EN_COURS], selectedKey: "review-42" });
     const panel = render(false);
-    expect(panel.querySelector(".dashboard-action-detail__pr")?.textContent).toBe(
+    expect(panel.querySelector(".dashboard-pr-card .dashboard-action-detail__pr")?.textContent).toBe(
       "#42 jm-parent/Swarmify — Ajouter le tableau de bord",
     );
   });
@@ -237,7 +240,7 @@ describe("DashboardPanel : historique", () => {
     expect(rowKeys(panel, "dashboard-actions-historique")).toEqual(["merge-b", "merge-a"]);
   });
 
-  it("affiche le verdict, les constats non nuls et les cycles d'une action terminée", () => {
+  it("affiche le verdict, le total des constats et les cycles d'une action terminée", () => {
     const action: DashboardAction = {
       ...ACTION_TERMINEE,
       verdict: "red",
@@ -247,10 +250,11 @@ describe("DashboardPanel : historique", () => {
     useDashboardStore.setState({ open: true, actions: [action], selectedKey: null });
     const panel = render(false);
     const row = panel.querySelector('section[aria-labelledby="dashboard-actions-historique"] li[data-key]');
-    const text = row?.textContent ?? "";
-    expect(text).toContain("Verdict : rouge");
-    expect(text).toContain("Constats : bloquant 1 · mineur 2");
-    expect(text).toContain("Cycles 1/2");
+    const valeur = (label: string) =>
+      row?.querySelector(`.dashboard-action__stat[title='${label}'] .dashboard-action__stat-value`)?.textContent;
+    expect(valeur("Verdict")).toBe("rouge");
+    expect(valeur("Constats")).toBe("3");
+    expect(valeur("Cycles")).toBe("1/2");
   });
 
   it("affiche « Aucune action terminée » quand l'historique est vide", () => {

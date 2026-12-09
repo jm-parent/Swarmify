@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { Clock, Eye, ListChecks, MessageSquareCheck, RefreshCw, Scale, Timer, Workflow, type LucideIcon } from "lucide-react";
 import { useDashboardStore } from "./dashboardStore";
 import {
   applyFilters,
@@ -10,7 +11,7 @@ import {
 } from "./actionModel";
 import type { ConstatSeverity, ControlVerdict } from "../reviews/correction/types";
 import { animateRowsEnter, animateStepProgress } from "./dashboardMotion";
-import { formatDateHeure, formatDuree, formatHeure } from "./formatTime";
+import { formatDuree, formatHeure } from "./formatTime";
 
 const MERGE_RESULT_LABEL: Record<"merged" | "refused" | "failed", string> = {
   merged: "fusionnée",
@@ -54,16 +55,46 @@ function progressFraction(kind: DashboardAction["kind"]): number {
   }
 }
 
-function pluriel(n: number, singulier: string, pluriel: string): string {
-  return `${n} ${n > 1 ? pluriel : singulier}`;
+const ICON_SIZE = 14;
+
+function filsOf(progress: ThreadProgress | undefined): string {
+  if (!progress) return "—";
+  return `${progress.resolus}/${progress.resolus + progress.enAttente}`;
 }
 
-function threadSummary(progress: ThreadProgress): string {
-  return [
-    pluriel(progress.commentaires, "commentaire", "commentaires"),
-    pluriel(progress.reponses, "réponse", "réponses"),
-    pluriel(progress.resolus, "résolu", "résolus"),
-  ].join(" · ");
+function lectureOf(progress: ThreadProgress | undefined): string {
+  const at = progress ? Date.parse(progress.lectureAt) : NaN;
+  return Number.isNaN(at) ? "—" : formatHeure(at);
+}
+
+function constatsTotal(action: DashboardAction): number {
+  return SEVERITIES.reduce((total, severity) => total + action.constats[severity], 0);
+}
+
+// Libellé visible seulement en infobulle et pour les lecteurs d'écran : la grille reste une suite d'icônes.
+function Stat({ icon: Icon, label, value, wide = false }: { icon: LucideIcon; label: string; value: string; wide?: boolean }) {
+  return (
+    <span className={wide ? "dashboard-action__stat dashboard-action__stat--wide" : "dashboard-action__stat"} title={label}>
+      <Icon size={ICON_SIZE} aria-hidden="true" />
+      <span className="dashboard-action__stat-value">{value}</span>
+      <span className="dashboard-action__sr">{label}</span>
+    </span>
+  );
+}
+
+function ActionStats({ action, progress }: { action: DashboardAction; progress: ThreadProgress | undefined }) {
+  return (
+    <span className="dashboard-action__grid">
+      <Stat icon={Workflow} label="Étape" value={action.step} wide />
+      <Stat icon={RefreshCw} label="Cycles" value={`${action.cycles.used}/${action.cycles.max}`} />
+      <Stat icon={ListChecks} label="Constats" value={String(constatsTotal(action))} />
+      <Stat icon={MessageSquareCheck} label="Fils résolus" value={filsOf(progress)} />
+      <Stat icon={Timer} label="Durée" value={formatDuree(action.durationMs)} />
+      <Stat icon={Scale} label="Verdict" value={action.verdict ? VERDICT_LABEL[action.verdict] : "—"} />
+      <Stat icon={Clock} label="Début" value={formatHeure(action.startedAt)} />
+      <Stat icon={Eye} label="Dernière lecture" value={lectureOf(progress)} />
+    </span>
+  );
 }
 
 function StepProgress({ fraction }: { fraction: number }) {
@@ -86,24 +117,46 @@ function StepProgress({ fraction }: { fraction: number }) {
   );
 }
 
-// Une en-tête par PR ; les lignes gardent leur propre référence « #N owner/repo » (redondance acceptée en v1).
-function PrGroups({ actions, renderRow }: { actions: DashboardAction[]; renderRow: (action: DashboardAction) => ReactNode }) {
+// Une carte repliable par PR ; le détail de l'action sélectionnée s'affiche dans la carte de sa PR.
+function PrGroups({
+  actions,
+  selectedKey,
+  renderRow,
+  renderDetail,
+}: {
+  actions: DashboardAction[];
+  selectedKey: string | null;
+  renderRow: (action: DashboardAction) => ReactNode;
+  renderDetail: (action: DashboardAction) => ReactNode;
+}) {
   return (
     <>
-      {groupByPr(actions).map((groupe) => (
-        <div key={groupe.key} className="dashboard-actions__group">
-          <h4 className="dashboard-actions__group-title">
-            #{groupe.prRef.number} {groupe.prRef.owner}/{groupe.prRef.repo}
-            {groupe.prTitle && <> — {groupe.prTitle}</>}
-          </h4>
-          <ul className="dashboard-actions__list">{groupe.actions.map(renderRow)}</ul>
-        </div>
-      ))}
+      {groupByPr(actions).map((groupe) => {
+        const selected = groupe.actions.find((action) => action.key === selectedKey);
+        return (
+          <details key={groupe.key} className="dashboard-pr-card" open>
+            <summary className="dashboard-pr-card__summary">
+              <h4 className="dashboard-actions__group-title">
+                #{groupe.prRef.number} {groupe.prRef.owner}/{groupe.prRef.repo}
+                {groupe.prTitle && <> — {groupe.prTitle}</>}
+              </h4>
+            </summary>
+            <ul className="dashboard-actions__list">{groupe.actions.map(renderRow)}</ul>
+            {selected && renderDetail(selected)}
+          </details>
+        );
+      })}
     </>
   );
 }
 
-export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, string> }) {
+export function ActionList({
+  groupTitles,
+  renderDetail,
+}: {
+  groupTitles: ReadonlyMap<string, string>;
+  renderDetail: (action: DashboardAction) => ReactNode;
+}) {
   const actions = useDashboardStore((s) => s.actions);
   const filters = useDashboardStore((s) => s.filters);
   const selectedKey = useDashboardStore((s) => s.selectedKey);
@@ -133,6 +186,15 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
     animateRowsEnter(rows);
   }, [enCours]);
 
+  const renderHead = (action: DashboardAction) => (
+    <span className="dashboard-action__head">
+      <span className="dashboard-action__group">Groupe {groupTitles.get(action.groupId) ?? action.groupId}</span>
+      <span className={`dashboard-action__status dashboard-action__status--${STATUS_TONE[action.status]}`}>
+        {STATUS_LABEL[action.status]}
+      </span>
+    </span>
+  );
+
   const renderEnCoursRow = (action: DashboardAction) => {
     const selected = action.key === selectedKey;
     return (
@@ -143,22 +205,8 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
           aria-pressed={selected}
           onClick={() => select(action.key)}
         >
-          <span className="dashboard-action__head">
-            <span className="dashboard-action__pr">
-              #{action.prRef.number} {action.prRef.owner}/{action.prRef.repo}
-              {action.prTitle && <> — {action.prTitle}</>}
-            </span>
-            <span className={`dashboard-action__status dashboard-action__status--${STATUS_TONE[action.status]}`}>
-              {STATUS_LABEL[action.status]}
-            </span>
-          </span>
-          <span className="dashboard-action__meta">
-            Groupe {groupTitles.get(action.groupId) ?? action.groupId} · Étape : {action.step}
-          </span>
-          <span className="dashboard-action__meta">
-            Démarrée {formatHeure(action.startedAt)} · Durée {formatDuree(action.durationMs)}
-          </span>
-          {threads[action.key] && <span className="dashboard-action__meta">{threadSummary(threads[action.key])}</span>}
+          {renderHead(action)}
+          <ActionStats action={action} progress={threads[action.key]} />
           <StepProgress fraction={progressFraction(action.kind)} />
           {action.status === "en erreur" && action.errorMessage && (
             <span className="dashboard-action__error">{action.errorMessage}</span>
@@ -170,9 +218,6 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
 
   const renderHistoriqueRow = (action: DashboardAction) => {
     const selected = action.key === selectedKey;
-    const constats = SEVERITIES.filter((severity) => action.constats[severity] > 0)
-      .map((severity) => `${severity} ${action.constats[severity]}`)
-      .join(" · ");
     return (
       <li key={action.key} data-key={action.key}>
         <button
@@ -181,31 +226,14 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
           aria-pressed={selected}
           onClick={() => select(action.key)}
         >
-          <span className="dashboard-action__head">
-            <span className="dashboard-action__pr">
-              #{action.prRef.number} {action.prRef.owner}/{action.prRef.repo}
-              {action.prTitle && <> — {action.prTitle}</>}
-            </span>
-            <span className={`dashboard-action__status dashboard-action__status--${STATUS_TONE[action.status]}`}>
-              {STATUS_LABEL[action.status]}
-            </span>
-          </span>
-          {action.verdict && <span className="dashboard-action__meta">Verdict : {VERDICT_LABEL[action.verdict]}</span>}
-          {constats && <span className="dashboard-action__meta">Constats : {constats}</span>}
-          {threads[action.key] && <span className="dashboard-action__meta">{threadSummary(threads[action.key])}</span>}
-          <span className="dashboard-action__meta">
-            Cycles {action.cycles.used}/{action.cycles.max}
-          </span>
+          {renderHead(action)}
+          <ActionStats action={action} progress={threads[action.key]} />
           {action.mergeOutcome && (
             <span className="dashboard-action__meta">
               Merge : {MERGE_RESULT_LABEL[action.mergeOutcome.result]}
               {action.mergeOutcome.reason && <> — {action.mergeOutcome.reason}</>}
             </span>
           )}
-          <span className="dashboard-action__meta">
-            {action.endedAt !== undefined && <>Fin {formatDateHeure(action.endedAt)} · </>}
-            Durée {formatDuree(action.durationMs)}
-          </span>
         </button>
       </li>
     );
@@ -222,7 +250,12 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
             {aucuneCorrespondance ? "Aucune action ne correspond aux filtres." : "Aucune action en cours"}
           </p>
         ) : (
-          <PrGroups actions={enCours} renderRow={renderEnCoursRow} />
+          <PrGroups
+            actions={enCours}
+            selectedKey={selectedKey}
+            renderRow={renderEnCoursRow}
+            renderDetail={renderDetail}
+          />
         )}
       </section>
       <section className="dashboard-actions" aria-labelledby="dashboard-actions-historique">
@@ -233,7 +266,12 @@ export function ActionList({ groupTitles }: { groupTitles: ReadonlyMap<string, s
           // Quand la liste filtrée est vide, le message est déjà affiché dans « En cours ».
           aucuneCorrespondance ? null : <p className="dashboard-actions__empty">Aucune action terminée</p>
         ) : (
-          <PrGroups actions={historique} renderRow={renderHistoriqueRow} />
+          <PrGroups
+            actions={historique}
+            selectedKey={selectedKey}
+            renderRow={renderHistoriqueRow}
+            renderDetail={renderDetail}
+          />
         )}
       </section>
     </>

@@ -162,100 +162,6 @@ export function ActionDetail({
         </section>
       )}
 
-      <section className="dashboard-action-detail__section">
-        <h4 className="dashboard-action-detail__heading">Progression PR</h4>
-        {progress ? (
-          <>
-            <p className="dashboard-action-detail__meta">Commentaires publiés : {progress.commentaires}</p>
-            <p className="dashboard-action-detail__meta">Réponses : {progress.reponses}</p>
-            <p className="dashboard-action-detail__meta">Fils résolus : {progress.resolus}</p>
-            <p className="dashboard-action-detail__meta">Fils en attente (estimation) : {progress.enAttente}</p>
-            <p className="dashboard-action-detail__meta">
-              Dernière lecture : {formatDateHeure(Date.parse(progress.lectureAt))}
-            </p>
-          </>
-        ) : (
-          <p className="dashboard-action-detail__empty">Progression non lue</p>
-        )}
-      </section>
-
-      {action.reportAvailable && (report === undefined || report.kind === "text") && (
-        <section className="dashboard-action-detail__section">
-          <h4 className="dashboard-action-detail__heading">Rapport complet</h4>
-          {report === undefined ? (
-            <p className="dashboard-action-detail__empty">Chargement du rapport…</p>
-          ) : (
-            <div className="dashboard-action-detail__report report-markdown">
-              <ReactMarkdown>{report.raw}</ReactMarkdown>
-            </div>
-          )}
-        </section>
-      )}
-
-      <section className="dashboard-action-detail__section">
-        <h4 className="dashboard-action-detail__heading">Constats</h4>
-        <p className="dashboard-action-detail__counts">
-          {SEVERITIES.map((severity) => `${severity} ${action.constats[severity]}`).join(" · ")}
-        </p>
-        {action.constatList.length === 0 ? (
-          <p className="dashboard-action-detail__empty">Aucun constat</p>
-        ) : (
-          SEVERITIES.map((severity) => {
-            const constats = action.constatList.filter((constat) => severityOf(constat) === severity);
-            if (constats.length === 0) return null;
-            return (
-              <ul key={severity}>
-                {constats.map((constat) => (
-                  <li key={constat.id} className="dashboard-action-detail__finding">
-                    <span className="dashboard-action-detail__severity">{severity}</span>
-                    <span className="dashboard-action-detail__location">{formatLocation(constat)}</span>
-                    <span className="dashboard-action-detail__finding-status">{FINDING_STATUS_LABEL[constat.status]}</span>
-                  </li>
-                ))}
-              </ul>
-            );
-          })
-        )}
-      </section>
-
-      <section className="dashboard-action-detail__section">
-        <h4 className="dashboard-action-detail__heading">Décisions prises</h4>
-        {action.decisions.length === 0 ? (
-          <p className="dashboard-action-detail__empty">Aucune décision prise</p>
-        ) : (
-          <ul>
-            {action.decisions.map((decision) => (
-              <li key={decision.constatId} className="dashboard-action-detail__decision">
-                <span className="dashboard-action-detail__location">
-                  {locationById.get(decision.constatId) ?? decision.constatId}
-                </span>
-                <span className="dashboard-action-detail__justification">{decision.justification}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="dashboard-action-detail__section">
-        <h4 className="dashboard-action-detail__heading">Cycles et contrôle</h4>
-        <p className="dashboard-action-detail__meta">
-          Cycles : {action.cycles.used}/{action.cycles.max}
-        </p>
-        {action.verdict && (
-          <p className="dashboard-action-detail__meta">Verdict de contrôle : {VERDICT_LABEL[action.verdict]}</p>
-        )}
-      </section>
-
-      <section className="dashboard-action-detail__section">
-        <h4 className="dashboard-action-detail__heading">Calendrier</h4>
-        <p className="dashboard-action-detail__meta">Étape : {action.step}</p>
-        <p className="dashboard-action-detail__meta">Démarrée {formatDateHeure(action.startedAt)}</p>
-        {action.endedAt !== undefined && (
-          <p className="dashboard-action-detail__meta">Fin {formatDateHeure(action.endedAt)}</p>
-        )}
-        <p className="dashboard-action-detail__meta">Durée {formatDuree(action.durationMs)}</p>
-      </section>
-
       {(action.errorMessage || action.failedReviewers.length > 0) && (
         <section className="dashboard-action-detail__section">
           <h4 className="dashboard-action-detail__heading">Erreur</h4>
@@ -272,20 +178,117 @@ export function ActionDetail({
         </section>
       )}
 
-      <section className="dashboard-action-detail__section">
-        <h4 className="dashboard-action-detail__heading">Alertes ouvertes</h4>
-        {action.alertes.length === 0 ? (
-          <p className="dashboard-action-detail__empty">Aucune alerte ouverte</p>
-        ) : (
-          <ul>
-            {action.alertes.map((alerte, index) => (
-              <li key={index} className="dashboard-action-detail__alerte">
-                {alerte.message}
-              </li>
-            ))}
-          </ul>
+      <details className="dashboard-action-detail__more">
+        <summary>Détails</summary>
+        <section className="dashboard-action-detail__section">
+          <h4 className="dashboard-action-detail__heading">Progression PR</h4>
+          {progress ? (
+            <>
+              <p className="dashboard-action-detail__meta">Commentaires publiés : {progress.commentaires}</p>
+              <p className="dashboard-action-detail__meta">Réponses : {progress.reponses}</p>
+              <p className="dashboard-action-detail__meta">Fils résolus : {progress.resolus}</p>
+              <p className="dashboard-action-detail__meta">Fils en attente (estimation) : {progress.enAttente}</p>
+              <p className="dashboard-action-detail__meta">
+                Dernière lecture : {formatDateHeure(Date.parse(progress.lectureAt))}
+              </p>
+            </>
+          ) : (
+            <p className="dashboard-action-detail__empty">Progression non lue</p>
+          )}
+        </section>
+
+        {action.reportAvailable && (report === undefined || report.kind === "text") && (
+          <section className="dashboard-action-detail__section">
+            <h4 className="dashboard-action-detail__heading">Rapport complet</h4>
+            {report === undefined ? (
+              <p className="dashboard-action-detail__empty">Chargement du rapport…</p>
+            ) : (
+              <div className="dashboard-action-detail__report report-markdown">
+                <ReactMarkdown>{report.raw}</ReactMarkdown>
+              </div>
+            )}
+          </section>
         )}
-      </section>
+
+        <section className="dashboard-action-detail__section">
+          <h4 className="dashboard-action-detail__heading">Constats</h4>
+          <p className="dashboard-action-detail__counts">
+            {SEVERITIES.map((severity) => `${severity} ${action.constats[severity]}`).join(" · ")}
+          </p>
+          {action.constatList.length === 0 ? (
+            <p className="dashboard-action-detail__empty">Aucun constat</p>
+          ) : (
+            SEVERITIES.map((severity) => {
+              const constats = action.constatList.filter((constat) => severityOf(constat) === severity);
+              if (constats.length === 0) return null;
+              return (
+                <ul key={severity}>
+                  {constats.map((constat) => (
+                    <li key={constat.id} className="dashboard-action-detail__finding">
+                      <span className="dashboard-action-detail__severity">{severity}</span>
+                      <span className="dashboard-action-detail__location">{formatLocation(constat)}</span>
+                      <span className="dashboard-action-detail__finding-status">{FINDING_STATUS_LABEL[constat.status]}</span>
+                    </li>
+                  ))}
+                </ul>
+              );
+            })
+          )}
+        </section>
+
+        <section className="dashboard-action-detail__section">
+          <h4 className="dashboard-action-detail__heading">Décisions prises</h4>
+          {action.decisions.length === 0 ? (
+            <p className="dashboard-action-detail__empty">Aucune décision prise</p>
+          ) : (
+            <ul>
+              {action.decisions.map((decision) => (
+                <li key={decision.constatId} className="dashboard-action-detail__decision">
+                  <span className="dashboard-action-detail__location">
+                    {locationById.get(decision.constatId) ?? decision.constatId}
+                  </span>
+                  <span className="dashboard-action-detail__justification">{decision.justification}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="dashboard-action-detail__section">
+          <h4 className="dashboard-action-detail__heading">Cycles et contrôle</h4>
+          <p className="dashboard-action-detail__meta">
+            Cycles : {action.cycles.used}/{action.cycles.max}
+          </p>
+          {action.verdict && (
+            <p className="dashboard-action-detail__meta">Verdict de contrôle : {VERDICT_LABEL[action.verdict]}</p>
+          )}
+        </section>
+
+        <section className="dashboard-action-detail__section">
+          <h4 className="dashboard-action-detail__heading">Calendrier</h4>
+          <p className="dashboard-action-detail__meta">Étape : {action.step}</p>
+          <p className="dashboard-action-detail__meta">Démarrée {formatDateHeure(action.startedAt)}</p>
+          {action.endedAt !== undefined && (
+            <p className="dashboard-action-detail__meta">Fin {formatDateHeure(action.endedAt)}</p>
+          )}
+          <p className="dashboard-action-detail__meta">Durée {formatDuree(action.durationMs)}</p>
+        </section>
+
+        <section className="dashboard-action-detail__section">
+          <h4 className="dashboard-action-detail__heading">Alertes ouvertes</h4>
+          {action.alertes.length === 0 ? (
+            <p className="dashboard-action-detail__empty">Aucune alerte ouverte</p>
+          ) : (
+            <ul>
+              {action.alertes.map((alerte, index) => (
+                <li key={index} className="dashboard-action-detail__alerte">
+                  {alerte.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </details>
     </article>
   );
 }
