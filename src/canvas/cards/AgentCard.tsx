@@ -210,6 +210,18 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Écrit la commande de démarrage une fois le CLI calme (son écran d'accueil s'affiche au lancement) et prêt à lire.
+  const submitCommand = async (session: string, command: string, since: number) => {
+    await awaitPtyQuiet(session, since);
+    // Copilot passe en « running » à la prise en compte du prompt : sans ce signal, l'Entrée est renvoyée.
+    const taken = (sentAt: number) => {
+      const signal = boardApi.getState().signals[id];
+      return signal?.state === "running" && signal.at >= sentAt;
+    };
+    const ready = () => !screenText(termRef.current).includes(POLICY_LOADING);
+    await submitWhenReady(session, command, taken, ready).catch((err) => setError(String(err)));
+  };
+
   // Lancement automatique à la création. Différé d'un tick : StrictMode monte l'effet deux fois en dev, et le
   // nettoyage annule le premier lancement avant qu'il ne démarre un processus orphelin.
   useEffect(() => {
@@ -225,15 +237,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       void launch(resume).then(async () => {
         const session = sessionRef.current;
         if (!command || !session) return;
-        // Le CLI dessine son écran d'accueil au démarrage : la commande n'est écrite qu'une fois celui-ci calme.
-        await awaitPtyQuiet(session, since);
-        // Copilot passe en « running » à la prise en compte du prompt : sans ce signal, l'Entrée est renvoyée.
-        const taken = (sentAt: number) => {
-          const signal = boardApi.getState().signals[id];
-          return signal?.state === "running" && signal.at >= sentAt;
-        };
-        const ready = () => !screenText(termRef.current).includes(POLICY_LOADING);
-        await submitWhenReady(session, command, taken, ready).catch((err) => setError(String(err)));
+        await submitCommand(session, command, since);
       });
     }, 0);
     return () => {
@@ -243,11 +247,18 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Orchestrateur réutilisé : la session en cours est remplacée par une reprise avec le périmètre de revue.
+  // Orchestrateur ou relecteur réaffecté : la session en cours est remplacée par une reprise. Un startCommand
+  // (réaffectation de relecteur) est soumis une fois la reprise prête ; sans lui, seule la reprise a lieu.
   useEffect(() => {
     if (!readyRef.current || !data.pendingLaunch) return;
-    updateCard(id, { pendingLaunch: undefined });
-    void launch(true);
+    const command = data.startCommand;
+    updateCard(id, { pendingLaunch: undefined, startCommand: undefined });
+    const since = Date.now();
+    void launch(true).then(async () => {
+      const session = sessionRef.current;
+      if (!command || !session) return;
+      await submitCommand(session, command, since);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.pendingLaunch]);
 

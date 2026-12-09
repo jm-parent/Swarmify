@@ -424,6 +424,7 @@ register<AddReviewerArgs, ChatContext>({
           sessionId: free.data.terminal?.sessionId ?? crypto.randomUUID(),
         },
         startCommand,
+        pendingLaunch: true,
       });
       return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} réaffecté.`, cardId: free.id };
     }

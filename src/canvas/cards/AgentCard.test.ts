@@ -5,6 +5,7 @@ import type { NodeProps } from "@xyflow/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardContext, createBoardStore } from "../boardStore";
 import { ptySpawn } from "../terminal/ptyBridge";
+import { submitWhenReady } from "../terminal/submit";
 import type { BoardNode } from "../types";
 import { AgentCard, statusFromSignal } from "./AgentCard";
 
@@ -39,6 +40,11 @@ vi.mock("../terminal/ptyBridge", () => ({
   sessionForCard: vi.fn(),
 }));
 vi.mock("../providers", () => ({ PROVIDERS: [], useCliStatus: () => null }));
+vi.mock("../terminal/submit", () => ({
+  awaitPtyQuiet: vi.fn(async () => {}),
+  markPtyOutput: vi.fn(),
+  submitWhenReady: vi.fn(async () => {}),
+}));
 // Rend le logo de rôle et le titre dans le DOM ; garde les props pour tester le câblage vers CardFrame.
 const frame = vi.hoisted(() => ({
   props: null as null | { titleValue?: string; onTitleChange?: (value: string) => void },
@@ -126,6 +132,15 @@ describe("AgentCard", () => {
     act(() => store.setState({ signals: { agent1: { state: "running", at: Date.now() + 1 } } }));
   }
 
+  // Met à jour la carte dans le store puis la re-rend avec sa nouvelle data, comme React Flow le fait en production.
+  async function sendPatch(store: ReturnType<typeof createBoardStore>, patch: Partial<BoardNode["data"]>) {
+    act(() => store.getState().updateCard("agent1", patch));
+    const data = store.getState().nodes[0].data;
+    await act(async () => {
+      root.render(createElement(BoardContext.Provider, { value: store }, createElement(AgentCard, { id: "agent1", data, selected: false } as unknown as NodeProps<BoardNode>)));
+    });
+  }
+
   it("garde l'erreur d'un reviewer quand un signal suivant arrive", async () => {
     const store = await renderRunningCard("rev-1");
     expect(vi.mocked(ptySpawn)).toHaveBeenCalled();
@@ -202,5 +217,29 @@ describe("AgentCard", () => {
     await renderAgent({ displayName: "Léa", ...extra });
 
     expect(container.querySelector(".card-role")).toBeNull();
+  });
+
+  it("relance la session par pendingLaunch et soumet le startCommand une fois la reprise prête", async () => {
+    const store = await renderRunningCard();
+    vi.mocked(ptySpawn).mockClear();
+
+    await sendPatch(store, { pendingLaunch: true, startCommand: "nouveau brief" });
+
+    await vi.waitFor(() => expect(vi.mocked(submitWhenReady)).toHaveBeenCalledWith("agent1#2", "nouveau brief", expect.any(Function), expect.any(Function)));
+    expect(vi.mocked(ptySpawn)).toHaveBeenCalledTimes(1);
+    expect(store.getState().nodes[0].data.pendingLaunch).toBeUndefined();
+    expect(store.getState().nodes[0].data.startCommand).toBeUndefined();
+  });
+
+  it("relance la session par pendingLaunch sans soumettre de commande quand il n'y en a pas", async () => {
+    const store = await renderRunningCard();
+    vi.mocked(ptySpawn).mockClear();
+    vi.mocked(submitWhenReady).mockClear();
+
+    await sendPatch(store, { pendingLaunch: true });
+
+    await vi.waitFor(() => expect(vi.mocked(ptySpawn)).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(store.getState().nodes[0].data.pendingLaunch).toBeUndefined());
+    expect(submitWhenReady).not.toHaveBeenCalled();
   });
 });

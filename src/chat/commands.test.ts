@@ -527,6 +527,7 @@ describe("commande add_reviewer, réutilisation et plafond", () => {
     expect(card?.data.assignment).toBe("en mission");
     expect(card?.data.terminal?.sessionId).toBe("session-a1");
     expect(card?.data.startCommand).toContain("C:/projet/reviews/r1/briefs/sec.md");
+    expect(card?.data.pendingLaunch).toBe(true);
   });
 
   it("ne réutilise pas un relecteur libre d'une autre équipe", () => {
