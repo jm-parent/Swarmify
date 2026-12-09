@@ -144,7 +144,7 @@ describe("dispatch de correction", () => {
     await vi.waitFor(() => expect(reports()).toHaveLength(1));
     const cards = agentCards(ctx);
     expect(cards.map((node) => node.data.personId)).toEqual(["orchestrateur", "architecte"]);
-    expect(cards.every((node) => node.data.title.trim() !== "")).toBe(true);
+    expect(cards.map((node) => [node.data.title, node.data.displayName])).toEqual(cards.map((node) => [node.data.displayName, expect.stringMatching(/\S/)]));
     expect(cards.map((node) => node.data.assignment)).toEqual(["libre", "libre"]);
     expect(ctx.reorganize).toHaveBeenCalledOnce();
     expect(reports()).toEqual([
@@ -171,7 +171,7 @@ describe("dispatch de correction", () => {
     await vi.waitFor(() => expect(reports()).toHaveLength(2));
     const cards = agentCards(ctx);
     expect(cards.map((node) => node.data.personId)).toEqual(["orchestrateur", "architecte"]);
-    expect(cards.every((node) => node.data.title.trim() !== "")).toBe(true);
+    expect(cards.map((node) => [node.data.title, node.data.displayName])).toEqual(cards.map((node) => [node.data.displayName, expect.stringMatching(/\S/)]));
     expect(cards.map((node) => node.data.assignment)).toEqual(["libre", "libre"]);
     expect(reports().map(([, input]) => (input as { reviewId: string }).reviewId)).toEqual(["rev-1", "rev-2"]);
   });

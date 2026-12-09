@@ -448,7 +448,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
     { name: "tasks", type: "string", required: false, description: "Identifiants des tâches, séparés par des virgules (rôle dev)" },
     { name: "headRef", type: "string", required: false, description: "Branche de la PR, cible du push (rôle dev)" },
   ],
-  resolve: ({ name, brief, role, groupId, reviewFolder, workdir, tasks, headRef }, ctx) => {
+  resolve: ({ name, brief, role, groupId, reviewId, reviewFolder, workdir, tasks, headRef }, ctx) => {
     if (UNSAFE_TEXT.test(name)) throw new Error(`Nom d'agent invalide : « ${name} ».`);
     // name est la clé des fichiers briefs/ : il doit déjà être un personId.
     if (makePersonId(name) !== name) {
@@ -464,11 +464,13 @@ register<AddCorrectionAgentArgs, ChatContext>({
     if (!nodes.some((n) => n.id === groupId && n.type === "group")) {
       throw new Error(`Groupe de correction introuvable : ${groupId}.`);
     }
+    // Les personIds sont réutilisés d'une review à l'autre (cycles de contrôle) : seul un doublon dans la même review compte.
     // Une relance remplace sa propre carte (même équipe, même rôle) : elle n'est pas un doublon.
     const duplicate = nodes.some(
       (n) =>
         n.type === "agent" &&
         (n.data.personId ?? makePersonId(n.data.title)) === name &&
+        n.data.correction?.reviewId === reviewId &&
         !(n.parentId === groupId && n.data.correction?.role === role),
     );
     if (duplicate) throw new Error(`Agent déjà présent sur le board : personId « ${name} ».`);
@@ -494,11 +496,8 @@ register<AddCorrectionAgentArgs, ChatContext>({
     );
     for (const node of previous) ctx.store.getState().removeCard(node.id);
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
-    const displayName = ctx.store.getState().nodes.find((n) => n.id === id)?.data.displayName;
-    if (!displayName) {
-      ctx.store.getState().removeCard(id);
-      throw new Error(`Nom affiché introuvable pour l'agent ${name}.`);
-    }
+    // addCard recrute toujours le displayName (createCard).
+    const displayName = ctx.store.getState().nodes.find((n) => n.id === id)!.data.displayName!;
     const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir, headRef) } : null;
     ctx.store.getState().updateCard(id, {
       title: displayName,

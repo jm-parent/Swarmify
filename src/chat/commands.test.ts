@@ -366,13 +366,22 @@ describe("commande add_correction_agent, personId et displayName", () => {
     expect(store.getState().nodes.filter((n) => n.type === "agent").map((n) => n.id)).toEqual([cardId]);
   });
 
-  it("rejette un personId déjà pris par une carte d'un autre groupe, sans rien modifier", () => {
+  it("rejette un personId déjà pris dans la même review, par une carte d'un autre groupe, sans rien modifier", () => {
     const base = agentNode("a2", "Léa");
-    const other = { ...base, parentId: "g2", data: { ...base.data, displayName: "Léa", personId: "archi" } } as unknown as BoardNode;
+    const other = { ...base, parentId: "g2", data: { ...base.data, displayName: "Léa", personId: "archi", correction: { reviewId: "r1", role: "dev" } } } as unknown as BoardNode;
     const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev"), groupNode("g2", "Autre équipe"), other]);
     const before = store.getState().nodes;
     expect(() => add().resolve!(archiArgs, ctx)).toThrow("Agent déjà présent sur le board : personId « archi ».");
     expect(store.getState().nodes).toBe(before);
+  });
+
+  it("accepte un personId repris par une carte d'une autre review, comme dans un cycle de contrôle", () => {
+    const base = agentNode("a2", "Léa");
+    const previousReview = { ...base, parentId: "g2", data: { ...base.data, displayName: "Léa", personId: "archi", correction: { reviewId: "r0", role: "architecte" } } } as unknown as BoardNode;
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev"), groupNode("g2", "Ancienne équipe"), previousReview]);
+    expect(add().resolve!(archiArgs, ctx)).toEqual({ ok: true });
+    const { cardId } = add().run(archiArgs, ctx);
+    expect(store.getState().nodes.find((n) => n.id === cardId)?.data.personId).toBe("archi");
   });
 });
 
