@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getChatContext } from "../../chat/chatRegistry";
 import { planLot, runLot, type LotAction } from "../../chat/executor";
 import { useWorkspaceStore } from "../../workspaces/workspaceStore";
+import { AGENT_NAMES } from "../agentNames";
 import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
 import { toReportContent, type RawReport, type ReviewRecord } from "../persistence";
@@ -93,6 +94,7 @@ function planRequest(d: Dispatch): string {
     `les dossiers briefs/ et findings/ existent déjà : n'en crée aucun. Écris chaque fichier directement sous son nom final avec l'outil d'écriture, sans shell ni fichier temporaire ; un brief existant n'est jamais réécrit.`,
     `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
     `Swarmify crée les reviewers à partir de ton plan : ce sont eux qui lisent le code et font la revue, chacun sur un axe précis décrit dans son brief, et chacun écrit son constat dans ${d.folder}${d.sep}findings${d.sep}<reviewer>.md.`,
+    `Prénoms des reviewers : choisis pour chaque reviewer un prénom distinct dans cette liste : ${AGENT_NAMES.join(", ")}. "title" est ce prénom tel qu'il est écrit, accents compris (ex. "Théo"). "reviewer" est son personId : le prénom en minuscules, accents retirés, tout caractère non alphanumérique remplacé par "-" (ex. "Théo" donne "theo", "Léïla" donne "leila"). Dans tout ce prompt, <reviewer> désigne ce personId : les fichiers briefs/<reviewer>.md et findings/<reviewer>.md sont nommés par personId.`,
     `${reviewerShell} Ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
     ...controlFils,
   ].join(" ");
@@ -102,7 +104,7 @@ function reportRequest(d: Dispatch): string {
   const controlFils = d.control
     ? ` Écris aussi ${d.folder}${d.sep}fils.json : {"fils":[{"constatId":"<constatId de fils-a-verifier.json>","corrige":<true|false>,"motif":"<texte non vide>"}]}, une entrée par fil de fils-a-verifier.json, d'après les findings. Un fil n'est "corrige":true que si les findings confirment que la correction est présente.`
     : "";
-  return `Tu es autonome : ne pose aucune question. Lis OBLIGATOIREMENT chaque fichier ${d.folder}${d.sep}findings${d.sep}*.md (un par reviewer) et ${d.folder}${d.sep}memory.md s'il existe. Écris seul ${d.folder}${d.sep}rapport.md en Markdown : un titre #, une synthèse, puis les constats de tous les reviewers sans en omettre aucun. En plus de rapport.md, écris ${d.folder}${d.sep}commentaires.json dans le dossier de la revue, au format {"version":1,"comments":[{"reviewer":"<nom présent dans plan.json>","path":"<chemin relatif au dépôt, sans .. ni chemin absolu>","line":<entier au moins égal à 1>,"body":"<texte Markdown non vide>","severity":"<bloquant|majeur|mineur|information>"}]} : une entrée par point à commenter sur une ligne précise de la PR. Chaque reviewer doit correspondre à un reviewer de plan.json. N'écris pas de commentaire pour un point général : il reste dans le rapport. Si aucun point ne mérite un commentaire, écris "comments": [].${controlFils} Ne demande rien à l'utilisateur. Ne réponds qu'une fois le fichier écrit.`;
+  return `Tu es autonome : ne pose aucune question. Lis OBLIGATOIREMENT chaque fichier ${d.folder}${d.sep}findings${d.sep}*.md (un par reviewer) et ${d.folder}${d.sep}memory.md s'il existe. Écris seul ${d.folder}${d.sep}rapport.md en Markdown : un titre #, une synthèse, puis les constats de tous les reviewers sans en omettre aucun. En plus de rapport.md, écris ${d.folder}${d.sep}commentaires.json dans le dossier de la revue, au format {"version":1,"comments":[{"reviewer":"<reviewer (personId) présent dans plan.json>","path":"<chemin relatif au dépôt, sans .. ni chemin absolu>","line":<entier au moins égal à 1>,"body":"<texte Markdown non vide>","severity":"<bloquant|majeur|mineur|information>"}]} : une entrée par point à commenter sur une ligne précise de la PR. Chaque reviewer doit correspondre à un reviewer de plan.json. N'écris pas de commentaire pour un point général : il reste dans le rapport. Si aucun point ne mérite un commentaire, écris "comments": [].${controlFils} Ne demande rien à l'utilisateur. Ne réponds qu'une fois le fichier écrit.`;
 }
 
 

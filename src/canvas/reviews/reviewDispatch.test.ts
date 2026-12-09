@@ -4,6 +4,7 @@ import "../../chat/commands";
 import { forgetChat, setChatContext } from "../../chat/chatRegistry";
 import type { ChatContext } from "../../chat/commands";
 import { useWorkspaceStore } from "../../workspaces/workspaceStore";
+import { AGENT_NAMES } from "../agentNames";
 import { createBoardStore } from "../boardStore";
 import { ptyWrite, sessionForCard } from "../terminal/ptyBridge";
 import type { BoardNode, ReviewData } from "../types";
@@ -229,6 +230,16 @@ describe("startReviewDispatch : plan valide", () => {
     expect(first).toContain(`Review ${reviewId}`);
     expect(first).toContain(reviewFolder(reviewId));
     expect(first).toContain("acme/app#42");
+  });
+
+  it("la demande de plan donne tout le pool de prénoms et la règle de personId", async () => {
+    const { reviewId } = setup();
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+
+    const [first] = sent();
+    for (const name of AGENT_NAMES) expect(first).toContain(name);
+    expect(first).toContain('"Théo" donne "theo"');
   });
 
   it("enregistre la liste des reviewers validés avant de créer les cartes", async () => {
