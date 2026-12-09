@@ -35,6 +35,7 @@ const ACTION: DashboardAction = {
   reportAvailable: false,
   correctionUnreadable: false,
   archivable: false,
+  correctionActive: false,
   github: {
     prUrl: "https://github.com/jm-parent/Swarmify/pull/42",
     commentsUrl: "https://github.com/jm-parent/Swarmify/pull/42/files",
@@ -301,7 +302,14 @@ describe("ActionDetail — archivage", () => {
 
 describe("ActionDetail — arrêter d'abord", () => {
   it("affiche « arrêter d'abord » à la place de « Archiver » pour une correction en cours", () => {
-    const container = render(ACTION);
+    const container = render({ ...ACTION, correctionActive: true });
+
+    expect(container.textContent).toContain("arrêter d'abord");
+    expect(hasButton(container, "Archiver")).toBe(false);
+  });
+
+  it("affiche « arrêter d'abord » pour une correction en cours sur PR fermée", () => {
+    const container = render({ ...ACTION, status: "PR fermée", correctionActive: true });
 
     expect(container.textContent).toContain("arrêter d'abord");
     expect(hasButton(container, "Archiver")).toBe(false);

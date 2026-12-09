@@ -206,6 +206,16 @@ describe("archivable (matrice de data-model.md)", () => {
   it("ne rend pas archivable une revue sans correction", () => {
     expect(actionAvecPr(undefined).archivable).toBe(false);
   });
+
+  it.each<[string, Partial<CorrectionRecord>, boolean, boolean]>([
+    ["en cours sur PR fermée", { state: "en cours" }, true, true],
+    ["en attente sur PR fermée", { state: "en attente" }, true, true],
+    ["alerte", { state: "alerte" }, false, true],
+    ["terminée", { state: "terminée", updatedAt: 2000 }, false, false],
+    ["arrêtée", { state: "arrêtée" }, false, false],
+  ])("signale une correction %s comme active selon son état", (_, overrides, prFermee, active) => {
+    expect(actionAvecPr(correction(overrides), prFermee).correctionActive).toBe(active);
+  });
 });
 
 describe("applyFilters", () => {

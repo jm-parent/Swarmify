@@ -156,7 +156,7 @@ export function ActionDetail({
         </section>
       )}
 
-      {!action.archivable && action.kind !== "review" && (action.status === "en attente" || action.status === "en cours") && (
+      {action.correctionActive && (
         <section className="dashboard-action-detail__section">
           <p className="dashboard-action-detail__meta">{"arrêter d'abord"}</p>
         </section>

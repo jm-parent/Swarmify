@@ -25,6 +25,7 @@ const BASE: DashboardAction = {
   reportAvailable: false,
   correctionUnreadable: false,
   archivable: false,
+  correctionActive: false,
   github: {
     prUrl: "https://github.com/jm-parent/Swarmify/pull/9",
     commentsUrl: "https://github.com/jm-parent/Swarmify/pull/9/files",
