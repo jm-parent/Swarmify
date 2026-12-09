@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { NodeProps } from "@xyflow/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardContext, createBoardStore } from "../boardStore";
-import { ptySpawn } from "../terminal/ptyBridge";
+import { onPtyExit, ptySpawn } from "../terminal/ptyBridge";
 import { submitWhenReady } from "../terminal/submit";
 import type { BoardNode } from "../types";
 import { AgentCard, statusFromSignal } from "./AgentCard";
@@ -264,5 +264,43 @@ describe("AgentCard", () => {
     await act(async () => failStale(new Error("écriture refusée")));
 
     expect(container.querySelector(".agent-error")).toBeNull();
+  });
+
+  it("affiche l'erreur d'une soumission qui échoue sur la session courante", async () => {
+    let failSubmit!: (err: unknown) => void;
+    vi.mocked(submitWhenReady).mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          failSubmit = reject;
+        }),
+    );
+
+    await renderAgent({ startCommand: "brief" });
+    await vi.waitFor(() => expect(vi.mocked(submitWhenReady)).toHaveBeenCalledWith("agent2#1", "brief", expect.any(Function), expect.any(Function)));
+    await act(async () => failSubmit(new Error("écriture refusée")));
+
+    expect(container.querySelector(".agent-error")?.textContent).toContain("écriture refusée");
+  });
+
+  it("garde visible l'erreur d'une soumission quand la session se termine pendant l'envoi", async () => {
+    let failSubmit!: (err: unknown) => void;
+    vi.mocked(submitWhenReady).mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          failSubmit = reject;
+        }),
+    );
+
+    await renderAgent({ startCommand: "brief" });
+    await vi.waitFor(() => expect(vi.mocked(submitWhenReady)).toHaveBeenCalledWith("agent2#1", "brief", expect.any(Function), expect.any(Function)));
+    // Le processus se termine : sessionRef passe à null.
+    const onExit = vi
+      .mocked(onPtyExit)
+      .mock.calls.filter((call) => call[0] === "agent2#1")
+      .pop()?.[1];
+    await act(async () => onExit?.(0));
+    await act(async () => failSubmit(new Error("écriture refusée")));
+
+    expect(container.querySelector(".agent-error")?.textContent).toContain("écriture refusée");
   });
 });
