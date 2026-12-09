@@ -35,6 +35,12 @@ interface Reviewer {
   name: string;
 }
 
+// Relecteur libre de l'équipe, réaffectable par le plan avant tout recrutement (FR-006).
+interface FreeReviewer {
+  personId: string;
+  displayName: string;
+}
+
 // Cible d'une revue de contrôle : la branche corrigée d'une correction, et non la PR.
 export interface ControlTarget {
   workspaceId: string;
@@ -77,7 +83,7 @@ export async function reviewFolder(workspaceId: string, reviewId: string): Promi
   return { folder: `${match[1]}${sep}reviews${sep}${reviewId}`, sep };
 }
 
-function planRequest(d: Dispatch): string {
+function planRequest(d: Dispatch, free: FreeReviewer[]): string {
   const { owner, repo, number } = d.prRef;
   const reviewerShell = d.control
     ? "Les reviewers de contrôle n'ont que git en lecture (diff, log, show, rev-parse) et lisent le worktree."
@@ -88,17 +94,22 @@ function planRequest(d: Dispatch): string {
   const controlFils = d.control
     ? [`${d.folder}${d.sep}fils-a-verifier.json liste les fils à vérifier (constatId, path, line, reponse). Chaque brief doit demander au reviewer de vérifier, dans le worktree, si la correction de chaque constatId est présente, et de le consigner dans son findings.`]
     : [];
+  const reuse = free.length > 0
+    ? `Relecteurs libres de cette équipe : ${free.map((f) => `« ${f.displayName} » (personId « ${f.personId} »)`).join(", ")}. Réaffecte-les d'abord, même s'ils ont déjà relu la PR : pour chacun, "reviewer" est son personId et "title" son nom, tels qu'indiqués ici. Ne recrute un prénom de la liste ci-dessous que si cette liste est épuisée.`
+    : "Aucun relecteur libre dans cette équipe : tous les reviewers sont recrutés avec un prénom de la liste ci-dessous.";
   return [
     `${context} Tu es l'orchestrateur : tu ne fais PAS la revue, tu ne rédiges aucun finding. Tu es autonome : ne pose aucune question, tranche seul et consigne tes hypothèses dans les briefs.`,
     `Écris d'abord un brief par reviewer dans ${d.folder}${d.sep}briefs${d.sep}<reviewer>.md, puis ${d.folder}${d.sep}plan.json en dernier ;`,
     `les dossiers briefs/ et findings/ existent déjà : n'en crée aucun. Écris chaque fichier directement sous son nom final avec l'outil d'écriture, sans shell ni fichier temporaire ; un brief existant n'est jamais réécrit.`,
     `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
     `Swarmify crée les reviewers à partir de ton plan : ce sont eux qui lisent le code et font la revue, chacun sur un axe précis décrit dans son brief, et chacun écrit son constat dans ${d.folder}${d.sep}findings${d.sep}<reviewer>.md.`,
-    `Prénoms des reviewers : choisis pour chaque reviewer un prénom distinct dans cette liste : ${AGENT_NAMES.join(", ")}. "title" est ce prénom tel qu'il est écrit, accents compris (ex. "Théo"). "reviewer" est son personId : le prénom en minuscules, accents retirés, tout caractère non alphanumérique remplacé par "-" (ex. "Théo" donne "theo", "Léïla" donne "leila"). Dans tout ce prompt, <reviewer> désigne ce personId : les fichiers briefs/<reviewer>.md et findings/<reviewer>.md sont nommés par personId.`,
+    reuse,
+    `Prénoms des reviewers : choisis pour chaque nouveau reviewer un prénom distinct dans cette liste : ${AGENT_NAMES.join(", ")}. "title" est ce prénom tel qu'il est écrit, accents compris (ex. "Théo"). "reviewer" est son personId : le prénom en minuscules, accents retirés, tout caractère non alphanumérique remplacé par "-" (ex. "Théo" donne "theo", "Léïla" donne "leila"). Dans tout ce prompt, <reviewer> désigne ce personId : les fichiers briefs/<reviewer>.md et findings/<reviewer>.md sont nommés par personId.`,
     `${reviewerShell} Ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
     ...controlFils,
   ].join(" ");
 }
+
 
 function reportRequest(d: Dispatch): string {
   const controlFils = d.control
@@ -152,6 +163,14 @@ async function awaitOrchestratorReady(store: BoardStore, cardId: string): Promis
 // Une ligne sûre pour le PTY : sans caractères de contrôle, espaces normalisés, sans troncature.
 function cleanLine(text: string): string {
   return text.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+// Relecteurs libres de l'équipe (même groupe) : ils se réaffectent avant tout recrutement.
+function freeReviewers(store: BoardStore, groupId: string): FreeReviewer[] {
+  return store.getState().nodes.flatMap((n) => {
+    if (n.type !== "agent" || n.parentId !== groupId || n.data.assignment !== "libre" || !n.data.reviewer) return [];
+    return [{ personId: n.data.personId ?? n.data.reviewer, displayName: cleanLine(n.data.displayName ?? n.data.title) }];
+  });
 }
 
 // Message de refus : 300 caractères au plus, sans couper un caractère.
@@ -625,9 +644,10 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
       return;
     }
   }
+  const free = freeReviewers(store, review.groupId);
   try {
     await awaitOrchestratorReady(store, orchestratorCardId);
-    await withRetry(() => sendLine(d, orchestratorCardId, planRequest(d)), d.retryDelayMs);
+    await withRetry(() => sendLine(d, orchestratorCardId, planRequest(d, free)), d.retryDelayMs);
   } catch (err) {
     fail(d, `Demande de plan non envoyée : ${errorMessage(err)}`);
     return;

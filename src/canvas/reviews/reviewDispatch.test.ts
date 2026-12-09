@@ -242,6 +242,30 @@ describe("startReviewDispatch : plan valide", () => {
     expect(first).toContain('"Théo" donne "theo"');
   });
 
+  it("la demande de plan propose les relecteurs libres de l'équipe, et seulement eux", async () => {
+    const free = (id: string, personId: string, title: string, extra: Partial<BoardNode["data"]> = {}) =>
+      ({
+        id,
+        type: "agent",
+        parentId: "group",
+        position: { x: 0, y: 0 },
+        data: { title, displayName: title, personId, reviewer: personId, assignment: "libre", status: "idle", collapsed: false, ...extra },
+      }) as unknown as BoardNode;
+    const { reviewId } = setup([], () => [
+      free("libre-equipe", "securite", "Sécurité"),
+      free("occupe", "occupe", "Occupé", { assignment: "en mission" }),
+      { ...free("autre-equipe", "autre", "Autre"), parentId: undefined } as unknown as BoardNode,
+    ]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+
+    const [first] = sent();
+    expect(first).toContain('« Sécurité » (personId « securite »)');
+    expect(first).not.toContain("« Autre »");
+    expect(first).not.toContain("« Occupé »");
+    expect(first).toContain("Réaffecte-les d'abord");
+  });
+
   it("enregistre la liste des reviewers validés avant de créer les cartes", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
 
