@@ -67,6 +67,22 @@ describe("SettingsScreen", () => {
     expect(archiveInput(container)?.value).toBe(DEFAULT_ARCHIVE_DIR);
   });
 
+  it("désactive l'enregistrement tant que le dossier d'archive n'est pas chargé", async () => {
+    let resolveDir: (value: string) => void = () => {};
+    vi.mocked(getArchiveDir).mockReturnValue(new Promise<string>((resolve) => (resolveDir = resolve)));
+    const container = await render();
+
+    expect(archiveInput(container)?.disabled).toBe(true);
+    expect(saveButton(container)?.disabled).toBe(true);
+
+    await act(async () => {
+      resolveDir(DEFAULT_ARCHIVE_DIR);
+    });
+
+    expect(archiveInput(container)?.disabled).toBe(false);
+    expect(saveButton(container)?.disabled).toBe(false);
+  });
+
   it("enregistre le dossier saisi via setArchiveDir", async () => {
     vi.mocked(setArchiveDir).mockResolvedValue("D:\\Archives\\swarmify");
     const container = await render();

@@ -13,6 +13,8 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [archiveDraft, setArchiveDraft] = useState("");
   const [archiveSaving, setArchiveSaving] = useState(false);
+  // Tant que le dossier actuel n'est pas lu, enregistrer enverrait une saisie vide et effacerait la configuration.
+  const [archiveLoaded, setArchiveLoaded] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -25,7 +27,10 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
       });
     getArchiveDir()
       .then((value) => {
-        if (active) setArchiveDraft(value);
+        if (active) {
+          setArchiveDraft(value);
+          setArchiveLoaded(true);
+        }
       })
       .catch((err: unknown) => {
         if (active) setError(errorMessage(err));
@@ -106,10 +111,10 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
               id="archive-dir"
               type="text"
               value={archiveDraft}
-              disabled={archiveSaving}
+              disabled={archiveSaving || !archiveLoaded}
               onChange={(e) => setArchiveDraft(e.currentTarget.value)}
             />
-            <button type="button" disabled={archiveSaving} onClick={() => void saveArchiveDir()}>
+            <button type="button" disabled={archiveSaving || !archiveLoaded} onClick={() => void saveArchiveDir()}>
               Enregistrer
             </button>
           </div>
