@@ -483,7 +483,7 @@ describe("commande add_reviewer, personId et displayName", () => {
     const card = store.getState().nodes.find((n) => n.id === result.cardId);
     expect(card?.data.personId).toBe("sec");
     expect(card?.data.displayName).toBe("Sécurité");
-    expect(card?.data.assignment).toBe("libre");
+    expect(card?.data.assignment).toBe("en mission");
   });
 
   it("rejette un reviewer qui n'est pas un personId, sans créer de carte", () => {
@@ -501,5 +501,60 @@ describe("commande add_reviewer, personId et displayName", () => {
     const { ctx } = contextFor([groupNode("g1", "Revue"), otherReview]);
     const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
     expect(add.resolve!(reviewerArgs(), ctx)).toEqual({ ok: true });
+  });
+});
+
+describe("commande add_reviewer, réutilisation et plafond", () => {
+  function reviewerCard(id: string, reviewer: string, reviewId: string, assignment: "libre" | "en mission", parentId?: string): BoardNode {
+    const base = agentNode(id, reviewer);
+    return {
+      ...base,
+      parentId,
+      data: { ...base.data, personId: reviewer, displayName: reviewer, reviewId, reviewer, assignment },
+    } as unknown as BoardNode;
+  }
+
+  it("réaffecte un relecteur libre de la même équipe : même carte, session conservée, pas de recrutement", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Revue"), reviewerCard("a1", "sec", "r0", "libre", "g1")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    const result = add.run(reviewerArgs({ reviewer: "sec", reviewId: "r1" }), ctx);
+    const nodes = store.getState().nodes;
+    const card = nodes.find((n) => n.id === "a1");
+    expect(result.cardId).toBe("a1");
+    expect(nodes.filter((n) => n.type === "agent")).toHaveLength(1);
+    expect(card?.data.reviewId).toBe("r1");
+    expect(card?.data.assignment).toBe("en mission");
+    expect(card?.data.terminal?.sessionId).toBe("session-a1");
+    expect(card?.data.startCommand).toContain("C:/projet/reviews/r1/briefs/sec.md");
+  });
+
+  it("ne réutilise pas un relecteur libre d'une autre équipe", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Revue"), groupNode("g2", "Autre"), reviewerCard("a1", "sec", "r0", "libre", "g2")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    const result = add.run(reviewerArgs({ reviewer: "sec", reviewId: "r1" }), ctx);
+    expect(result.cardId).not.toBe("a1");
+    expect(store.getState().nodes.find((n) => n.id === "a1")?.data.reviewId).toBe("r0");
+  });
+
+  it("refuse un 5e relecteur en mission sur la même review, même réutilisable", () => {
+    const missions = ["p1", "p2", "p3", "p4"].map((name, i) => reviewerCard(`m${i}`, name, "r1", "en mission", "g1"));
+    const { store, ctx } = contextFor([groupNode("g1", "Revue"), ...missions, reviewerCard("a1", "sec", "r0", "libre", "g1")]);
+    const before = store.getState().nodes;
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    expect(() => add.resolve!(reviewerArgs({ reviewer: "sec", reviewId: "r1" }), ctx)).toThrow("Plafond de 4 relecteurs");
+    expect(store.getState().nodes).toBe(before);
+  });
+
+  it("compte le plafond par review : des relecteurs en mission sur une autre review ne bloquent pas", () => {
+    const missions = ["p1", "p2", "p3", "p4"].map((name, i) => reviewerCard(`m${i}`, name, "r0", "en mission", "g1"));
+    const { ctx } = contextFor([groupNode("g1", "Revue"), ...missions]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    expect(add.resolve!(reviewerArgs({ reviewer: "sec", reviewId: "r1" }), ctx)).toEqual({ ok: true });
+  });
+
+  it("refuse un doublon déjà en mission dans la même review", () => {
+    const { ctx } = contextFor([groupNode("g1", "Revue"), reviewerCard("a1", "sec", "r1", "en mission", "g1")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    expect(() => add.resolve!(reviewerArgs({ reviewer: "sec", reviewId: "r1" }), ctx)).toThrow("Reviewer déjà présent");
   });
 });

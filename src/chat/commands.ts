@@ -350,6 +350,9 @@ function checkBriefPath(briefPath: string, reviewId: string, reviewer: string) {
   }
 }
 
+// Plafond FR-011 : relecteurs en mission dans une même revue (aligné sur MAX_REVIEWERS de planValidation.ts).
+const MAX_REVIEWERS_IN_MISSION = 4;
+
 register<AddReviewerArgs, ChatContext>({
   name: "add_reviewer",
   description:
@@ -380,22 +383,55 @@ register<AddReviewerArgs, ChatContext>({
     if (nodes.some((n) => n.data.reviewId === reviewId && n.data.reviewer?.toLowerCase() === wanted)) {
       throw new Error(`Reviewer déjà présent sur la review : « ${reviewer} ».`);
     }
+    const inMission = nodes.filter((n) => n.data.reviewId === reviewId && n.data.assignment === "en mission").length;
+    if (inMission >= MAX_REVIEWERS_IN_MISSION) {
+      throw new Error(`Plafond de ${MAX_REVIEWERS_IN_MISSION} relecteurs atteint sur la review : « ${reviewer} » refusé.`);
+    }
     return { ok: true };
   },
   run: ({ reviewer, title, cli, reviewId, groupId, briefPath, reviewFolder }, ctx) => {
-    const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
     // Le brief est validé (checkBriefPath) : il finit par briefs/<reviewer>.md, le constat va dans findings/ du même dossier.
     const findingsPath = briefPath.replace(/briefs([\\/])[^\\/]+$/, `findings$1${reviewer}.md`);
+    const startCommand = `Lis le brief de review puis applique-le : "${briefPath}". Ton constat final va dans "${findingsPath}" (# titre, ## critique/majeur/mineur/suggestion, - entrée, chemin:ligne facultatif), puis termine ton tour.`;
+    const { nodes } = ctx.store.getState();
+    // Un relecteur libre de la même équipe est réaffecté avant tout recrutement (FR-006, FR-007) : sa session est conservée.
+    const free = nodes.find(
+      (n) =>
+        n.type === "agent" &&
+        n.parentId === groupId &&
+        n.data.assignment === "libre" &&
+        (n.data.personId === reviewer || n.data.reviewer === reviewer),
+    );
+    if (free) {
+      ctx.store.getState().updateCard(free.id, {
+        title,
+        displayName: title,
+        personId: reviewer,
+        assignment: "en mission",
+        reviewId,
+        reviewer,
+        reviewFolder,
+        terminal: {
+          shell: "powershell",
+          preset: cli,
+          cwd: free.data.terminal?.cwd ?? "",
+          sessionId: free.data.terminal?.sessionId ?? crypto.randomUUID(),
+        },
+        startCommand,
+      });
+      return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} réaffecté.`, cardId: free.id };
+    }
+    const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
     ctx.store.getState().updateCard(id, {
       title,
       displayName: title,
       personId: reviewer,
-      assignment: "libre",
+      assignment: "en mission",
       reviewId,
       reviewer,
       reviewFolder,
       terminal: { shell: "powershell", preset: cli, cwd: "", sessionId: crypto.randomUUID() },
-      startCommand: `Lis le brief de review puis applique-le : "${briefPath}". Ton constat final va dans "${findingsPath}" (# titre, ## critique/majeur/mineur/suggestion, - entrée, chemin:ligne facultatif), puis termine ton tour.`,
+      startCommand,
     });
     ctx.store.getState().addAgentToGroup(id, groupId);
     return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} créé.`, cardId: id };
