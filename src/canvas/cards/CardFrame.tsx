@@ -21,11 +21,27 @@ interface CardFrameProps {
   showState?: boolean;
   // Teinte de fond propre à certaines cartes de correction (cf. App.css).
   tint?: "dev" | "rapport";
+  // Valeur et écriture du titre, quand le titre n'est pas data.title (cartes agent : prénom recruté).
+  titleValue?: string;
+  onTitleChange?: (value: string) => void;
   children: ReactNode;
 }
 
 // Cadre commun à tous les types de cartes : titre, statut, redimensionnement.
-export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, resizable = true, leading, showState, tint, children }: CardFrameProps) {
+export function CardFrame({
+  id,
+  data,
+  selected,
+  headerAction,
+  keepAspectRatio,
+  resizable = true,
+  leading,
+  showState,
+  tint,
+  titleValue,
+  onTitleChange,
+  children,
+}: CardFrameProps) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const refitGroupOf = useBoardStore((s) => s.refitGroupOf);
@@ -66,8 +82,12 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, r
         )}
         <input
           className="nodrag card-title"
-          value={data.title}
-          onChange={(e) => updateCard(id, { title: e.currentTarget.value })}
+          value={titleValue ?? data.title}
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            if (onTitleChange) onTitleChange(value);
+            else updateCard(id, { title: value });
+          }}
         />
         {headerAction}
       </div>

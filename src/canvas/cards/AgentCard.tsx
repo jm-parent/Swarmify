@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { NodeProps } from "@xyflow/react";
-import { RotateCw, X } from "lucide-react";
+import { Compass, Crown, RotateCw, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -268,6 +268,10 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     else removeCard(id);
   };
 
+  // Logos de rôle : seuls l'orchestrateur et l'architecte en ont un (FR-005).
+  const isOrchestrator = Boolean(data.orchestrator) || data.correction?.role === "orchestrateur";
+  const isArchitect = data.correction?.role === "architecte";
+
   return (
     <CardFrame
       id={id}
@@ -276,9 +280,20 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       leading={
         <>
           {provider && <provider.Logo size={14} />}
-          {data.orchestrator && <span className="card-role">Orchestrateur</span>}
+          {isOrchestrator && (
+            <span className="card-role" role="img" aria-label="Orchestrateur" title="Orchestrateur">
+              <Crown size={14} aria-hidden="true" />
+            </span>
+          )}
+          {isArchitect && (
+            <span className="card-role" role="img" aria-label="Architecte" title="Architecte">
+              <Compass size={14} aria-hidden="true" />
+            </span>
+          )}
         </>
       }
+      titleValue={data.displayName ?? data.title}
+      onTitleChange={(value) => updateCard(id, { title: value, displayName: value })}
       showState
       tint={data.correction?.role === "dev" ? "dev" : undefined}
       headerAction={

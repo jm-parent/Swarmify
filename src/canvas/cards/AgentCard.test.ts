@@ -39,8 +39,15 @@ vi.mock("../terminal/ptyBridge", () => ({
   sessionForCard: vi.fn(),
 }));
 vi.mock("../providers", () => ({ PROVIDERS: [], useCliStatus: () => null }));
+// Rend le logo de rôle et le titre dans le DOM ; garde les props pour tester le câblage vers CardFrame.
+const frame = vi.hoisted(() => ({
+  props: null as null | { titleValue?: string; onTitleChange?: (value: string) => void },
+}));
 vi.mock("./CardFrame", () => ({
-  CardFrame: ({ children }: { children: ReactNode }) => createElement(Fragment, null, children),
+  CardFrame: (props: { children: ReactNode; leading?: ReactNode; titleValue?: string; onTitleChange?: (value: string) => void }) => {
+    frame.props = props;
+    return createElement(Fragment, null, props.leading, createElement("span", { className: "card-title" }, props.titleValue), props.children);
+  },
 }));
 
 describe("statusFromSignal", () => {
@@ -61,9 +68,10 @@ describe("statusFromSignal", () => {
   });
 });
 
-describe("AgentCard : statut d'un reviewer en erreur", () => {
+describe("AgentCard", () => {
   let container: HTMLDivElement;
   let root: Root;
+  let cardCount = 0;
 
   beforeAll(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -135,5 +143,64 @@ describe("AgentCard : statut d'un reviewer en erreur", () => {
     signalRunning(store);
 
     expect(store.getState().nodes[0].data.status).toBe("running");
+  });
+
+  // Rend une carte agent sans attendre son lancement : seules ses props visuelles comptent ici.
+  async function renderAgent(data: Record<string, unknown>) {
+    const node = {
+      id: "agent2",
+      type: "agent",
+      position: { x: 0, y: 0 },
+      data: { title: "Dev", status: "idle", collapsed: false, terminal: { shell: "powershell", preset: "shell", cwd: "C:\\projet" }, ...data },
+    } as unknown as BoardNode;
+    const store = createBoardStore(`ws-agent-view-${++cardCount}`, "C:\\projet", [node]);
+    const props = { id: node.id, data: node.data, selected: false } as unknown as NodeProps<BoardNode>;
+    await act(async () => {
+      root.render(createElement(BoardContext.Provider, { value: store }, createElement(AgentCard, props)));
+    });
+    return store;
+  }
+
+  it("affiche le prénom recruté (displayName) plutôt que le titre", async () => {
+    await renderAgent({ title: "Ancien", displayName: "Léa", personId: "lea-1" });
+
+    expect(container.querySelector(".card-title")?.textContent).toBe("Léa");
+  });
+
+  it("affiche le titre d'une carte héritée sans displayName", async () => {
+    await renderAgent({ title: "Reviewer" });
+
+    expect(container.querySelector(".card-title")?.textContent).toBe("Reviewer");
+  });
+
+  it("écrit le prénom dans displayName et title, sans changer personId", async () => {
+    const store = await renderAgent({ title: "Léa", displayName: "Léa", personId: "lea-1" });
+
+    act(() => frame.props?.onTitleChange?.("Marc"));
+
+    const data = store.getState().nodes[0].data;
+    expect(data.displayName).toBe("Marc");
+    expect(data.title).toBe("Marc");
+    expect(data.personId).toBe("lea-1");
+  });
+
+  it.each([
+    ["orchestrateur (orchestrator)", { orchestrator: { reviewId: "r1" } }, "Orchestrateur"],
+    ["orchestrateur de correction", { correction: { reviewId: "r1", role: "orchestrateur" } }, "Orchestrateur"],
+    ["architecte", { correction: { reviewId: "r1", role: "architecte" } }, "Architecte"],
+  ])("affiche un logo de rôle pour %s", async (_label, extra, title) => {
+    await renderAgent({ displayName: "Léa", ...extra });
+
+    expect(container.querySelector(`[title="${title}"]`)).not.toBeNull();
+    expect(container.textContent).not.toContain("Orchestrateur");
+  });
+
+  it.each([
+    ["relecteur", { reviewId: "rev-1", reviewer: "securite" }],
+    ["dev", { correction: { reviewId: "r1", role: "dev" } }],
+  ])("n'affiche aucun logo de rôle pour un %s", async (_label, extra) => {
+    await renderAgent({ displayName: "Léa", ...extra });
+
+    expect(container.querySelector(".card-role")).toBeNull();
   });
 });
