@@ -3,6 +3,7 @@ pub mod hooks;
 mod github;
 mod images;
 mod persistence;
+mod agent_log;
 mod pty;
 mod review_comments;
 mod correction_archive;
