@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,6 +13,8 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::agent_log::{append_capped, check_log_path, workspaces_root};
 
 // Regroupe la sortie PTY pour éviter un événement par lecture (~60 Hz max).
 const FLUSH_INTERVAL: Duration = Duration::from_millis(16);
@@ -56,6 +58,12 @@ fn with_hooks_dir(mut env: HashMap<String, String>, hooks_dir: &Path) -> HashMap
     env
 }
 
+// Un chemin de journal refusé (hors des workspaces, identifiant invalide) désactive le tee sans erreur.
+fn tee_target(root: &Path, log_path: Option<&str>) -> Option<PathBuf> {
+    let path = PathBuf::from(log_path?);
+    check_log_path(root, &path).ok().map(|()| path)
+}
+
 #[tauri::command]
 pub fn pty_spawn(
     app: AppHandle,
@@ -68,7 +76,12 @@ pub fn pty_spawn(
     cols: u16,
     rows: u16,
     env: HashMap<String, String>,
+    log_path: Option<String>,
 ) -> Result<(), String> {
+    let tee = workspaces_root(&app)
+        .ok()
+        .and_then(|root| tee_target(&root, log_path.as_deref()));
+
     {
         let mut map = state.0.lock().map_err(err)?;
         kill_session(&mut map, &id);
@@ -108,12 +121,18 @@ pub fn pty_spawn(
     let done = Arc::new(AtomicBool::new(false));
 
     let emitter: JoinHandle<()> = {
-        let (app, id, buffer, done) = (app.clone(), id.clone(), buffer.clone(), done.clone());
+        let (app, id, buffer, done, tee) = (app.clone(), id.clone(), buffer.clone(), done.clone(), tee);
         thread::spawn(move || loop {
             thread::sleep(FLUSH_INTERVAL);
             let chunk = std::mem::take(&mut *buffer.lock().unwrap());
             if !chunk.is_empty() {
-                let _ = app.emit("pty-output", OutputEvent { id: id.clone(), data: STANDARD.encode(chunk) });
+                let _ = app.emit("pty-output", OutputEvent { id: id.clone(), data: STANDARD.encode(&chunk) });
+                // Écrit après l'émission pour ne pas retarder l'affichage ; octets bruts, sans base64.
+                if let Some(path) = &tee {
+                    if let Err(e) = append_capped(path, &chunk) {
+                        eprintln!("journal agent: {e}");
+                    }
+                }
             }
             if done.load(Ordering::SeqCst) && buffer.lock().unwrap().is_empty() {
                 break;
@@ -290,5 +309,17 @@ mod tests {
         assert_eq!(env.get("SWARMIFY_HOOKS_DIR").map(String::as_str), Some("C:\\data\\hooks"));
         assert_eq!(env.get("SWARMIFY_CARD_ID").map(String::as_str), Some("carte-1"));
         assert_eq!(env.len(), 2);
+    }
+
+    // Seul un chemin sous workspaces/<id>/logs/<personne>.log active le tee ; tout autre chemin le désactive sans erreur.
+    #[test]
+    fn tee_n_accepte_que_les_chemins_de_journal_valides() {
+        let root = Path::new("/data/workspaces");
+        let ok = root.join("3f2a9c1e-0000-4000-8000-000000000001").join("logs").join("leo-1.log");
+        assert_eq!(tee_target(root, ok.to_str()), Some(ok.clone()));
+        assert_eq!(tee_target(root, None), None);
+        assert_eq!(tee_target(root, Some("/data/other/leo-1.log")), None);
+        assert_eq!(tee_target(root, Some("/data/workspaces/ws/logs/../../../secret.log")), None);
+        assert_eq!(tee_target(root, Some("/data/workspaces/ws/logs/Léo.log")), None);
     }
 }

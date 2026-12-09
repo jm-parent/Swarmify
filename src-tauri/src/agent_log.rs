@@ -95,7 +95,7 @@ fn delete_file(path: &Path) -> Result<(), String> {
     }
 }
 
-fn workspaces_root(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn workspaces_root(app: &AppHandle) -> Result<PathBuf, String> {
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     Ok(root.join("workspaces"))
 }
@@ -122,7 +122,7 @@ fn check_person_file(path: &Path) -> Result<(), String> {
     }
 }
 
-fn check_log_path(root: &Path, path: &Path) -> Result<(), String> {
+pub(crate) fn check_log_path(root: &Path, path: &Path) -> Result<(), String> {
     check_inside(root, path)?;
     check_person_file(path)
 }
