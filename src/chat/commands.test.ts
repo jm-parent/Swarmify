@@ -3,6 +3,7 @@ import { createBoardStore } from "../canvas/boardStore";
 import type { BoardNode } from "../canvas/types";
 import type { ChatContext } from "./commands";
 import "./commands";
+import { planLot, runLot } from "./executor";
 import { getCommand, listCommands } from "./registry";
 
 function agentNode(id: string, title: string): BoardNode {
@@ -556,5 +557,30 @@ describe("commande add_reviewer, réutilisation et plafond", () => {
     const { ctx } = contextFor([groupNode("g1", "Revue"), reviewerCard("a1", "sec", "r1", "en mission", "g1")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
     expect(() => add.resolve!(reviewerArgs({ reviewer: "sec", reviewId: "r1" }), ctx)).toThrow("Reviewer déjà présent");
+  });
+});
+
+describe("commande add_reviewer, plafond sur un lot", () => {
+  it("un lot de 4 add_reviewer ne dépasse pas 4 relecteurs en mission quand une mission existe déjà", () => {
+    const base = agentNode("m0", "Pierre");
+    const existing = {
+      ...base,
+      parentId: "g1",
+      data: { ...base.data, personId: "pierre", reviewer: "pierre", reviewId: "r1", assignment: "en mission" },
+    } as unknown as BoardNode;
+    const { store, ctx } = contextFor([groupNode("g1", "Revue"), existing]);
+    const names = ["sec", "perf", "louise", "marc"];
+    const lot = names.map((name) => ({
+      name: "add_reviewer",
+      args: reviewerArgs({ reviewer: name, title: name, briefPath: `C:/projet/reviews/r1/briefs/${name}.md` }),
+    }));
+    const planned = planLot(lot, ctx, { allowInternal: true });
+    expect(planned.kind).toBe("ready");
+    if (planned.kind !== "ready") return;
+
+    const results = runLot(planned.plan, ctx);
+
+    expect(results.map((r) => r.status)).toEqual(["done", "done", "done", "failed"]);
+    expect(store.getState().nodes.filter((n) => n.data.reviewId === "r1" && n.data.assignment === "en mission")).toHaveLength(4);
   });
 });

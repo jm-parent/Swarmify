@@ -4,7 +4,7 @@ import type { BoardStore } from "../canvas/boardStore";
 import { DEFAULT_GROUP_NAME, DEFAULT_GROUP_SIZE, GROUP_ROLES, listGroups } from "../canvas/groups/groupOps";
 import { resultsFolder } from "../canvas/reviews/correction/devCards";
 import type { AgentPreset } from "../canvas/terminal/launch";
-import type { GroupRole } from "../canvas/types";
+import type { BoardNode, GroupRole } from "../canvas/types";
 import { getCommand, registerCommand, type CommandDefinition, type Target } from "./registry";
 
 // Moitié de la taille par défaut d'une carte : la carte est centrée sur la vue, comme dans la barre d'ajout.
@@ -353,6 +353,14 @@ function checkBriefPath(briefPath: string, reviewId: string, reviewer: string) {
 // Plafond FR-011 : relecteurs en mission dans une même revue (aligné sur MAX_REVIEWERS de planValidation.ts).
 const MAX_REVIEWERS_IN_MISSION = 4;
 
+// Vérifié aussi à l'exécution : resolve d'un lot ne voit pas les relecteurs créés par les actions précédentes du même lot.
+function assertReviewerSlot(nodes: readonly BoardNode[], reviewId: string, reviewer: string) {
+  const inMission = nodes.filter((n) => n.data.reviewId === reviewId && n.data.assignment === "en mission").length;
+  if (inMission >= MAX_REVIEWERS_IN_MISSION) {
+    throw new Error(`Plafond de ${MAX_REVIEWERS_IN_MISSION} relecteurs atteint sur la review : « ${reviewer} » refusé.`);
+  }
+}
+
 register<AddReviewerArgs, ChatContext>({
   name: "add_reviewer",
   description:
@@ -383,10 +391,7 @@ register<AddReviewerArgs, ChatContext>({
     if (nodes.some((n) => n.data.reviewId === reviewId && n.data.reviewer?.toLowerCase() === wanted)) {
       throw new Error(`Reviewer déjà présent sur la review : « ${reviewer} ».`);
     }
-    const inMission = nodes.filter((n) => n.data.reviewId === reviewId && n.data.assignment === "en mission").length;
-    if (inMission >= MAX_REVIEWERS_IN_MISSION) {
-      throw new Error(`Plafond de ${MAX_REVIEWERS_IN_MISSION} relecteurs atteint sur la review : « ${reviewer} » refusé.`);
-    }
+    assertReviewerSlot(nodes, reviewId, reviewer);
     return { ok: true };
   },
   run: ({ reviewer, title, cli, reviewId, groupId, briefPath, reviewFolder }, ctx) => {
@@ -394,6 +399,7 @@ register<AddReviewerArgs, ChatContext>({
     const findingsPath = briefPath.replace(/briefs([\\/])[^\\/]+$/, `findings$1${reviewer}.md`);
     const startCommand = `Lis le brief de review puis applique-le : "${briefPath}". Ton constat final va dans "${findingsPath}" (# titre, ## critique/majeur/mineur/suggestion, - entrée, chemin:ligne facultatif), puis termine ton tour.`;
     const { nodes } = ctx.store.getState();
+    assertReviewerSlot(nodes, reviewId, reviewer);
     // Un relecteur libre de la même équipe est réaffecté avant tout recrutement (FR-006, FR-007) : sa session est conservée.
     const free = nodes.find(
       (n) =>
