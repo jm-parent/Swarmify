@@ -110,6 +110,18 @@ describe("commande create_agent avec group", () => {
   });
 });
 
+describe("commande create_agent avec name", () => {
+  it("garde le nom accentué comme displayName et dérive le personId sans accent", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Alpha")]);
+    const create = getCommand<{ provider: string; name?: string }, ChatContext>("create_agent")!;
+    const result = create.run({ provider: "claude", name: "Léo" }, ctx);
+    const card = store.getState().nodes.find((n) => n.id === result.cardId);
+    expect(card?.data.displayName).toBe("Léo");
+    expect(card?.data.title).toBe("Léo");
+    expect(card?.data.personId).toBe("leo");
+  });
+});
+
 describe("commande move_camera avec zoom", () => {
   it("refuse un zoom hors de 0,22 à 1 sans toucher aux cartes ni à la vue", () => {
     const { store, ctx } = contextFor([noteNode("n1", "Notes")]);
@@ -235,8 +247,8 @@ describe("commande add_reviewer, chemin du brief", () => {
   it("accepte une apostrophe dans le chemin : elle reste littérale dans la chaîne entre guillemets", () => {
     const { ctx } = contextFor([groupNode("g1", "Revue")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
-    const briefPath = "C:/Users/L'Oréal/reviews/r1/briefs/Alice.md";
-    const args = { reviewer: "Alice", title: "Alice", cli: "copilot", brief: "b", reviewId: "r1", groupId: "g1", briefPath };
+    const briefPath = "C:/Users/L'Oréal/reviews/r1/briefs/alice.md";
+    const args = { reviewer: "alice", title: "Alice", cli: "copilot", brief: "b", reviewId: "r1", groupId: "g1", briefPath };
     expect(() => add.resolve!(args, ctx)).not.toThrow();
   });
 
@@ -313,13 +325,13 @@ describe("commande add_correction_agent, brief du dev", () => {
 
 function reviewerArgs(overrides: Record<string, string> = {}): Record<string, string> {
   return {
-    reviewer: "Sec",
+    reviewer: "sec",
     title: "Sécurité",
     cli: "copilot",
     brief: "b",
     reviewId: "r1",
     groupId: "g1",
-    briefPath: "C:/projet/reviews/r1/briefs/Sec.md",
+    briefPath: "C:/projet/reviews/r1/briefs/sec.md",
     reviewFolder: "C:/projet/reviews/r1",
     ...overrides,
   };
@@ -393,5 +405,39 @@ describe("commande add_reviewer, doublons sur une review", () => {
     const { ctx } = contextFor([groupNode("g1", "Revue"), reviewerCard("a1", "r0", "Sec", "C:/projet/reviews/r0/briefs/Sec.md")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
     expect(add.resolve!(reviewerArgs(), ctx)).toEqual({ ok: true });
+  });
+});
+
+describe("commande add_reviewer, personId et displayName", () => {
+  function personCard(id: string, personId: string): BoardNode {
+    const base = agentNode(id, "Léo");
+    return { ...base, data: { ...base.data, personId } } as unknown as BoardNode;
+  }
+
+  it("crée la carte avec personId égal au reviewer et displayName égal au titre", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Revue")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    const result = add.run(reviewerArgs({ reviewer: "sec", title: "Sécurité" }), ctx);
+    const card = store.getState().nodes.find((n) => n.id === result.cardId);
+    expect(card?.data.personId).toBe("sec");
+    expect(card?.data.displayName).toBe("Sécurité");
+    expect(card?.data.assignment).toBe("libre");
+  });
+
+  it("rejette un reviewer qui n'est pas un personId, sans créer de carte", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Revue")]);
+    const before = store.getState().nodes;
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    const args = reviewerArgs({ reviewer: "Léo", briefPath: "C:/projet/reviews/r1/briefs/Léo.md" });
+    expect(() => add.resolve!(args, ctx)).toThrow("personId de reviewer invalide");
+    expect(store.getState().nodes).toBe(before);
+  });
+
+  it("rejette un reviewer déjà utilisé comme personId d'une autre carte, même sur une autre review", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Revue"), personCard("a1", "sec")]);
+    const before = store.getState().nodes;
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    expect(() => add.resolve!(reviewerArgs(), ctx)).toThrow("Reviewer déjà présent");
+    expect(store.getState().nodes).toBe(before);
   });
 });

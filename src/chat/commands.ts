@@ -1,4 +1,5 @@
 import type { XYPosition } from "@xyflow/react";
+import { makePersonId } from "../canvas/agentNames";
 import type { BoardStore } from "../canvas/boardStore";
 import { DEFAULT_GROUP_NAME, DEFAULT_GROUP_SIZE, GROUP_ROLES, listGroups } from "../canvas/groups/groupOps";
 import { resultsFolder } from "../canvas/reviews/correction/devCards";
@@ -70,9 +71,16 @@ register<CreateAgentArgs, ChatContext>({
   },
   run: ({ provider, name, group }, ctx) => {
     const [target] = group ? groupsNamed(ctx, group) : [];
+    const displayName = name?.trim();
+    const takenIds = ctx.store
+      .getState()
+      .nodes.filter((n) => n.type === "agent")
+      .map((n) => n.data.personId ?? makePersonId(n.data.title));
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
     ctx.store.getState().updateCard(id, {
-      ...(name?.trim() ? { title: name.trim() } : {}),
+      ...(displayName
+        ? { title: displayName, displayName, personId: makePersonId(displayName, takenIds), assignment: "libre" as const }
+        : {}),
       terminal: { shell: "powershell", preset: provider, cwd: "", sessionId: crypto.randomUUID() },
     });
     if (target) ctx.store.getState().addAgentToGroup(id, target.id);
@@ -348,8 +356,8 @@ register<AddReviewerArgs, ChatContext>({
     "Crée la carte d'un reviewer de la review courante. Commande interne du dispatch : ne pas l'appeler directement.",
   internal: true,
   args: [
-    { name: "reviewer", type: "string", required: true, description: "Nom du reviewer" },
-    { name: "title", type: "string", required: true, description: "Titre de la carte" },
+    { name: "reviewer", type: "string", required: true, description: "personId du reviewer, clé des fichiers briefs/ et findings/" },
+    { name: "title", type: "string", required: true, description: "Nom affiché de la carte" },
     { name: "cli", type: "enum", required: true, values: CLI_ORDER, description: "CLI du reviewer" },
     { name: "brief", type: "string", required: true, description: "Brief du reviewer, tel que dans le plan" },
     { name: "reviewId", type: "string", required: true, description: "Identifiant de la review" },
@@ -360,6 +368,10 @@ register<AddReviewerArgs, ChatContext>({
   resolve: ({ cli, reviewId, groupId, reviewer, briefPath }, ctx) => {
     if (cli !== "copilot") throw new Error(CLI_REVIEWER_REFUSED);
     checkBriefPath(briefPath, reviewId, reviewer);
+    // reviewer est la clé des fichiers briefs/ et findings/ : il doit déjà être un personId.
+    if (makePersonId(reviewer) !== reviewer) {
+      throw new Error(`personId de reviewer invalide : « ${reviewer} ». Attendu : « ${makePersonId(reviewer)} ».`);
+    }
     const nodes = ctx.store.getState().nodes;
     if (!nodes.some((n) => n.id === groupId && n.type === "group")) {
       throw new Error(`Groupe de review introuvable : ${groupId}.`);
@@ -367,6 +379,9 @@ register<AddReviewerArgs, ChatContext>({
     const wanted = reviewer.toLowerCase();
     if (nodes.some((n) => n.data.reviewId === reviewId && n.data.reviewer?.toLowerCase() === wanted)) {
       throw new Error(`Reviewer déjà présent sur la review : « ${reviewer} ».`);
+    }
+    if (nodes.some((n) => n.type === "agent" && n.data.personId === reviewer)) {
+      throw new Error(`Reviewer déjà présent sur le board : personId « ${reviewer} ».`);
     }
     return { ok: true };
   },
@@ -376,6 +391,9 @@ register<AddReviewerArgs, ChatContext>({
     const findingsPath = briefPath.replace(/briefs([\\/])[^\\/]+$/, `findings$1${reviewer}.md`);
     ctx.store.getState().updateCard(id, {
       title,
+      displayName: title,
+      personId: reviewer,
+      assignment: "libre",
       reviewId,
       reviewer,
       reviewFolder,
