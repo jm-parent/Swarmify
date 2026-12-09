@@ -219,7 +219,9 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       return signal?.state === "running" && signal.at >= sentAt;
     };
     const ready = () => !screenText(termRef.current).includes(POLICY_LOADING);
-    await submitWhenReady(session, command, taken, ready).catch((err) => setError(String(err)));
+    await submitWhenReady(session, command, taken, ready).catch((err) => {
+      if (sessionRef.current === session) setError(String(err));
+    });
   };
 
   // Lancement automatique à la création. Différé d'un tick : StrictMode monte l'effet deux fois en dev, et le

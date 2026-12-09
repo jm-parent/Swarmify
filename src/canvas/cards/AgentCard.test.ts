@@ -242,4 +242,27 @@ describe("AgentCard", () => {
     await vi.waitFor(() => expect(store.getState().nodes[0].data.pendingLaunch).toBeUndefined());
     expect(submitWhenReady).not.toHaveBeenCalled();
   });
+
+  it("n'affiche pas l'erreur d'une soumission périmée quand la session est relancée entre-temps", async () => {
+    const store = await renderRunningCard();
+    let failStale!: (err: unknown) => void;
+    vi.mocked(submitWhenReady).mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          failStale = reject;
+        }),
+    );
+
+    await sendPatch(store, { pendingLaunch: true, startCommand: "nouveau brief" });
+    await vi.waitFor(() => expect(vi.mocked(submitWhenReady)).toHaveBeenCalledWith("agent1#2", "nouveau brief", expect.any(Function), expect.any(Function)));
+    // Re-rend avec la donnée vidée par l'effet (comme React Flow), pour que le passage à true relance l'effet.
+    await sendPatch(store, {});
+    // Seconde relance pendant que la soumission de agent1#2 est en attente : la carte passe sur agent1#3.
+    await sendPatch(store, { pendingLaunch: true });
+    await vi.waitFor(() => expect(vi.mocked(ptySpawn).mock.calls.map((call) => call[0])).toContain("agent1#3"));
+
+    await act(async () => failStale(new Error("écriture refusée")));
+
+    expect(container.querySelector(".agent-error")).toBeNull();
+  });
 });
