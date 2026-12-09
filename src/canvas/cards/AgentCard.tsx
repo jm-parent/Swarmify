@@ -219,9 +219,10 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       return signal?.state === "running" && signal.at >= sentAt;
     };
     const ready = () => !screenText(termRef.current).includes(POLICY_LOADING);
-    // null : la session s'est terminée (erreur gardée visible) ; autre valeur : relancée, l'erreur est périmée.
+    // null : fin de session ou relance échouée, l'erreur existante prime ; autre session : relancée, l'erreur est périmée.
     await submitWhenReady(session, command, taken, ready).catch((err) => {
-      if (sessionRef.current === null || sessionRef.current === session) setError(String(err));
+      if (sessionRef.current !== null && sessionRef.current !== session) return;
+      setError((prev) => prev ?? String(err));
     });
   };
 

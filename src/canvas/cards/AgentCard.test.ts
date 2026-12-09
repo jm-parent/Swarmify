@@ -84,6 +84,7 @@ describe("AgentCard", () => {
   });
 
   beforeEach(() => {
+    vi.clearAllMocks();
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -282,7 +283,7 @@ describe("AgentCard", () => {
     expect(container.querySelector(".agent-error")?.textContent).toContain("écriture refusée");
   });
 
-  it("garde visible l'erreur d'une soumission quand la session se termine pendant l'envoi", async () => {
+  it("garde le message de fin de processus quand la soumission échoue après la fin de session", async () => {
     let failSubmit!: (err: unknown) => void;
     vi.mocked(submitWhenReady).mockImplementationOnce(
       () =>
@@ -298,9 +299,32 @@ describe("AgentCard", () => {
       .mocked(onPtyExit)
       .mock.calls.filter((call) => call[0] === "agent2#1")
       .pop()?.[1];
-    await act(async () => onExit?.(0));
+    expect(onExit).toBeDefined();
+    await act(async () => onExit?.(2));
     await act(async () => failSubmit(new Error("écriture refusée")));
 
-    expect(container.querySelector(".agent-error")?.textContent).toContain("écriture refusée");
+    expect(container.querySelector(".agent-error")?.textContent).toBe("Processus terminé (code 2)");
+  });
+
+  it("garde visible l'erreur de spawn d'une relance échouée, même si la soumission précédente échoue ensuite", async () => {
+    const store = await renderRunningCard();
+    let failStale!: (err: unknown) => void;
+    vi.mocked(submitWhenReady).mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          failStale = reject;
+        }),
+    );
+
+    await sendPatch(store, { pendingLaunch: true, startCommand: "nouveau brief" });
+    await vi.waitFor(() => expect(vi.mocked(submitWhenReady)).toHaveBeenCalledWith("agent1#2", "nouveau brief", expect.any(Function), expect.any(Function)));
+    await sendPatch(store, {});
+    vi.mocked(ptySpawn).mockRejectedValueOnce(new Error("spawn refusé"));
+    await sendPatch(store, { pendingLaunch: true });
+    await vi.waitFor(() => expect(container.querySelector(".agent-error")?.textContent).toContain("spawn refusé"));
+
+    await act(async () => failStale(new Error("écriture refusée")));
+
+    expect(container.querySelector(".agent-error")?.textContent).toBe("Error: spawn refusé");
   });
 });
