@@ -114,13 +114,18 @@ describe("boardStore", () => {
       width: 560,
       height: 380,
       selected: false,
-      data: { title: "Hugo", personId: "hugo", status: "idle", collapsed: false },
+      data: { title: "Louise", personId: "hugo", status: "idle", collapsed: false },
     } as unknown as BoardNode;
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0);
 
-    const card = createCard("agent", { x: 0, y: 0 }, [existing]);
+    try {
+      const card = createCard("agent", { x: 0, y: 0 }, [existing]);
 
-    expect(card.data.title).not.toBe("Hugo");
-    expect(card.data.personId).not.toBe("hugo");
+      expect(card.data.title).toBe("Hugo");
+      expect(card.data.personId).toBe("hugo-2");
+    } finally {
+      randomSpy.mockRestore();
+    }
   });
 
   it("colle les cartes sélectionnées avec de nouveaux ids et les sélectionne", () => {
