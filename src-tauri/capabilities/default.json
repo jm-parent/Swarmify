@@ -51,6 +51,7 @@
     "allow-check-review-worktree",
     "allow-read-review-comments",
     "allow-check-review-target",
+    "allow-read-pr-states",
     "allow-publish-review-comment",
     "allow-publish-review-comments-auto",
     "allow-publish-review-comments-now",
@@ -72,6 +73,9 @@
     "allow-read-review-thread-counts",
     "allow-answer-decision",
     "allow-report-correction-dispatch",
-    "allow-report-dev-dispatch-refusal"
+    "allow-report-dev-dispatch-refusal",
+    "allow-archive-correction",
+    "allow-get-archive-dir",
+    "allow-set-archive-dir"
   ]
 }

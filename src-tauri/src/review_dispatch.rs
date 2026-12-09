@@ -15,7 +15,7 @@ use crate::github::{
 };
 use crate::hooks::write_atomic;
 use crate::reviews::{
-    ReviewLocks, record_reviewed_commit, review_dir, is_valid_reviewer_name,
+    ReviewLocks, record_pr_title, record_reviewed_commit, review_dir, is_valid_reviewer_name,
 };
 use crate::workspaces::workspace_dir;
 
@@ -208,7 +208,8 @@ pub(crate) fn prepare_worktree(
         .filter(|url| remote_points_to(url, owner, repo))
         .ok_or_else(|| format!("L'origine du dépôt local ne pointe pas sur {repo_full}."))?;
 
-    write_pr_context(review_dir, &repo_full, number)?;
+    let title = write_pr_context(review_dir, &repo_full, number)?;
+    record_pr_title(locks, review_id, review_dir, &title)?;
 
     let cache = bare_cache_path(workspace_root, owner, repo);
     let cache_str = path_str(&cache)?;
@@ -228,7 +229,7 @@ pub(crate) fn remove_detached_worktree(git_dir: &str, worktree: &Path) -> Result
 }
 
 // Le reviewer n'a pas de shell : le contexte de la PR est posé à côté du worktree, hors du dépôt.
-fn write_pr_context(review_dir: &Path, repo_full: &str, number: u64) -> Result<(), String> {
+fn write_pr_context(review_dir: &Path, repo_full: &str, number: u64) -> Result<String, String> {
     let number = number.to_string();
     let details = run_gh(&[
         "pr",
@@ -242,6 +243,7 @@ fn write_pr_context(review_dir: &Path, repo_full: &str, number: u64) -> Result<(
     .map_err(gh_failure)?;
     let diff = run_gh(&["pr", "diff", &number, "--repo", repo_full]).map_err(gh_failure)?;
     let markdown = pr_markdown(&details)?;
+    let title = pr_title(&details)?;
 
     fs::create_dir_all(review_dir)
         .map_err(|err| format!("Dossier de la review inaccessible : {err}"))?;
@@ -249,7 +251,7 @@ fn write_pr_context(review_dir: &Path, repo_full: &str, number: u64) -> Result<(
         .map_err(|err| format!("Écriture de pr.md impossible : {err}"))?;
     fs::write(review_dir.join("pr.diff"), diff)
         .map_err(|err| format!("Écriture de pr.diff impossible : {err}"))?;
-    Ok(())
+    Ok(title)
 }
 
 // Lecture seule : n'écrit aucun fichier ; `record_review_outcome` seul écrit `review.json`.
@@ -456,6 +458,12 @@ fn pr_markdown(json: &str) -> Result<String, String> {
         deletions = raw.deletions,
         body = raw.body.unwrap_or_default().trim(),
     ))
+}
+
+fn pr_title(json: &str) -> Result<String, String> {
+    let raw: RawPrDetails = serde_json::from_str(json)
+        .map_err(|_| "Réponse GitHub illisible pour les détails de la PR.".to_string())?;
+    Ok(raw.title)
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -5,6 +5,7 @@ mod images;
 mod persistence;
 mod pty;
 mod review_comments;
+mod correction_archive;
 mod review_correction;
 mod review_dispatch;
 mod review_merge;
@@ -73,6 +74,9 @@ pub fn run() {
             reviews::record_review_outcome,
             reviews::close_review,
             reviews::create_review,
+            correction_archive::archive_correction,
+            correction_archive::get_archive_dir,
+            correction_archive::set_archive_dir,
             review_dispatch::read_review_plan,
             review_dispatch::record_review_reviewers,
             review_dispatch::review_files_exist,
@@ -84,6 +88,7 @@ pub fn run() {
             review_comments::publish_review_comments_now,
             review_comments::reject_review_comment,
             review_comments::check_review_target,
+            review_comments::read_pr_states,
             review_correction::start_correction,
             review_correction::dispatch_dev_plan,
             review_correction::dev_plan_ready,

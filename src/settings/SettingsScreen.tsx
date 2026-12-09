@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { errorMessage } from "../canvas/images";
 import { hooksStatus, installHooks, uninstallHooks } from "../canvas/supervision/hookConfig";
+import { getArchiveDir, setArchiveDir } from "./archiveDirConfig";
 
 async function readEnabled(): Promise<boolean> {
   return (await hooksStatus()).enabled;
@@ -10,12 +11,26 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
   const [enabled, setEnabled] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [archiveDraft, setArchiveDraft] = useState("");
+  const [archiveSaving, setArchiveSaving] = useState(false);
+  // Tant que le dossier actuel n'est pas lu, enregistrer enverrait une saisie vide et effacerait la configuration.
+  const [archiveLoaded, setArchiveLoaded] = useState(false);
 
   useEffect(() => {
     let active = true;
     readEnabled()
       .then((value) => {
         if (active) setEnabled(value);
+      })
+      .catch((err: unknown) => {
+        if (active) setError(errorMessage(err));
+      });
+    getArchiveDir()
+      .then((value) => {
+        if (active) {
+          setArchiveDraft(value);
+          setArchiveLoaded(true);
+        }
       })
       .catch((err: unknown) => {
         if (active) setError(errorMessage(err));
@@ -58,6 +73,18 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const saveArchiveDir = async () => {
+    setArchiveSaving(true);
+    setError(null);
+    try {
+      setArchiveDraft(await setArchiveDir(archiveDraft));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setArchiveSaving(false);
+    }
+  };
+
   return (
     <div className="settings-screen" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div className="settings-panel">
@@ -77,6 +104,21 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
           />
           Hooks de supervision
         </label>
+        <div className="settings-field">
+          <label htmlFor="archive-dir">Dossier d'archive</label>
+          <div className="settings-field-row">
+            <input
+              id="archive-dir"
+              type="text"
+              value={archiveDraft}
+              disabled={archiveSaving || !archiveLoaded}
+              onChange={(e) => setArchiveDraft(e.currentTarget.value)}
+            />
+            <button type="button" disabled={archiveSaving || !archiveLoaded} onClick={() => void saveArchiveDir()}>
+              Enregistrer
+            </button>
+          </div>
+        </div>
         {error && <p className="settings-error" role="alert">{error}</p>}
       </div>
     </div>

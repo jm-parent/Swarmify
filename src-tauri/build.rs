@@ -44,6 +44,7 @@ fn main() {
             "check_review_worktree",
             "read_review_comments",
             "check_review_target",
+            "read_pr_states",
             "publish_review_comment",
             "publish_review_comments_auto",
             "publish_review_comments_now",
@@ -66,6 +67,9 @@ fn main() {
             "answer_decision",
             "report_correction_dispatch",
             "report_dev_dispatch_refusal",
+            "archive_correction",
+            "get_archive_dir",
+            "set_archive_dir",
         ])),
     )
     .expect("échec de la génération des permissions Tauri");

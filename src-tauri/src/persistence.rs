@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS workspace_chat (
     workspace_id TEXT PRIMARY KEY,
     data TEXT NOT NULL,
     updated_at INTEGER NOT NULL
-);";
+);
+CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT);";
 
 pub fn open_db(dir: &Path) -> Result<Connection, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

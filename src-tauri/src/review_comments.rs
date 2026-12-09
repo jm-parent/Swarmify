@@ -762,6 +762,76 @@ pub fn check_review_target(
     )
 }
 
+/// État GitHub (OPEN, CLOSED ou MERGED) de chaque PR, pour marquer « PR fermée » sur le tableau de bord.
+#[tauri::command]
+pub async fn read_pr_states(prs: Vec<PrRef>) -> Result<Vec<PrStateEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        pr_states_in(&prs, |args| run_gh(args).map_err(gh_failure))
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrStateEntry {
+    pub pr: PrRef,
+    pub state: String,
+}
+
+// Nombre maximal d'appels `gh` simultanés pour l'état des PR.
+const PR_STATE_CONCURRENCY: usize = 4;
+
+// Une PR en erreur est ignorée : elle n'apparaît pas dans le résultat, sans faire échouer les autres.
+fn pr_states_in(
+    prs: &[PrRef],
+    run: impl Fn(&[&str]) -> Result<String, String> + Sync,
+) -> Vec<PrStateEntry> {
+    let mut states = Vec::with_capacity(prs.len());
+    for batch in prs.chunks(PR_STATE_CONCURRENCY) {
+        std::thread::scope(|scope| {
+            let run = &run;
+            let handles: Vec<_> = batch
+                .iter()
+                .map(|pr| scope.spawn(move || pr_state_of(pr, run)))
+                .collect();
+            states.extend(
+                handles
+                    .into_iter()
+                    .filter_map(|handle| handle.join().ok().flatten()),
+            );
+        });
+    }
+    states
+}
+
+fn pr_state_of(
+    pr: &PrRef,
+    run: &impl Fn(&[&str]) -> Result<String, String>,
+) -> Option<PrStateEntry> {
+    validate_pr_ref(&pr.owner, &pr.repo, pr.number).ok()?;
+    let number = pr.number.to_string();
+    let repo = format!("{}/{}", pr.owner, pr.repo);
+    let stdout = run(&["pr", "view", &number, "--repo", &repo, "--json", "state"]).ok()?;
+    let state = parse_pr_state(&stdout).ok()?;
+    Some(PrStateEntry {
+        pr: pr.clone(),
+        state,
+    })
+}
+
+fn parse_pr_state(stdout: &str) -> Result<String, String> {
+    let value: Value = serde_json::from_str(stdout).map_err(|err| err.to_string())?;
+    let state = value
+        .get("state")
+        .and_then(Value::as_str)
+        .ok_or("état de PR absent")?;
+    match state {
+        "OPEN" | "CLOSED" | "MERGED" => Ok(state.to_owned()),
+        other => Err(format!("état de PR inconnu : {other}")),
+    }
+}
+
 fn html_url(stdout: &str) -> Option<String> {
     serde_json::from_str::<Value>(stdout)
         .ok()?
@@ -1387,7 +1457,7 @@ mod tests {
         COMMENTS_FILE, CommentsStatus, MAX_BODY_CHARS, PR_DIFF_FILE, PUBLICATION_SOURCE_FILE,
         PUBLICATIONS_FILE, Placement, Proposal, ProposalState, PublicationEntry, PublicationsFile,
         ReviewCommentsView, Severity, SourceKind, check_comment, check_target_in, comments_view,
-        fnv1a_64, in_flight, new_side_lines, pending_ids, proposal_id, publication_source,
+        fnv1a_64, in_flight, new_side_lines, parse_pr_state, pending_ids, pr_states_in, proposal_id, publication_source,
         publish_in, publish_with_retry, read_publications, read_review_comments_in, reject_in,
         update_publications, write_control_publication_source, write_publications,
     };
@@ -2687,5 +2757,42 @@ diff --git "a/x y.rs" "b/x y.rs"
             }))
         );
         assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn parse_pr_state_accepte_les_trois_etats_github() {
+        assert_eq!(parse_pr_state(r#"{"state":"OPEN"}"#), Ok("OPEN".into()));
+        assert_eq!(parse_pr_state(r#"{"state":"CLOSED"}"#), Ok("CLOSED".into()));
+        assert_eq!(parse_pr_state(r#"{"state":"MERGED"}"#), Ok("MERGED".into()));
+        assert!(parse_pr_state(r#"{"state":"DRAFT"}"#).is_err());
+        assert!(parse_pr_state(r#"{"number":7}"#).is_err());
+        assert!(parse_pr_state("pas du json").is_err());
+    }
+
+    #[test]
+    fn pr_states_in_ignore_une_pr_en_erreur_sans_bloquer_les_autres() {
+        let prs = vec![
+            PrRef {
+                owner: "acme".into(),
+                repo: "app".into(),
+                number: 7,
+            },
+            PrRef {
+                owner: "acme".into(),
+                repo: "app".into(),
+                number: 8,
+            },
+        ];
+        let states = pr_states_in(&prs, |args| {
+            if args.contains(&"7") {
+                Ok(r#"{"state":"CLOSED"}"#.into())
+            } else {
+                Err("pull request introuvable".into())
+            }
+        });
+
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].pr.number, 7);
+        assert_eq!(states[0].state, "CLOSED");
     }
 }

@@ -3,7 +3,7 @@ import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
 import { useImportNotice } from "../ImportNotice";
 import { membersOf } from "../groups/groupOps";
-import { closeReview, createProgressCard, createReportCard, stackReportCards } from "../reports/reportOps";
+import { closeReview, createReportCard, stackReportCards } from "../reports/reportOps";
 import type { BoardNode, PrRef } from "../types";
 import { reviewFolder, startReviewDispatch } from "./reviewDispatch";
 
@@ -98,7 +98,7 @@ export async function assignPrToReviewTeam(store: BoardStore, groupId: string, p
   const placed = new Map(placedExisting.map((c) => [c.id, c]));
   store.getState().checkpoint();
   store.setState({
-    nodes: [...nodes.map((n) => placed.get(n.id) ?? n), placedCard, createProgressCard(group, reviewId, prRef)],
+    nodes: [...nodes.map((n) => placed.get(n.id) ?? n), placedCard],
   });
 
   void startReviewDispatch(reviewId, orchestratorId).catch((err) => notify(`Revue interrompue : ${errorMessage(err)}`));

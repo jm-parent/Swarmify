@@ -1,12 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
-import { MarkerType, type Edge, type XYPosition } from "@xyflow/react";
+import type { XYPosition } from "@xyflow/react";
 import { errorMessage } from "../images";
 import { toReportContent, toReview, type RawReport, type ReviewRecord } from "../persistence";
-import type { BoardNode, PrRef, ReportContent, ReviewData, ReviewState } from "../types";
+import type { BoardNode, ReportContent, ReviewData } from "../types";
 
 export const REPORT_CARD_GAP = 12;
 export const REPORT_CARD_SIZE = { width: 440, height: 320 };
-export const PROGRESS_CARD_SIZE = { width: 260, height: 170 };
 
 type ReviewWithoutReport = Omit<ReviewData, "report">;
 
@@ -53,24 +52,6 @@ function isProgressOf(node: BoardNode, groupId: string): boolean {
   return node.type === "pr-progress" && node.data.progress?.groupId === groupId;
 }
 
-// Carte d'avancement posée à droite de la pile de rapports, à la hauteur de son ancre.
-export function createProgressCard(group: BoardNode, reviewId: string, prRef: PrRef): BoardNode {
-  const anchor = anchorOf(group);
-  return {
-    id: crypto.randomUUID(),
-    type: "pr-progress",
-    position: { x: anchor.x + REPORT_CARD_SIZE.width + REPORT_CARD_GAP, y: anchor.y },
-    width: PROGRESS_CARD_SIZE.width,
-    selected: false,
-    data: {
-      title: "Avancement PR",
-      status: "idle",
-      collapsed: false,
-      progress: { reviewId, groupId: group.id, prRef },
-    },
-  };
-}
-
 export function createReportCard(group: BoardNode, review: ReviewWithoutReport, report: ReportContent): BoardNode {
   return {
     id: crypto.randomUUID(),
@@ -107,6 +88,10 @@ export function restackReports(nodes: BoardNode[], groupId: string): BoardNode[]
   return nodes.map((n) => restacked.get(n.id) ?? n);
 }
 
+export function isRetiredReportNode(node: BoardNode): boolean {
+  return node.type === "pr-report" || node.type === "pr-progress";
+}
+
 // Ne recale que les groupes dont une carte de rapport a été mesurée à une autre hauteur.
 export function restackMeasuredReports(before: BoardNode[], after: BoardNode[]): BoardNode[] {
   const previousHeight = new Map(before.map((n) => [n.id, n.measured?.height]));
@@ -135,26 +120,4 @@ export function followReportCards(
 
 export function removeReportCards(nodes: BoardNode[], groupId: string): BoardNode[] {
   return nodes.filter((n) => !isReportOf(n, groupId) && !isProgressOf(n, groupId));
-}
-
-// Une revue figée (done, error) ou un mouvement réduit gardent la flèche immobile (FR-002).
-export function createReportEdge(groupId: string, cardId: string, state: ReviewState, reducedMotion: boolean): Edge {
-  return {
-    id: `report-edge-${cardId}`,
-    source: groupId,
-    target: cardId,
-    animated: state === "running" && !reducedMotion,
-    markerEnd: { type: MarkerType.ArrowClosed },
-  };
-}
-
-// Flèches dérivées à chaque rendu, jamais stockées : une carte dont le groupe n'existe plus n'en reçoit pas.
-export function reportEdgesOf(nodes: BoardNode[], reducedMotion: boolean): Edge[] {
-  const groupIds = new Set(nodes.filter((n) => n.type === "group").map((n) => n.id));
-  return nodes.flatMap((node) => {
-    const review = node.type === "pr-report" ? node.data.review : undefined;
-    return review && groupIds.has(review.groupId)
-      ? [createReportEdge(review.groupId, node.id, review.state, reducedMotion)]
-      : [];
-  });
 }

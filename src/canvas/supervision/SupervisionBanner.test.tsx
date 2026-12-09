@@ -11,6 +11,7 @@ import { hooksStatus } from "./hookConfig";
 import { SupervisionBanner } from "./SupervisionBanner";
 
 vi.mock("./hookConfig", () => ({ hooksStatus: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => []) }));
 vi.mock("../reviews/correction/correctionApi", () => ({
   readCorrection: vi.fn(async () => null),
   resumeCorrection: vi.fn(async () => null),

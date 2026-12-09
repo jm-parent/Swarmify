@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { useBoardStore } from "../boardStore";
+import { listReviews } from "../persistence";
 import { listenCorrectionAlerts, listenCorrectionUpdated, readCorrection } from "../reviews/correction/correctionApi";
 import type { CorrectionRecord } from "../reviews/correction/types";
 import type { BoardNode } from "../types";
@@ -15,6 +16,8 @@ export interface CorrectionRecords {
 // Par espace de travail, la liste des éléments en échec (identifiants de revue ou noms d'écoute).
 type FailureMap = Record<string, readonly string[]>;
 
+const NO_REVIEW_IDS: string[] = [];
+
 function setFailure(prev: FailureMap, workspaceId: string, item: string, failed: boolean): FailureMap {
   const current = prev[workspaceId] ?? [];
   if (current.includes(item) === failed) return prev;
@@ -24,14 +27,38 @@ function setFailure(prev: FailureMap, workspaceId: string, item: string, failed:
 export function useCorrectionRecords(): CorrectionRecords {
   const workspaceId = useBoardStore((s) => s.workspaceId);
   const nodes = useBoardStore((s) => s.nodes);
-  const reviewIds = useMemo(() => reportReviewIds(nodes), [nodes]);
+  const nodeReviewIds = useMemo(() => reportReviewIds(nodes), [nodes]);
+  const boardKey = nodeReviewIds.join("\n");
+  const [listedReviews, setListedReviews] = useState<{ workspaceId: string; ids: string[] }>();
+  const listedIds = listedReviews?.workspaceId === workspaceId ? listedReviews.ids : NO_REVIEW_IDS;
+  // Les reviews de la liste restent suivies même sans carte sur le canevas : retirer une carte ne doit pas perdre l'alerte.
+  const reviewIds = useMemo(() => [...new Set([...nodeReviewIds, ...listedIds])].sort(), [nodeReviewIds, listedIds]);
   const watchedIds = useMemo(() => new Set(reviewIds), [reviewIds]);
   const idsKey = reviewIds.join("\n");
   const [records, setRecords] = useState<Record<string, CorrectionRecord>>({});
   const [readFailures, setReadFailures] = useState<FailureMap>({});
   const [listenFailures, setListenFailures] = useState<FailureMap>({});
+  const [listFailures, setListFailures] = useState<FailureMap>({});
   const watchedRef = useRef<Set<string>>(new Set());
   const loadedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let stopped = false;
+    listReviews(workspaceId).then(
+      (reviews) => {
+        if (stopped) return;
+        setListedReviews({ workspaceId, ids: reviews.map((review) => review.reviewId) });
+        setListFailures((prev) => setFailure(prev, workspaceId, "reviews", false));
+      },
+      (err: unknown) => {
+        console.error("Liste des revues impossible :", err);
+        if (!stopped) setListFailures((prev) => setFailure(prev, workspaceId, "reviews", true));
+      },
+    );
+    return () => {
+      stopped = true;
+    };
+  }, [workspaceId, boardKey]);
 
   useEffect(() => {
     let stopped = false;
@@ -118,7 +145,9 @@ export function useCorrectionRecords(): CorrectionRecords {
   }, [workspaceId, idsKey]);
 
   const readError =
-    (readFailures[workspaceId] ?? []).some((id) => watchedIds.has(id)) || (listenFailures[workspaceId] ?? []).length > 0;
+    (readFailures[workspaceId] ?? []).some((id) => watchedIds.has(id)) ||
+    (listenFailures[workspaceId] ?? []).length > 0 ||
+    (listFailures[workspaceId] ?? []).length > 0;
   return { records, readError };
 }
 

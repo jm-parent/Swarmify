@@ -4,7 +4,7 @@ import { dedupeGithubModules, parseBoard, parseBoardNodes, serializeBoard } from
 import type { BoardStore } from "./boardStore";
 import { errorMessage, imagesFolderFor, importImageAsset, joinImagePath } from "./images";
 import { useImportNotice } from "./ImportNotice";
-import { createProgressCard, createReportCard, stackReportCards } from "./reports/reportOps";
+import { createReportCard, isRetiredReportNode, stackReportCards } from "./reports/reportOps";
 import type { BoardNode, ImageAsset, ReportContent, ReviewData } from "./types";
 
 const SAVE_DEBOUNCE_MS = 500;
@@ -39,6 +39,11 @@ export function withFolder(nodes: BoardNode[], folder: string): BoardNode[] {
       ? { ...node, data: { ...node.data, terminal: { ...node.data.terminal, cwd: folder } } }
       : node,
   );
+}
+
+// Le masquage des cartes rapport et avancement se fait au rendu : les nœuds restent dans le store (décision 6 de research.md).
+export function hideRetiredReportNodes(nodes: BoardNode[]): BoardNode[] {
+  return nodes.filter((n) => !isRetiredReportNode(n));
 }
 
 // Sauvegarde chaque modification du board (débouncée). Le retour annule la sauvegarde en attente sans l'écrire.
@@ -83,6 +88,7 @@ export type ReviewRecord = Omit<ReviewData, "report" | "errorReason"> & {
   startedAt: number;
   errorReason: string | null;
   reviewedCommit?: string;
+  prTitle?: string;
 };
 
 // Forme de report renvoyée par read_review_report (tag `kind`).
@@ -117,7 +123,7 @@ export function toReportContent(report: RawReport): ReportContent {
 }
 
 // Un résultat qui n'est pas un tableau compte comme une liste vide.
-async function listReviews(workspaceId: string): Promise<ReviewRecord[]> {
+export async function listReviews(workspaceId: string): Promise<ReviewRecord[]> {
   const listed = await invoke<unknown>("list_review_reports", { workspaceId });
   return Array.isArray(listed) ? (listed as ReviewRecord[]) : [];
 }
@@ -134,15 +140,6 @@ async function readDiscoveredReview(workspaceId: string, record: ReviewRecord): 
   } catch (err) {
     return { review, report: { kind: "unreadable", reason: errorMessage(err) } };
   }
-}
-
-// Carte d'avancement sans carte de rapport sur le canvas (rapport fermé ou supprimé) : elle disparaît avec lui.
-function pruneProgressCards(nodes: BoardNode[]): BoardNode[] {
-  const onBoard = reviewIdsOnBoard(nodes);
-  const kept = nodes.filter(
-    (n) => n.type !== "pr-progress" || (n.data.progress !== undefined && onBoard.has(n.data.progress.reviewId)),
-  );
-  return kept.length === nodes.length ? nodes : kept;
 }
 
 function reviewIdsOnBoard(nodes: BoardNode[]): Set<string> {
@@ -177,22 +174,18 @@ async function readNewReports(workspaceId: string, nodes: BoardNode[]): Promise<
 function addReportCards(nodes: BoardNode[], discovered: DiscoveredReview[]): BoardNode[] {
   const onBoard = reviewIdsOnBoard(nodes);
   const groups = new Map(nodes.filter((n) => n.type === "group").map((n): [string, BoardNode] => [n.id, n]));
-  const fresh: { group: BoardNode; card: BoardNode; progress: BoardNode }[] = [];
+  const fresh: { group: BoardNode; card: BoardNode }[] = [];
   for (const { review, report } of discovered) {
     const group = groups.get(review.groupId);
     // Une lecture déjà en cours avant la fermeture peut encore ramener la review : le contrôle se fait ici.
     if (!group || onBoard.has(review.reviewId) || dismissedReviewIds.has(review.reviewId)) continue;
     onBoard.add(review.reviewId);
-    fresh.push({
-      group,
-      card: createReportCard(group, review, report),
-      progress: createProgressCard(group, review.reviewId, review.prRef),
-    });
+    fresh.push({ group, card: createReportCard(group, review, report) });
   }
   if (fresh.length === 0) return nodes;
 
   // Une carte nouvelle est placée après les existantes du tableau : inverser donne la plus récente en tête.
-  const all = [...nodes, ...fresh.flatMap(({ card, progress }) => [card, progress])];
+  const all = [...nodes, ...fresh.map(({ card }) => card)];
   const stacked = new Map<string, BoardNode>();
   for (const group of new Set(fresh.map(({ group }) => group))) {
     const cards = all.filter((n) => n.type === "pr-report" && n.data.review?.groupId === group.id).reverse();
@@ -234,7 +227,7 @@ export function attachReviewDiscovery(store: BoardStore): () => void {
     try {
       const entries = await readNewReports(workspaceId, store.getState().nodes);
       if (stopped) return;
-      const nodes = pruneProgressCards(addReportCards(store.getState().nodes, entries));
+      const nodes = addReportCards(store.getState().nodes, entries);
       if (nodes !== store.getState().nodes) store.setState({ nodes });
     } catch (err) {
       if (!stopped) console.error("Découverte des rapports de revue impossible :", err);

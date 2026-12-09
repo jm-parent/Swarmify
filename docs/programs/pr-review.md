@@ -50,8 +50,10 @@ Une équipe d'agents revoit une pull request :
 | 010 | Lien PR ↔ groupe : glisser une PR sur l'orchestrateur, mémoire d'équipe | 007, 009 | à spécifier |
 | 011 | Publication automatique des commentaires GitHub | 008, 010 | [specs/011-publication-commentaires-github/](../../specs/011-publication-commentaires-github/) |
 | 012 | Correction des constats et merge automatique (équipe de dev, contrôle, alertes) | 008, 009, 011 | spécifiée et clarifiée (`specs/012-correction-merge-pr/`), implémentée et validée (scénarios de `quickstart.md` joués, T055), mergée sur `main` via PR #21 |
+| 013 | Dashboard animé des actions PR Review/Dev (en cours, terminées, détail) ; remplace les cartes « rapport de PR » et « avancement » | 012 | spécifiée, planifiée et implémentée (`specs/013-dashboard-actions/`), tâches T001–T044 |
+| 014 | Archivage humain des corrections depuis le dashboard (déplacement vers un dossier d'archive, réglage du dossier dans les paramètres) | 013 | spécifiée, clarifiée, planifiée, implémentation en cours (`specs/014-archive-corrections/`), tâches T001–T028 |
 
-Ordre d'implémentation : 008, puis 009, 010, 011, 012. Les features 008 et 009 peuvent être spécifiées en parallèle, mais la spec 009 doit lire le contrat de dossier de review défini ici.
+Ordre d'implémentation : 008, puis 009, 010, 011, 012, 013, 014. Les features 008 et 009 peuvent être spécifiées en parallèle, mais la spec 009 doit lire le contrat de dossier de review défini ici.
 
 ## Zones de code touchées
 

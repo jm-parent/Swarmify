@@ -58,7 +58,7 @@ const INTERRUPTED_MESSAGE: &str =
 const CORRECTION_CONFIG_PATH: &str = ".swarmify/correction.json";
 const CORRECTION_VERSION: u32 = 1;
 /// Attente maximale d'une correction derrière celle qui tient le verrou de la PR (FR-033).
-const PR_LOCK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+pub(crate) const PR_LOCK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const PR_LOCK_POLL: Duration = Duration::from_millis(50);
 /// Nombre de cycles de correction par `headSha` (FR-032).
 const CYCLE_LIMIT: u32 = 2;
@@ -230,8 +230,28 @@ pub struct CorrectionRecord {
     /// Relance issue d'une décision : elle poursuit le cycle interrompu au lieu d'en ouvrir un (FR-016).
     #[serde(default)]
     pub relance_decision: bool,
+    /// Résultat du merge ; absent tant que le merge n'a pas tourné.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_outcome: Option<MergeOutcome>,
     pub created_at: u64,
     pub updated_at: u64,
+}
+
+/// Résultat persisté du merge, miroir de `MergeDecision`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeOutcome {
+    pub result: MergeResult,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MergeResult {
+    Merged,
+    Refused,
+    Failed,
 }
 
 /// Revue de contrôle de la branche corrigée : lancée par le front avec l'équipe de revue 009.
@@ -305,6 +325,7 @@ impl CorrectionRecord {
             target_head: None,
             control_runs: 0,
             relance_decision: false,
+            merge_outcome: None,
             created_at: now,
             updated_at: now,
         }
@@ -395,7 +416,7 @@ fn retry_with_pause<T>(
 pub struct CorrectionLocks(Mutex<HashMap<String, Arc<Mutex<()>>>>);
 
 // ponytail: lock entries are never evicted; one small entry per PR seen by this process.
-fn with_pr_lock<T>(
+pub(crate) fn with_pr_lock<T>(
     locks: &CorrectionLocks,
     key: &str,
     timeout: Duration,
@@ -1136,7 +1157,7 @@ fn read_pr_ref(dir: &Path) -> Option<PrRef> {
 
 /// Clé du verrou : l'identité de la PR (FR-033), pour que deux reviews d'une même PR partagent un verrou.
 /// Sans `prRef` lisible, la clé retombe sur la review.
-fn correction_lock_key(dir: &Path, workspace_id: &str, review_id: &str) -> String {
+pub(crate) fn correction_lock_key(dir: &Path, workspace_id: &str, review_id: &str) -> String {
     read_pr_ref(dir)
         .map(|pr| {
             format!(
@@ -1348,6 +1369,7 @@ fn dev_dispatch_plan_with(
             Ok(Some(planned)) => planned,
             // Aucun constat retenu : rien à corriger, la correction se termine sans dev ni branche.
             Ok(None) => {
+                record.merge_outcome = None;
                 complete_record(dir, record, emit_updated)?;
                 return Ok(DispatchPlan {
                     kind: DispatchKind::Dev,
@@ -2534,6 +2556,7 @@ fn finish_cycle(
     };
     if review.dismissed {
         record.state = CorrectionState::Done;
+        record.merge_outcome = None;
         record.updated_at = now_ms();
         write_correction_record(dir, record)?;
         log_emit_failure("correction", emit_updated(record));
@@ -3103,6 +3126,10 @@ fn complete_merged_record(
         Vec::new()
     };
     record.alertes.extend(thread_alertes.iter().cloned());
+    record.merge_outcome = Some(MergeOutcome {
+        result: MergeResult::Merged,
+        reason: None,
+    });
     let record = complete_record(dir, record, emitters.updated)?;
     for alerte in &thread_alertes {
         log_emit_failure("alerte de blocage", (emitters.alert)(alerte));
@@ -3234,6 +3261,15 @@ fn stop_phrase(reason: &StopReason) -> String {
     }
 }
 
+fn refused(record: &mut CorrectionRecord, reason: &StopReason) -> String {
+    let message = stop_phrase(reason);
+    record.merge_outcome = Some(MergeOutcome {
+        result: MergeResult::Refused,
+        reason: Some(message.clone()),
+    });
+    message
+}
+
 /// Le record attend encore la porte : `en cours` avec exactement cette issue de revue de contrôle.
 fn is_still_gated(record: &CorrectionRecord, outcome: &ControlReviewOutcome) -> bool {
     record.state == CorrectionState::Running
@@ -3277,7 +3313,13 @@ fn apply_control_gate_decision(
                             emitters,
                         );
                     }
-                    Err(motif) => motif,
+                    Err(motif) => {
+                        record.merge_outcome = Some(MergeOutcome {
+                            result: MergeResult::Failed,
+                            reason: Some(motif.clone()),
+                        });
+                        motif
+                    }
                 }
             }
             Ok(GateStep::Decide(MergeDecision::Stop(StopReason::BlockingRemaining(_)), _))
@@ -3292,10 +3334,10 @@ fn apply_control_gate_decision(
                     Some(agent) => {
                         return ask_cycle_extension(dir, workspace_id, review_id, record, &agent, emitters);
                     }
-                    None => stop_phrase(&reason),
+                    None => refused(&mut record, &reason),
                 }
             }
-            Ok(GateStep::Decide(MergeDecision::Stop(reason), _)) => stop_phrase(&reason),
+            Ok(GateStep::Decide(MergeDecision::Stop(reason), _)) => refused(&mut record, &reason),
             Ok(GateStep::Rebase { target, new_head }) => {
                 match rebase_correction(dir, &target, &new_head) {
                     Ok(Ok(rebased_head)) => {
@@ -9826,5 +9868,39 @@ mod tests {
         assert_eq!(stored.alertes.len(), 1);
         assert_eq!(stored.alertes[0].kind, AlerteKind::Blocage);
         assert_eq!(alerts.borrow().len(), 1);
+    }
+
+    #[test]
+    fn merge_outcome_is_optional_and_serialized_as_camel_case() {
+        let mut record = CorrectionRecord::new("rev-1", "sha-1", 1);
+        let legacy = serde_json::to_value(&record).unwrap();
+        assert!(legacy.get("mergeOutcome").is_none());
+        let parsed: CorrectionRecord = serde_json::from_value(legacy).unwrap();
+        assert_eq!(parsed.merge_outcome, None);
+
+        record.merge_outcome = Some(super::MergeOutcome {
+            result: super::MergeResult::Refused,
+            reason: Some("stop phrase".into()),
+        });
+        let value = serde_json::to_value(&record).unwrap();
+        assert_eq!(
+            value["mergeOutcome"],
+            serde_json::json!({ "result": "refused", "reason": "stop phrase" })
+        );
+        let back: CorrectionRecord = serde_json::from_value(value).unwrap();
+        assert_eq!(back.merge_outcome, record.merge_outcome);
+    }
+
+    #[test]
+    fn merged_merge_outcome_round_trips_through_json() {
+        let mut record = CorrectionRecord::new("rev-1", "sha-1", 1);
+        record.merge_outcome = Some(super::MergeOutcome {
+            result: super::MergeResult::Merged,
+            reason: None,
+        });
+        let json = serde_json::to_string(&record).unwrap();
+        assert!(json.contains(r#""mergeOutcome":{"result":"merged"}"#));
+        let back: CorrectionRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, record);
     }
 }
