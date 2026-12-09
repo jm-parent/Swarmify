@@ -497,7 +497,11 @@ register<AddCorrectionAgentArgs, ChatContext>({
     );
     for (const node of previous) ctx.store.getState().removeCard(node.id);
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
-    const displayName = ctx.store.getState().nodes.find((n) => n.id === id)?.data.displayName ?? name;
+    const displayName = ctx.store.getState().nodes.find((n) => n.id === id)?.data.displayName;
+    if (!displayName) {
+      ctx.store.getState().removeCard(id);
+      throw new Error(`Nom affiché introuvable pour l'agent ${name}.`);
+    }
     const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir, headRef) } : null;
     ctx.store.getState().updateCard(id, {
       title: displayName,

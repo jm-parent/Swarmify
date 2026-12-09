@@ -63,9 +63,9 @@ function context(): ChatContext {
   };
 }
 
-const ORCH = { role: "orchestrateur" as const, name: "Orchestrateur", brief: "C:\\rev\\briefs\\orchestrateur.md" };
-const ARCHI = { role: "architecte" as const, name: "Architecte", brief: "C:\\rev\\briefs\\architecte.md" };
-const DEV = (n: number) => ({ role: "dev" as const, name: `Dev ${n}`, brief: `C:\\rev\\briefs\\dev-${n}.md` });
+const ORCH = { role: "orchestrateur" as const, name: "orchestrateur", brief: "C:\\rev\\briefs\\orchestrateur.md" };
+const ARCHI = { role: "architecte" as const, name: "architecte", brief: "C:\\rev\\briefs\\architecte.md" };
+const DEV = (n: number) => ({ role: "dev" as const, name: `dev-${n}`, brief: `C:\\rev\\briefs\\dev-${n}.md` });
 
 function agentCards(ctx: ChatContext) {
   return ctx.store.getState().nodes.filter((node) => node.type === "agent");
@@ -73,7 +73,7 @@ function agentCards(ctx: ChatContext) {
 
 // Seules les tâches et leur agent comptent pour le dispatch dev ; le reste du record n'est pas lu ici.
 function devRecord(): CorrectionRecord {
-  const task = (n: number) => ({ id: `tache-c${n}`, constatIds: [`c${n}`], agent: `Dev ${n}`, state: "en attente" as const });
+  const task = (n: number) => ({ id: `tache-c${n}`, constatIds: [`c${n}`], agent: `dev-${n}`, state: "en attente" as const });
   return { tasks: [task(1), task(2), task(3)] } as unknown as CorrectionRecord;
 }
 
@@ -104,7 +104,7 @@ describe("dispatch de correction", () => {
     expect(invoke).toHaveBeenCalledWith("report_dev_dispatch_refusal", {
       workspaceId: "ws-correction",
       reviewId: "rev-1",
-      motif: expect.stringContaining("Dev 4"),
+      motif: expect.stringContaining("dev-4"),
     });
     expect(reports()).toEqual([]);
   });
@@ -129,7 +129,7 @@ describe("dispatch de correction", () => {
     const ctx = context();
     setChatContext("ws-correction", ctx);
 
-    handler({ payload: plan(ORCH, ARCHI, { ...ARCHI, name: "Architecte 2" }) });
+    handler({ payload: plan(ORCH, ARCHI, { ...ARCHI, name: "architecte-2" }) });
 
     expect(agentCards(ctx)).toHaveLength(0);
     expect(reports()[0][1]).toMatchObject({ outcome: "refused" });
@@ -142,7 +142,10 @@ describe("dispatch de correction", () => {
     handler({ payload: plan(ORCH, ARCHI) });
 
     await vi.waitFor(() => expect(reports()).toHaveLength(1));
-    expect(agentCards(ctx).map((node) => node.data.title)).toEqual(["Orchestrateur", "Architecte"]);
+    const cards = agentCards(ctx);
+    expect(cards.map((node) => node.data.personId)).toEqual(["orchestrateur", "architecte"]);
+    expect(cards.every((node) => node.data.title.trim() !== "")).toBe(true);
+    expect(cards.map((node) => node.data.assignment)).toEqual(["libre", "libre"]);
     expect(ctx.reorganize).toHaveBeenCalledOnce();
     expect(reports()).toEqual([
       ["report_correction_dispatch", { workspaceId: "ws-correction", reviewId: "rev-1", outcome: "started" }],
@@ -166,7 +169,10 @@ describe("dispatch de correction", () => {
     setChatContext("ws-correction", ctx);
 
     await vi.waitFor(() => expect(reports()).toHaveLength(2));
-    expect(agentCards(ctx).map((node) => node.data.title)).toEqual(["Orchestrateur", "Architecte"]);
+    const cards = agentCards(ctx);
+    expect(cards.map((node) => node.data.personId)).toEqual(["orchestrateur", "architecte"]);
+    expect(cards.every((node) => node.data.title.trim() !== "")).toBe(true);
+    expect(cards.map((node) => node.data.assignment)).toEqual(["libre", "libre"]);
     expect(reports().map(([, input]) => (input as { reviewId: string }).reviewId)).toEqual(["rev-1", "rev-2"]);
   });
 
