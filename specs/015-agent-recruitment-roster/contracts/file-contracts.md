@@ -40,7 +40,23 @@ Quand `logPath` est présent, le thread lecteur (`src-tauri/src/pty.rs`, `thread
 append_agent_log(path: PathBuf, text: String) -> Result<(), String>
 ```
 
-Ajoute `text` au journal avec le même plafonnement. Utilisé pour les lignes de changement d'état (« en mission », « libre », « terminé », « erreur » : FR-009). Refuse les chemins hors de `<app_data_dir>/workspaces/`.
+Ajoute `text` au journal avec le même plafonnement. Utilisé pour les lignes de changement d'état (« en mission », « libre », « running », « idle », « error » : FR-009). Refuse les chemins hors de `<app_data_dir>/workspaces/`.
+
+### `read_agent_log` (nouveau)
+
+```
+read_agent_log(path: PathBuf) -> Result<String, String>
+```
+
+Renvoie le journal entier, octets ANSI compris (le retrait ANSI se fait à l'affichage). Fichier absent : chaîne vide. Même restriction de chemin que `append_agent_log`.
+
+### `delete_agent_log` (nouveau)
+
+```
+delete_agent_log(path: PathBuf) -> Result<(), String>
+```
+
+Supprime un fichier `logs/<personId>.log` ou `status/<personId>.md` du workspace. Fichier absent : succès. Refuse tout chemin qui n'est pas sous `<app_data_dir>/workspaces/<workspaceId>/logs/` ou `status/`.
 
 ### Inchangés
 

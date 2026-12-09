@@ -77,7 +77,7 @@ Fichiers touchés, vérifiés par lecture du code :
 ```text
 src/canvas/
 ├── agentNames.ts              # pickAgentName : suffixe « 2 », « 3 » (FR-012)
-├── types.ts                   # CardData : personId, displayName, assignment, terminal, role, statusLine
+├── types.ts                   # CardData : personId, displayName, assignment, role, statusLine (status existant réutilisé)
 ├── boardStore.ts              # pickAgentName(takenTitles) à la création (l.46) ; roster dérivé des cartes
 ├── RadialMenu.tsx             # réutilisé pour le menu de carte agent (FR-019, FR-020)
 ├── radialLayout.ts            # radialOffsets, inchangé

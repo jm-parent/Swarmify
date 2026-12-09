@@ -4,7 +4,7 @@ Chaque point suit le format Décision / Justification / Alternatives. Les chemin
 
 ## 1. Stockage du roster
 
-**Décision** : le roster n'a pas de stockage propre. Il est dérivé des cartes agent du board (`CardData` avec `type: "agent"`), persisté avec le board existant via `save_board` / `load_board` (`src-tauri/src/persistence.rs:125`, `:131`). Les champs de personne (`personId`, `status` d'affectation, état terminal) s'ajoutent à `CardData` (`src/canvas/types.ts`, ~ligne 100).
+**Décision** : le roster n'a pas de stockage propre. Il est dérivé des cartes agent du board (`CardData` avec `type: "agent"`), persisté avec le board existant via `save_board` / `load_board` (`src-tauri/src/persistence.rs:125`, `:131`). Les champs de personne (`personId`, `assignment`, `role`, `statusLine`) s'ajoutent à `CardData` (`src/canvas/types.ts`, ~ligne 100). L'état terminal réutilise le champ `status` existant (`CardStatus`, `src/canvas/types.ts:15`, `:101`) : pas de nouveau champ.
 
 **Justification** : supprimer une carte supprime la personne (clarification de la spec). Une seconde source de vérité (table SQLite ou JSON séparé) devrait être synchronisée avec le board à chaque suppression, ce qui crée une incohérence possible. Le board est déjà sauvegardé par workspace (`write_board` avec `workspace_id`, `persistence.rs:54`).
 

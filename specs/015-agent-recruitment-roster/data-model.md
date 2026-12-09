@@ -11,7 +11,7 @@ Champs ajoutés à `CardData` dans `src/canvas/types.ts` :
 | `personId` | string | Identifiant ASCII stable, `[a-z0-9-]+`. Généré une fois. Seul il sert aux chemins de fichiers. |
 | `displayName` | string | Prénom affiché, avec accents et suffixe possible (« Léo 2 »). Peut changer, jamais dans un chemin. |
 | `assignment` | `"libre" \| "en mission"` | Axe 1 de FR-018. Passe à « en mission » quand la personne reçoit un brief. |
-| `terminal` | `"actif" \| "terminé" \| "erreur"` | Axe 2 de FR-018. Lu à partir du processus PTY et des fichiers de résultat. |
+| `status` | `CardStatus` (existant, `src/canvas/types.ts:15`) | Axe 2 de FR-018 : `running`, `waiting`, `idle`, `error`. Champ déjà présent, pas de nouveau champ. Lu à partir du processus PTY et des fichiers de résultat. |
 | `role` | `"orchestrateur" \| "architecte" \| "reviewer" \| "dev"` | Rôle de la mission en cours. Vide quand libre. Le logo n'est affiché que pour orchestrateur et architecte. |
 | `statusLine` | string \| absent | Dernière ligne de `status/<personId>.md`. Absent : ligne neutre (FR-018). |
 
@@ -28,14 +28,14 @@ Pas de type dédié. Une mission est la paire `(reviewId, role)` déjà portée 
 
 - Fichier : `<app_data>/workspaces/<workspaceId>/logs/<personId>.log` (chemin exact dans [contracts/file-contracts.md](./contracts/file-contracts.md)).
 - Taille : plafonnée à 1 Mio, avec un seuil de réécriture à 2 Mio.
-- Contenu : octets bruts du PTY, plus une ligne par changement d'état d'affectation ou terminal (FR-009).
+- Contenu : octets bruts du PTY, plus une ligne par changement d'affectation ou de statut (FR-009).
 
 ## Transitions d'état
 
 ```
 libre --(reçoit un brief)--> en mission (assignment)
 en mission --(résultat écrit)--> libre
-terminal : actif --(fin du processus)--> terminé | erreur
+status : running --(fin du processus)--> idle, ou error si échec ; waiting pendant une attente de saisie
 ```
 
 Un agent `libre` garde sa session CLI et son historique. Une nouvelle mission le relance avec `pendingLaunch` (voir research.md, point 6).

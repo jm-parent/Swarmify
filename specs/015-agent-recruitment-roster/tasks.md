@@ -31,7 +31,7 @@
   - `personId` : string, `[a-z0-9-]+`, généré une fois, jamais modifié
   - `displayName` : string libre, accents et suffixe « 2 » permis, peut changer, jamais dans un chemin
   - `assignment` : `"libre" | "en mission"`
-  - `terminal` : `"actif" | "terminé" | "erreur"`
+  - `status` : déjà présent (`CardStatus`, `src/canvas/types.ts:15`), réutilisé pour l'axe terminal de FR-018. Ne pas ajouter de champ `terminal` : il existe déjà pour la configuration du terminal
   - `role` : `"orchestrateur" | "architecte" | "reviewer" | "dev"`, vide quand libre
   - `statusLine` : string optionnelle, absente tant qu'aucune ligne d'état n'existe
 - [ ] T003 [P] Implémenter dans `src-tauri/src/agent_log.rs` `append_capped` : conserve 1 Mio, réécrit le fichier dès qu'il dépasse 2 Mio en supprimant les lignes les plus anciennes, crée le dossier `logs/` si absent (FR-020, [research.md](./research.md))
@@ -67,7 +67,7 @@
 **Test indépendant** : terminer une revue avec deux relecteurs libres, lancer un contrôle. Aucune carte n'est ajoutée, et une personne libre reprend la mission.
 
 - [ ] T013 [US2] Réutiliser un relecteur libre dans `src/canvas/reviews/assignReview.ts` avant tout recrutement (FR-006). Un relecteur libre peut être réaffecté même s'il a déjà relu la PR (FR-007). Le plafond de 4 compte seulement les relecteurs `en mission` de la revue en cours (FR-011). Dépend de T002.
-- [ ] T014 [US2] Relancer la personne réaffectée sur sa carte existante, sans nouvelle carte : `pendingLaunch` dans `src/canvas/types.ts` pour le relancement, nouveau brief dans `briefs/<personId>.md`, conversation CLI reprise (FR-008). Dépend de T013.
+- [ ] T014 [US2] Relancer la personne réaffectée sur sa carte existante, sans nouvelle carte : `pendingLaunch` dans `src/canvas/types.ts` pour le relancement, nouveau brief dans `briefs/<personId>.md`, conversation CLI reprise via `terminal.sessionId` de la carte, déjà persisté dans le board (`src/canvas/boardFile.ts`, l.91) et relancé par `src/canvas/terminal/launch.ts` (l.57 à 64, `claude --resume` / `copilot --resume=`) (FR-008). Aucun nouveau mécanisme. Dépend de T013.
 - [ ] T015 [US2] Réutiliser un dev libre dans `src/canvas/reviews/correction/devCards.ts` (`trackDevCard`, l.38) : un dev `en mission` n'est jamais réutilisé (sa carte est liée à un `cardId`, pas à une personne). Dépend de T002.
 - [ ] T016 [US2] Réutiliser l'orchestrateur libre entre cycles dans `src-tauri/src/review_correction.rs` (`dispatch_plan_for`, l.687 ; `cycle_folder`, l.679). Conserver la limite de deux cycles et le dossier propre du contrôle (FR-016). Dépend de T010.
 - [ ] T017 [US2] Utiliser `personId` pour les dossiers et fichiers de contrat par relecteur (`findings/<personId>/`, FR-015) dans `src-tauri/src/review_dispatch.rs` (`read_review_plan`, `record_review_reviewers`) et `src/canvas/reviews/reviewerTracking.ts`. Dépend de T002.
@@ -84,8 +84,8 @@
 
 ### Affectation et journal
 
-- [ ] T018 [US3] Passer en « en mission » au dispatch du brief, et en « libre » à la fin de mission (finding remis pour un relecteur ; commit ou échec pour un dev) dans `src/canvas/reviews/reviewerTracking.ts` et `src/canvas/reviews/correction/devCards.ts`. Chaque changement écrit une ligne dans `logs/<personId>.log` via `append_agent_log` (FR-009). Dépend de T013, T015.
-- [ ] T019 [US3] Renseigner `terminal` (`actif`, `terminé`, `erreur`) à partir de `pty-exit` (`src-tauri/src/pty.rs`, l.155) et des fichiers de résultat dans `src/canvas/reviews/reviewerTracking.ts`. Dépend de T002, T005.
+- [ ] T018 [US3] Passer en « en mission » au dispatch du brief, et en « libre » à la fin de mission (finding remis pour un relecteur ; commit ou échec pour un dev) dans `src/canvas/reviews/reviewerTracking.ts` et `src/canvas/reviews/correction/devCards.ts`. Chaque changement écrit une ligne dans `logs/<personId>.log` via `append_agent_log` (FR-009). Dépend de T004, T013, T015.
+- [ ] T019 [US3] Renseigner `status` (`running`, `waiting`, `idle`, `error`) à partir de `pty-exit` (`src-tauri/src/pty.rs`, l.155) et des fichiers de résultat dans `src/canvas/reviews/reviewerTracking.ts`. Dépend de T002, T005.
 - [ ] T020 [US3] Conserver la carte après la fin de mission dans `src/canvas/boardStore.ts` : aucune suppression sur passage à « libre » (FR-010).
 - [ ] T021 [US3] Ajouter au registre toute carte d'agent créée à la main, via le même chemin que T007 (FR-013). Le registre est dérivé des cartes agent du board (voir [research.md](./research.md), point 1), donc aucun stockage à part.
 - [ ] T022 [US3] Supprimer la personne quand sa carte est retirée dans `src/canvas/boardStore.ts` (FR-014). Appeler `delete_agent_log` pour `logs/<personId>.log` et supprimer `status/<personId>.md`. Dépend de T004.
@@ -110,14 +110,14 @@
 ### Statut et carte
 
 - [ ] T025 [US5] Lire `status/<personId>.md` dans `src/canvas/reviews/reviewerTracking.ts` et `src/canvas/reviews/correction/devCards.ts` pour renseigner `statusLine` (FR-017). Absent : ligne neutre, sans texte inventé (FR-018). Dépend de T002.
-- [ ] T026 [US5] Demander au CLI, dans les prompts de `src/chat/commands.ts` et `src/canvas/reviews/reviewDispatch.ts`, de tenir `status/<personId>.md` à jour à chaque étape (une ligne d'état, heure de la dernière mise à jour) (FR-017). Dépend de T025.
+- [ ] T026 [US5] Demander au CLI, dans les prompts de `src/chat/commands.ts` et `src/canvas/reviews/reviewDispatch.ts`, de tenir `status/<personId>.md` à jour à chaque étape (une ligne d'état, heure de la dernière mise à jour) (FR-017). Dépend de T011, T025.
 - [ ] T027 [US5] Afficher dans `src/canvas/cards/AgentCard.tsx` deux informations distinctes : affectation et statut terminal, plus `statusLine` pour une personne en mission (FR-018). Dépend de T012, T019, T025.
 
 ### Menus et modales
 
-- [ ] T028 [US5] Ajouter un clic droit sur `src/canvas/cards/AgentCard.tsx` ouvrant un menu radial, avec `src/canvas/RadialMenu.tsx` et `src/canvas/radialLayout.ts`, comme le clic droit du workspace (`src/canvas/Board.tsx`, l.461). Actions : « Voir le brief » (orchestrateur, relecteur, dev, architecte) et « Voir l'historique CLI » (toutes les personnes) (FR-019, FR-020). Dépend de T027.
+- [ ] T028 [US5] Ajouter un clic droit sur `src/canvas/cards/AgentCard.tsx` ouvrant un menu radial, avec `src/canvas/RadialMenu.tsx` et `src/canvas/radialLayout.ts`, comme le clic droit du workspace (`src/canvas/Board.tsx`, l.461). Actions : « Voir le brief » (orchestrateur de review ou de correction, relecteur, dev, architecte) et « Voir l'historique CLI » (toutes les personnes) (FR-019, FR-020). Dépend de T027, T029, T030.
 - [ ] T029 [P] [US5] Créer `src/canvas/modals/BriefModal.tsx` (nouveau dossier) : modale en lecture seule du contenu de `briefs/<personId>.md` (FR-019).
-- [ ] T030 [P] [US5] Créer `src/canvas/modals/CliHistoryModal.tsx` : affiche `logs/<personId>.log` via `read_agent_log`, se met à jour en direct pendant que le CLI tourne, et reste disponible après fermeture de la carte (FR-020). Les codes ANSI sont retirés à l'affichage seulement, le fichier garde les octets bruts ([research.md](./research.md)).
+- [ ] T030 [P] [US5] Créer `src/canvas/modals/CliHistoryModal.tsx` : affiche `logs/<personId>.log` via `read_agent_log`, se met à jour en direct pendant que le CLI tourne, et reste disponible après fermeture de la carte (FR-020). Les codes ANSI sont retirés à l'affichage seulement, le fichier garde les octets bruts ([research.md](./research.md)). Dépend de T004.
 - [ ] T031 [US5] Créer `src/canvas/cards/RosterCard.tsx` (nouveau) : liste les personnes du registre avec affectation et rôle. C'est le seul endroit où la légende des couleurs apparaît (décision utilisateur). Le workspace n'affiche que la couleur de statut. Dépend de T021.
 
 ---
