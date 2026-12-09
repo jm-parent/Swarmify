@@ -293,6 +293,21 @@ describe("useDashboardData : état des PR", () => {
   });
 });
 
+describe("useDashboardData : changement d'espace de travail", () => {
+  it("efface le chemin de la dernière archive quand l'espace de travail change", async () => {
+    mockBackend(async () => ({ comments: 0, replies: 0, resolved: 0 }), false);
+    await mountAndSettle();
+    useDashboardStore.getState().setLastArchivePath("C:\\archives\\rev-1");
+
+    await act(async () => {
+      root!.render(createElement(Probe, { workspaceId: "autre" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(useDashboardStore.getState().lastArchivePath).toBeNull();
+  });
+});
+
 describe("useDashboardData : rafraîchissement sur demande", () => {
   it("relit la liste tout de suite après requestRefresh, sans attendre le sondage, et remplace la boucle précédente", async () => {
     vi.useFakeTimers();

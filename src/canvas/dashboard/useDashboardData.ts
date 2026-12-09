@@ -35,16 +35,18 @@ export function useDashboardData(workspaceId: string): void {
   const markLoaded = useDashboardStore((s) => s.markLoaded);
   const markLoadFailed = useDashboardStore((s) => s.markLoadFailed);
   const resetLoad = useDashboardStore((s) => s.resetLoad);
+  const setLastArchivePath = useDashboardStore((s) => s.setLastArchivePath);
   // Un incrément (ex. après archive) relance l'effet de sondage : lecture immédiate, sans attendre REVIEW_POLL_MS.
   const refreshToken = useDashboardStore((s) => s.refreshToken);
   // Clés dont une lecture des fils est en cours : une même clé n'est jamais demandée deux fois à la fois.
   const threadsInFlight = useRef(new Set<string>());
 
-  // Un changement d'espace de travail efface les actions, la sélection et l'état de chargement de l'espace précédent.
+  // Un changement d'espace de travail efface les actions, l'état de chargement et le chemin d'archive de l'espace précédent.
   useEffect(() => {
     setActions([]);
     resetLoad();
-  }, [workspaceId, setActions, resetLoad]);
+    setLastArchivePath(null);
+  }, [workspaceId, setActions, resetLoad, setLastArchivePath]);
 
   useEffect(() => {
     if (!open) return;
