@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createBoardStore } from "./boardStore";
+import { createBoardStore, createCard } from "./boardStore";
 import { AGENT_NAMES } from "./agentNames";
 import { fitGroup, GroupError } from "./groups/groupOps";
 import type { BoardNode } from "./types";
@@ -96,6 +96,31 @@ describe("boardStore", () => {
     const id = getState().addCard("agent", { x: 0, y: 0 });
 
     expect(getState().nodes.find((n) => n.id === id)?.data.title).toBe("Yuki");
+  });
+
+  it("recrute une personne nommée à la création d'un agent", () => {
+    const card = createCard("agent", { x: 0, y: 0 });
+
+    expect(card.data.personId).toMatch(/^[a-z0-9-]+$/);
+    expect(card.data.displayName).toBe(card.data.title);
+    expect(card.data.assignment).toBe("libre");
+  });
+
+  it("ne recrute pas un prénom ni un personId déjà pris par un agent existant", () => {
+    const existing = {
+      id: "a1",
+      type: "agent",
+      position: { x: 0, y: 0 },
+      width: 560,
+      height: 380,
+      selected: false,
+      data: { title: "Hugo", personId: "hugo", status: "idle", collapsed: false },
+    } as unknown as BoardNode;
+
+    const card = createCard("agent", { x: 0, y: 0 }, [existing]);
+
+    expect(card.data.title).not.toBe("Hugo");
+    expect(card.data.personId).not.toBe("hugo");
   });
 
   it("colle les cartes sélectionnées avec de nouveaux ids et les sélectionne", () => {

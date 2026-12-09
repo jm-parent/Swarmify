@@ -6,16 +6,12 @@ import * as groupOps from "./groups/groupOps";
 import { layoutWorkspace } from "./groups/workspaceLayout";
 import { markFreshGroup } from "./animations/groupMotion";
 import { followReportCards, isRetiredReportNode, restackMeasuredReports } from "./reports/reportOps";
-import { pickAgentName } from "./agentNames";
+import { makePersonId, pickAgentName } from "./agentNames";
 import type { AgentPreset } from "./terminal/launch";
 import type { BoardNode, CardType, GithubKind, GithubRepo, GithubStateFilter, GroupRole, GroupTeamType, ImageAsset } from "./types";
 
 const HISTORY_LIMIT = 100;
 const PASTE_OFFSET = 40;
-
-function agentTitles(nodes: BoardNode[]): string[] {
-  return nodes.filter((n) => n.type === "agent").map((n) => n.data.title);
-}
 
 function sameLayout(a: BoardNode, b: BoardNode): boolean {
   return (
@@ -27,7 +23,7 @@ function sameLayout(a: BoardNode, b: BoardNode): boolean {
   );
 }
 
-export function createCard(type: CardType, position: XYPosition, takenTitles: readonly string[] = []): BoardNode {
+export function createCard(type: CardType, position: XYPosition, takenAgents: readonly BoardNode[] = []): BoardNode {
   const base = { id: crypto.randomUUID(), type, position, selected: false };
   if (type === "note") {
     return {
@@ -38,12 +34,21 @@ export function createCard(type: CardType, position: XYPosition, takenTitles: re
     };
   }
   if (type === "agent") {
+    const agents = takenAgents.filter((n) => n.type === "agent");
+    const takenTitles = agents.map((n) => n.data.title);
+    // Carte héritée sans personId : elle garde l'identifiant dérivé de son titre, pour éviter une collision.
+    const takenPersonIds = agents.map((n) => n.data.personId ?? makePersonId(n.data.title));
+    const displayName = pickAgentName(takenTitles);
+    const personId = makePersonId(displayName, takenPersonIds);
     return {
       ...base,
       width: 560,
       height: 380,
       data: {
-        title: pickAgentName(takenTitles),
+        title: displayName,
+        displayName,
+        personId,
+        assignment: "libre",
         status: "idle",
         collapsed: false,
         terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: crypto.randomUUID() },
@@ -197,7 +202,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
 
     addCard: (type, position) => {
       get().checkpoint();
-      const card = createCard(type, position, agentTitles(get().nodes));
+      const card = createCard(type, position, get().nodes);
       set((s) => ({
         nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), { ...card, selected: true }],
       }));
@@ -393,7 +398,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       markFreshGroup(created.id);
       let nodes = created.nodes;
       for (const preset of presets) {
-        const card = createCard("agent", position, agentTitles(nodes));
+        const card = createCard("agent", position, nodes);
         const agent: BoardNode = {
           ...card,
           selected: false,
@@ -467,7 +472,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       let nodes: BoardNode[] = get().nodes.map((n) => ({ ...n, selected: false }));
       const ids: string[] = [];
       for (const preset of presets) {
-        const card = createCard("agent", group.position, agentTitles(nodes));
+        const card = createCard("agent", group.position, nodes);
         const agent: BoardNode = {
           ...card,
           selected: false,
@@ -485,7 +490,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       const group = get().nodes.find((n) => n.id === groupId);
       if (!group) return "";
       get().checkpoint();
-      const card = createCard("agent", group.position, agentTitles(get().nodes));
+      const card = createCard("agent", group.position, get().nodes);
       const added = [...get().nodes.map((n) => ({ ...n, selected: false })), { ...card, selected: true }];
       set({ nodes: groupOps.arrangeGroup(groupOps.addAgentToGroup(added, card.id, groupId), groupId) });
       return card.id;
