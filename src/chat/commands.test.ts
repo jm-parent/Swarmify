@@ -486,19 +486,11 @@ describe("commande add_reviewer, personId et displayName", () => {
     expect(store.getState().nodes).toBe(before);
   });
 
-  it("rejette un reviewer qui correspond à une carte legacy sans personId (clé dérivée du titre)", () => {
-    const { store, ctx } = contextFor([groupNode("g1", "Revue"), agentNode("a1", "Louise")]);
-    const before = store.getState().nodes;
+  it("accepte un reviewer dont le personId est déjà pris par une carte d'une autre review", () => {
+    const base = personCard("a1", "sec");
+    const otherReview = { ...base, data: { ...base.data, reviewId: "r0", reviewer: "sec" } } as unknown as BoardNode;
+    const { ctx } = contextFor([groupNode("g1", "Revue"), otherReview]);
     const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
-    expect(() => add.resolve!(reviewerArgs({ reviewer: "louise", briefPath: "C:/projet/reviews/r1/briefs/louise.md" }), ctx)).toThrow("Reviewer déjà présent");
-    expect(store.getState().nodes).toBe(before);
-  });
-
-  it("rejette un reviewer déjà utilisé comme personId d'une autre carte, même sur une autre review", () => {
-    const { store, ctx } = contextFor([groupNode("g1", "Revue"), personCard("a1", "sec")]);
-    const before = store.getState().nodes;
-    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
-    expect(() => add.resolve!(reviewerArgs(), ctx)).toThrow("Reviewer déjà présent");
-    expect(store.getState().nodes).toBe(before);
+    expect(add.resolve!(reviewerArgs(), ctx)).toEqual({ ok: true });
   });
 });

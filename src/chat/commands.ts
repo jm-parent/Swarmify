@@ -380,9 +380,6 @@ register<AddReviewerArgs, ChatContext>({
     if (nodes.some((n) => n.data.reviewId === reviewId && n.data.reviewer?.toLowerCase() === wanted)) {
       throw new Error(`Reviewer déjà présent sur la review : « ${reviewer} ».`);
     }
-    if (nodes.some((n) => n.type === "agent" && (n.data.personId ?? makePersonId(n.data.title)) === reviewer)) {
-      throw new Error(`Reviewer déjà présent sur le board : personId « ${reviewer} ».`);
-    }
     return { ok: true };
   },
   run: ({ reviewer, title, cli, reviewId, groupId, briefPath, reviewFolder }, ctx) => {
