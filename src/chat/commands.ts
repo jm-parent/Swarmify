@@ -453,15 +453,28 @@ register<AddCorrectionAgentArgs, ChatContext>({
   ],
   resolve: ({ name, brief, role, groupId, reviewFolder, workdir, tasks, headRef }, ctx) => {
     if (UNSAFE_TEXT.test(name)) throw new Error(`Nom d'agent invalide : « ${name} ».`);
+    // name est la clé des fichiers briefs/ : il doit déjà être un personId.
+    if (makePersonId(name) !== name) {
+      throw new Error(`personId de correction invalide : « ${name} ». Attendu : « ${makePersonId(name)} ».`);
+    }
     if (!ABSOLUTE_PATH.test(brief) || UNSAFE_TEXT.test(brief)) {
       throw new Error(`Chemin de brief invalide : « ${brief} ».`);
     }
     if (!ABSOLUTE_PATH.test(reviewFolder) || UNSAFE_TEXT.test(reviewFolder)) {
       throw new Error(`Dossier de revue invalide : « ${reviewFolder} ».`);
     }
-    if (!ctx.store.getState().nodes.some((n) => n.id === groupId && n.type === "group")) {
+    const nodes = ctx.store.getState().nodes;
+    if (!nodes.some((n) => n.id === groupId && n.type === "group")) {
       throw new Error(`Groupe de correction introuvable : ${groupId}.`);
     }
+    // Une relance remplace sa propre carte (même équipe, même rôle) : elle n'est pas un doublon.
+    const duplicate = nodes.some(
+      (n) =>
+        n.type === "agent" &&
+        (n.data.personId ?? makePersonId(n.data.title)) === name &&
+        !(n.parentId === groupId && n.data.correction?.role === role),
+    );
+    if (duplicate) throw new Error(`Agent déjà présent sur le board : personId « ${name} ».`);
     if (role === "dev") {
       if (!workdir || !tasks || !headRef) throw new Error("Un agent dev a besoin de son worktree, de ses tâches et de la branche de la PR.");
       if (!ABSOLUTE_PATH.test(workdir) || UNSAFE_TEXT.test(workdir)) {
@@ -473,16 +486,24 @@ register<AddCorrectionAgentArgs, ChatContext>({
     return { ok: true };
   },
   run: ({ name, role, brief, groupId, reviewId, reviewFolder, workdir, tasks, headRef }, ctx) => {
-    // Une relance de correction remplace la carte de même équipe, rôle et nom : jamais de doublon, session neuve.
+    // Une relance de correction remplace la carte de même équipe, rôle et personId : jamais de doublon, session neuve.
     const { nodes } = ctx.store.getState();
     const previous = nodes.filter(
-      (n) => n.type === "agent" && n.parentId === groupId && n.data.correction?.role === role && n.data.title === name,
+      (n) =>
+        n.type === "agent" &&
+        n.parentId === groupId &&
+        n.data.correction?.role === role &&
+        (n.data.personId ?? makePersonId(n.data.title)) === name,
     );
     for (const node of previous) ctx.store.getState().removeCard(node.id);
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
+    const displayName = ctx.store.getState().nodes.find((n) => n.id === id)?.data.displayName ?? name;
     const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir, headRef) } : null;
     ctx.store.getState().updateCard(id, {
-      title: name,
+      title: displayName,
+      displayName,
+      personId: name,
+      assignment: "libre",
       terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: crypto.randomUUID() },
       startCommand: dev?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".`,
       reviewFolder,

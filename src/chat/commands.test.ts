@@ -278,7 +278,7 @@ describe("commande add_correction_agent, brief du dev", () => {
   it("refuse un dev sans branche de PR, cible du push", () => {
     const { ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
-    const args = { name: "Dev1", role: "dev", brief: "C:/rev/briefs/Dev1.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1", workdir: "C:/worktree", tasks: "T1,T2" };
+    const args = { name: "dev1", role: "dev", brief: "C:/rev/briefs/Dev1.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1", workdir: "C:/worktree", tasks: "T1,T2" };
     expect(() => add.resolve!(args, ctx)).toThrow("branche de la PR");
   });
 
@@ -293,33 +293,86 @@ describe("commande add_correction_agent, brief du dev", () => {
     expect(card?.data.correction).toEqual({ reviewId: "r1", role: "architecte" });
   });
 
-  it("remplace la carte de même rôle et même nom au lieu de la dupliquer, avec une session neuve", () => {
+  it("remplace la carte de même rôle et même personId au lieu de la dupliquer, avec une session neuve", () => {
     const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
-    const args = { name: "Archi", role: "architecte", brief: "C:/rev/briefs/archi.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" };
+    const args = { name: "archi", role: "architecte", brief: "C:/rev/briefs/archi.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" };
     const first = add.run(args, ctx);
     const firstSession = store.getState().nodes.find((n) => n.id === first.cardId)?.data.terminal?.sessionId;
     const second = add.run(args, ctx);
-    const architects = store.getState().nodes.filter((n) => n.type === "agent" && n.data.title === "Archi");
+    const architects = store.getState().nodes.filter((n) => n.type === "agent" && n.data.personId === "archi");
     expect(architects.map((n) => n.id)).toEqual([second.cardId]);
     expect(architects[0].parentId).toBe("g1");
     expect(architects[0].data.terminal?.sessionId).not.toBe(firstSession);
   });
 
-  it("garde les cartes d'un autre rôle ou d'un autre nom dans l'équipe", () => {
+  it("garde les cartes d'un autre rôle ou d'un autre personId dans l'équipe", () => {
     const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
-    add.run({ name: "Orch", role: "orchestrateur", brief: "C:/rev/briefs/orch.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" }, ctx);
-    add.run({ name: "Archi", role: "architecte", brief: "C:/rev/briefs/archi.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" }, ctx);
-    const titles = store.getState().nodes.filter((n) => n.type === "agent").map((n) => n.data.title);
-    expect(titles.sort()).toEqual(["Archi", "Orch"]);
+    add.run({ name: "orch", role: "orchestrateur", brief: "C:/rev/briefs/orch.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" }, ctx);
+    add.run({ name: "archi", role: "architecte", brief: "C:/rev/briefs/archi.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" }, ctx);
+    const personIds = store.getState().nodes.filter((n) => n.type === "agent").map((n) => n.data.personId);
+    expect(personIds.sort()).toEqual(["archi", "orch"]);
   });
 
   it("refuse un groupe de correction absent", () => {
     const { ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
-    const args = { name: "Archi", role: "architecte", brief: "C:/rev/briefs/archi.md", groupId: "absent", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" };
+    const args = { name: "archi", role: "architecte", brief: "C:/rev/briefs/archi.md", groupId: "absent", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" };
     expect(() => add.resolve!(args, ctx)).toThrow("Groupe de correction introuvable");
+  });
+});
+
+describe("commande add_correction_agent, personId et displayName", () => {
+  const add = () => getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+  const archiArgs = { name: "archi", role: "architecte", brief: "C:/rev/briefs/archi.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" };
+
+  it("crée la carte avec personId égal au name, displayName recruté et titre égal au displayName", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const { cardId } = add().run(archiArgs, ctx);
+    const card = store.getState().nodes.find((n) => n.id === cardId);
+    expect(card?.data.personId).toBe("archi");
+    expect(card?.data.displayName).toBeTruthy();
+    expect(card?.data.title).toBe(card?.data.displayName);
+    expect(card?.data.assignment).toBe("libre");
+  });
+
+  it("rejette un name qui n'est pas un personId", () => {
+    const { ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    expect(() => add().resolve!({ ...archiArgs, name: "Léo" }, ctx)).toThrow("personId de correction invalide : « Léo ». Attendu : « leo ».");
+  });
+
+  it("remplace la carte de même personId, groupe et rôle même si son titre a changé", () => {
+    const base = agentNode("a1", "Léa");
+    const previous = {
+      ...base,
+      parentId: "g1",
+      data: { ...base.data, displayName: "Léa", personId: "archi", correction: { reviewId: "r1", role: "architecte" } },
+    } as unknown as BoardNode;
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev"), previous]);
+    expect(add().resolve!(archiArgs, ctx)).toEqual({ ok: true });
+    const { cardId } = add().run(archiArgs, ctx);
+    const archis = store.getState().nodes.filter((n) => n.type === "agent" && n.data.personId === "archi");
+    expect(archis.map((n) => n.id)).toEqual([cardId]);
+  });
+
+  it("remplace une carte héritée sans personId dont le titre dérive le personId", () => {
+    const base = agentNode("a1", "orchestrateur");
+    const legacy = { ...base, parentId: "g1", data: { ...base.data, correction: { reviewId: "r1", role: "orchestrateur" } } } as unknown as BoardNode;
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev"), legacy]);
+    const orchArgs = { ...archiArgs, name: "orchestrateur", role: "orchestrateur", brief: "C:/rev/briefs/orch.md" };
+    expect(add().resolve!(orchArgs, ctx)).toEqual({ ok: true });
+    const { cardId } = add().run(orchArgs, ctx);
+    expect(store.getState().nodes.filter((n) => n.type === "agent").map((n) => n.id)).toEqual([cardId]);
+  });
+
+  it("rejette un personId déjà pris par une carte d'un autre groupe, sans rien modifier", () => {
+    const base = agentNode("a2", "Léa");
+    const other = { ...base, parentId: "g2", data: { ...base.data, displayName: "Léa", personId: "archi" } } as unknown as BoardNode;
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev"), groupNode("g2", "Autre équipe"), other]);
+    const before = store.getState().nodes;
+    expect(() => add().resolve!(archiArgs, ctx)).toThrow("Agent déjà présent sur le board : personId « archi ».");
+    expect(store.getState().nodes).toBe(before);
   });
 });
 
