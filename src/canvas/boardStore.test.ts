@@ -106,6 +106,18 @@ describe("boardStore", () => {
     expect(card.data.assignment).toBe("libre");
   });
 
+  it("garde la carte d'un agent en fin de mission, libre et avec ses données (FR-010)", () => {
+    setState({
+      nodes: [
+        { id: "a1", type: "agent", position: { x: 0, y: 0 }, width: 560, height: 380, selected: false, data: { title: "Louise", personId: "louise", assignment: "en mission", status: "running", collapsed: false } },
+      ],
+    });
+
+    getState().updateCard("a1", { assignment: "libre" });
+
+    expect(getState().nodes.find((n) => n.id === "a1")?.data).toMatchObject({ title: "Louise", personId: "louise", assignment: "libre" });
+  });
+
   it("ne recrute pas un prénom ni un personId déjà pris par un agent existant", () => {
     const existing = {
       id: "a1",
