@@ -199,7 +199,8 @@ describe("AgentCard", () => {
   });
 
   // Rend une carte agent sans attendre son lancement : seules ses props visuelles comptent ici.
-  async function renderAgent(data: Record<string, unknown>) {
+  // Avec onPaneClick, la carte est enveloppée d'un div qui joue le rôle du pane (onClick de React Flow).
+  async function renderAgent(data: Record<string, unknown>, onPaneClick?: () => void) {
     const node = {
       id: "agent2",
       type: "agent",
@@ -208,8 +209,9 @@ describe("AgentCard", () => {
     } as unknown as BoardNode;
     const store = createBoardStore(`ws-agent-view-${++cardCount}`, "C:\\projet", [node]);
     const props = { id: node.id, data: node.data, selected: false } as unknown as NodeProps<BoardNode>;
+    const card = createElement(AgentCard, props);
     await act(async () => {
-      root.render(createElement(BoardContext.Provider, { value: store }, createElement(AgentCard, props)));
+      root.render(createElement(BoardContext.Provider, { value: store }, onPaneClick ? createElement("div", { onClick: onPaneClick }, card) : card));
     });
     return store;
   }
@@ -476,5 +478,22 @@ describe("AgentCard", () => {
 
     document.removeEventListener("contextmenu", paneListener);
     expect(paneListener).not.toHaveBeenCalled();
+  });
+
+  it("ne fait pas remonter au pane le clic sur une entrée du menu radial", async () => {
+    const onPaneClick = vi.fn();
+    await renderAgent({ personId: "lea-1", displayName: "Léa", reviewFolder: "C:\\revues\\r1" }, onPaneClick);
+    act(() => {
+      container.firstElementChild?.firstElementChild?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }),
+      );
+    });
+
+    act(() => {
+      (document.body.querySelector('[aria-label="Voir l\'historique CLI"]') as HTMLElement).click();
+    });
+
+    expect(document.body.querySelector('[data-testid="cli-history-modal"]')).not.toBeNull();
+    expect(onPaneClick).not.toHaveBeenCalled();
   });
 });

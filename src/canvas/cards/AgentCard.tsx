@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { NodeProps } from "@xyflow/react";
 import { Compass, Crown, FileText, History, RotateCw, X } from "lucide-react";
@@ -319,6 +319,9 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     { id: "history", label: "Voir l'historique CLI", icon: History, onSelect: data.personId ? () => setModal("history") : undefined },
   ];
 
+  // Le menu est un portail : ses clics remontent l'arbre React jusqu'à la carte puis au tableau.
+  const stopPortalEvent = (e: SyntheticEvent) => e.stopPropagation();
+
   // Les modales et le menu sont des portails : leurs clics droits remontent l'arbre React jusqu'à la carte.
   const onContextMenu = (e: MouseEvent<HTMLDivElement>) => {
     e.stopPropagation();
@@ -380,7 +383,9 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       )}
       {menuAt &&
         createPortal(
-          <RadialMenu x={menuAt.x} y={menuAt.y} items={menuItems} onClose={() => setMenuAt(null)} />,
+          <div onClick={stopPortalEvent} onMouseDown={stopPortalEvent} onContextMenu={stopPortalEvent}>
+            <RadialMenu x={menuAt.x} y={menuAt.y} items={menuItems} onClose={() => setMenuAt(null)} />
+          </div>,
           document.body,
         )}
       {modal === "brief" && briefPath !== undefined && (
