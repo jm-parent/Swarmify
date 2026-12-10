@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { BoardStore } from "./boardStore";
 
 // Une résolution de agent_log_path par personne ; un échec retire l'entrée, il sera réessayé.
 const logPaths = new Map<string, Promise<string>>();
@@ -22,4 +23,20 @@ export function logAgentLine(workspaceId: string, personId: string, line: string
   agentLogPath(workspaceId, personId)
     .then((path) => invoke("append_agent_log", { path, text }))
     .catch((err: unknown) => console.warn(`Journal de ${personId} : écriture impossible.`, err));
+}
+
+// Passe une carte « en mission » à « libre » et journalise la transition. Sans effet sinon : une mission ne se libère qu'une fois.
+export function freeCard(store: BoardStore, cardId: string, reason: string): void {
+  const node = store.getState().nodes.find((n) => n.id === cardId);
+  if (!node || node.data.assignment !== "en mission") return;
+  store.getState().updateCard(cardId, { assignment: "libre" });
+  if (node.data.personId) logAgentLine(store.getState().workspaceId, node.data.personId, `→ libre (${reason})`);
+}
+
+// Passe une carte « libre » à « en mission » et journalise la transition.
+export function takeCard(store: BoardStore, cardId: string, reason: string): void {
+  const node = store.getState().nodes.find((n) => n.id === cardId);
+  if (!node || node.data.assignment === "en mission") return;
+  store.getState().updateCard(cardId, { assignment: "en mission" });
+  if (node.data.personId) logAgentLine(store.getState().workspaceId, node.data.personId, `→ en mission (${reason})`);
 }

@@ -1,4 +1,5 @@
 import type { XYPosition } from "@xyflow/react";
+import { logAgentLine } from "../canvas/agentLog";
 import { makePersonId } from "../canvas/agentNames";
 import type { BoardStore } from "../canvas/boardStore";
 import { DEFAULT_GROUP_NAME, DEFAULT_GROUP_SIZE, GROUP_ROLES, listGroups } from "../canvas/groups/groupOps";
@@ -426,6 +427,7 @@ register<AddReviewerArgs, ChatContext>({
         startCommand,
         pendingLaunch: true,
       });
+      logAgentLine(ctx.store.getState().workspaceId, reviewer, `→ en mission (réaffecté, review ${reviewId})`);
       return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} réaffecté.`, cardId: free.id };
     }
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
@@ -538,15 +540,16 @@ register<AddCorrectionAgentArgs, ChatContext>({
         (n.data.personId ?? makePersonId(n.data.title)) === name,
     );
     const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir, headRef) } : null;
-    // Seul un dev libre est réaffecté (même carte, même session) : un dev en mission n'est jamais relancé.
-    const free = dev ? previous.find((n) => n.data.assignment === "libre") : undefined;
+    const startCommand = dev?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".`;
+    // Un agent libre du même rôle est réaffecté (même carte, même session) : un agent en mission n'est jamais relancé.
+    const free = previous.find((n) => n.data.assignment === "libre");
     for (const node of previous) if (node.id !== free?.id) ctx.store.getState().removeCard(node.id);
-    if (free && dev) {
+    if (free) {
       ctx.store.getState().updateCard(free.id, {
         assignment: "en mission",
         pendingLaunch: true,
-        startCommand: dev.startCommand,
-        workdir: dev.workdir,
+        startCommand,
+        ...(dev ? { workdir: dev.workdir } : {}),
         reviewFolder,
         correction: { reviewId, role },
         terminal: {
@@ -556,6 +559,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
           sessionId: free.data.terminal?.sessionId ?? crypto.randomUUID(),
         },
       });
+      logAgentLine(ctx.store.getState().workspaceId, name, `→ en mission (réaffecté, correction ${role})`);
       return { name: "add_correction_agent", status: "done", message: `Agent ${name} réaffecté.`, cardId: free.id };
     }
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
@@ -567,7 +571,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
       personId: name,
       assignment: "en mission",
       terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: crypto.randomUUID() },
-      startCommand: dev?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".`,
+      startCommand,
       reviewFolder,
       correction: { reviewId, role },
       ...(dev ? { workdir: dev.workdir } : {}),

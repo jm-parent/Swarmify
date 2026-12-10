@@ -436,6 +436,58 @@ describe("commande add_correction_agent, réutilisation d'un dev libre", () => {
   });
 });
 
+describe("commande add_correction_agent, réutilisation de l'orchestrateur et de l'architecte", () => {
+  const add = () => getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+  const args = (role: string) => ({
+    name: role === "architecte" ? "archi" : "orch",
+    role,
+    brief: `C:/rev/briefs/${role}.md`,
+    groupId: "g1",
+    reviewId: "r2",
+    reviewFolder: "C:/projet/reviews/r2",
+  });
+
+  function leadCard(id: string, personId: string, role: string, assignment: "libre" | "en mission"): BoardNode {
+    const base = agentNode(id, personId);
+    return {
+      ...base,
+      parentId: "g1",
+      data: {
+        ...base.data,
+        displayName: personId,
+        personId,
+        assignment,
+        startCommand: "ancienne mission",
+        correction: { reviewId: "r1", role },
+      },
+    } as unknown as BoardNode;
+  }
+
+  it.each([
+    ["orchestrateur", "orch"],
+    ["architecte", "archi"],
+  ])("réaffecte un %s libre : même carte, même session, nouvelle mission", (role, personId) => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe"), leadCard("a1", personId, role, "libre")]);
+    const { cardId } = add().run(args(role), ctx);
+    const agents = store.getState().nodes.filter((n) => n.type === "agent");
+    expect(cardId).toBe("a1");
+    expect(agents).toHaveLength(1);
+    expect(agents[0].data.terminal?.sessionId).toBe("session-a1");
+    expect(agents[0].data.assignment).toBe("en mission");
+    expect(agents[0].data.pendingLaunch).toBe(true);
+    expect(agents[0].data.correction).toEqual({ reviewId: "r2", role });
+    expect(agents[0].data.startCommand).not.toBe("ancienne mission");
+  });
+
+  it("ne réaffecte pas un orchestrateur en mission : son ancienne carte est retirée et une nouvelle est créée", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe"), leadCard("a1", "orch", "orchestrateur", "en mission")]);
+    const { cardId } = add().run(args("orchestrateur"), ctx);
+    const agents = store.getState().nodes.filter((n) => n.type === "agent");
+    expect(cardId).not.toBe("a1");
+    expect(agents.map((n) => n.id)).toEqual([cardId]);
+  });
+});
+
 function reviewerArgs(overrides: Record<string, string> = {}): Record<string, string> {
   return {
     reviewer: "sec",
