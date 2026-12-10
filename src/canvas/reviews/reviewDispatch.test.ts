@@ -1033,3 +1033,76 @@ describe("startReviewDispatch : rapport et fin de review (US4)", () => {
     expect(ctx.reorganize).toHaveBeenCalledOnce();
   });
 });
+
+describe("startReviewDispatch : libération des cartes", () => {
+  const libreLogs = () =>
+    calls("append_agent_log")
+      .map(([, args]) => (args as { text: string }).text)
+      .filter((text) => text.includes("→ libre"));
+
+  const orchestratorNode = (owner: string): BoardNode =>
+    ({
+      id: ORCH_CARD,
+      type: "agent",
+      position: { x: 0, y: 0 },
+      data: {
+        title: "Orchestrateur",
+        personId: "orchestrateur",
+        assignment: "en mission",
+        orchestrator: { reviewId: owner, reviewFolder: reviewFolder(owner), assignedAt: 0 },
+      },
+    }) as unknown as BoardNode;
+
+  it("un reviewer est libéré à la remise de son avis, une seule fois", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: EMPTY_REPORT } }]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll(POLL_MS * 3);
+
+    expect(agentCards(store, reviewId)[0].data.assignment).toBe("libre");
+    expect(libreLogs()).toEqual([expect.stringContaining("(avis rendu)")]);
+  });
+
+  it("un reviewer en erreur est libéré une seule fois, sans nouvelle libération aux sondages suivants", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    store.getState().updateCard(cardOf(store, reviewId, "securite"), { status: "error" });
+    await poll(POLL_MS * 3);
+
+    expect(agentCards(store, reviewId)[0].data.assignment).toBe("libre");
+    expect(libreLogs()).toEqual([expect.stringContaining("(erreur)")]);
+  });
+
+  it("l'orchestrateur de la revue est libéré à son verdict final", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))], (id) => [orchestratorNode(id)]);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll();
+
+    expect(outcomes().slice(-1)).toEqual([{ state: "done" }]);
+    expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.assignment).toBe("libre");
+  });
+
+  it("un orchestrateur réaffecté à une autre revue n'est pas libéré par la fin de celle-ci", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))], () => [orchestratorNode("autre-revue")]);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll();
+
+    expect(outcomes().slice(-1)).toEqual([{ state: "done" }]);
+    expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.assignment).toBe("en mission");
+  });
+});
+

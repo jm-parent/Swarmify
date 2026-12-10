@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { freeCard, takeCard } from "../agentLog";
 import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
 import { useImportNotice } from "../ImportNotice";
@@ -75,9 +76,13 @@ export async function assignPrToReviewTeam(store: BoardStore, groupId: string, p
   let orchestratorId: string | undefined = reused?.id;
   if (reused) {
     store.getState().updateCard(reused.id, { orchestrator, pendingLaunch: true });
+    takeCard(store, reused.id, "revue");
   } else {
     [orchestratorId] = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET]);
-    if (orchestratorId) store.getState().updateCard(orchestratorId, { orchestrator });
+    if (orchestratorId) {
+      store.getState().updateCard(orchestratorId, { orchestrator });
+      takeCard(store, orchestratorId, "revue");
+    }
   }
   if (!orchestratorId) {
     await closeReview(workspaceId, reviewId).catch(() => undefined);
@@ -101,5 +106,9 @@ export async function assignPrToReviewTeam(store: BoardStore, groupId: string, p
     nodes: [...nodes.map((n) => placed.get(n.id) ?? n), placedCard],
   });
 
-  void startReviewDispatch(reviewId, orchestratorId).catch((err) => notify(`Revue interrompue : ${errorMessage(err)}`));
+  const startedOrchestratorId = orchestratorId;
+  void startReviewDispatch(reviewId, startedOrchestratorId).catch((err) => {
+    freeCard(store, startedOrchestratorId, "erreur");
+    notify(`Revue interrompue : ${errorMessage(err)}`);
+  });
 }

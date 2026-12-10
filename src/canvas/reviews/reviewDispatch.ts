@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getChatContext } from "../../chat/chatRegistry";
 import { planLot, runLot, type LotAction } from "../../chat/executor";
 import { useWorkspaceStore } from "../../workspaces/workspaceStore";
+import { freeCard, takeCard } from "../agentLog";
 import { AGENT_NAMES } from "../agentNames";
 import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
@@ -180,8 +181,16 @@ function ptyLine(text: string): string {
     .join("");
 }
 
+// L'orchestrateur est libéré au verdict final de la revue qui le détient ; une carte réaffectée depuis ne l'est pas.
+function releaseOrchestrator(d: Dispatch, reason: string) {
+  const card = d.store.getState().nodes.find((n) => n.id === d.orchestratorCardId);
+  if (card?.data.orchestrator?.reviewId !== d.sourceReviewId) return;
+  freeCard(d.store, d.orchestratorCardId, reason);
+}
+
 function markError(d: Dispatch, reason: string, failedReviewers?: FailedReviewer[]) {
   phases.set(d.reviewId, "error");
+  releaseOrchestrator(d, "erreur");
   void invoke("record_review_outcome", {
     workspaceId: d.workspaceId,
     reviewId: d.reviewId,
@@ -250,6 +259,7 @@ async function verdictOf(d: Dispatch, reviewer: Reviewer): Promise<Verdict> {
     const card = d.store.getState().nodes.find((n) => n.id === reviewer.cardId);
     if (card && card.data.status !== "error") d.store.getState().updateCard(card.id, { status: "error" });
   }
+  if (verdict.status !== "running") freeCard(d.store, reviewer.cardId, verdict.status === "error" ? "erreur" : "avis rendu");
   return verdict;
 }
 
@@ -377,6 +387,7 @@ async function pollReport(d: Dispatch) {
       reviewId: d.reviewId,
       outcome: { state: "done" },
     });
+    releaseOrchestrator(d, "revue terminée");
     // Publication des commentaires en arrière-plan : elle ne bloque pas la fin de la revue.
     publishReviewCommentsAuto(d.workspaceId, d.reviewId, reviewerNames(d)).catch(console.error);
   } catch {
@@ -413,6 +424,7 @@ async function finishControlReview(d: Dispatch) {
       () => invoke("record_review_outcome", { workspaceId: d.workspaceId, reviewId: d.reviewId, outcome: { state: "done" } }),
       d.retryDelayMs,
     );
+    releaseOrchestrator(d, "revue de contrôle terminée");
   } catch (err) {
     markError(d, `Clôture de la revue de contrôle impossible : ${errorMessage(err)}`);
   }
@@ -607,6 +619,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
       orchestrator: { reviewId, reviewFolder: folder, assignedAt: Date.now(), controlReviewId: dispatchId },
       pendingLaunch: true,
     });
+    takeCard(store, orchestratorCardId, "revue de contrôle");
   }
   const d: Dispatch = {
     workspaceId,
