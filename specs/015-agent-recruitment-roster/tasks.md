@@ -124,9 +124,9 @@
 
 ## Phase 8 : Polish et transverse
 
-- [ ] T032 [P] Mettre à jour [plan.md](./plan.md) (Project Structure) avec les fichiers ajoutés en cours de tâches qui n'y figurent pas : `src/canvas/cards/RosterCard.tsx` et `src/canvas/modals/` (déjà noté comme nouveau).
+- [ ] T032 [P] Mettre à jour [plan.md](./plan.md) (Project Structure) avec les fichiers ajoutés en cours de tâches qui n'y figurent pas : `src/canvas/modals/` (déjà noté comme nouveau). Le registre des personnes est porté par `src/canvas/agentsPanel/AgentsPanelCard.tsx` (pas de `RosterCard.tsx`).
 - [ ] T033 [P] Mettre à jour [docs/programs/pr-review.md](../../docs/programs/pr-review.md) si le comportement final diverge du contrat `personId` ou des chemins `status/` et `logs/`.
-- [ ] T034 Passe `impeccable` sur les composants canvas modifiés (`AgentCard.tsx`, `RadialMenu` utilisé sur les cartes, `BriefModal.tsx`, `CliHistoryModal.tsx`, `RosterCard.tsx`) avant la revue de code (exigence de `AGENTS.md`).
+- [ ] T034 Passe `impeccable` sur les composants canvas modifiés (`AgentCard.tsx`, `RadialMenu` utilisé sur les cartes, `BriefModal.tsx`, `CliHistoryModal.tsx`, `AgentsPanelCard.tsx`) avant la revue de code (exigence de `AGENTS.md`).
 - [ ] T035 Mesurer sur Windows la longueur maximale du `startCommand` avec le prompt de plan (point ouvert de [research.md](./research.md)). Si la limite est dépassée, déplacer le contenu dans le brief.
 - [ ] T036 [P] Test ciblé Rust : `append_capped` garde 1 Mio, réécrit au-delà de 2 Mio et supprime les lignes les plus anciennes (`src-tauri/src/agent_log.rs`).
 - [ ] T037 [P] Test ciblé Vitest dans le nouveau fichier `src/canvas/agentNames.test.ts` (les tests du projet sont co-localisés, ex. `src/canvas/boardStore.test.ts`) : `pickAgentName` ajoute « 2 » quand le pool est épuisé, sans doublon avec `taken` ; la génération de `personId` ne produit que `[a-z0-9-]+` pour un prénom accentué.
