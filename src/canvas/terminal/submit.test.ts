@@ -55,6 +55,26 @@ describe("ptySubmitConfirmed", () => {
     expect(await outcome).toBe("message non pris en compte par la session.");
     expect(enters()).toBe(4);
   });
+
+  it("counts output that keeps flowing after Enter as taken", async () => {
+    const ticker = setInterval(() => markPtyOutput("flowing-after-enter"), 100);
+    const done = ptySubmitConfirmed("flowing-after-enter", "hello", () => false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    clearInterval(ticker);
+    await done;
+    expect(enters()).toBe(1);
+  });
+
+  it("ignores a single echo burst after Enter", async () => {
+    setTimeout(() => markPtyOutput("echo-only"), 350);
+    const outcome = ptySubmitConfirmed("echo-only", "hello", () => false).then(
+      () => "resolved",
+      (err: Error) => err.message,
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await outcome).toBe("message non pris en compte par la session.");
+    expect(enters()).toBe(4);
+  });
 });
 
 describe("submitWhenReady", () => {

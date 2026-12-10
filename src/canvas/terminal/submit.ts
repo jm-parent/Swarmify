@@ -4,6 +4,7 @@ const SUBMIT_DELAY_MS = 300;
 const CONFIRM_MS = 3_000;
 const CONFIRM_ATTEMPTS = 4;
 const CONFIRM_POLL_MS = 250;
+const ECHO_GRACE_MS = 1_000;
 const QUIET_MS = 1500;
 const QUIET_POLL_MS = 250;
 const QUIET_CAP_MS = 30_000;
@@ -47,13 +48,16 @@ export async function ptySubmit(session: string, text: string): Promise<void> {
 }
 
 // Entrée renvoyée tant que `taken(since)` reste faux : un TUI occupé peut ignorer une Entrée isolée.
+// La sortie PTY qui se prolonge après l'Entrée compte aussi : un TUI qui travaille redessine en continu,
+// alors que le simple écho de la frappe ne dure que quelques centaines de millisecondes.
 export async function ptySubmitConfirmed(session: string, text: string, taken: (since: number) => boolean): Promise<void> {
   await ptyWrite(session, text);
   await sleep(SUBMIT_DELAY_MS);
   for (let attempt = 1; attempt <= CONFIRM_ATTEMPTS; attempt++) {
     const sentAt = Date.now();
     await ptyWrite(session, "\r");
-    if (await holds(() => taken(sentAt), CONFIRM_MS)) return;
+    const confirmed = () => taken(sentAt) || (lastOutput.get(session) ?? 0) >= sentAt + ECHO_GRACE_MS;
+    if (await holds(confirmed, CONFIRM_MS)) return;
   }
   throw new Error("message non pris en compte par la session.");
 }
