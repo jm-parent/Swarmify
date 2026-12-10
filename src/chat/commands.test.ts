@@ -335,7 +335,7 @@ describe("commande add_correction_agent, personId et displayName", () => {
     expect(card?.data.personId).toBe("archi");
     expect(card?.data.displayName).toBeTruthy();
     expect(card?.data.title).toBe(card?.data.displayName);
-    expect(card?.data.assignment).toBe("libre");
+    expect(card?.data.assignment).toBe("en mission");
   });
 
   it("rejette un name qui n'est pas un personId", () => {
@@ -383,6 +383,56 @@ describe("commande add_correction_agent, personId et displayName", () => {
     expect(add().resolve!(archiArgs, ctx)).toEqual({ ok: true });
     const { cardId } = add().run(archiArgs, ctx);
     expect(store.getState().nodes.find((n) => n.id === cardId)?.data.personId).toBe("archi");
+  });
+});
+
+describe("commande add_correction_agent, réutilisation d'un dev libre", () => {
+  const add = () => getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+  const devArgs = { name: "dev1", role: "dev", brief: "C:/rev/briefs/Dev1.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1", workdir: "C:/projet/worktrees/dev-1", tasks: "T007", headRef: "feat/x" };
+
+  function devCard(id: string, assignment: "libre" | "en mission"): BoardNode {
+    const base = agentNode(id, "Dev1");
+    return {
+      ...base,
+      parentId: "g1",
+      data: {
+        ...base.data,
+        displayName: "Dev1",
+        personId: "dev1",
+        assignment,
+        workdir: "C:/projet/worktrees/dev-1",
+        startCommand: "ancienne mission",
+        correction: { reviewId: "r1", role: "dev" },
+      },
+    } as unknown as BoardNode;
+  }
+
+  it("réaffecte un dev libre de même équipe, personId et rôle : même carte, même session, nouvelle mission", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev"), devCard("a1", "libre")]);
+    expect(add().resolve!(devArgs, ctx)).toEqual({ ok: true });
+    const { cardId } = add().run(devArgs, ctx);
+    const agents = store.getState().nodes.filter((n) => n.type === "agent");
+    expect(cardId).toBe("a1");
+    expect(agents).toHaveLength(1);
+    expect(agents[0].data.terminal?.sessionId).toBe("session-a1");
+    expect(agents[0].data.assignment).toBe("en mission");
+    expect(agents[0].data.pendingLaunch).toBe(true);
+    expect(agents[0].data.startCommand).toContain("T007");
+  });
+
+  it("ne réaffecte pas un dev en mission : son ancienne carte est retirée et une nouvelle est créée", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev"), devCard("a1", "en mission")]);
+    const { cardId } = add().run(devArgs, ctx);
+    const agents = store.getState().nodes.filter((n) => n.type === "agent");
+    expect(cardId).not.toBe("a1");
+    expect(agents.map((n) => n.id)).toEqual([cardId]);
+    expect(agents[0].data.terminal?.sessionId).not.toBe("session-a1");
+  });
+
+  it("crée la carte en mission quand il n'existe aucune carte précédente", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const { cardId } = add().run(devArgs, ctx);
+    expect(store.getState().nodes.find((n) => n.id === cardId)?.data.assignment).toBe("en mission");
   });
 });
 

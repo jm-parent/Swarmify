@@ -537,16 +537,35 @@ register<AddCorrectionAgentArgs, ChatContext>({
         n.data.correction?.role === role &&
         (n.data.personId ?? makePersonId(n.data.title)) === name,
     );
-    for (const node of previous) ctx.store.getState().removeCard(node.id);
+    const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir, headRef) } : null;
+    // Seul un dev libre est réaffecté (même carte, même session) : un dev en mission n'est jamais relancé.
+    const free = dev ? previous.find((n) => n.data.assignment === "libre") : undefined;
+    for (const node of previous) if (node.id !== free?.id) ctx.store.getState().removeCard(node.id);
+    if (free && dev) {
+      ctx.store.getState().updateCard(free.id, {
+        assignment: "en mission",
+        pendingLaunch: true,
+        startCommand: dev.startCommand,
+        workdir: dev.workdir,
+        reviewFolder,
+        correction: { reviewId, role },
+        terminal: {
+          shell: free.data.terminal?.shell ?? "powershell",
+          preset: free.data.terminal?.preset ?? "copilot",
+          cwd: free.data.terminal?.cwd ?? "",
+          sessionId: free.data.terminal?.sessionId ?? crypto.randomUUID(),
+        },
+      });
+      return { name: "add_correction_agent", status: "done", message: `Agent ${name} réaffecté.`, cardId: free.id };
+    }
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
     // addCard recrute toujours le displayName (createCard).
     const displayName = ctx.store.getState().nodes.find((n) => n.id === id)!.data.displayName!;
-    const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir, headRef) } : null;
     ctx.store.getState().updateCard(id, {
       title: displayName,
       displayName,
       personId: name,
-      assignment: "libre",
+      assignment: "en mission",
       terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: crypto.randomUUID() },
       startCommand: dev?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".`,
       reviewFolder,
