@@ -7,6 +7,7 @@ import { AGENT_NAMES } from "../agentNames";
 import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
 import { toReportContent, type RawReport, type ReviewRecord } from "../persistence";
+import { stopCardStatus, watchCardStatus } from "../statusFile";
 import { sessionForCard } from "../terminal/ptyBridge";
 import { awaitPtyQuiet, ptySubmitConfirmed } from "../terminal/submit";
 import type { FailedReviewer, ReviewData } from "../types";
@@ -259,7 +260,10 @@ async function verdictOf(d: Dispatch, reviewer: Reviewer): Promise<Verdict> {
     const card = d.store.getState().nodes.find((n) => n.id === reviewer.cardId);
     if (card && card.data.status !== "error") d.store.getState().updateCard(card.id, { status: "error" });
   }
-  if (verdict.status !== "running") freeCard(d.store, reviewer.cardId, verdict.status === "error" ? "erreur" : "finding remis");
+  if (verdict.status !== "running") {
+    stopCardStatus(reviewer.cardId);
+    freeCard(d.store, reviewer.cardId, verdict.status === "error" ? "erreur" : "finding remis");
+  }
   return verdict;
 }
 
@@ -584,6 +588,7 @@ async function handlePlan(d: Dispatch, raw: string) {
     ctx.reorganize();
     phases.set(d.reviewId, "dispatched");
     d.reviewers = reviewerCards(d);
+    d.reviewers.forEach((reviewer) => watchCardStatus(d.store, reviewer.cardId));
     watch(d);
   } catch (err) {
     fail(d, `Plan refusé : ${errorMessage(err)}`);
