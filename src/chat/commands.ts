@@ -443,6 +443,7 @@ register<AddReviewerArgs, ChatContext>({
       startCommand,
     });
     ctx.store.getState().addAgentToGroup(id, groupId);
+    logAgentLine(ctx.store.getState().workspaceId, reviewer, `→ en mission (créé, review ${reviewId})`);
     return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} créé.`, cardId: id };
   },
 });
@@ -540,6 +541,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
         (n.data.personId ?? makePersonId(n.data.title)) === name,
     );
     const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir, headRef) } : null;
+    if (role === "dev" && !dev) throw new Error("Un agent dev a besoin de son worktree, de ses tâches et de la branche de la PR.");
     const startCommand = dev?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".`;
     // Un agent libre du même rôle est réaffecté (même carte, même session) : un agent en mission n'est jamais relancé.
     const free = previous.find((n) => n.data.assignment === "libre");
@@ -577,6 +579,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
       ...(dev ? { workdir: dev.workdir } : {}),
     });
     ctx.store.getState().addAgentToGroup(id, groupId);
+    logAgentLine(ctx.store.getState().workspaceId, name, `→ en mission (créé, correction ${role})`);
     return { name: "add_correction_agent", status: "done", message: `Agent ${name} créé.`, cardId: id };
   },
 });

@@ -1,10 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createBoardStore } from "../canvas/boardStore";
 import type { BoardNode } from "../canvas/types";
 import type { ChatContext } from "./commands";
 import "./commands";
 import { planLot, runLot } from "./executor";
 import { getCommand, listCommands } from "./registry";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined) }));
 
 function agentNode(id: string, title: string): BoardNode {
   return {
@@ -685,5 +688,47 @@ describe("commande add_reviewer, plafond sur un lot", () => {
 
     expect(results.map((r) => r.status)).toEqual(["done", "done", "done", "failed"]);
     expect(store.getState().nodes.filter((n) => n.data.reviewId === "r1" && n.data.assignment === "en mission")).toHaveLength(4);
+  });
+});
+
+// Chaque écriture « en mission » laisse une ligne dans le journal de la personne.
+function appendedLines(): string[] {
+  return vi
+    .mocked(invoke)
+    .mock.calls.filter(([command]) => command === "append_agent_log")
+    .map(([, args]) => (args as { text: string }).text);
+}
+
+describe("journal des mises en mission", () => {
+  beforeEach(() => vi.mocked(invoke).mockClear());
+
+  it("une création de relecteur écrit « en mission (créé) »", async () => {
+    const { ctx } = contextFor([groupNode("g1", "Revue")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    add.run(reviewerArgs({ reviewer: "sec", reviewId: "r1" }), ctx);
+    await vi.waitFor(() => expect(appendedLines()).toContainEqual(expect.stringContaining("→ en mission (créé, review r1)")));
+  });
+
+  it("une réaffectation de relecteur écrit « en mission (réaffecté) »", async () => {
+    const libre = { ...agentNode("a1", "Sec"), parentId: "g1", data: { ...agentNode("a1", "Sec").data, personId: "sec", reviewer: "sec", reviewId: "r0", assignment: "libre" } } as unknown as BoardNode;
+    const { ctx } = contextFor([groupNode("g1", "Revue"), libre]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    add.run(reviewerArgs({ reviewer: "sec", reviewId: "r1" }), ctx);
+    await vi.waitFor(() => expect(appendedLines()).toContainEqual(expect.stringContaining("→ en mission (réaffecté, review r1)")));
+  });
+
+  it("une création d'orchestrateur écrit « en mission (créé, correction orchestrateur) »", async () => {
+    const { ctx } = contextFor([groupNode("g1", "Équipe")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+    add.run({ name: "orch", role: "orchestrateur", brief: "C:/rev/briefs/orchestrateur.md", groupId: "g1", reviewId: "r2", reviewFolder: "C:/projet/reviews/r2" }, ctx);
+    await vi.waitFor(() => expect(appendedLines()).toContainEqual(expect.stringContaining("→ en mission (créé, correction orchestrateur)")));
+  });
+
+  it("un dev sans worktree est refusé à l'exécution, sans toucher au board", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+    const args = { name: "dev1", role: "dev", brief: "C:/rev/briefs/dev1.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" };
+    expect(() => add.run(args, ctx)).toThrow("Un agent dev a besoin de son worktree");
+    expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(0);
   });
 });
