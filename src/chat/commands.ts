@@ -355,7 +355,7 @@ function checkBriefPath(briefPath: string, reviewId: string, reviewer: string) {
 function statusNote(brief: string, personId: string): string {
   if (!/briefs[\\/][^\\/]+$/.test(brief)) return "";
   const statusPath = brief.replace(/briefs([\\/])[^\\/]+$/, `status$1${personId}.md`);
-  return ` Tiens à jour "${statusPath}" : ce fichier ne contient qu'une seule ligne, l'état courant suivi de l'heure de la dernière mise à jour (par exemple en cours, lecture du diff, 14:32). Réécris-le entièrement à chaque étape importante, en remplaçant son contenu. Crée le dossier status/ s'il n'existe pas.`;
+  return ` Tiens à jour "${statusPath}" : ce fichier ne contient qu'une seule ligne, l'état courant suivi de l'heure de la dernière mise à jour (par exemple « lit le brief, 14:32 » ou « écrit findings, 14:35 »). Réécris-le entièrement, en remplaçant son contenu, à chaque lecture de document (brief, pr.md, pr.diff, fichier du worktree) et à chaque écriture de fichier. Crée le dossier status/ s'il n'existe pas.`;
 }
 
 // Plafond FR-011 : relecteurs en mission dans une même revue (aligné sur MAX_REVIEWERS de planValidation.ts).

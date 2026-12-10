@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { makePersonId } from "./agentNames";
 import type { BoardStore } from "./boardStore";
 
 // Fichier `status/<personId>.md` du dossier de revue ou de cycle (file-contracts §1).
@@ -57,13 +58,15 @@ export function watchStatusLine(
 
 const cardWatches = new Map<string, () => void>();
 
-// Suit le statut d'une carte en mission (dev de correction ou reviewer) et le reporte sur la carte.
+// Suit le statut d'une carte en mission (orchestrateur, dev de correction ou reviewer) et le reporte sur la carte.
 // Sans dossier de revue ni personne identifiée, rien n'est suivi.
 export function watchCardStatus(store: BoardStore, cardId: string): void {
   stopCardStatus(cardId);
   const node = store.getState().nodes.find((n) => n.id === cardId);
-  const personId = node?.data.personId ?? node?.data.reviewer;
-  const folder = node?.data.reviewFolder;
+  // L'orchestrateur porte son dossier dans `orchestrator` et, sans personId, s'identifie par son titre (cf. startReviewDispatch).
+  const folder = node?.data.orchestrator?.reviewFolder ?? node?.data.reviewFolder;
+  const personId =
+    node?.data.personId ?? node?.data.reviewer ?? (node?.data.orchestrator ? makePersonId(node.data.title) : undefined);
   if (!folder || !personId) return;
   cardWatches.set(
     cardId,

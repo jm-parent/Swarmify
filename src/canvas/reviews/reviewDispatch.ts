@@ -101,7 +101,7 @@ function planRequest(d: Dispatch, free: FreeReviewer[]): string {
     ? [`${d.folder}${d.sep}fils-a-verifier.json liste les fils à vérifier (constatId, path, line, reponse). Chaque brief doit demander au reviewer de vérifier, dans le worktree, si la correction de chaque constatId est présente, et de le consigner dans son findings.`]
     : [];
   const statusFile = d.orchestratorPersonId
-    ? [`Tiens à jour "${d.folder}${d.sep}status${d.sep}${d.orchestratorPersonId}.md" : ce fichier ne contient qu'une seule ligne, l'état courant suivi de l'heure de la dernière mise à jour (par exemple en cours, lecture du diff, 14:32). Réécris-le entièrement à chaque étape importante, en remplaçant son contenu. Crée le dossier status/ s'il n'existe pas.`]
+    ? [`Tiens à jour "${d.folder}${d.sep}status${d.sep}${d.orchestratorPersonId}.md" : ce fichier ne contient qu'une seule ligne, l'état courant suivi de l'heure de la dernière mise à jour (par exemple « lit pr.diff, 14:32 » ou « écrit plan.json, 14:35 »). Réécris-le entièrement, en remplaçant son contenu, à chaque lecture de document (pr.md, pr.diff, brief, findings, fichier du worktree) et à chaque écriture de fichier. Crée le dossier status/ s'il n'existe pas.`]
     : [];
   const reuse = free.length > 0
     ? `Relecteurs libres de cette équipe : ${free.map((f) => `« ${f.displayName} » (personId « ${f.personId} »)`).join(", ")}. Réaffecte-les d'abord, même s'ils ont déjà relu la PR : pour chacun, "reviewer" est son personId et "title" son nom, tels qu'indiqués ici. Ne recrute un prénom de la liste ci-dessous que si cette liste est épuisée.`
@@ -211,6 +211,7 @@ function ptyLine(text: string): string {
 function releaseOrchestrator(d: Dispatch, reason: string) {
   const card = d.store.getState().nodes.find((n) => n.id === d.orchestratorCardId);
   if (card?.data.orchestrator?.reviewId !== d.sourceReviewId) return;
+  stopCardStatus(d.orchestratorCardId);
   freeCard(d.store, d.orchestratorCardId, reason);
 }
 
@@ -683,6 +684,8 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     });
     takeCard(store, orchestratorCardId, "revue de contrôle");
   }
+  // Le dossier de l'orchestrateur est posé à ce stade : son statut remonte sur la carte jusqu'à libération.
+  watchCardStatus(store, orchestratorCardId);
   const orchestratorNode = store.getState().nodes.find((n) => n.id === orchestratorCardId);
   const d: Dispatch = {
     workspaceId,

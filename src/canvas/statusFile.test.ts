@@ -132,3 +132,30 @@ describe("stopCardStatus", () => {
     expect(updateCard).not.toHaveBeenCalled();
   });
 });
+
+describe("watchCardStatus pour un orchestrateur", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    invoke.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("lit le dossier de revue de l'orchestrateur et déduit son personId du titre", async () => {
+    const updateCard = vi.fn();
+    const store = {
+      getState: () => ({
+        nodes: [{ id: "orch", data: { title: "Théo", orchestrator: { reviewId: "r1", reviewFolder: "C:\\r", assignedAt: 1 } } }],
+        updateCard,
+      }),
+    } as unknown as BoardStore;
+    invoke.mockResolvedValue("écrit plan.json");
+    watchCardStatus(store, "orch");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(invoke).toHaveBeenCalledWith("read_agent_log", { path: "C:\\r\\status\\theo.md" });
+    expect(updateCard).toHaveBeenCalledWith("orch", { statusLine: "écrit plan.json" });
+    stopCardStatus("orch");
+  });
+});
