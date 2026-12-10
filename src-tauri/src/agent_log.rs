@@ -230,7 +230,7 @@ mod tests {
         append_capped(&path, input.as_bytes()).unwrap();
 
         let kept = fs::read(&path).unwrap();
-        assert!(kept.len() as u64 <= KEEP_BYTES);
+        assert!((KEEP_BYTES - 100..=KEEP_BYTES).contains(&(kept.len() as u64)));
         assert!(input.as_bytes().ends_with(&kept));
         let text = String::from_utf8(kept).unwrap();
         let first_line = text.split_inclusive('\n').next().unwrap();
@@ -240,6 +240,20 @@ mod tests {
             "la première ligne doit être complète"
         );
         assert!(text.ends_with(&format!("{}\n", input.lines().last().unwrap())));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn append_between_keep_and_rewrite_thresholds_keeps_file_intact() {
+        let dir = scratch_dir("between");
+        let path = dir.join("person.log");
+        let input = format!("{}\n", "x".repeat(99)).repeat(15_000);
+        assert!(input.len() as u64 > KEEP_BYTES);
+        assert!(input.len() as u64 <= REWRITE_THRESHOLD);
+
+        append_capped(&path, input.as_bytes()).unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), input.as_bytes());
         let _ = fs::remove_dir_all(&dir);
     }
 
