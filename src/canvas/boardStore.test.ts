@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { createBoardStore, createCard } from "./boardStore";
+import { logAgentLine } from "./agentLog";
 import { AGENT_NAMES } from "./agentNames";
 import { fitGroup, GroupError } from "./groups/groupOps";
 import type { BoardNode } from "./types";
@@ -754,5 +755,21 @@ describe("boardStore", () => {
     expect(getState().nodes.find((n) => n.id === leo.id)).toBeDefined();
     expect(getState().nodes.find((n) => n.id === leo.id)?.parentId).toBeUndefined();
     expect(invoke).not.toHaveBeenCalledWith("delete_agent_log", expect.anything());
+  });
+
+  it("rétablit le journal d'une carte restaurée par annulation", async () => {
+    const leo = createCard("agent", { x: 0, y: 0 });
+
+    vi.mocked(invoke).mockClear();
+    setState({ nodes: [leo] });
+    getState().removeCard(leo.id);
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("delete_agent_log", { path: `C:\\logs\\${leo.data.personId}.log` }),
+    );
+    getState().undo();
+
+    vi.mocked(invoke).mockClear();
+    logAgentLine("ws-test", leo.data.personId as string, "x");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("append_agent_log", expect.anything()));
   });
 });

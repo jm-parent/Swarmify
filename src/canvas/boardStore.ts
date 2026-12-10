@@ -110,6 +110,11 @@ function forgetRemovedPersons(before: BoardNode[], after: BoardNode[], workspace
   for (const personId of removed) if (!kept.has(personId)) forgetPersonLog(workspaceId, personId);
 }
 
+// Une carte présente après annulation ou rétablissement est vivante : son journal reprend ses lignes.
+function reviveRestoredPersons(nodes: BoardNode[], workspaceId: string): void {
+  for (const n of nodes) if (n.type === "agent" && n.data.personId) reviveRetiredLog(workspaceId, n.data.personId);
+}
+
 export type CardSignalState = "running" | "waiting" | "idle";
 
 export interface CardSignal {
@@ -393,6 +398,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
         past: past.slice(0, -1),
         future: [nodes, ...future],
       });
+      reviveRestoredPersons(get().nodes, get().workspaceId);
     },
 
     redo: () => {
@@ -403,6 +409,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
         past: [...past, nodes],
         future: future.slice(1),
       });
+      reviveRestoredPersons(get().nodes, get().workspaceId);
     },
 
     // Le pur calcule d'abord : une erreur (nom vide, rôle inconnu) ne laisse aucun point d'annulation.
