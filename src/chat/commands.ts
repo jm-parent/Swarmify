@@ -545,8 +545,8 @@ register<AddCorrectionAgentArgs, ChatContext>({
     const startCommand = dev?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".`;
     // Un agent libre du même rôle est réaffecté (même carte, même session) : un agent en mission n'est jamais relancé.
     const free = previous.find((n) => n.data.assignment === "libre");
-    for (const node of previous) if (node.id !== free?.id) ctx.store.getState().removeCard(node.id);
     if (free) {
+      for (const node of previous) if (node.id !== free.id) ctx.store.getState().removeCard(node.id);
       ctx.store.getState().updateCard(free.id, {
         assignment: "en mission",
         pendingLaunch: true,
@@ -579,6 +579,8 @@ register<AddCorrectionAgentArgs, ChatContext>({
       ...(dev ? { workdir: dev.workdir } : {}),
     });
     ctx.store.getState().addAgentToGroup(id, groupId);
+    // Après la nouvelle carte : son personId reste présent, donc le journal de la personne n'est pas effacé.
+    for (const node of previous) ctx.store.getState().removeCard(node.id);
     logAgentLine(ctx.store.getState().workspaceId, name, `→ en mission (créé, correction ${role})`);
     return { name: "add_correction_agent", status: "done", message: `Agent ${name} créé.`, cardId: id };
   },

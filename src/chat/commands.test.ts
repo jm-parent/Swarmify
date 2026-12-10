@@ -360,6 +360,21 @@ describe("commande add_correction_agent, personId et displayName", () => {
     expect(archis.map((n) => n.id)).toEqual([cardId]);
   });
 
+  it("garde le journal de la personne relancée : le doublon ne part qu'après la création de la nouvelle carte", async () => {
+    const base = agentNode("a1", "Léa");
+    const previous = {
+      ...base,
+      parentId: "g1",
+      data: { ...base.data, displayName: "Léa", personId: "archi", assignment: "en mission", correction: { reviewId: "r1", role: "architecte" } },
+    } as unknown as BoardNode;
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev"), previous]);
+    vi.mocked(invoke).mockClear();
+    const { cardId } = add().run(archiArgs, ctx);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.getState().nodes.filter((n) => n.type === "agent").map((n) => n.id)).toEqual([cardId]);
+    expect(invoke).not.toHaveBeenCalledWith("delete_agent_log", expect.anything());
+  });
+
   it("remplace une carte héritée sans personId dont le titre dérive le personId", () => {
     const base = agentNode("a1", "orchestrateur");
     const legacy = { ...base, parentId: "g1", data: { ...base.data, correction: { reviewId: "r1", role: "orchestrateur" } } } as unknown as BoardNode;

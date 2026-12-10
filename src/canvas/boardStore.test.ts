@@ -723,4 +723,17 @@ describe("boardStore", () => {
       expect(invoke).toHaveBeenCalledWith("delete_agent_log", { path: `C:\\logs\\${leo.data.personId}.log` }),
     );
   });
+
+  it("garde le journal d'un membre libéré par la suppression de son cadre", async () => {
+    const leo = createCard("agent", { x: 0, y: 0 });
+    const group = { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 440, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 600, height: 440 } } } } as unknown as BoardNode;
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    vi.mocked(invoke).mockClear();
+    setState({ nodes: [group, { ...leo, parentId: "g1" }] });
+    getState().deleteGroup("g1");
+    await flush();
+    expect(getState().nodes.find((n) => n.id === leo.id)?.parentId).toBeUndefined();
+    expect(invoke).not.toHaveBeenCalledWith("delete_agent_log", expect.anything());
+  });
 });
