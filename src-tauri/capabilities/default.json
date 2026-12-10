@@ -45,6 +45,7 @@
     "allow-close-review",
     "allow-create-review",
     "allow-read-review-plan",
+    "allow-clear-review-plan",
     "allow-record-review-reviewers",
     "allow-review-files-exist",
     "allow-prepare-review-worktree",

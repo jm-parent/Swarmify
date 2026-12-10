@@ -38,6 +38,24 @@ fn read_review_plan_in(dir: &Path) -> Result<Option<String>, String> {
     }
 }
 
+#[tauri::command]
+pub fn clear_review_plan(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<(), String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    clear_review_plan_in(&dir)
+}
+
+fn clear_review_plan_in(dir: &Path) -> Result<(), String> {
+    match fs::remove_file(dir.join("plan.json")) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!("plan.json non supprimable : {err}")),
+    }
+}
+
 const REVIEWERS_FILE: &str = "reviewers.json";
 const REVIEWERS_VERSION: u32 = 1;
 
@@ -513,7 +531,8 @@ mod tests {
 
     use super::{
         PrHead, bare_cache_path, check_worktree_in, parse_porcelain_paths, parse_pr_head,
-        partial_cache_path, pr_markdown, read_review_plan_in, read_review_reviewers,
+        clear_review_plan_in, partial_cache_path, pr_markdown, read_review_plan_in,
+        read_review_reviewers,
         record_review_reviewers_in, remote_points_to, review_files_exist_in, validate_pr_ref,
     };
     use serde_json::{Value, json};
@@ -582,6 +601,20 @@ mod tests {
         let dir = TempDir::new("unreadable");
         fs::create_dir(dir.0.join("plan.json")).unwrap();
         assert!(read_review_plan_in(&dir.0).is_err());
+    }
+
+    #[test]
+    fn clear_review_plan_removes_an_existing_plan() {
+        let dir = TempDir::new("clear-present");
+        fs::write(dir.0.join("plan.json"), "{}").unwrap();
+        assert_eq!(clear_review_plan_in(&dir.0), Ok(()));
+        assert!(!dir.0.join("plan.json").exists());
+    }
+
+    #[test]
+    fn clear_review_plan_succeeds_when_plan_is_absent() {
+        let dir = TempDir::new("clear-absent");
+        assert_eq!(clear_review_plan_in(&dir.0), Ok(()));
     }
 
     #[test]

@@ -83,6 +83,7 @@ pub fn run() {
             correction_archive::get_archive_dir,
             correction_archive::set_archive_dir,
             review_dispatch::read_review_plan,
+            review_dispatch::clear_review_plan,
             review_dispatch::record_review_reviewers,
             review_dispatch::review_files_exist,
             review_dispatch::prepare_review_worktree,
