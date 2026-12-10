@@ -7,6 +7,7 @@ import { layoutWorkspace } from "./groups/workspaceLayout";
 import { markFreshGroup } from "./animations/groupMotion";
 import { followReportCards, isRetiredReportNode, restackMeasuredReports } from "./reports/reportOps";
 import { makePersonId, pickAgentName } from "./agentNames";
+import { forgetPersonLog } from "./agentLog";
 import type { AgentPreset } from "./terminal/launch";
 import type { BoardNode, CardType, GithubKind, GithubRepo, GithubStateFilter, GroupRole, GroupTeamType, ImageAsset } from "./types";
 
@@ -90,6 +91,16 @@ function refitGroups(nodes: BoardNode[], groupIds: Set<string>): BoardNode[] {
     if (next.some((n) => n.id === id && n.type === "group")) next = groupOps.fitGroup(next, id);
   }
   return next;
+}
+
+// Un personId peut porter plusieurs cartes (doublons de correction) : le journal n'est effacé que s'il n'en reste aucune.
+function forgetRemovedPersons(before: BoardNode[], after: BoardNode[], workspaceId: string): void {
+  const remaining = new Set(after.map((n) => n.id));
+  const kept = new Set(after.map((n) => n.data.personId));
+  const removed = new Set(
+    before.flatMap((n) => (n.type === "agent" && !remaining.has(n.id) && n.data.personId ? [n.data.personId] : [])),
+  );
+  for (const personId of removed) if (!kept.has(personId)) forgetPersonLog(workspaceId, personId);
 }
 
 export type CardSignalState = "running" | "waiting" | "idle";
@@ -325,11 +336,13 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
     removeCard: (id, withAgents = false) => {
       const target = get().nodes.find((n) => n.id === id);
       get().checkpoint();
+      const before = get().nodes;
       set((s) => {
         if (target?.type === "group") return { nodes: groupOps.deleteGroup(s.nodes, id, withAgents) };
         const parents = new Set(target?.parentId !== undefined ? [target.parentId] : []);
         return { nodes: refitGroups(s.nodes.filter((n) => n.id !== id), parents) };
       });
+      forgetRemovedPersons(before, get().nodes, get().workspaceId);
     },
 
     copySelected: () => {

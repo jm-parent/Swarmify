@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import { createBoardStore, createCard } from "./boardStore";
 import { AGENT_NAMES } from "./agentNames";
 import { fitGroup, GroupError } from "./groups/groupOps";
 import type { BoardNode } from "./types";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (command: string, args?: { personId?: string }) =>
+    command === "agent_log_path" ? `C:\\logs\\${args?.personId}.log` : undefined,
+  ),
+}));
 
 const store = createBoardStore("ws-test", "C:\\projet", []);
 const { getState, setState } = store;
@@ -684,5 +691,25 @@ describe("boardStore", () => {
       "g1",
     );
     expect(group).toMatchObject({ width: 600, height: 440 });
+  });
+
+  it("efface le journal d'une personne retirée avec sa carte, sauf si une autre carte porte encore son personId", async () => {
+    const leo = createCard("agent", { x: 0, y: 0 });
+    const twin = { ...createCard("agent", { x: 600, y: 0 }), data: { ...leo.data, title: "Léo bis" } };
+    const other = createCard("agent", { x: 1200, y: 0 }, [leo]);
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    vi.mocked(invoke).mockClear();
+    setState({ nodes: [leo, other] });
+    getState().removeCard(leo.id);
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("delete_agent_log", { path: `C:\\logs\\${leo.data.personId}.log` }),
+    );
+
+    vi.mocked(invoke).mockClear();
+    setState({ nodes: [leo, twin] });
+    getState().removeCard(leo.id);
+    await flush();
+    expect(invoke).not.toHaveBeenCalledWith("delete_agent_log", expect.anything());
   });
 });

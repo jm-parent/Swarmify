@@ -26,6 +26,13 @@ export function logAgentLine(workspaceId: string, personId: string, line: string
     .catch((err: unknown) => console.warn(`Journal de ${personId} : écriture impossible.`, err));
 }
 
+// Fire-and-forget comme logAgentLine : un journal qui ne s'efface pas ne bloque jamais le retrait de la carte.
+export function forgetPersonLog(workspaceId: string, personId: string): void {
+  agentLogPath(workspaceId, personId)
+    .then((path) => invoke("delete_agent_log", { path }))
+    .catch((err: unknown) => console.warn(`Journal de ${personId} : suppression impossible.`, err));
+}
+
 // Passe une carte « en mission » à « libre » et journalise la transition. Sans effet sinon : une mission ne se libère qu'une fois.
 export function freeCard(store: BoardStore, cardId: string, reason: string): void {
   const node = store.getState().nodes.find((n) => n.id === cardId);
