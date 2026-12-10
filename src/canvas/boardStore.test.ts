@@ -95,7 +95,10 @@ describe("boardStore", () => {
 
     const id = getState().addCard("agent", { x: 0, y: 0 });
 
-    expect(getState().nodes.find((n) => n.id === id)?.data.title).toBe("Yuki");
+    const card = getState().nodes.find((n) => n.id === id);
+    expect(card?.data.title).toBe("Yuki");
+    expect(card?.data.personId).toMatch(/^[a-z0-9-]+$/);
+    expect(card?.data.assignment).toBe("libre");
   });
 
   it("recrute une personne nommée à la création d'un agent", () => {
