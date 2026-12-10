@@ -11,4 +11,9 @@ describe("stripAnsi", () => {
   it("retire une séquence OSC terminée par BEL (titre de fenêtre)", () => {
     expect(stripAnsi("\x1b]0;mon titre\x07contenu")).toBe("contenu");
   });
+
+  it("retire les séquences ESC à deux caractères (DECSC, DECRC, jeu de caractères)", () => {
+    expect(stripAnsi("a\x1b7b\x1b8c")).toBe("abc");
+    expect(stripAnsi("\x1b(Bok")).toBe("ok");
+  });
 });

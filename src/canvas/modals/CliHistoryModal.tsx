@@ -20,7 +20,6 @@ interface CliHistoryModalProps {
   onClose: () => void;
 }
 
-// Historique CLI en lecture seule, relu toutes les POLL_MS tant que la modale est ouverte.
 // Rendu dans le body, comme BriefModal, pour échapper au canvas transformé.
 export function CliHistoryModal({ workspaceId, personId, title, onClose }: CliHistoryModalProps) {
   const [history, setHistory] = useState<HistoryState>({ status: "loading" });
