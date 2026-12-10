@@ -712,4 +712,15 @@ describe("boardStore", () => {
     await flush();
     expect(invoke).not.toHaveBeenCalledWith("delete_agent_log", expect.anything());
   });
+
+  it("efface le journal d'un agent supprimé par la sélection du board", async () => {
+    const leo = createCard("agent", { x: 0, y: 0 });
+
+    vi.mocked(invoke).mockClear();
+    setState({ nodes: [{ ...leo, selected: true }] });
+    getState().deleteSelected();
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("delete_agent_log", { path: `C:\\logs\\${leo.data.personId}.log` }),
+    );
+  });
 });

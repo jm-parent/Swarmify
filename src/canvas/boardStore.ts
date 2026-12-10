@@ -330,7 +330,9 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       let next = nodes;
       for (const id of selectedGroups) next = groupOps.deleteGroup(next, id, withAgents);
       next = next.filter((n) => !doomed.has(n.id)).map((n) => (released.has(n.id) ? { ...n, selected: false } : n));
+      const before = get().nodes;
       set({ nodes: refitGroups(next, parents) });
+      forgetRemovedPersons(before, get().nodes, get().workspaceId);
     },
 
     removeCard: (id, withAgents = false) => {
