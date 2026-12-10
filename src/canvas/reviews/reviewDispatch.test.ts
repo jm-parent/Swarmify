@@ -28,6 +28,7 @@ const ORCH_CARD = "orch";
 const ORCH_SESSION = "orch#1";
 const POLL_MS = 2000;
 const RETRY_DELAY_MS = 5000;
+const PLAN_GRACE_MS = 60_000;
 
 type Read = string | null | Error;
 type ReviewerAction = { name: "add_reviewer"; args: Record<string, unknown> };
@@ -543,6 +544,40 @@ describe("startReviewDispatch : plan refusé ou déjà dispatché", () => {
     expect(line.slice(0, -1)).not.toMatch(/\p{Cc}/u);
     expect(line).toContain(`Review ${reviewId} : Plan refusé : reviewer "a b"`);
     expect(readCount()).toBe(1);
+  });
+});
+
+describe("startReviewDispatch : demande de plan non confirmée", () => {
+  it("plan.json écrit pendant la période de grâce : la review continue sans erreur", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    vi.mocked(ptyWrite).mockImplementation(() => {
+      throw new Error("pty fermé");
+    });
+
+    const started = startReviewDispatch(reviewId, ORCH_CARD);
+    await poll(RETRY_DELAY_MS * 2);
+    vi.mocked(ptyWrite).mockReset();
+    await started;
+    await poll();
+
+    expect(agentCards(store, reviewId).map((c) => c.data.reviewer)).toEqual(["securite"]);
+    expect(outcomes()).toEqual([]);
+  });
+
+  it("plan.json absent après la période de grâce : la review échoue", async () => {
+    const { reviewId } = setup([], () => [], ["plan.json"]);
+    vi.mocked(ptyWrite).mockImplementation(() => {
+      throw new Error("pty fermé");
+    });
+
+    const started = startReviewDispatch(reviewId, ORCH_CARD);
+    await poll(RETRY_DELAY_MS * 2 + PLAN_GRACE_MS + POLL_MS);
+    vi.mocked(ptyWrite).mockReset();
+    await started;
+
+    expect(outcomes()).toEqual([
+      expect.objectContaining({ state: "error", errorReason: "Demande de plan non envoyée : pty fermé" }),
+    ]);
   });
 });
 

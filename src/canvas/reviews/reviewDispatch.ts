@@ -28,6 +28,9 @@ const MAX_UNKNOWN_CHECKS = 3;
 const MAX_MISSING_COMMENTS = 30;
 const RETRY_ATTEMPTS = 2;
 const RETRY_DELAY_MS = 5000;
+// Après une confirmation ratée, l'orchestrateur peut encore écrire plan.json (30 s et plus observées).
+const PLAN_GRACE_MS = 60_000;
+const PLAN_GRACE_POLL_MS = 1000;
 // Phase en mémoire : elle n'est pas persistée, elle repart de « awaiting_plan » au rechargement.
 const phases = new Map<string, Phase>();
 
@@ -134,8 +137,28 @@ function planRequest(d: Dispatch, free: FreeReviewer[]): string {
 }
 
 
+// Le plan est souvent écrit après la fin de la confirmation : sans lui, la review échouerait à tort.
 async function requestPlan(d: Dispatch): Promise<void> {
-  await withRetry(() => sendLine(d, d.orchestratorCardId, planRequest(d, freeReviewers(d.store, d.groupId))), d.retryDelayMs);
+  try {
+    await withRetry(() => sendLine(d, d.orchestratorCardId, planRequest(d, freeReviewers(d.store, d.groupId))), d.retryDelayMs);
+  } catch (err) {
+    if (await planWritten(d)) return;
+    throw err;
+  }
+}
+
+async function planWritten(d: Dispatch): Promise<boolean> {
+  const deadline = Date.now() + PLAN_GRACE_MS;
+  for (;;) {
+    const missing = await invoke<string[]>("review_files_exist", {
+      workspaceId: d.workspaceId,
+      reviewId: d.reviewId,
+      paths: ["plan.json"],
+    }).catch(() => ["plan.json"]);
+    if (missing.length === 0) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, PLAN_GRACE_POLL_MS));
+  }
 }
 
 function reportRequest(d: Dispatch): string {
