@@ -681,10 +681,12 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
       return;
     }
   }
-  const free = freeReviewers(store, review.groupId);
   try {
     await awaitOrchestratorReady(store, orchestratorCardId);
-    await withRetry(() => sendLine(d, orchestratorCardId, planRequest(d, free)), d.retryDelayMs);
+    await withRetry(
+      () => sendLine(d, orchestratorCardId, planRequest(d, freeReviewers(store, review.groupId))),
+      d.retryDelayMs,
+    );
   } catch (err) {
     fail(d, `Demande de plan non envoyée : ${errorMessage(err)}`);
     return;

@@ -283,6 +283,35 @@ describe("startReviewDispatch : plan valide", () => {
     expect(first).toContain("Réaffecte-les d'abord");
   });
 
+  it("un relecteur libre qui part en mission pendant l'attente de l'orchestrateur n'est pas proposé", async () => {
+    const { reviewId, store } = setup([], () => [
+      {
+        id: "libre-equipe",
+        type: "agent",
+        parentId: "group",
+        position: { x: 0, y: 0 },
+        data: { title: "Sécurité", displayName: "Sécurité", personId: "securite", reviewer: "securite", assignment: "libre", status: "idle", collapsed: false },
+      } as unknown as BoardNode,
+    ]);
+    // Pas encore de session pour l'orchestrateur : la demande attend. Pendant l'attente, le relecteur est réaffecté.
+    let waiting = true;
+    vi.mocked(sessionForCard).mockImplementation((cardId) => {
+      if (cardId !== ORCH_CARD) return undefined;
+      if (!waiting) return ORCH_SESSION;
+      waiting = false;
+      store.getState().updateCard("libre-equipe", { assignment: "en mission" });
+      return undefined;
+    });
+
+    const run = startReviewDispatch(reviewId, ORCH_CARD);
+    await vi.advanceTimersByTimeAsync(1000);
+    await run;
+
+    const [first] = sent();
+    expect(first).toBeDefined();
+    expect(first).not.toContain("« Sécurité »");
+  });
+
   it("enregistre la liste des reviewers validés avant de créer les cartes", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
 
