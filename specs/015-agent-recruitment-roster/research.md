@@ -94,4 +94,4 @@ Chaque point suit le format Décision / Justification / Alternatives. Les chemin
 
 ## Points ouverts (non bloquants pour le plan)
 
-- Le texte des prompts (`startCommand`) doit-il dépasser la limite de longueur d'un argument CLI sur Windows ? À mesurer.
+- Le texte des prompts (`startCommand`, prompt de plan) doit-il dépasser la limite de longueur d'un argument CLI sur Windows ? Réponse (T035) : non, ces textes ne passent pas par argv. Le plan (`sendLine`, `reviewDispatch.ts`) et les `startCommand` (`submitCommand`, `AgentCard.tsx`) sont écrits dans le PTY, sans troncature (`cleanLine`). Reste à vérifier à l'exécution que le CLI accepte un prompt de plusieurs milliers de caractères.
