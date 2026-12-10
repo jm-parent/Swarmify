@@ -63,6 +63,19 @@ describe("agentRows", () => {
 
     expect(rows.map((row) => row.cardId)).toEqual(["wait", "run-b", "run-c", "err", "idle"]);
   });
+
+  it("copie le rôle et l'affectation de la carte, et les laisse absents quand la carte n'en a pas", () => {
+    const staffed: BoardNode = {
+      ...agent("p1", "Léo", "idle"),
+      data: { ...agent("p1", "Léo", "idle").data, role: "reviewer", assignment: "en mission" },
+    };
+    const rows = agentRows([staffed, agent("p2", "Zoé", "idle")], {}, true);
+
+    expect(rows.find((row) => row.cardId === "p1")).toMatchObject({ role: "reviewer", assignment: "en mission" });
+    const bare = rows.find((row) => row.cardId === "p2");
+    expect(bare?.role).toBeUndefined();
+    expect(bare?.assignment).toBeUndefined();
+  });
 });
 
 describe("agentSections", () => {

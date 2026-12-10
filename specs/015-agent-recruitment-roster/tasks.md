@@ -118,7 +118,7 @@
 - [ ] T028 [US5] Ajouter un clic droit sur `src/canvas/cards/AgentCard.tsx` ouvrant un menu radial, avec `src/canvas/RadialMenu.tsx` et `src/canvas/radialLayout.ts`, comme le clic droit du workspace (`src/canvas/Board.tsx`, l.461). Actions : « Voir le brief » (orchestrateur de review ou de correction, relecteur, dev, architecte) et « Voir l'historique CLI » (toutes les personnes) (FR-019, FR-020). Dépend de T027, T029, T030.
 - [ ] T029 [P] [US5] Créer `src/canvas/modals/BriefModal.tsx` (nouveau dossier) : modale en lecture seule du contenu de `briefs/<personId>.md` (FR-019).
 - [ ] T030 [P] [US5] Créer `src/canvas/modals/CliHistoryModal.tsx` : affiche `logs/<personId>.log` via `read_agent_log`, se met à jour en direct pendant que le CLI tourne, et reste disponible après fermeture de la carte (FR-020). Les codes ANSI sont retirés à l'affichage seulement, le fichier garde les octets bruts ([research.md](./research.md)). Dépend de T004.
-- [ ] T031 [US5] Créer `src/canvas/cards/RosterCard.tsx` (nouveau) : liste les personnes du registre avec affectation et rôle. C'est le seul endroit où la légende des couleurs apparaît (décision utilisateur). Le workspace n'affiche que la couleur de statut. Dépend de T021.
+- [ ] T031 [US5] Étendre la carte existante `src/canvas/agentsPanel/AgentsPanelCard.tsx` (`agents-panel`, pas de nouveau type de carte) en registre des personnes (FR-018) : chaque ligne affiche le rôle et l'affectation, et une légende des statuts construite depuis `cardStateView` apparaît en pied de panneau. C'est le seul endroit où la légende des couleurs apparaît (décision utilisateur). Le workspace n'affiche que la couleur de statut. Les filtres et l'ordre ne changent pas. Dépend de T021.
 
 ---
 

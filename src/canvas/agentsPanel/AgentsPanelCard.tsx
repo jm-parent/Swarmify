@@ -3,16 +3,27 @@ import { useState } from "react";
 import { useBoardStore } from "../boardStore";
 import { CardFrame } from "../cards/CardFrame";
 import { PROVIDERS } from "../providers";
+import { cardStateView } from "../supervision/cardStateView";
 import { useHooksEnabled } from "../supervision/useHooksEnabled";
 import { useJumpToCard } from "../supervision/useJumpToCard";
 import type { BoardNode } from "../types";
-import { type AgentFilter, agentFilterCounts, agentRows, agentSections, filterAgentSections } from "./agentsPanelModel";
+import {
+  AGENT_STATUSES,
+  type AgentFilter,
+  agentFilterCounts,
+  agentRows,
+  agentSections,
+  filterAgentSections,
+  roleLabelOf,
+} from "./agentsPanelModel";
 
 const FILTERS: Array<{ value: AgentFilter; label: string }> = [
   { value: "all", label: "Tous" },
   { value: "active", label: "Actifs" },
   { value: "waiting", label: "En attente" },
 ];
+
+const LEGEND = AGENT_STATUSES.map((status) => cardStateView(status));
 
 // La liste défile seule : nowheel garde la molette pour le défilement, nodrag empêche de déplacer la carte en glissant une ligne.
 export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
@@ -61,6 +72,7 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
               <ul className="agents-panel-rows">
                 {section.rows.map((row) => {
                   const provider = PROVIDERS.find((p) => p.id === row.preset);
+                  const roleLabel = roleLabelOf(row.role);
                   return (
                     <li key={row.cardId} className="agents-panel-row nodrag nowheel">
                       <button
@@ -77,6 +89,12 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
                           {row.initials}
                         </span>
                         <span className="agents-panel-name" title={row.name}>{row.name}</span>
+                        {roleLabel || row.assignment ? (
+                          <span className="agents-panel-person">
+                            {roleLabel ? <span className="card-role">{roleLabel}</span> : null}
+                            {row.assignment ? <span className="agents-panel-assignment">{row.assignment}</span> : null}
+                          </span>
+                        ) : null}
                         <span className="agents-panel-preset" title={row.presetLabel}>
                           {provider ? <provider.Logo size={14} /> : null}
                           <span className="agents-panel-preset__label">{row.presetLabel}</span>
@@ -94,6 +112,14 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
           ))}
         </div>
       )}
+      <ul className="agents-panel-legend" aria-label="Légende des statuts">
+        {LEGEND.map((view) => (
+          <li key={view.label} className={`card-state ${view.shapeClass} ${view.colorClass}`}>
+            <span className="card-state-shape" aria-hidden="true" />
+            <span className="card-state-label">{view.label}</span>
+          </li>
+        ))}
+      </ul>
     </CardFrame>
   );
 }

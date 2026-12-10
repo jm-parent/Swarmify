@@ -82,7 +82,7 @@ src/canvas/
 ├── RadialMenu.tsx             # réutilisé pour le menu de carte agent (FR-019, FR-020)
 ├── radialLayout.ts            # radialOffsets, inchangé
 ├── cards/AgentCard.tsx        # deux axes de statut, ligne de statut, menu radial, logo
-├── cards/RosterCard.tsx       # NOUVEAU : registre des personnes, légende des couleurs (seul endroit)
+├── agentsPanel/AgentsPanelCard.tsx # registre des personnes (rôle, affectation) et légende des couleurs (seul endroit)
 ├── modals/                    # NOUVEAU dossier : modale brief (lecture seule), modale historique CLI
 └── reviews/
     ├── reviewDispatch.ts      # prompt de plan : noms tirés du pool (l.94)

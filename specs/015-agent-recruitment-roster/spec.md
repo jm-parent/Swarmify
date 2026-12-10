@@ -172,7 +172,7 @@ Chaque personne du canvas affiche son affectation, son statut terminal et la der
 
 - Le registre est propre à chaque espace de travail et n'est pas partagé entre espaces.
 - Le pool de prénoms existant est conservé. Quand le pool est épuisé, un chiffre est ajouté au prénom (ex. « Léo 2 »).
-- La légende des statuts n'apparaît que dans la carte du registre d'agents.
+- La légende des statuts n'apparaît que dans le Panneau des agents (carte `agents-panel`).
 - Le contrôle peut être confié à un relecteur qui a déjà relu la PR : le contexte est une aide, pas une contrainte.
 - Seules les personnes en CLI copilot sont recrutées comme relecteurs, comme aujourd'hui.
 - Les dossiers de cycles existants (briefs, findings) restent lisibles ; seule la façon de nommer les fichiers par relecteur change.

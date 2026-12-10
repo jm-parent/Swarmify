@@ -3,7 +3,7 @@ import { cardStateView, type CardStateView } from "../supervision/cardStateView"
 import { agentSupervisionState, usableSignal } from "../supervision/deriveSupervision";
 import { sectionsOf } from "../supervision/groupSections";
 import type { AgentPreset } from "../terminal/launch";
-import type { BoardNode } from "../types";
+import type { BoardNode, PersonAssignment, PersonRole } from "../types";
 
 export type AgentStatus = ReturnType<typeof agentSupervisionState>;
 
@@ -17,6 +17,8 @@ export interface AgentRow {
   stateView: CardStateView;
   groupId: string | null;
   groupTitle: string | null;
+  role?: PersonRole;
+  assignment?: PersonAssignment;
 }
 
 export interface AgentSectionCounts {
@@ -41,7 +43,21 @@ const PRESET_LABELS: Record<AgentPreset, string> = {
   copilot: "Copilot CLI",
 };
 
+const ROLE_LABELS: Record<PersonRole, string> = {
+  orchestrateur: "Orchestrateur",
+  architecte: "Architecte",
+  reviewer: "Relecteur",
+  dev: "Dev",
+};
+
 const STATUS_ORDER: Record<AgentStatus, number> = { waiting: 0, active: 1, error: 2, idle: 3 };
+
+// Les statuts dans l'ordre de la légende : chacun est rendu avec cardStateView.
+export const AGENT_STATUSES: AgentStatus[] = ["waiting", "active", "error", "idle"];
+
+export function roleLabelOf(role?: PersonRole): string | null {
+  return role ? ROLE_LABELS[role] : null;
+}
 
 export function initialsOf(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
@@ -76,6 +92,8 @@ export function agentRows(
         stateView: cardStateView(effectiveStatus, hooksEnabled),
         groupId,
         groupTitle: groupId === null ? null : (groupTitles.get(groupId) ?? null),
+        role: card.data.role,
+        assignment: card.data.assignment,
       };
       return { row, rank: groupId === null ? Number.POSITIVE_INFINITY : (groupRank.get(groupId) ?? 0) };
     });

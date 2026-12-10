@@ -2204,6 +2204,37 @@ body,
   flex: none;
 }
 
+.agents-panel-person {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 160px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.agents-panel-assignment {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.agents-panel-legend {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 8px 4px 0;
+  border-top: 1px solid var(--border-subtle);
+  list-style: none;
+}
+
+.agents-panel-legend .card-state {
+  flex: none;
+}
+
 .provider-rail {
   display: flex;
   flex-direction: row;
