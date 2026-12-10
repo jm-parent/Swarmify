@@ -23,8 +23,6 @@ const FILTERS: Array<{ value: AgentFilter; label: string }> = [
   { value: "waiting", label: "En attente" },
 ];
 
-const LEGEND = AGENT_STATUSES.map((status) => cardStateView(status));
-
 // La liste défile seule : nowheel garde la molette pour le défilement, nodrag empêche de déplacer la carte en glissant une ligne.
 export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
   const nodes = useBoardStore((s) => s.nodes);
@@ -38,6 +36,10 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
   const rows = agentRows(nodes, signals, hooksEnabled !== false, launchedAt);
   const counts = agentFilterCounts(rows);
   const sections = filterAgentSections(agentSections(rows), filter);
+  // Sans hooks, « en attente » n'est jamais produit : la légende ne l'affiche pas.
+  const legend = AGENT_STATUSES.filter((status) => hooksEnabled !== false || status !== "waiting").map((status) =>
+    cardStateView(status),
+  );
 
   return (
     <CardFrame id={id} data={data} selected={selected}>
@@ -73,12 +75,21 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
                 {section.rows.map((row) => {
                   const provider = PROVIDERS.find((p) => p.id === row.preset);
                   const roleLabel = roleLabelOf(row.role);
+                  const ariaLabel = [
+                    `Aller à l'agent ${row.name}`,
+                    roleLabel,
+                    row.assignment,
+                    row.stateView.label,
+                    row.presetLabel,
+                  ]
+                    .filter(Boolean)
+                    .join(", ");
                   return (
                     <li key={row.cardId} className="agents-panel-row nodrag nowheel">
                       <button
                         type="button"
                         className="agents-panel-row__button"
-                        aria-label={`Aller à l'agent ${row.name}, ${row.stateView.label}, ${row.presetLabel}`}
+                        aria-label={ariaLabel}
                         // stopPropagation : le clic ne doit pas sélectionner ni déplacer le nœud du panneau.
                         onClick={(event) => {
                           event.stopPropagation();
@@ -113,7 +124,7 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
         </div>
       )}
       <ul className="agents-panel-legend" aria-label="Légende des statuts">
-        {LEGEND.map((view) => (
+        {legend.map((view) => (
           <li key={view.label} className={`card-state ${view.shapeClass} ${view.colorClass}`}>
             <span className="card-state-shape" aria-hidden="true" />
             <span className="card-state-label">{view.label}</span>

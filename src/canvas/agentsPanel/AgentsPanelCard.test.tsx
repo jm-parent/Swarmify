@@ -164,6 +164,19 @@ describe("AgentsPanelCard", () => {
     expect(zoe.querySelector(".agents-panel-assignment")).toBeNull();
   });
 
+  it("l'aria-label d'une ligne annonce le rôle et l'affectation, dans l'ordre visuel", () => {
+    const orchestrator: BoardNode = {
+      ...agent("o1", "Léo", "running"),
+      data: { ...agent("o1", "Léo", "running").data, role: "orchestrateur", assignment: "en mission" },
+    };
+    const store = createBoardStore("ws-1", "C:\\projet", [orchestrator, panel]);
+    const { container } = render(store);
+
+    expect(rowButton(container, "Léo").getAttribute("aria-label")).toBe(
+      "Aller à l'agent Léo, Orchestrateur, en mission, Actif, Copilot CLI",
+    );
+  });
+
   it("affiche la légende des quatre statuts, avec le même rendu que les lignes, même sans agent", () => {
     const store = createBoardStore("ws-1", "C:\\projet", [panel]);
     const { container } = render(store);
@@ -207,6 +220,19 @@ describe("AgentsPanelCard", () => {
 
     expect(container.querySelector(".card-state-label")?.textContent).toBe("Actif");
     expect(container.querySelector(".agents-panel-heading__counts")?.textContent).toBe("1 agent · 1 actif · 0 en attente");
+  });
+
+  it("hooks désactivés : la légende n'affiche pas « En attente », état que le panneau ne peut pas produire", () => {
+    vi.mocked(useHooksEnabled).mockReturnValue(false);
+    const store = createBoardStore("ws-1", "C:\\projet", [panel]);
+    const { container } = render(store);
+
+    const legend = container.querySelector(".agents-panel-legend");
+    expect(Array.from(legend?.querySelectorAll(".card-state-label") ?? [], (el) => el.textContent)).toEqual([
+      "Actif",
+      "Erreur",
+      "Inactif",
+    ]);
   });
 
   it("suit le store sans relecture : un nouveau signal met la pastille à jour", () => {
