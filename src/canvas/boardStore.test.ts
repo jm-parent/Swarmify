@@ -772,4 +772,18 @@ describe("boardStore", () => {
     logAgentLine("ws-test", leo.data.personId as string, "x");
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("append_agent_log", expect.anything()));
   });
+
+  it("oublie de nouveau le journal d'une carte retirée par rétablissement", async () => {
+    const leo = createCard("agent", { x: 0, y: 0 });
+
+    setState({ nodes: [leo] });
+    getState().removeCard(leo.id);
+    getState().undo();
+
+    vi.mocked(invoke).mockClear();
+    getState().redo();
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("delete_agent_log", { path: `C:\\logs\\${leo.data.personId}.log` }),
+    );
+  });
 });

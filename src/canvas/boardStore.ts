@@ -398,6 +398,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
         past: past.slice(0, -1),
         future: [nodes, ...future],
       });
+      forgetRemovedPersons(nodes, get().nodes, get().workspaceId);
       reviveRestoredPersons(get().nodes, get().workspaceId);
     },
 
@@ -409,6 +410,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
         past: [...past, nodes],
         future: future.slice(1),
       });
+      forgetRemovedPersons(nodes, get().nodes, get().workspaceId);
       reviveRestoredPersons(get().nodes, get().workspaceId);
     },
 
