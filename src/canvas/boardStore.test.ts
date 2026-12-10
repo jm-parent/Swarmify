@@ -150,6 +150,24 @@ describe("boardStore", () => {
     }
   });
 
+  it("ajoute « 2 » au prénom et au personId quand tous les prénoms sont pris", () => {
+    const taken = AGENT_NAMES.map((name) => ({
+      id: name,
+      type: "agent",
+      position: { x: 0, y: 0 },
+      width: 560,
+      height: 380,
+      selected: false,
+      data: { title: name, status: "idle", collapsed: false },
+    })) as unknown as BoardNode[];
+
+    const card = createCard("agent", { x: 0, y: 0 }, taken);
+
+    expect(card.data.title).toMatch(/^\S+ 2$/);
+    expect(AGENT_NAMES).toContain(card.data.title.slice(0, -2));
+    expect(card.data.personId).toMatch(/^[a-z]+-2$/);
+  });
+
   it("colle les cartes sélectionnées avec de nouveaux ids et les sélectionne", () => {
     getState().copySelected();
     getState().paste();

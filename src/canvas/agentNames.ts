@@ -23,8 +23,12 @@ export const AGENT_NAMES = [
 export function pickAgentName(taken: readonly string[] = []): string {
   const used = new Set(taken);
   const free = AGENT_NAMES.filter((name) => !used.has(name));
-  const pool = free.length > 0 ? free : AGENT_NAMES;
-  return pool[Math.floor(Math.random() * pool.length)];
+  if (free.length > 0) return free[Math.floor(Math.random() * free.length)];
+
+  for (let n = 2; ; n++) {
+    const candidates = AGENT_NAMES.map((name) => `${name} ${n}`).filter((title) => !used.has(title));
+    if (candidates.length > 0) return candidates[Math.floor(Math.random() * candidates.length)];
+  }
 }
 
 const MAX_PERSON_ID_LENGTH = 40;

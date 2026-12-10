@@ -1,5 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { makePersonId } from "./agentNames";
+import { AGENT_NAMES, makePersonId, pickAgentName } from "./agentNames";
+
+describe("pickAgentName", () => {
+  it("tire un prénom libre sans suffixe tant que le pool n'est pas épuisé", () => {
+    const taken = AGENT_NAMES.filter((name) => name !== "Hugo");
+
+    expect(pickAgentName(taken)).toBe("Hugo");
+  });
+
+  it("ajoute « 2 » quand le pool est épuisé, sans reprendre un nom pris", () => {
+    const name = pickAgentName(AGENT_NAMES);
+
+    expect(name).toMatch(/ 2$/);
+    expect(AGENT_NAMES).toContain(name.slice(0, -2));
+    expect(AGENT_NAMES).not.toContain(name);
+  });
+
+  it("passe à « 3 » quand « <prénom> 2 » est pris pour tous les prénoms", () => {
+    const taken = [...AGENT_NAMES, ...AGENT_NAMES.map((name) => `${name} 2`)];
+
+    const name = pickAgentName(taken);
+
+    expect(name).toMatch(/ 3$/);
+    expect(AGENT_NAMES).toContain(name.slice(0, -2));
+  });
+});
 
 describe("makePersonId", () => {
   it("retire les accents", () => {
