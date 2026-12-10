@@ -2689,6 +2689,37 @@ body,
   cursor: default;
 }
 
+/* Brief d'un agent (lecture seule) : plus large, et le texte défile à l'intérieur de la carte. */
+.confirm-card.brief-card {
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+}
+
+.brief-content {
+  min-height: 0;
+  margin: 0 0 20px;
+  padding: 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #1c1c1a;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.brief-path {
+  margin: 0 0 20px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .provider-tip code {
   font-family: var(--font-mono);
   font-size: 11px;
