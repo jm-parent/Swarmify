@@ -399,6 +399,17 @@ register<AddReviewerArgs, ChatContext>({
     if (nodes.some((n) => n.data.reviewId === reviewId && n.data.reviewer?.toLowerCase() === wanted)) {
       throw new Error(`Reviewer déjà présent sur la review : « ${reviewer} ».`);
     }
+    // Un personId en mission écrit dans status/ et logs/ : il ne peut pas servir à une autre review. Une carte libre n'écrit rien.
+    const inOtherMission = nodes.some(
+      (n) =>
+        n.type === "agent" &&
+        n.data.assignment === "en mission" &&
+        n.data.reviewId !== reviewId &&
+        (n.data.personId === reviewer || n.data.reviewer === reviewer),
+    );
+    if (inOtherMission) {
+      throw new Error(`Reviewer déjà en mission sur une autre review : « ${reviewer} ».`);
+    }
     assertReviewerSlot(nodes, reviewId, reviewer);
     return { ok: true };
   },

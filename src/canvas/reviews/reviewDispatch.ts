@@ -104,6 +104,15 @@ function planRequest(d: Dispatch, free: FreeReviewer[]): string {
   const reuse = free.length > 0
     ? `Relecteurs libres de cette équipe : ${free.map((f) => `« ${f.displayName} » (personId « ${f.personId} »)`).join(", ")}. Réaffecte-les d'abord, même s'ils ont déjà relu la PR : pour chacun, "reviewer" est son personId et "title" son nom, tels qu'indiqués ici. Ne recrute un prénom de la liste ci-dessous que si cette liste est épuisée.`
     : "Aucun relecteur libre dans cette équipe : tous les reviewers sont recrutés avec un prénom de la liste ci-dessous.";
+  const busy = new Set(
+    d.store
+      .getState()
+      .nodes.filter((n) => n.type === "agent" && n.data.assignment === "en mission")
+      .flatMap((n) => [n.data.personId, n.data.reviewer]),
+  );
+  // Repli : si tous les prénoms sont en mission, la liste complète reste proposée (cas improbable).
+  const pool = AGENT_NAMES.filter((name) => !busy.has(makePersonId(name)));
+  const names = pool.length > 0 ? pool : AGENT_NAMES;
   return [
     `${context} Tu es l'orchestrateur : tu ne fais PAS la revue, tu ne rédiges aucun finding. Tu es autonome : ne pose aucune question, tranche seul et consigne tes hypothèses dans les briefs.`,
     `Écris d'abord un brief par reviewer dans ${d.folder}${d.sep}briefs${d.sep}<reviewer>.md, puis ${d.folder}${d.sep}plan.json en dernier ;`,
@@ -111,7 +120,7 @@ function planRequest(d: Dispatch, free: FreeReviewer[]): string {
     `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
     `Swarmify crée les reviewers à partir de ton plan : ce sont eux qui lisent le code et font la revue, chacun sur un axe précis décrit dans son brief, et chacun écrit son constat dans ${d.folder}${d.sep}findings${d.sep}<reviewer>.md.`,
     reuse,
-    `Prénoms des reviewers : choisis pour chaque nouveau reviewer un prénom distinct dans cette liste : ${AGENT_NAMES.join(", ")}. "title" est ce prénom tel qu'il est écrit, accents compris (ex. "Théo"). "reviewer" est son personId : le prénom en minuscules, accents retirés, tout caractère non alphanumérique remplacé par "-" (ex. "Théo" donne "theo", "Léïla" donne "leila"). Dans tout ce prompt, <reviewer> désigne ce personId : les fichiers briefs/<reviewer>.md et findings/<reviewer>.md sont nommés par personId.`,
+    `Prénoms des reviewers : choisis pour chaque nouveau reviewer un prénom distinct dans cette liste : ${names.join(", ")}. "title" est ce prénom tel qu'il est écrit, accents compris (ex. "Théo"). "reviewer" est son personId : le prénom en minuscules, accents retirés, tout caractère non alphanumérique remplacé par "-" (ex. "Théo" donne "theo", "Léïla" donne "leila"). Dans tout ce prompt, <reviewer> désigne ce personId : les fichiers briefs/<reviewer>.md et findings/<reviewer>.md sont nommés par personId.`,
     `${reviewerShell} Ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
     ...controlFils,
     ...statusFile,

@@ -609,6 +609,15 @@ describe("commande add_reviewer, doublons sur une review", () => {
     const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
     expect(add.resolve!(reviewerArgs({ reviewer: "louise", briefPath: "C:/projet/reviews/r1/briefs/louise.md" }), ctx)).toEqual({ ok: true });
   });
+
+  it("refuse un reviewer déjà en mission sur une autre review, même personId", () => {
+    const leo = { ...agentNode("a1", "Léo"), data: { ...agentNode("a1", "Léo").data, personId: "leo", reviewer: "leo", reviewId: "r1", assignment: "en mission" } } as unknown as BoardNode;
+    const { ctx } = contextFor([groupNode("g1", "Revue"), leo]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    expect(() => add.resolve!(reviewerArgs({ reviewer: "leo", reviewId: "r2", briefPath: "C:/projet/reviews/r2/briefs/leo.md" }), ctx)).toThrow(
+      "Reviewer déjà en mission sur une autre review",
+    );
+  });
 });
 
 describe("commande add_reviewer, personId et displayName", () => {
