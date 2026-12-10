@@ -301,6 +301,10 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const isOrchestrator = Boolean(data.orchestrator) || data.correction?.role === "orchestrateur";
   const isArchitect = data.correction?.role === "architecte";
 
+  // La ligne d'état n'existe que pour une personne en mission : une carte libre garde sa statusLine sans l'afficher.
+  const onMission = data.assignment === "en mission";
+  const statusLine = data.statusLine?.trim() || "Aucune ligne d'état pour l'instant";
+
   return (
     <CardFrame
       id={id}
@@ -350,6 +354,12 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           onConfirm={() => removeCard(id)}
           onCancel={() => setConfirmClose(false)}
         />
+      )}
+      {data.assignment && <p className="agent-assignment">Affectation : {data.assignment}</p>}
+      {onMission && (
+        <p className="agent-status-line" title={statusLine}>
+          {statusLine}
+        </p>
       )}
       <div className="agent-toolbar nodrag">
         {!running && (ended || error) && <button type="button" onClick={() => launch(true)}>Relancer</button>}

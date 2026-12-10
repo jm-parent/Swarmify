@@ -2881,6 +2881,20 @@ body,
   opacity: 0.5;
 }
 
+.agent-assignment,
+.agent-status-line {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.agent-status-line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+}
+
 .github-list {
   flex: 1;
   min-height: 0;

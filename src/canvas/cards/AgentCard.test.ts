@@ -238,6 +238,36 @@ describe("AgentCard", () => {
     expect(container.querySelector(".card-title")?.textContent).toBe("Reviewer");
   });
 
+  it("affiche une affectation libre sans la ligne d'état, même renseignée", async () => {
+    await renderAgent({ assignment: "libre", statusLine: "Relecture du module" });
+
+    expect(container.querySelector(".agent-assignment")?.textContent).toBe("Affectation : libre");
+    expect(container.querySelector(".agent-status-line")).toBeNull();
+    expect(container.textContent).not.toContain("Relecture du module");
+  });
+
+  it("affiche la ligne d'état d'une personne en mission", async () => {
+    await renderAgent({ assignment: "en mission", statusLine: "Relecture du module" });
+
+    expect(container.querySelector(".agent-assignment")?.textContent).toBe("Affectation : en mission");
+    const line = container.querySelector(".agent-status-line");
+    expect(line?.textContent).toBe("Relecture du module");
+    expect(line?.getAttribute("title")).toBe("Relecture du module");
+  });
+
+  it("affiche la ligne neutre pour une personne en mission sans ligne d'état", async () => {
+    await renderAgent({ assignment: "en mission" });
+
+    expect(container.querySelector(".agent-status-line")?.textContent).toBe("Aucune ligne d'état pour l'instant");
+  });
+
+  it("n'affiche ni affectation ni ligne d'état sur une carte sans affectation", async () => {
+    await renderAgent({ statusLine: "Relecture du module" });
+
+    expect(container.querySelector(".agent-assignment")).toBeNull();
+    expect(container.querySelector(".agent-status-line")).toBeNull();
+  });
+
   it("écrit le prénom dans displayName et title, sans changer personId", async () => {
     const store = await renderAgent({ title: "Léa", displayName: "Léa", personId: "lea-1" });
 
