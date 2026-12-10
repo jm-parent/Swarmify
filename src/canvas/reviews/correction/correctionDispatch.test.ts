@@ -145,7 +145,7 @@ describe("dispatch de correction", () => {
     const cards = agentCards(ctx);
     expect(cards.map((node) => node.data.personId)).toEqual(["orchestrateur", "architecte"]);
     expect(cards.map((node) => [node.data.title, node.data.displayName])).toEqual(cards.map((node) => [node.data.displayName, expect.stringMatching(/\S/)]));
-    expect(cards.map((node) => node.data.assignment)).toEqual(["libre", "libre"]);
+    expect(cards.map((node) => node.data.assignment)).toEqual(["en mission", "en mission"]);
     expect(ctx.reorganize).toHaveBeenCalledOnce();
     expect(reports()).toEqual([
       ["report_correction_dispatch", { workspaceId: "ws-correction", reviewId: "rev-1", outcome: "started" }],
@@ -172,7 +172,7 @@ describe("dispatch de correction", () => {
     const cards = agentCards(ctx);
     expect(cards.map((node) => node.data.personId)).toEqual(["orchestrateur", "architecte"]);
     expect(cards.map((node) => [node.data.title, node.data.displayName])).toEqual(cards.map((node) => [node.data.displayName, expect.stringMatching(/\S/)]));
-    expect(cards.map((node) => node.data.assignment)).toEqual(["libre", "libre"]);
+    expect(cards.map((node) => node.data.assignment)).toEqual(["en mission", "en mission"]);
     expect(reports().map(([, input]) => (input as { reviewId: string }).reviewId)).toEqual(["rev-1", "rev-2"]);
   });
 
