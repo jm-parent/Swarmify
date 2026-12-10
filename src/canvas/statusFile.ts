@@ -23,14 +23,29 @@ export function watchStatusLine(
 ): () => void {
   const path = statusFilePath(args.folder, args.personId);
   let stopped = false;
+  let busy = false;
+  let initialised = false;
   let last: string | undefined;
   const poll = async () => {
-    const text = await invoke<string | null>("read_agent_log", { path }).catch(() => null);
-    if (stopped) return;
-    const line = lastStatusLine(text ?? "");
-    if (line === last) return;
-    last = line;
-    args.onLine(line);
+    if (busy) return;
+    busy = true;
+    try {
+      let text: string | null;
+      try {
+        text = await invoke<string | null>("read_agent_log", { path });
+      } catch {
+        return;
+      }
+      if (stopped) return;
+      const line = lastStatusLine(text ?? "");
+      // Le premier poll signale toujours, même une ligne absente : une carte réutilisée garderait sinon l'ancienne.
+      if (initialised && line === last) return;
+      initialised = true;
+      last = line;
+      args.onLine(line);
+    } finally {
+      busy = false;
+    }
   };
   void poll();
   const timer = setInterval(() => void poll(), intervalMs);

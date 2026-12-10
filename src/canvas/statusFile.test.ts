@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { lastStatusLine, statusFilePath, watchStatusLine } from "./statusFile";
+import type { BoardStore } from "./boardStore";
+import { lastStatusLine, statusFilePath, stopCardStatus, watchCardStatus, watchStatusLine } from "./statusFile";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -42,13 +43,14 @@ describe("watchStatusLine", () => {
     const stop = watchStatusLine({ folder: "C:\\r", personId: "theo", onLine }, 1000);
 
     await vi.advanceTimersByTimeAsync(0);
-    expect(onLine).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(onLine).toHaveBeenCalledWith("lit le diff");
-    await vi.advanceTimersByTimeAsync(1000);
     expect(onLine).toHaveBeenCalledTimes(1);
+    expect(onLine).toHaveBeenLastCalledWith(undefined);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onLine).toHaveBeenLastCalledWith("lit le diff");
     await vi.advanceTimersByTimeAsync(1000);
     expect(onLine).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onLine).toHaveBeenCalledTimes(3);
     expect(onLine).toHaveBeenLastCalledWith("écrit le findings");
 
     stop();
@@ -56,5 +58,77 @@ describe("watchStatusLine", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(invoke.mock.calls.length).toBe(reads);
     expect(invoke).toHaveBeenCalledWith("read_agent_log", { path: "C:\\r\\status\\theo.md" });
+  });
+
+  it.each([
+    ["vide", ""],
+    ["absent", null],
+  ])("appelle onLine avec undefined au premier poll si le fichier est %s", async (_, text) => {
+    invoke.mockResolvedValueOnce(text);
+    const onLine = vi.fn();
+    const stop = watchStatusLine({ folder: "C:\\r", personId: "theo", onLine }, 1000);
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onLine).toHaveBeenCalledTimes(1);
+    expect(onLine).toHaveBeenCalledWith(undefined);
+    stop();
+  });
+
+  it("ne signale rien quand la lecture IPC échoue, et garde la ligne précédente", async () => {
+    invoke.mockResolvedValueOnce("ligne valide").mockRejectedValueOnce(new Error("ipc"));
+    const onLine = vi.fn();
+    const stop = watchStatusLine({ folder: "C:\\r", personId: "theo", onLine }, 1000);
+
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onLine.mock.calls).toEqual([["ligne valide"]]);
+    stop();
+  });
+
+  it("ne relance pas une lecture tant que la précédente n'a pas répondu", async () => {
+    let answer: (text: string) => void = () => {};
+    invoke.mockReturnValueOnce(new Promise<string>((resolve) => (answer = resolve)));
+    const onLine = vi.fn();
+    const stop = watchStatusLine({ folder: "C:\\r", personId: "theo", onLine }, 1000);
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    answer("ligne");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onLine).toHaveBeenLastCalledWith("ligne");
+    stop();
+  });
+});
+
+describe("stopCardStatus", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    invoke.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("arrête la relecture de la carte : plus aucune lecture ni signalement après l'arrêt", async () => {
+    const updateCard = vi.fn();
+    const store = {
+      getState: () => ({
+        nodes: [{ id: "card", data: { personId: "theo", reviewFolder: "C:\\r" } }],
+        updateCard,
+      }),
+    } as unknown as BoardStore;
+    invoke.mockResolvedValue("ligne");
+    watchCardStatus(store, "card");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updateCard).toHaveBeenCalledWith("card", { statusLine: "ligne" });
+
+    stopCardStatus("card");
+    invoke.mockResolvedValue("autre ligne");
+    invoke.mockClear();
+    updateCard.mockClear();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(updateCard).not.toHaveBeenCalled();
   });
 });

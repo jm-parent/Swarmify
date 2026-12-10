@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardStore } from "../../boardStore";
 import { ptySubmitConfirmed } from "../../terminal/submit";
 import { sessionForCard } from "../../terminal/ptyBridge";
+import { stopCardStatus } from "../../statusFile";
 import {
   DEV_TURN_TIMEOUT_MS,
   failedTasks,
@@ -335,7 +336,10 @@ const libre = { assignment: "libre" };
 
 describe("watchDevCard", () => {
   beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    stopCardStatus("dev-card");
+    vi.useRealTimers();
+  });
 
   // status « error » court-circuite le suivi du tour : la fin du tour est immédiate.
   it("libère la carte dev après un commit", async () => {
