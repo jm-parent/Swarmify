@@ -166,6 +166,13 @@ describe("AgentCard", () => {
     expect(store.getState().nodes[0].data).toMatchObject({ status: "idle", exitedAt: expect.any(Number) });
   });
 
+  it("efface l'exitedAt de la session précédente au relancement", async () => {
+    const store = await renderAgent({ exitedAt: 1000 });
+
+    await vi.waitFor(() => expect(vi.mocked(ptySpawn)).toHaveBeenCalledTimes(1));
+    expect(store.getState().nodes[0].data.exitedAt).toBeUndefined();
+  });
+
   it("reprend le statut du signal pour une carte hors review, même après une erreur", async () => {
     const store = await renderRunningCard();
     act(() => store.getState().updateCard("agent1", { status: "error" }));

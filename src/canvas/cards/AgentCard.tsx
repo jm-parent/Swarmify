@@ -138,7 +138,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
         : undefined;
       const spec = buildLaunch(cfg, resume, scope);
       // Avant ptySpawn : les signaux écrits après ce lancement ont at >= spawnedAt.
-      updateCard(id, { spawnedAt: Date.now() });
+      updateCard(id, { spawnedAt: Date.now(), exitedAt: undefined });
       // Journal de la personne (FR-009) : résolu à chaque lancement, sans rien stocker sur la carte. Son échec ne bloque pas le lancement.
       const personId = node?.personId;
       const logPath = personId
