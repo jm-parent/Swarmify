@@ -121,8 +121,12 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           setRunning(false);
           setEnded(true);
           const failed = code !== null && code !== 0;
-          updateCard(id, { status: failed ? "error" : "idle" });
-          if (failed) setError(`Processus terminé (code ${code})`);
+          if (failed) {
+            updateCard(id, { status: "error" });
+            setError(`Processus terminé (code ${code})`);
+          } else {
+            updateCard(id, { status: "idle", exitedAt: Date.now() });
+          }
         }),
       ];
       const node = boardApi.getState().nodes.find((n) => n.id === id)?.data;

@@ -14,7 +14,7 @@ import { publishReviewCommentsAuto, publishReviewCommentsNow } from "./commentsA
 import { readCorrection } from "./correction/correctionApi";
 import type { ControlReviewOutcome } from "./correction/types";
 import { validatePlan } from "./planValidation";
-import { reviewerStatus, type ReviewerStatus } from "./reviewerTracking";
+import { exitedCleanly, reviewerStatus, type ReviewerStatus } from "./reviewerTracking";
 
 type Phase = "awaiting_plan" | "dispatched" | "awaiting_report" | "error";
 
@@ -238,7 +238,7 @@ async function commentsFileExists(d: Dispatch): Promise<boolean> {
   return missing.length === 0;
 }
 
-// Un fichier findings/<reviewer>.md n'est vérifié que si le hook est idle.
+// Un fichier findings/<reviewer>.md n'est vérifié que si le hook est idle ou si le processus s'est terminé proprement.
 async function checkFindings(d: Dispatch, name: string): Promise<FindingsCheck> {
   try {
     const missing = await invoke<string[]>("review_files_exist", {
@@ -268,7 +268,7 @@ async function judge(d: Dispatch, reviewer: Reviewer): Promise<Verdict> {
   const { nodes, signals } = d.store.getState();
   const card = nodes.find((n) => n.id === reviewer.cardId);
   if (!card) return { name, status: "error", reason: "carte supprimée pendant la review" };
-  const check = signals[card.id]?.state === "idle" ? await checkFindings(d, name) : undefined;
+  const check = signals[card.id]?.state === "idle" || exitedCleanly(card) ? await checkFindings(d, name) : undefined;
   if (check === "unknown") {
     const checks = (d.unknownChecks.get(name) ?? 0) + 1;
     d.unknownChecks.set(name, checks);

@@ -128,6 +128,8 @@ export interface CardData extends Record<string, unknown> {
   correction?: { reviewId: string; role: "orchestrateur" | "dev" | "architecte" };
   // Horodatage (ms) du dernier lancement de la carte.
   spawnedAt?: number;
+  // Horodatage (ms) de la fin sans erreur (code 0) du processus de la carte.
+  exitedAt?: number;
   // Présent uniquement sur l'orchestrateur d'une review affectée.
   orchestrator?: OrchestratorRole;
   // Relance la carte avec son rôle orchestrateur (agent réutilisé) ; retiré au lancement.

@@ -157,6 +157,15 @@ describe("AgentCard", () => {
     expect(store.getState().nodes[0].data.status).toBe("error");
   });
 
+  it("marque la fin sans erreur du processus, sans la confondre avec une erreur", async () => {
+    const store = await renderRunningCard("rev-1");
+    const onExit = vi.mocked(onPtyExit).mock.calls[0][1];
+
+    act(() => onExit(0));
+
+    expect(store.getState().nodes[0].data).toMatchObject({ status: "idle", exitedAt: expect.any(Number) });
+  });
+
   it("reprend le statut du signal pour une carte hors review, même après une erreur", async () => {
     const store = await renderRunningCard();
     act(() => store.getState().updateCard("agent1", { status: "error" }));

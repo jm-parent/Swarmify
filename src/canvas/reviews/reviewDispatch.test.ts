@@ -623,6 +623,38 @@ describe("startReviewDispatch : suivi des reviewers", () => {
     ]);
   });
 
+  it("un reviewer qui se termine sans erreur sans findings passe la review en erreur, même sans signal idle", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent([]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    const cardId = cardOf(store, reviewId, "securite");
+    setHook(store, cardId, "running");
+    store.getState().updateCard(cardId, { exitedAt: Date.now() });
+    await poll();
+
+    expect(outcomes()).toEqual([
+      expect.objectContaining({ state: "error", failedReviewers: [expect.objectContaining({ name: "securite" })] }),
+    ]);
+  });
+
+  it("un reviewer qui se termine sans erreur avec findings finit la review, même sans signal idle", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    const cardId = cardOf(store, reviewId, "securite");
+    setHook(store, cardId, "running");
+    store.getState().updateCard(cardId, { exitedAt: Date.now() });
+    await poll(POLL_MS * 3);
+
+    expect(outcomes().slice(-1)).toEqual([expect.objectContaining({ state: "running" })]);
+  });
+
   it("un reviewer en erreur sans signal idle passe la review en erreur et arrête le sondage", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
 
