@@ -32,8 +32,8 @@ Une équipe d'agents revoit une pull request :
 - `plan.json` : lot d'actions émis par l'orchestrateur ;
 - `briefs/<personId>.md` : brief de chaque personne (orchestrateur, architecte, reviewer, dev) ;
 - `findings/<personId>.md` : résultats de chaque reviewer ;
-- `status/<personId>.md` : ligne de statut écrite par l'agent (015) ;
-- `logs/<personId>.log` : sortie brute du CLI, plafonnée (015) ;
+- `status/<personId>.md` : ligne de statut écrite par l'agent (015), conservée quand la carte est retirée ;
+- `logs/<personId>.log` : sortie brute du CLI, plafonnée (015). Ce dossier est celui du workspace (`workspaces/<workspaceId>/logs/`), pas celui de la revue. Le fichier est supprimé avec la personne seulement si aucune carte restante ne porte ce `personId` ;
 - `memory.md` : mémoire d'équipe ;
 - `rapport.md` : rapport final, lu par la carte `pr-report`.
 

@@ -76,32 +76,40 @@ Fichiers touchés, vérifiés par lecture du code :
 
 ```text
 src/canvas/
-├── agentNames.ts              # pickAgentName : suffixe « 2 », « 3 » (FR-012)
+├── agentNames.ts              # pickAgentName : suffixe « 2 », « 3 » (FR-012) ; makePersonId : personId ASCII dérivé du prénom
 ├── types.ts                   # CardData : personId, displayName, assignment, role, statusLine (status existant réutilisé)
 ├── boardStore.ts              # pickAgentName(takenTitles) à la création (l.46) ; roster dérivé des cartes
 ├── RadialMenu.tsx             # réutilisé pour le menu de carte agent (FR-019, FR-020)
 ├── radialLayout.ts            # radialOffsets, inchangé
 ├── cards/AgentCard.tsx        # deux axes de statut, ligne de statut, menu radial, logo
+├── cards/CardFrame.tsx        # titre recruté (titleValue / onTitleChange) et clic droit (onContextMenu) du cadre commun
 ├── agentsPanel/AgentsPanelCard.tsx # registre des personnes (rôle, affectation) et légende des couleurs (seul endroit)
-├── modals/                    # NOUVEAU dossier : modale brief (lecture seule), modale historique CLI
+├── agentsPanel/agentsPanelModel.ts # lignes et sections du registre (agentRows, agentSections), sans rendu
+├── agentLog.ts                # journal CLI côté front (agentLogPath, logAgentLine, forgetPersonLog) ; freeCard / takeCard et snapshot des cartes libres ; tests dans agentLog.test.ts
+├── statusFile.ts              # lecture de status/<personId>.md (watchCardStatus) : ligne de statut de la carte ; tests dans statusFile.test.ts
+├── modals/                    # NOUVEAU dossier : BriefModal.tsx (brief, lecture seule), CliHistoryModal.tsx (historique CLI), trapTab.ts (focus), stripAnsi.ts ; tests *.test.ts(x) à côté
 └── reviews/
-    ├── reviewDispatch.ts      # prompt de plan : noms tirés du pool (l.94)
-    ├── assignReview.ts        # réutilisation d'un reviewer libre
+    ├── reviewDispatch.ts      # prompt de plan : relecteurs libres réaffectés d'abord (l.105), prénoms du pool (l.114)
+    ├── assignReview.ts        # réutilisation d'un reviewer libre et de l'orchestrateur libre ; freeCard / takeCard
     ├── reviewerTracking.ts    # lecture de status/<personId>.md
-    └── correction/devCards.ts # réutilisation d'un dev libre ; watchDevCard
+    ├── correction/devCards.ts # réutilisation d'un dev libre ; watchDevCard
+    └── correction/correctionDispatch.ts # libération des cartes du cycle (freeCard) ; restauration des cartes libres si le lot échoue
 
 src/chat/commands.ts           # add_reviewer (l.346), add_correction_agent (l.390) : personId, prompts avec status/
+src/canvas/terminal/ptyBridge.ts # ptySpawn : argument logPath optionnel, transmis seulement s'il est défini
+src/App.css                    # styles du registre, de la modale de brief, de l'historique CLI et de la ligne de statut
 
 src-tauri/src/
-├── agent_log.rs               # NOUVEAU : append_capped (plafond 1 Mio, réécriture à 2 Mio)
-├── pty.rs                     # pty_spawn : logPath optionnel, tee dans le thread lecteur (l.112)
-├── review_correction.rs       # initial_dispatch_plan (l.658) : personnes du pool, plus de littéraux
-├── review_dispatch.rs         # read_review_plan / record_review_reviewers
-├── reviews.rs                 # is_valid_id (l.76) : inchangé, s'applique au personId seulement
-├── workspaces.rs              # workspace_dir (l.127) : base du dossier logs/
+├── agent_log.rs               # NOUVEAU : append_capped (plafond 1 Mio, réécriture à 2 Mio), read_log, commandes append / read / delete / agent_log_path
+├── lib.rs                     # mod agent_log et enregistrement des 4 commandes du journal
+├── pty.rs                     # pty_spawn : logPath optionnel, tee dans le thread lecteur (l.131)
+├── review_correction.rs       # initial_dispatch_plan (l.658) : inchangé ; personIds fixes (orchestrateur, architecte), prénoms tirés du pool côté front
+├── review_dispatch.rs         # read_review_plan / record_review_reviewers : inchangés
+├── reviews.rs                 # is_valid_id (l.76) : passé en pub(crate) pour agent_log.rs ; s'applique au personId seulement
+├── workspaces.rs              # inchangé ; la racine workspaces/ est recalculée dans agent_log.rs (workspaces_root)
 └── persistence.rs             # save_board / load_board : inchangés
 
-docs/programs/pr-review.md     # ligne 015 et contrat d'identifiant
+docs/programs/pr-review.md     # inchangé : contrat personId, status/ et logs/ déjà conformes au code
 ```
 
 **Structure Decision**: pas de nouveau module de persistance ni de nouvelle table. Le roster est dérivé du board ([research.md](./research.md), point 1). Un seul nouveau fichier Rust, `agent_log.rs`, pour le plafonnement du journal, car la logique est partagée entre le thread PTY et la commande `append_agent_log`.
