@@ -299,10 +299,12 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       }));
     },
 
-    updateCard: (id, patch) =>
+    updateCard: (id, patch) => {
       set((s) => ({
         nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)),
-      })),
+      }));
+      if (patch.personId) reviveRetiredLog(get().workspaceId, patch.personId);
+    },
 
     // Changer le repo est une saisie, comme l'édition d'un texte : pas de point d'annulation.
     setGithubRepo: (id, repo) =>
@@ -387,6 +389,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       set((s) => ({
         nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), ...pasted],
       }));
+      reviveRestoredPersons(pasted, get().workspaceId);
       return pasted.map((n) => n.id);
     },
 

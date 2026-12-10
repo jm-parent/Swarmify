@@ -773,6 +773,19 @@ describe("boardStore", () => {
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("append_agent_log", expect.anything()));
   });
 
+  it("réactive le journal d'un agent collé après sa suppression", async () => {
+    const leo = createCard("agent", { x: 0, y: 0 });
+
+    setState({ nodes: [{ ...leo, selected: true }] });
+    getState().copySelected();
+    getState().removeCard(leo.id);
+    getState().paste();
+
+    vi.mocked(invoke).mockClear();
+    logAgentLine("ws-test", leo.data.personId as string, "x");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("append_agent_log", expect.anything()));
+  });
+
   it("oublie de nouveau le journal d'une carte retirée par rétablissement", async () => {
     const leo = createCard("agent", { x: 0, y: 0 });
 

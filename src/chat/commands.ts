@@ -581,6 +581,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
           sessionId: free.data.terminal?.sessionId ?? crypto.randomUUID(),
         },
       });
+      reviveRetiredLog(ctx.store.getState().workspaceId, name);
       logAgentLine(ctx.store.getState().workspaceId, name, `→ en mission (réaffecté, correction ${role})`);
       return { name: "add_correction_agent", status: "done", message: `Agent ${name} réaffecté.`, cardId: free.id };
     }
