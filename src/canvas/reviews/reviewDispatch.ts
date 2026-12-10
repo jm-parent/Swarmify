@@ -71,6 +71,8 @@ interface Dispatch {
   folder: string;
   sep: string;
   invalidReads: number;
+  // Numéro de la demande de plan : passe à 2 après une course sur un reviewer pris entre-temps.
+  planAttempt: number;
   reviewers: Reviewer[];
   // Appels review_files_exist consécutifs en échec, par reviewer.
   unknownChecks: Map<string, number>;
@@ -104,6 +106,9 @@ function planRequest(d: Dispatch, free: FreeReviewer[]): string {
   const reuse = free.length > 0
     ? `Relecteurs libres de cette équipe : ${free.map((f) => `« ${f.displayName} » (personId « ${f.personId} »)`).join(", ")}. Réaffecte-les d'abord, même s'ils ont déjà relu la PR : pour chacun, "reviewer" est son personId et "title" son nom, tels qu'indiqués ici. Ne recrute un prénom de la liste ci-dessous que si cette liste est épuisée.`
     : "Aucun relecteur libre dans cette équipe : tous les reviewers sont recrutés avec un prénom de la liste ci-dessous.";
+  const relance = d.planAttempt > 1
+    ? ["Relance du plan : un relecteur de ton plan précédent n'est plus libre ; refais plan.json avec les relecteurs libres indiqués ci-dessus."]
+    : [];
   const busy = new Set(
     d.store
       .getState()
@@ -120,6 +125,7 @@ function planRequest(d: Dispatch, free: FreeReviewer[]): string {
     `plan.json : {"version":1,"actions":[{"name":"add_reviewer","args":{"reviewer":"...","title":"...","cli":"copilot","brief":"briefs/<reviewer>.md"}}]}, 4 reviewers maximum.`,
     `Swarmify crée les reviewers à partir de ton plan : ce sont eux qui lisent le code et font la revue, chacun sur un axe précis décrit dans son brief, et chacun écrit son constat dans ${d.folder}${d.sep}findings${d.sep}<reviewer>.md.`,
     reuse,
+    ...relance,
     `Prénoms des reviewers : choisis pour chaque nouveau reviewer un prénom distinct dans cette liste : ${names.join(", ")}. "title" est ce prénom tel qu'il est écrit, accents compris (ex. "Théo"). "reviewer" est son personId : le prénom en minuscules, accents retirés, tout caractère non alphanumérique remplacé par "-" (ex. "Théo" donne "theo", "Léïla" donne "leila"). Dans tout ce prompt, <reviewer> désigne ce personId : les fichiers briefs/<reviewer>.md et findings/<reviewer>.md sont nommés par personId.`,
     `${reviewerShell} Ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
     ...controlFils,
@@ -127,6 +133,10 @@ function planRequest(d: Dispatch, free: FreeReviewer[]): string {
   ].join(" ");
 }
 
+
+async function requestPlan(d: Dispatch): Promise<void> {
+  await withRetry(() => sendLine(d, d.orchestratorCardId, planRequest(d, freeReviewers(d.store, d.groupId))), d.retryDelayMs);
+}
 
 function reportRequest(d: Dispatch): string {
   const controlFils = d.control
@@ -560,6 +570,36 @@ async function handlePlan(d: Dispatch, raw: string) {
       fail(d, `Plan refusé : brief absent (${missing.join(", ")}).`);
       return;
     }
+    const { nodes } = d.store.getState();
+    const taken = validation.reviewers.some((r) =>
+      nodes.some(
+        (n) =>
+          n.type === "agent" &&
+          n.data.assignment === "en mission" &&
+          n.data.reviewId !== d.reviewId &&
+          (n.data.personId === r.reviewer || n.data.reviewer === r.reviewer),
+      ),
+    );
+    if (taken) {
+      if (d.planAttempt >= 2) {
+        fail(d, "Plan refusé : reviewer déjà en mission sur une autre review, relance épuisée.");
+        return;
+      }
+      d.planAttempt += 1;
+      d.invalidReads = 0;
+      try {
+        await withRetry(
+          () => invoke("clear_review_plan", { workspaceId: d.workspaceId, reviewId: d.reviewId }),
+          d.retryDelayMs,
+        );
+        await requestPlan(d);
+      } catch (err) {
+        fail(d, `Demande de plan non envoyée : ${errorMessage(err)}`);
+        return;
+      }
+      schedule(d);
+      return;
+    }
     await invoke("record_review_reviewers", {
       workspaceId: d.workspaceId,
       reviewId: d.reviewId,
@@ -658,6 +698,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     folder,
     sep,
     invalidReads: 0,
+    planAttempt: 1,
     reviewers: [],
     unknownChecks: new Map(),
     missingComments: 0,
@@ -683,10 +724,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
   }
   try {
     await awaitOrchestratorReady(store, orchestratorCardId);
-    await withRetry(
-      () => sendLine(d, orchestratorCardId, planRequest(d, freeReviewers(store, review.groupId))),
-      d.retryDelayMs,
-    );
+    await requestPlan(d);
   } catch (err) {
     fail(d, `Demande de plan non envoyée : ${errorMessage(err)}`);
     return;

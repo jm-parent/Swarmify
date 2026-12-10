@@ -97,6 +97,8 @@ function setup(
         return missingBriefs;
       case "prepare_review_worktree":
         return "C:\\data\\workspaces\\ws-dispatch\\reviews\\rev\\worktree";
+      case "clear_review_plan":
+        return undefined;
       default:
         return undefined;
     }
@@ -338,6 +340,50 @@ describe("startReviewDispatch : plan valide", () => {
       expect.objectContaining({ state: "error", errorReason: expect.stringContaining("disque plein") }),
     ]);
     expect(agentCards(store, reviewId)).toHaveLength(0);
+  });
+});
+
+describe("startReviewDispatch : relance du plan", () => {
+  const busyElsewhere = (): BoardNode[] => [
+    {
+      id: "ailleurs",
+      type: "agent",
+      position: { x: 0, y: 0 },
+      data: { title: "Sécurité", personId: "securite", reviewer: "securite", reviewId: "autre-revue", assignment: "en mission", status: "running", collapsed: false },
+    } as unknown as BoardNode,
+  ];
+
+  it("un reviewer pris entre-temps relance le plan une fois, et le second plan aboutit", async () => {
+    const { reviewId, store, ctx } = setup([planOf(reviewer("securite")), planOf(reviewer("perf"))], busyElsewhere);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    await poll();
+
+    expect(calls("clear_review_plan")).toEqual([["clear_review_plan", { workspaceId: WS, reviewId }]]);
+    expect(sent().filter((line) => line.includes("Relance du plan"))).toHaveLength(1);
+    expect(agentCards(store, reviewId).map((c) => c.data.reviewer)).toEqual(["perf"]);
+    expect(ctx.reorganize).toHaveBeenCalledTimes(1);
+    expect(outcomes()).toEqual([]);
+  });
+
+  it("un reviewer encore pris après la relance fait échouer la review, sans troisième demande de plan", async () => {
+    const { reviewId } = setup([planOf(reviewer("securite")), planOf(reviewer("securite"))], busyElsewhere);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    await poll();
+    await poll(POLL_MS * 5);
+
+    expect(outcomes()).toEqual([
+      expect.objectContaining({
+        state: "error",
+        errorReason: "Plan refusé : reviewer déjà en mission sur une autre review, relance épuisée.",
+      }),
+    ]);
+    expect(readCount()).toBe(2);
+    expect(sent().filter((line) => line.includes("Tu es l'orchestrateur"))).toHaveLength(2);
+    expect(sent().filter((line) => line.includes("relance épuisée"))).toHaveLength(1);
   });
 });
 
