@@ -1,6 +1,6 @@
 import type { NodeProps } from "@xyflow/react";
 import { NodeResizeControl } from "@xyflow/react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { Bot, LayoutGrid, Trash2, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -101,17 +101,24 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
 
   const role = data.group?.role ?? "general";
 
+  // Le menu est un portail : ses événements remontent l'arbre React jusqu'au groupe puis au tableau.
+  const stopPortalEvent = (e: SyntheticEvent) => e.stopPropagation();
+
+  // Même garde que AgentCard : un clic droit issu du portail ne rouvre pas le menu.
+  const onContextMenu = (e: MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (!e.currentTarget.contains(e.target as Node)) return;
+    e.preventDefault();
+    setMenuAt({ x: e.clientX, y: e.clientY });
+  };
+
   return (
     <div
       ref={frameRef}
       className={`group-frame${selected ? " selected" : ""}${count.active > 0 ? " active" : ""}`}
       data-role={role}
       style={{ "--beam-duration": `${Math.max(0.8, 4 / Math.max(1, count.active))}s` } as CSSProperties}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setMenuAt({ x: e.clientX, y: e.clientY });
-      }}
+      onContextMenu={onContextMenu}
     >
       {confirmDelete && (
         <DeleteGroupConfirm
@@ -206,7 +213,9 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
       )}
       {menuAt &&
         createPortal(
-          <RadialMenu x={menuAt.x} y={menuAt.y} items={menuItems} onClose={() => setMenuAt(null)} />,
+          <div onClick={stopPortalEvent} onMouseDown={stopPortalEvent} onContextMenu={stopPortalEvent}>
+            <RadialMenu x={menuAt.x} y={menuAt.y} items={menuItems} onClose={() => setMenuAt(null)} />
+          </div>,
           document.body,
         )}
     </div>
