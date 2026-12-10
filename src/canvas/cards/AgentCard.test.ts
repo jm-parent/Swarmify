@@ -461,4 +461,20 @@ describe("AgentCard", () => {
     expect(document.body.querySelector('[data-testid="cli-history-modal"]')?.textContent).toBe("lea-1:Léa");
     expect(document.body.querySelector('[aria-label="Voir le brief"]')).toBeNull();
   });
+
+  it("stoppe le clic droit issu du menu radial sans le laisser remonter jusqu'au pane", async () => {
+    await renderAgent({ personId: "lea-1", reviewFolder: "C:\\revues\\r1" });
+    rightClickCard();
+    const paneListener = vi.fn();
+    document.addEventListener("contextmenu", paneListener);
+
+    act(() => {
+      (document.body.querySelector('[aria-label="Voir le brief"]') as HTMLElement).dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      );
+    });
+
+    document.removeEventListener("contextmenu", paneListener);
+    expect(paneListener).not.toHaveBeenCalled();
+  });
 });

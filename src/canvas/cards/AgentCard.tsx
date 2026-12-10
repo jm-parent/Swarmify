@@ -321,9 +321,9 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
 
   // Les modales et le menu sont des portails : leurs clics droits remontent l'arbre React jusqu'à la carte.
   const onContextMenu = (e: MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
     if (!e.currentTarget.contains(e.target as Node)) return;
     e.preventDefault();
-    e.stopPropagation();
     setMenuAt({ x: e.clientX, y: e.clientY });
   };
 
