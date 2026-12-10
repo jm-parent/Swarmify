@@ -14,6 +14,8 @@ use crate::workspaces::workspace_dir;
 
 const REVIEW_VERSION: u32 = 1;
 
+const MAX_ID_LEN: usize = 40;
+
 const RESERVED_WINDOWS_NAMES: [&str; 22] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
@@ -75,6 +77,7 @@ pub struct ReviewRecord {
 
 pub(crate) fn is_valid_id(id: &str) -> bool {
     !id.is_empty()
+        && id.len() <= MAX_ID_LEN
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -542,11 +545,11 @@ mod tests {
 
     use super::{
         active_review_ids, claim_startup_sweep, close_review_in, create_review_in,
-        dismiss_review_in, is_valid_review_id, is_valid_reviewer_name, is_valid_workspace_id,
-        persist_review, read_review_record, read_review_report_in, read_review_reports,
-        reconcile_interrupted, record_review_outcome_in, review_dir_in, starts_correction,
-        update_review_in, FailedReviewer, PrRef, ReportContent, ReviewLocks, ReviewOutcome,
-        ReviewRecord, ReviewState,
+        dismiss_review_in, is_valid_id, is_valid_review_id, is_valid_reviewer_name,
+        is_valid_workspace_id, persist_review, read_review_record, read_review_report_in,
+        read_review_reports, reconcile_interrupted, record_review_outcome_in, review_dir_in,
+        starts_correction, update_review_in, FailedReviewer, PrRef, ReportContent, ReviewLocks,
+        ReviewOutcome, ReviewRecord, ReviewState,
     };
 
     struct TempReviews(PathBuf);
@@ -844,6 +847,13 @@ mod tests {
             review_dir_in(&tmp.0, "rev-1").unwrap(),
             tmp.0.join("reviews").join("rev-1")
         );
+    }
+
+    #[test]
+    fn is_valid_id_bounds_length_to_forty_chars() {
+        assert!(is_valid_id(&"a".repeat(40)));
+        assert!(!is_valid_id(&"a".repeat(41)));
+        assert!(is_valid_id("0f8fad5b-d9cb-469f-a165-8c45a3b9f1e2"));
     }
 
     #[test]
