@@ -30,19 +30,30 @@ pub fn append_capped(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
     }
+    append_locked(path, bytes, true).map(|_| ())
+}
+
+/// Ajoute à un journal existant sans le recréer : `Ok(false)` si le fichier n'existe plus.
+pub fn append_existing(path: &Path, bytes: &[u8]) -> Result<bool, String> {
+    let _guard = lock();
+    append_locked(path, bytes, false)
+}
+
+/// L'appelant doit tenir `LOG_LOCK`.
+fn append_locked(path: &Path, bytes: &[u8], create: bool) -> Result<bool, String> {
     let len = {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .map_err(|e| io_error(path, e))?;
+        let mut file = match OpenOptions::new().create(create).append(true).open(path) {
+            Ok(file) => file,
+            Err(e) if !create && e.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(io_error(path, e)),
+        };
         file.write_all(bytes).map_err(|e| io_error(path, e))?;
         file.metadata().map_err(|e| io_error(path, e))?.len()
     };
     if len > REWRITE_THRESHOLD {
         rewrite_tail(path, len)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Ne garde que les `KEEP_BYTES` derniers octets de `path`, coupés en début de ligne.
@@ -254,6 +265,31 @@ mod tests {
         append_capped(&path, input.as_bytes()).unwrap();
 
         assert_eq!(fs::read(&path).unwrap(), input.as_bytes());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn append_existing_appends_to_existing_file() {
+        let dir = scratch_dir("existing");
+        let path = dir.join("person.log");
+        append_capped(&path, b"first\n").unwrap();
+
+        assert!(append_existing(&path, b"second\n").unwrap());
+
+        assert_eq!(fs::read(&path).unwrap(), b"first\nsecond\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn append_existing_does_not_recreate_deleted_log() {
+        let dir = scratch_dir("retired");
+        let path = dir.join("person.log");
+        append_capped(&path, b"first\n").unwrap();
+        delete_file(&path).unwrap();
+
+        assert!(!append_existing(&path, b"late\n").unwrap());
+
+        assert!(!path.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

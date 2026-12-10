@@ -14,7 +14,7 @@ use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, Pt
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::agent_log::{append_capped, check_log_path, workspaces_root};
+use crate::agent_log::{append_capped, append_existing, check_log_path, workspaces_root};
 
 // Regroupe la sortie PTY pour éviter un événement par lecture (~60 Hz max).
 const FLUSH_INTERVAL: Duration = Duration::from_millis(16);
@@ -121,21 +121,32 @@ pub fn pty_spawn(
     let done = Arc::new(AtomicBool::new(false));
 
     let emitter: JoinHandle<()> = {
-        let (app, id, buffer, done, tee) = (app.clone(), id.clone(), buffer.clone(), done.clone(), tee);
-        thread::spawn(move || loop {
-            thread::sleep(FLUSH_INTERVAL);
-            let chunk = std::mem::take(&mut *buffer.lock().unwrap());
-            if !chunk.is_empty() {
-                let _ = app.emit("pty-output", OutputEvent { id: id.clone(), data: STANDARD.encode(&chunk) });
-                // Écrit après l'émission pour ne pas retarder l'affichage ; octets bruts, sans base64.
-                if let Some(path) = &tee {
-                    if let Err(e) = append_capped(path, &chunk) {
-                        eprintln!("journal agent: {e}");
+        let (app, id, buffer, done, mut tee) = (app.clone(), id.clone(), buffer.clone(), done.clone(), tee);
+        thread::spawn(move || {
+            // Le fichier n'est créé qu'à la première écriture ; s'il disparaît ensuite (journal retiré), le tee s'arrête.
+            let mut started = false;
+            loop {
+                thread::sleep(FLUSH_INTERVAL);
+                let chunk = std::mem::take(&mut *buffer.lock().unwrap());
+                if !chunk.is_empty() {
+                    let _ = app.emit("pty-output", OutputEvent { id: id.clone(), data: STANDARD.encode(&chunk) });
+                    // Écrit après l'émission pour ne pas retarder l'affichage ; octets bruts, sans base64.
+                    if let Some(path) = &tee {
+                        let written = if started {
+                            append_existing(path, &chunk)
+                        } else {
+                            append_capped(path, &chunk).map(|()| true)
+                        };
+                        match written {
+                            Ok(true) => started = true,
+                            Ok(false) => tee = None,
+                            Err(e) => eprintln!("journal agent: {e}"),
+                        }
                     }
                 }
-            }
-            if done.load(Ordering::SeqCst) && buffer.lock().unwrap().is_empty() {
-                break;
+                if done.load(Ordering::SeqCst) && buffer.lock().unwrap().is_empty() {
+                    break;
+                }
             }
         })
     };
