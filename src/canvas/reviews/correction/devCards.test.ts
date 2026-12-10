@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardStore } from "../../boardStore";
 import { ptySubmitConfirmed } from "../../terminal/submit";
 import { sessionForCard } from "../../terminal/ptyBridge";
 import {
+  DEV_TURN_TIMEOUT_MS,
   failedTasks,
   observeTurn,
   recordDevResults,
@@ -12,6 +13,7 @@ import {
   resultsFolder,
   trackDevCard,
   turnTimedOut,
+  watchDevCard,
   type TaskOutcome,
 } from "./devCards";
 
@@ -311,5 +313,82 @@ describe("reportLateCommits", () => {
       commitSha: "abc123",
     });
     expect(invoke).not.toHaveBeenCalledWith("report_late_commit", expect.objectContaining({ taskId: "tache-c2" }));
+  });
+});
+
+// Carte dev « en mission » avec son état et un store minimal qui applique les mises à jour.
+function devBoard(data: Record<string, unknown>) {
+  const state = {
+    workspaceId: "ws",
+    nodes: [{ id: "dev-card", data: { assignment: "en mission", ...data } }],
+    signals: {} as Record<string, unknown>,
+    updateCard: vi.fn((id: string, patch: Record<string, unknown>) => {
+      const node = state.nodes.find((n) => n.id === id);
+      if (node) node.data = { ...node.data, ...patch };
+    }),
+    removeCard: vi.fn(),
+  };
+  return { state, store: { getState: () => state } as unknown as BoardStore };
+}
+
+const libre = { assignment: "libre" };
+
+describe("watchDevCard", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  // status « error » court-circuite le suivi du tour : la fin du tour est immédiate.
+  it("libère la carte dev après un commit", async () => {
+    const board = devBoard({ status: "error", personId: "p-commit" });
+    readsOutcome({ kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123" });
+
+    watchDevCard(board.store, "ws", "rev-w1", "Dev 1", "dev-card", ["tache-c1"], 0);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    await vi.waitFor(() => expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre));
+    expect(board.state.updateCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("libère la carte dev après un échec, une fois la relance épuisée", async () => {
+    const board = devBoard({ status: "error", personId: "p-fail" });
+    readsOutcome({ kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "échec", commitSha: null });
+
+    watchDevCard(board.store, "ws", "rev-w2", "Dev 1", "dev-card", ["tache-c1"], 0);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    await vi.waitFor(() => expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre));
+    expect(board.state.updateCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("garde la carte dev en mission tant que le délai n'est pas atteint, puis la libère au délai", async () => {
+    const board = devBoard({ personId: "p-timeout" });
+    readsOutcome({ kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123" });
+
+    watchDevCard(board.store, "ws", "rev-w3", "Dev 1", "dev-card", ["tache-c1"], 0);
+    await vi.advanceTimersByTimeAsync(DEV_TURN_TIMEOUT_MS - 2000);
+    expect(board.state.updateCard).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.waitFor(() => expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre));
+  });
+
+  it("libère la carte même si le journal ne peut pas être écrit", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const board = devBoard({ status: "error", personId: "p-log-fail" });
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "read_task_result") {
+        return { kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123" };
+      }
+      if (cmd === "agent_log_path") return "C:\\logs\\p-log-fail.log";
+      if (cmd === "append_agent_log") throw new Error("disque plein");
+      return null;
+    });
+
+    watchDevCard(board.store, "ws", "rev-w4", "Dev 1", "dev-card", ["tache-c1"], 0);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    await vi.waitFor(() => expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre));
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    warn.mockRestore();
   });
 });

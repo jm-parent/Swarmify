@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { freeCard } from "../../agentLog";
 import type { BoardStore, CardSignal } from "../../boardStore";
 import { sessionForCard } from "../../terminal/ptyBridge";
 import { ptySubmitConfirmed } from "../../terminal/submit";
@@ -190,6 +191,7 @@ export function watchDevCard(
     }
     if (!untrackDevCard(workspaceId, reviewId, cardId)) return;
     const failed = await recordDevResults(workspaceId, reviewId, agent, taskIds);
+    freeCard(store, cardId, failed.length === 0 ? "commit" : "échec");
     if (timedOut && failed.length > 0) {
       watchDevTurn(store, cardId, () => reportLateCommits(workspaceId, reviewId, failed));
     }
