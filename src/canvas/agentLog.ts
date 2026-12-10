@@ -4,9 +4,23 @@ import type { BoardNode } from "./types";
 
 // Une résolution de agent_log_path par personne ; un échec retire l'entrée, il sera réessayé.
 const logPaths = new Map<string, Promise<string>>();
+// Personnes retirées : leurs lignes ne recréent plus le journal, jusqu'à reviveRetiredLog.
+const retiredLogs = new Set<string>();
+// Une file par personne : une suppression en vol n'efface pas les lignes écrites après elle.
+// Chaque maillon finit par un catch, donc une erreur ne casse pas la suite de la file.
+const logQueues = new Map<string, Promise<unknown>>();
+
+function logKey(workspaceId: string, personId: string): string {
+  return `${workspaceId}/${personId}`;
+}
+
+function enqueueLog(key: string, task: () => Promise<unknown>, failure: string): void {
+  const previous = logQueues.get(key) ?? Promise.resolve();
+  logQueues.set(key, previous.then(task).catch((err: unknown) => console.warn(failure, err)));
+}
 
 export function agentLogPath(workspaceId: string, personId: string): Promise<string> {
-  const key = `${workspaceId}/${personId}`;
+  const key = logKey(workspaceId, personId);
   let path = logPaths.get(key);
   if (!path) {
     path = invoke<string>("agent_log_path", { workspaceId, personId }).catch((err: unknown) => {
@@ -20,17 +34,31 @@ export function agentLogPath(workspaceId: string, personId: string): Promise<str
 
 // Fire-and-forget : un échec d'écriture reste dans la console et ne remonte jamais au dispatch.
 export function logAgentLine(workspaceId: string, personId: string, line: string): void {
+  const key = logKey(workspaceId, personId);
+  if (retiredLogs.has(key)) return;
   const text = `[${new Date().toISOString()}] ${line}\n`;
-  agentLogPath(workspaceId, personId)
-    .then((path) => invoke("append_agent_log", { path, text }))
-    .catch((err: unknown) => console.warn(`Journal de ${personId} : écriture impossible.`, err));
+  enqueueLog(
+    key,
+    () => agentLogPath(workspaceId, personId).then((path) => invoke("append_agent_log", { path, text })),
+    `Journal de ${personId} : écriture impossible.`,
+  );
 }
 
 // Fire-and-forget comme logAgentLine : un journal qui ne s'efface pas ne bloque jamais le retrait de la carte.
+// La clé est marquée avant la suppression, pour qu'aucune ligne suivante ne recrée le fichier.
 export function forgetPersonLog(workspaceId: string, personId: string): void {
-  agentLogPath(workspaceId, personId)
-    .then((path) => invoke("delete_agent_log", { path }))
-    .catch((err: unknown) => console.warn(`Journal de ${personId} : suppression impossible.`, err));
+  const key = logKey(workspaceId, personId);
+  retiredLogs.add(key);
+  enqueueLog(
+    key,
+    () => agentLogPath(workspaceId, personId).then((path) => invoke("delete_agent_log", { path })),
+    `Journal de ${personId} : suppression impossible.`,
+  );
+}
+
+// Appelé quand une personne est (re)créée : ses lignes sont à nouveau journalisées. Aucun appel au disque.
+export function reviveRetiredLog(workspaceId: string, personId: string): void {
+  retiredLogs.delete(logKey(workspaceId, personId));
 }
 
 // Passe une carte « en mission » à « libre » et journalise la transition. Sans effet sinon : une mission ne se libère qu'une fois.

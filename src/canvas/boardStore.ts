@@ -7,7 +7,7 @@ import { layoutWorkspace } from "./groups/workspaceLayout";
 import { markFreshGroup } from "./animations/groupMotion";
 import { followReportCards, isRetiredReportNode, restackMeasuredReports } from "./reports/reportOps";
 import { makePersonId, pickAgentName } from "./agentNames";
-import { forgetPersonLog } from "./agentLog";
+import { forgetPersonLog, reviveRetiredLog } from "./agentLog";
 import type { AgentPreset } from "./terminal/launch";
 import type { BoardNode, CardType, GithubKind, GithubRepo, GithubStateFilter, GroupRole, GroupTeamType, ImageAsset } from "./types";
 
@@ -24,7 +24,12 @@ function sameLayout(a: BoardNode, b: BoardNode): boolean {
   );
 }
 
-export function createCard(type: CardType, position: XYPosition, takenAgents: readonly BoardNode[] = []): BoardNode {
+export function createCard(
+  type: CardType,
+  position: XYPosition,
+  takenAgents: readonly BoardNode[] = [],
+  workspaceId?: string,
+): BoardNode {
   const base = { id: crypto.randomUUID(), type, position, selected: false };
   if (type === "note") {
     return {
@@ -41,6 +46,8 @@ export function createCard(type: CardType, position: XYPosition, takenAgents: re
     const takenPersonIds = agents.map((n) => n.data.personId ?? makePersonId(n.data.title));
     const displayName = pickAgentName(takenTitles);
     const personId = makePersonId(displayName, takenPersonIds);
+    // Une personne re-créée sous un identifiant retiré doit pouvoir de nouveau journaliser.
+    if (workspaceId) reviveRetiredLog(workspaceId, personId);
     return {
       ...base,
       width: 560,
@@ -213,7 +220,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
 
     addCard: (type, position) => {
       get().checkpoint();
-      const card = createCard(type, position, get().nodes);
+      const card = createCard(type, position, get().nodes, get().workspaceId);
       set((s) => ({
         nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), { ...card, selected: true }],
       }));
@@ -413,7 +420,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       markFreshGroup(created.id);
       let nodes = created.nodes;
       for (const preset of presets) {
-        const card = createCard("agent", position, nodes);
+        const card = createCard("agent", position, nodes, get().workspaceId);
         const agent: BoardNode = {
           ...card,
           selected: false,
@@ -487,7 +494,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       let nodes: BoardNode[] = get().nodes.map((n) => ({ ...n, selected: false }));
       const ids: string[] = [];
       for (const preset of presets) {
-        const card = createCard("agent", group.position, nodes);
+        const card = createCard("agent", group.position, nodes, get().workspaceId);
         const agent: BoardNode = {
           ...card,
           selected: false,
@@ -505,7 +512,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       const group = get().nodes.find((n) => n.id === groupId);
       if (!group) return "";
       get().checkpoint();
-      const card = createCard("agent", group.position, get().nodes);
+      const card = createCard("agent", group.position, get().nodes, get().workspaceId);
       const added = [...get().nodes.map((n) => ({ ...n, selected: false })), { ...card, selected: true }];
       set({ nodes: groupOps.arrangeGroup(groupOps.addAgentToGroup(added, card.id, groupId), groupId) });
       return card.id;

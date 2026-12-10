@@ -1,5 +1,5 @@
 import type { XYPosition } from "@xyflow/react";
-import { logAgentLine } from "../canvas/agentLog";
+import { logAgentLine, reviveRetiredLog } from "../canvas/agentLog";
 import { makePersonId } from "../canvas/agentNames";
 import type { BoardStore } from "../canvas/boardStore";
 import { DEFAULT_GROUP_NAME, DEFAULT_GROUP_SIZE, GROUP_ROLES, listGroups } from "../canvas/groups/groupOps";
@@ -445,6 +445,7 @@ register<AddReviewerArgs, ChatContext>({
         startCommand,
         pendingLaunch: true,
       });
+      reviveRetiredLog(ctx.store.getState().workspaceId, reviewer);
       logAgentLine(ctx.store.getState().workspaceId, reviewer, `→ en mission (réaffecté, review ${reviewId})`);
       return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} réaffecté.`, cardId: free.id };
     }
@@ -461,6 +462,7 @@ register<AddReviewerArgs, ChatContext>({
       startCommand,
     });
     ctx.store.getState().addAgentToGroup(id, groupId);
+    reviveRetiredLog(ctx.store.getState().workspaceId, reviewer);
     logAgentLine(ctx.store.getState().workspaceId, reviewer, `→ en mission (créé, review ${reviewId})`);
     return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} créé.`, cardId: id };
   },
@@ -599,6 +601,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
     ctx.store.getState().addAgentToGroup(id, groupId);
     // Après la nouvelle carte : son personId reste présent, donc le journal de la personne n'est pas effacé.
     for (const node of previous) ctx.store.getState().removeCard(node.id);
+    reviveRetiredLog(ctx.store.getState().workspaceId, name);
     logAgentLine(ctx.store.getState().workspaceId, name, `→ en mission (créé, correction ${role})`);
     return { name: "add_correction_agent", status: "done", message: `Agent ${name} créé.`, cardId: id };
   },

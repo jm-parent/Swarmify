@@ -5,6 +5,7 @@ import "../../../chat/commands";
 import type { ChatContext } from "../../../chat/commands";
 import { forgetChat, setChatContext } from "../../../chat/chatRegistry";
 import { createBoardStore } from "../../boardStore";
+import { reviveRetiredLog } from "../../agentLog";
 import type { BoardNode } from "../../types";
 import { startCorrectionDispatch } from "./correctionDispatch";
 import { CORRECTION_DISPATCH_EVENT, type CorrectionRecord, type DispatchPlan } from "./types";
@@ -51,6 +52,11 @@ function reports() {
 }
 
 function context(nodes: BoardNode[] = []): ChatContext {
+  // Les personnes seedées sont (re)créées : leur journal est à nouveau actif, comme après createCard.
+  for (const node of nodes) {
+    const personId = (node.data as { personId?: string }).personId;
+    if (personId) reviveRetiredLog("ws-correction", personId);
+  }
   const store = createBoardStore("ws-correction", "C:\\projet", nodes);
   return {
     store,

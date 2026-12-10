@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { agentLogPath, logAgentLine } from "./agentLog";
+import { agentLogPath, forgetPersonLog, logAgentLine, reviveRetiredLog } from "./agentLog";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => "C:\\data\\workspaces\\ws\\logs\\leo.log"),
@@ -56,5 +56,58 @@ describe("logAgentLine", () => {
 
     await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
     warn.mockRestore();
+  });
+});
+
+describe("journal d'une personne retirée", () => {
+  const logPath = (workspaceId: string) => `C:\\data\\workspaces\\${workspaceId}\\logs\\leo.log`;
+
+  it("ne recrée pas le journal pour une ligne journalisée après le retrait", async () => {
+    vi.mocked(invoke).mockImplementation(async (command: string) =>
+      command === "agent_log_path" ? logPath("ws-retire") : undefined,
+    );
+    forgetPersonLog("ws-retire", "leo");
+    logAgentLine("ws-retire", "leo", "→ libre (commit)");
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke).toHaveBeenCalledWith("delete_agent_log", { path: logPath("ws-retire") });
+    expect(invoke).not.toHaveBeenCalledWith("append_agent_log", expect.anything());
+  });
+
+  it("journalise à nouveau après reviveRetiredLog", async () => {
+    vi.mocked(invoke).mockImplementation(async (command: string) =>
+      command === "agent_log_path" ? logPath("ws-revive") : undefined,
+    );
+    forgetPersonLog("ws-revive", "leo");
+    reviveRetiredLog("ws-revive", "leo");
+    logAgentLine("ws-revive", "leo", "→ en mission (dispatch)");
+
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("append_agent_log", {
+        path: logPath("ws-revive"),
+        text: expect.stringContaining("→ en mission (dispatch)"),
+      }),
+    );
+  });
+
+  it("attend la suppression en vol avant d'écrire dans le nouveau journal", async () => {
+    let finishDelete: () => void = () => {};
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === "agent_log_path") return logPath("ws-order");
+      if (command === "delete_agent_log") await new Promise<void>((resolve) => (finishDelete = () => resolve()));
+      return undefined;
+    });
+    forgetPersonLog("ws-order", "leo");
+    reviveRetiredLog("ws-order", "leo");
+    logAgentLine("ws-order", "leo", "→ libre (commit)");
+
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("delete_agent_log", { path: logPath("ws-order") }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke).not.toHaveBeenCalledWith("append_agent_log", expect.anything());
+
+    finishDelete();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("append_agent_log", expect.anything()));
+    const commands = vi.mocked(invoke).mock.calls.map(([command]) => command);
+    expect(commands.indexOf("delete_agent_log")).toBeLessThan(commands.indexOf("append_agent_log"));
   });
 });
