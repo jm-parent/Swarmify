@@ -351,6 +351,13 @@ function checkBriefPath(briefPath: string, reviewId: string, reviewer: string) {
   }
 }
 
+// Consigne de statut (FR-017), dérivée du brief comme findingsPath. Sans brief dans briefs/, pas de consigne plutôt qu'un chemin inventé.
+function statusNote(brief: string, personId: string): string {
+  if (!/briefs[\\/][^\\/]+$/.test(brief)) return "";
+  const statusPath = brief.replace(/briefs([\\/])[^\\/]+$/, `status$1${personId}.md`);
+  return ` Tiens à jour "${statusPath}" : ce fichier ne contient qu'une seule ligne, l'état courant suivi de l'heure de la dernière mise à jour (par exemple en cours, lecture du diff, 14:32). Réécris-le entièrement à chaque étape importante, en remplaçant son contenu. Crée le dossier status/ s'il n'existe pas.`;
+}
+
 // Plafond FR-011 : relecteurs en mission dans une même revue (aligné sur MAX_REVIEWERS de planValidation.ts).
 const MAX_REVIEWERS_IN_MISSION = 4;
 
@@ -398,7 +405,7 @@ register<AddReviewerArgs, ChatContext>({
   run: ({ reviewer, title, cli, reviewId, groupId, briefPath, reviewFolder }, ctx) => {
     // Le brief est validé (checkBriefPath) : il finit par briefs/<reviewer>.md, le constat va dans findings/ du même dossier.
     const findingsPath = briefPath.replace(/briefs([\\/])[^\\/]+$/, `findings$1${reviewer}.md`);
-    const startCommand = `Lis le brief de review puis applique-le : "${briefPath}". Ton constat final va dans "${findingsPath}" (# titre, ## critique/majeur/mineur/suggestion, - entrée, chemin:ligne facultatif), puis termine ton tour.`;
+    const startCommand = `Lis le brief de review puis applique-le : "${briefPath}". Ton constat final va dans "${findingsPath}" (# titre, ## critique/majeur/mineur/suggestion, - entrée, chemin:ligne facultatif), puis termine ton tour.${statusNote(briefPath, reviewer)}`;
     const { nodes } = ctx.store.getState();
     assertReviewerSlot(nodes, reviewId, reviewer);
     // Un relecteur libre de la même équipe est réaffecté avant tout recrutement (FR-006, FR-007) : sa session est conservée.
@@ -475,7 +482,7 @@ const HEAD_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 // Si une tâche demande un choix humain, il dépose une décision à la place (cf. TASK_DECISION_STATE).
 function devStartCommand(name: string, brief: string, tasks: string, workdir: string, headRef: string): string {
   const results = resultsFolder(brief);
-  return `Tu es l'agent dev de la correction. Lis le brief puis applique-le : "${brief}". Tes tâches : ${tasks}. Ton worktree de correction est "${workdir}", partagé avec les autres devs : c'est le seul endroit où tu édites, et tu ne dois jamais écrire dans le dossier worktree de la revue (checkout des relecteurs, en lecture seule). Ne modifie que les fichiers de tes tâches. Préfixe toutes tes commandes shell par "rtk proxy" (par exemple "rtk proxy git add ...", "rtk proxy git commit ...", "rtk proxy npm test") : sans ce préfixe, le hook RTK refuse la commande faute de pouvoir demander confirmation. Avant toute édition, vérifie qu'aucune décision n'est requise : si une tâche suppose un choix que le brief ne tranche pas (par exemple une décision d'architecture), n'édite aucun fichier, ne committe pas : écris dans le dossier "${results}" un fichier <id de la tâche>.json contenant taskId, agent (${name}), state "décision" et decision { question, explication, options }, où options est une liste d'au moins deux { id, libelle } aux identifiants distincts, puis termine ton tour. Sinon, implémente la correction avec les skills ponytail et superpowers, pour l'implémentation comme pour les tests. Lance les tests qui couvrent tes fichiers : s'ils échouent, ne committe pas et écris un résultat en échec (motif : les tests en échec). Sinon, fais un seul commit dont le sujet commence par [dev: ${name}] , puis pousse-le sur la branche de la PR avec "rtk proxy git push origin HEAD:refs/heads/${headRef}". Si le push échoue, n'écris aucun résultat « terminée » : écris un résultat en échec avec le motif du push. Ensuite, pour chaque tâche, crée le dossier "${results}" si besoin et écris dedans un fichier <id de la tâche>.json contenant les champs taskId (l'id de la tâche), agent (${name}), state (terminée ou échec), commitSha (le SHA complet de ce commit, ou null si la tâche a échoué) et motif (si la tâche a échoué : la raison précise, par exemple le fichier ou la commande refusés et la règle concernée ; null sinon) et reponse (si la tâche est terminée : une à trois phrases en français décrivant le correctif apporté, qui seront publiées en réponse au commentaire du relecteur ; null sinon). Tu ne publies rien sur GitHub : c'est le système qui le fait à partir de reponse. Ne laisse rien non commité ni non poussé, puis termine ton tour.`;
+  return `Tu es l'agent dev de la correction. Lis le brief puis applique-le : "${brief}". Tes tâches : ${tasks}. Ton worktree de correction est "${workdir}", partagé avec les autres devs : c'est le seul endroit où tu édites, et tu ne dois jamais écrire dans le dossier worktree de la revue (checkout des relecteurs, en lecture seule). Ne modifie que les fichiers de tes tâches. Préfixe toutes tes commandes shell par "rtk proxy" (par exemple "rtk proxy git add ...", "rtk proxy git commit ...", "rtk proxy npm test") : sans ce préfixe, le hook RTK refuse la commande faute de pouvoir demander confirmation.${statusNote(brief, name)} Avant toute édition, vérifie qu'aucune décision n'est requise : si une tâche suppose un choix que le brief ne tranche pas (par exemple une décision d'architecture), n'édite aucun fichier, ne committe pas : écris dans le dossier "${results}" un fichier <id de la tâche>.json contenant taskId, agent (${name}), state "décision" et decision { question, explication, options }, où options est une liste d'au moins deux { id, libelle } aux identifiants distincts, puis termine ton tour. Sinon, implémente la correction avec les skills ponytail et superpowers, pour l'implémentation comme pour les tests. Lance les tests qui couvrent tes fichiers : s'ils échouent, ne committe pas et écris un résultat en échec (motif : les tests en échec). Sinon, fais un seul commit dont le sujet commence par [dev: ${name}] , puis pousse-le sur la branche de la PR avec "rtk proxy git push origin HEAD:refs/heads/${headRef}". Si le push échoue, n'écris aucun résultat « terminée » : écris un résultat en échec avec le motif du push. Ensuite, pour chaque tâche, crée le dossier "${results}" si besoin et écris dedans un fichier <id de la tâche>.json contenant les champs taskId (l'id de la tâche), agent (${name}), state (terminée ou échec), commitSha (le SHA complet de ce commit, ou null si la tâche a échoué) et motif (si la tâche a échoué : la raison précise, par exemple le fichier ou la commande refusés et la règle concernée ; null sinon) et reponse (si la tâche est terminée : une à trois phrases en français décrivant le correctif apporté, qui seront publiées en réponse au commentaire du relecteur ; null sinon). Tu ne publies rien sur GitHub : c'est le système qui le fait à partir de reponse. Ne laisse rien non commité ni non poussé, puis termine ton tour.`;
 }
 
 // Commande interne du dispatch de correction : brief, nom et worktree sont validés comme dans checkBriefPath.
@@ -542,7 +549,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
     );
     const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir, headRef) } : null;
     if (role === "dev" && !dev) throw new Error("Un agent dev a besoin de son worktree, de ses tâches et de la branche de la PR.");
-    const startCommand = dev?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".`;
+    const startCommand = dev?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".${statusNote(brief, name)}`;
     // Un agent libre du même rôle est réaffecté (même carte, même session) : un agent en mission n'est jamais relancé.
     const free = previous.find((n) => n.data.assignment === "libre");
     if (free) {

@@ -232,6 +232,23 @@ describe("startReviewDispatch : plan valide", () => {
     expect(first).toContain("acme/app#42");
   });
 
+  it("la demande de plan indique le fichier de statut de l'orchestrateur (personId)", async () => {
+    const orchestrator = (reviewId: string) =>
+      [
+        {
+          id: ORCH_CARD,
+          type: "agent",
+          position: { x: 0, y: 0 },
+          data: { title: "Orchestrateur", personId: "orchestrateur", orchestrator: { reviewId, reviewFolder: reviewFolder(reviewId), assignedAt: 0 } },
+        },
+      ] as unknown as BoardNode[];
+    const { reviewId } = setup([], orchestrator);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+
+    expect(sent()[0]).toContain(`${reviewFolder(reviewId)}\\status\\orchestrateur.md`);
+  });
+
   it("la demande de plan donne tout le pool de prénoms et la règle de personId", async () => {
     const { reviewId } = setup();
 

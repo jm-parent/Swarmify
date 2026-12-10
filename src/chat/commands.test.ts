@@ -264,6 +264,13 @@ describe("commande add_reviewer, chemin du brief", () => {
     const args = { reviewer, title: "Alice", cli: "copilot", brief: "b", reviewId: "r1", groupId: "g1", briefPath };
     expect(() => add.resolve!(args, ctx)).toThrow("Chemin de brief invalide");
   });
+
+  it("indique le fichier de statut du reviewer, frère de briefs/", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Revue")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    const { cardId } = add.run(reviewerArgs({ reviewer: "sec", briefPath: "C:/projet/reviews/r1/briefs/sec.md" }), ctx);
+    expect(store.getState().nodes.find((n) => n.id === cardId)?.data.startCommand).toContain('"C:/projet/reviews/r1/status/sec.md"');
+  });
 });
 
 describe("commande add_correction_agent, brief du dev", () => {
@@ -277,6 +284,19 @@ describe("commande add_correction_agent, brief du dev", () => {
     expect(startCommand).toContain("[dev: dev1]");
     expect(startCommand).toContain("rtk proxy git push origin HEAD:refs/heads/feat/x");
     expect(startCommand).toContain("partagé avec les autres devs");
+    expect(startCommand).toContain('"C:/rev/status/dev1.md"');
+  });
+
+  it("indique le fichier de statut de l'architecte, sans consigne quand le brief n'est pas dans briefs/", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+    const archi = { name: "architecte", role: "architecte", brief: "C:/rev/briefs/architecte.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" };
+    const { cardId } = add.run(archi, ctx);
+    const startCommand = store.getState().nodes.find((n) => n.id === cardId)?.data.startCommand as string;
+    expect(startCommand).toContain('"C:/rev/status/architecte.md"');
+
+    const { cardId: hors } = add.run({ ...archi, name: "archi2", brief: "C:/rev/Archi2.md" }, ctx);
+    expect(store.getState().nodes.find((n) => n.id === hors)?.data.startCommand).not.toContain("status/");
   });
 
   it("refuse un dev sans branche de PR, cible du push", () => {

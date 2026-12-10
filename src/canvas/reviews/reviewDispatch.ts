@@ -3,7 +3,7 @@ import { getChatContext } from "../../chat/chatRegistry";
 import { planLot, runLot, type LotAction } from "../../chat/executor";
 import { useWorkspaceStore } from "../../workspaces/workspaceStore";
 import { freeCard, restoreFreeCards, snapshotFreeCards, takeCard } from "../agentLog";
-import { AGENT_NAMES } from "../agentNames";
+import { AGENT_NAMES, makePersonId } from "../agentNames";
 import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
 import { toReportContent, type RawReport, type ReviewRecord } from "../persistence";
@@ -64,6 +64,8 @@ interface Dispatch {
   control?: ControlTarget;
   retryDelayMs: number;
   orchestratorCardId: string;
+  // personId de l'orchestrateur, pour son fichier de statut. Absent si la carte n'est pas sur le board.
+  orchestratorPersonId?: string;
   groupId: string;
   prRef: ReviewData["prRef"];
   folder: string;
@@ -96,6 +98,9 @@ function planRequest(d: Dispatch, free: FreeReviewer[]): string {
   const controlFils = d.control
     ? [`${d.folder}${d.sep}fils-a-verifier.json liste les fils à vérifier (constatId, path, line, reponse). Chaque brief doit demander au reviewer de vérifier, dans le worktree, si la correction de chaque constatId est présente, et de le consigner dans son findings.`]
     : [];
+  const statusFile = d.orchestratorPersonId
+    ? [`Tiens à jour "${d.folder}${d.sep}status${d.sep}${d.orchestratorPersonId}.md" : ce fichier ne contient qu'une seule ligne, l'état courant suivi de l'heure de la dernière mise à jour (par exemple en cours, lecture du diff, 14:32). Réécris-le entièrement à chaque étape importante, en remplaçant son contenu. Crée le dossier status/ s'il n'existe pas.`]
+    : [];
   const reuse = free.length > 0
     ? `Relecteurs libres de cette équipe : ${free.map((f) => `« ${f.displayName} » (personId « ${f.personId} »)`).join(", ")}. Réaffecte-les d'abord, même s'ils ont déjà relu la PR : pour chacun, "reviewer" est son personId et "title" son nom, tels qu'indiqués ici. Ne recrute un prénom de la liste ci-dessous que si cette liste est épuisée.`
     : "Aucun relecteur libre dans cette équipe : tous les reviewers sont recrutés avec un prénom de la liste ci-dessous.";
@@ -109,6 +114,7 @@ function planRequest(d: Dispatch, free: FreeReviewer[]): string {
     `Prénoms des reviewers : choisis pour chaque nouveau reviewer un prénom distinct dans cette liste : ${AGENT_NAMES.join(", ")}. "title" est ce prénom tel qu'il est écrit, accents compris (ex. "Théo"). "reviewer" est son personId : le prénom en minuscules, accents retirés, tout caractère non alphanumérique remplacé par "-" (ex. "Théo" donne "theo", "Léïla" donne "leila"). Dans tout ce prompt, <reviewer> désigne ce personId : les fichiers briefs/<reviewer>.md et findings/<reviewer>.md sont nommés par personId.`,
     `${reviewerShell} Ne demande aux briefs ni build ni test. Tu ne modifies ni le worktree ni les fichiers suivis.`,
     ...controlFils,
+    ...statusFile,
   ].join(" ");
 }
 
@@ -628,6 +634,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     });
     takeCard(store, orchestratorCardId, "revue de contrôle");
   }
+  const orchestratorNode = store.getState().nodes.find((n) => n.id === orchestratorCardId);
   const d: Dispatch = {
     workspaceId,
     store,
@@ -636,6 +643,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     control,
     retryDelayMs: control?.retryDelayMs ?? RETRY_DELAY_MS,
     orchestratorCardId,
+    orchestratorPersonId: orchestratorNode ? (orchestratorNode.data.personId ?? makePersonId(orchestratorNode.data.title)) : undefined,
     groupId: review.groupId,
     prRef: review.prRef,
     folder,
