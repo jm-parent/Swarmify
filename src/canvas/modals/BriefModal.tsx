@@ -3,25 +3,7 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 
 import type { CardData } from "../types";
-
-const FOCUSABLE =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-// Même piège que ConfirmDialog : la modale ne l'exporte pas, on le reprend tel quel.
-function trapTab(e: KeyboardEvent, card: HTMLElement) {
-  const focusables = card.querySelectorAll<HTMLElement>(FOCUSABLE);
-  if (focusables.length === 0) return;
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-  const active = document.activeElement;
-  if (e.shiftKey && (active === first || !card.contains(active))) {
-    e.preventDefault();
-    last.focus();
-  } else if (!e.shiftKey && (active === last || !card.contains(active))) {
-    e.preventDefault();
-    first.focus();
-  }
-}
+import { trapTab } from "./trapTab";
 
 // Le brief n'est pas stocké sur la carte : il vit dans le dossier de la revue.
 // Sans dossier ni personId (orchestrateur de revue, dont le brief est un message), rien à lire.
