@@ -5,6 +5,7 @@ import { getChatContext, onChatContextSet } from "../../../chat/chatRegistry";
 import { planLot, runLot, type LotAction, type PlannedAction } from "../../../chat/executor";
 import type { ActionResult } from "../../../chat/registry";
 import type { BoardStore } from "../../boardStore";
+import { freeCard } from "../../agentLog";
 import { readCorrection } from "./correctionApi";
 import { reviewFolder } from "../reviewDispatch";
 import { devTasks, observeTurn, turnTimedOut, watchDevCard } from "./devCards";
@@ -81,7 +82,11 @@ async function dispatch(plan: DispatchPlan, ctx: ChatContext) {
     ctx.reorganize();
     report(plan, "started");
     const leadCardId = run.results[plan.agents.findIndex((agent) => agent.role === "orchestrateur")]?.cardId;
-    if (leadCardId) watchDevPlan(ctx.store, plan.workspaceId, plan.reviewId, leadCardId);
+    // L'orchestrateur et l'architecte du cycle sont libérés quand le plan dev de ce cycle est traité.
+    const cycleCardIds = plan.agents.flatMap((agent, i) =>
+      agent.role === "orchestrateur" || agent.role === "architecte" ? [run.results[i]?.cardId] : [],
+    );
+    if (leadCardId) watchDevPlan(ctx.store, plan.workspaceId, plan.reviewId, leadCardId, cycleCardIds.filter((id): id is string => Boolean(id)));
   });
 }
 
@@ -90,11 +95,12 @@ const DEV_PLAN_POLL_MS = 2000;
 const planWatchers = new Map<string, symbol>();
 
 // Après le lancement de l'orchestrateur : dispatch dev dès que `plan-dev.json` est prêt ; sinon alerte si son tour finit sans plan.
-function watchDevPlan(store: BoardStore, workspaceId: string, reviewId: string, leadCardId: string) {
+function watchDevPlan(store: BoardStore, workspaceId: string, reviewId: string, leadCardId: string, cycleCardIds: string[]) {
   const key = `${workspaceId}/${reviewId}`;
   const token = Symbol(key);
   planWatchers.set(key, token);
   const isCurrent = () => planWatchers.get(key) === token;
+  const endCycle = () => cycleCardIds.forEach((cardId) => freeCard(store, cardId, "fin du cycle de correction"));
   const startedAt = Date.now();
   let runningAt: number | undefined;
   const check = async () => {
@@ -109,12 +115,14 @@ function watchDevPlan(store: BoardStore, workspaceId: string, reviewId: string, 
     if (ready) {
       planWatchers.delete(key);
       await invoke("dispatch_dev_plan", { workspaceId, reviewId }).catch((err) => console.error(`Dispatch dev échoué : ${err}`));
+      endCycle();
       return;
     }
     if (ended || turnTimedOut(startedAt, Date.now())) {
       planWatchers.delete(key);
       // Rust relit triage.json et plan-dev.json : s'ils sont invalides ou absents, il arrête la correction avec le motif réel.
       await invoke("dispatch_dev_plan", { workspaceId, reviewId }).catch((err) => console.error(`Dispatch dev refusé : ${err}`));
+      endCycle();
       return;
     }
     setTimeout(check, DEV_PLAN_POLL_MS);

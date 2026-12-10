@@ -216,6 +216,19 @@ describe("plan dev de l'orchestrateur", () => {
     expect(invoke).toHaveBeenCalledWith("dispatch_dev_plan", input);
   });
 
+  it("libère l'orchestrateur et l'architecte du cycle une fois le plan dev dispatché", async () => {
+    mockInvoke({ dev_plan_ready: true });
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: plan(ORCH, ARCHI) });
+    await vi.waitFor(() => expect(reports()).toHaveLength(1));
+    expect(agentCards(ctx).map((node) => node.data.assignment)).toEqual(["en mission", "en mission"]);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(agentCards(ctx).map((node) => node.data.assignment)).toEqual(["libre", "libre"]);
+  });
+
   it("délègue à Rust quand l'orchestrateur termine sans plan dev, pour qu'il rapporte la vraie cause", async () => {
     mockInvoke({ dev_plan_ready: false });
     const ctx = context();
