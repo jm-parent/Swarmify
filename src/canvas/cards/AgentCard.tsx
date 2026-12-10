@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import type { NodeProps } from "@xyflow/react";
-import { Compass, Crown, RotateCw, X } from "lucide-react";
+import { Compass, Crown, FileText, History, RotateCw, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -12,6 +13,9 @@ import { agentLogPath } from "../agentLog";
 import { awaitPtyQuiet, markPtyOutput, submitWhenReady } from "../terminal/submit";
 import { PROVIDERS, useCliStatus } from "../providers";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { RadialMenu, type RadialItem } from "../RadialMenu";
+import { BriefModal, briefPathOf } from "../modals/BriefModal";
+import { CliHistoryModal } from "../modals/CliHistoryModal";
 import { CardFrame } from "./CardFrame";
 
 // Un signal ne vaut que s'il est postérieur au dernier lancement de la carte (sinon il vient d'une session passée).
@@ -52,6 +56,8 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const provider = PROVIDERS.find((p) => p.id === config.preset);
   const cliStatus = useCliStatus();
   const [confirmClose, setConfirmClose] = useState(false);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const [modal, setModal] = useState<"brief" | "history" | null>(null);
 
   // Seuls les fournisseurs installés sont proposés ; « Shell seul » est toujours disponible.
   const presetOptions: { value: AgentPreset; label: string }[] = [
@@ -305,11 +311,28 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const onMission = data.assignment === "en mission";
   const statusLine = data.statusLine?.trim() || "Aucune ligne d'état pour l'instant";
 
+  const title = data.displayName ?? data.title;
+  // briefPathOf ne lit pas le reviewFolder de l'orchestrateur (rangé sous data.orchestrator) : son entrée de brief reste grisée.
+  const briefPath = briefPathOf(data);
+  const menuItems: RadialItem[] = [
+    { id: "brief", label: "Voir le brief", icon: FileText, onSelect: briefPath === undefined ? undefined : () => setModal("brief") },
+    { id: "history", label: "Voir l'historique CLI", icon: History, onSelect: data.personId ? () => setModal("history") : undefined },
+  ];
+
+  // Les modales et le menu sont des portails : leurs clics droits remontent l'arbre React jusqu'à la carte.
+  const onContextMenu = (e: MouseEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.target as Node)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setMenuAt({ x: e.clientX, y: e.clientY });
+  };
+
   return (
     <CardFrame
       id={id}
       data={data}
       selected={selected}
+      onContextMenu={onContextMenu}
       leading={
         <>
           {provider && <provider.Logo size={14} />}
@@ -325,7 +348,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           )}
         </>
       }
-      titleValue={data.displayName ?? data.title}
+      titleValue={title}
       onTitleChange={(value) => updateCard(id, { title: value, displayName: value })}
       showState
       tint={data.correction?.role === "dev" ? "dev" : undefined}
@@ -354,6 +377,17 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           onConfirm={() => removeCard(id)}
           onCancel={() => setConfirmClose(false)}
         />
+      )}
+      {menuAt &&
+        createPortal(
+          <RadialMenu x={menuAt.x} y={menuAt.y} items={menuItems} onClose={() => setMenuAt(null)} />,
+          document.body,
+        )}
+      {modal === "brief" && briefPath !== undefined && (
+        <BriefModal briefPath={briefPath} title={title} onClose={() => setModal(null)} />
+      )}
+      {modal === "history" && data.personId !== undefined && (
+        <CliHistoryModal workspaceId={workspaceId} personId={data.personId} title={title} onClose={() => setModal(null)} />
       )}
       {data.assignment && <p className="agent-assignment">Affectation : {data.assignment}</p>}
       {onMission && (

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, Fragment, type ReactNode } from "react";
+import { act, createElement, type MouseEventHandler, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { NodeProps } from "@xyflow/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -55,10 +55,26 @@ const frame = vi.hoisted(() => ({
   props: null as null | { titleValue?: string; onTitleChange?: (value: string) => void },
 }));
 vi.mock("./CardFrame", () => ({
-  CardFrame: (props: { children: ReactNode; leading?: ReactNode; titleValue?: string; onTitleChange?: (value: string) => void }) => {
+  CardFrame: (props: {
+    children: ReactNode;
+    leading?: ReactNode;
+    titleValue?: string;
+    onTitleChange?: (value: string) => void;
+    onContextMenu?: MouseEventHandler<HTMLDivElement>;
+  }) => {
     frame.props = props;
-    return createElement(Fragment, null, props.leading, createElement("span", { className: "card-title" }, props.titleValue), props.children);
+    return createElement(
+      "div",
+      { onContextMenu: props.onContextMenu },
+      props.leading,
+      createElement("span", { className: "card-title" }, props.titleValue),
+      props.children,
+    );
   },
+}));
+vi.mock("../modals/CliHistoryModal", () => ({
+  CliHistoryModal: (props: { personId: string; title: string }) =>
+    createElement("div", { "data-testid": "cli-history-modal" }, `${props.personId}:${props.title}`),
 }));
 
 describe("statusFromSignal", () => {
@@ -405,5 +421,44 @@ describe("AgentCard", () => {
     await act(async () => failStale(new Error("écriture refusée")));
 
     expect(container.querySelector(".agent-error")?.textContent).toBe("Error: spawn refusé");
+  });
+
+  // Ouvre le menu radial de la carte par un clic droit sur son cadre (premier enfant du conteneur).
+  function rightClickCard() {
+    act(() => {
+      container.firstElementChild?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }));
+    });
+  }
+
+  it("ouvre le menu radial au clic droit, avec le brief et l'historique CLI actifs si la carte a une revue et une personne", async () => {
+    await renderAgent({ personId: "lea-1", reviewFolder: "C:\\revues\\r1" });
+
+    rightClickCard();
+
+    const brief = document.body.querySelector('[aria-label="Voir le brief"]');
+    const history = document.body.querySelector('[aria-label="Voir l\'historique CLI"]');
+    expect(brief?.getAttribute("aria-disabled")).toBeNull();
+    expect(history?.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("grise le brief sans dossier de revue et l'historique sans personne", async () => {
+    await renderAgent({});
+
+    rightClickCard();
+
+    expect(document.body.querySelector('[aria-label="Voir le brief"]')?.getAttribute("aria-disabled")).toBe("true");
+    expect(document.body.querySelector('[aria-label="Voir l\'historique CLI"]')?.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("ouvre l'historique CLI depuis le menu radial et ferme le menu", async () => {
+    await renderAgent({ personId: "lea-1", displayName: "Léa", reviewFolder: "C:\\revues\\r1" });
+    rightClickCard();
+
+    act(() => {
+      (document.body.querySelector('[aria-label="Voir l\'historique CLI"]') as HTMLElement).click();
+    });
+
+    expect(document.body.querySelector('[data-testid="cli-history-modal"]')?.textContent).toBe("lea-1:Léa");
+    expect(document.body.querySelector('[aria-label="Voir le brief"]')).toBeNull();
   });
 });

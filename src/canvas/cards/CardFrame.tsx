@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, MouseEvent, ReactNode } from "react";
 import { NodeResizer } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
 import type { CardData } from "../types";
@@ -24,6 +24,7 @@ interface CardFrameProps {
   // Valeur et écriture du titre, quand le titre n'est pas data.title (cartes agent : prénom recruté).
   titleValue?: string;
   onTitleChange?: (value: string) => void;
+  onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
   children: ReactNode;
 }
 
@@ -40,6 +41,7 @@ export function CardFrame({
   tint,
   titleValue,
   onTitleChange,
+  onContextMenu,
   children,
 }: CardFrameProps) {
   const updateCard = useBoardStore((s) => s.updateCard);
@@ -61,6 +63,7 @@ export function CardFrame({
       data-tint={tint}
       data-group-role={groupRole}
       style={groupRole ? { "--card-role": `var(--role-${groupRole})` } as CSSProperties : undefined}
+      onContextMenu={onContextMenu}
     >
       {resizable && (
         <NodeResizer
