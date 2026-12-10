@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { freeCard } from "../../agentLog";
 import type { BoardStore, CardSignal } from "../../boardStore";
+import { stopCardStatus, watchCardStatus } from "../../statusFile";
 import { sessionForCard } from "../../terminal/ptyBridge";
 import { ptySubmitConfirmed } from "../../terminal/submit";
 import type { AlerteOption, CorrectionRecord, TacheState } from "./types";
@@ -57,7 +58,10 @@ function stopLiveDevCards(workspaceId: string, reviewId: string): void {
   const key = reviewKey(workspaceId, reviewId);
   const cards = liveCards.get(key);
   liveCards.delete(key);
-  cards?.forEach((store, cardId) => store.getState().removeCard(cardId));
+  cards?.forEach((store, cardId) => {
+    stopCardStatus(cardId);
+    store.getState().removeCard(cardId);
+  });
 }
 
 // Tâches d'un dev encore en attente de lancement, dans l'ordre du record.
@@ -180,6 +184,7 @@ export function watchDevCard(
   retryDelayMs: number = DEV_RETRY_DELAY_MS,
 ): void {
   trackDevCard(workspaceId, reviewId, cardId, store);
+  watchCardStatus(store, cardId);
   const onTurnEnd = async (timedOut: boolean, relaunchedAt?: number): Promise<void> => {
     if (!isTracked(workspaceId, reviewId, cardId)) return;
     if (!timedOut && relaunchedAt === undefined) {
@@ -190,6 +195,7 @@ export function watchDevCard(
       }
     }
     if (!untrackDevCard(workspaceId, reviewId, cardId)) return;
+    stopCardStatus(cardId);
     const failed = await recordDevResults(workspaceId, reviewId, agent, taskIds);
     freeCard(store, cardId, failed.length === 0 ? "commit" : "échec");
     if (timedOut && failed.length > 0) {

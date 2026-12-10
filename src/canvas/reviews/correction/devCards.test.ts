@@ -391,4 +391,18 @@ describe("watchDevCard", () => {
     await vi.waitFor(() => expect(warn).toHaveBeenCalled());
     warn.mockRestore();
   });
+
+  it("reporte la dernière ligne de status/<personId>.md sur la carte dev en mission", async () => {
+    const statusPath = "C:\\ws\\reviews\\rev-s\\status\\p-status.md";
+    const board = devBoard({ personId: "p-status", reviewFolder: "C:\\ws\\reviews\\rev-s" });
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) =>
+      cmd === "read_agent_log" && (args as { path: string }).path === statusPath ? "début\nRelecture du correctif\n" : null,
+    );
+
+    watchDevCard(board.store, "ws", "rev-s", "Dev 1", "dev-card", ["tache-c1"], 0);
+
+    await vi.waitFor(() =>
+      expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", { statusLine: "Relecture du correctif" }),
+    );
+  });
 });
