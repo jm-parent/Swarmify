@@ -5,6 +5,7 @@ import "../../../chat/commands";
 import type { ChatContext } from "../../../chat/commands";
 import { forgetChat, setChatContext } from "../../../chat/chatRegistry";
 import { createBoardStore } from "../../boardStore";
+import type { BoardNode } from "../../types";
 import { startCorrectionDispatch } from "./correctionDispatch";
 import { CORRECTION_DISPATCH_EVENT, type CorrectionRecord, type DispatchPlan } from "./types";
 
@@ -49,8 +50,8 @@ function reports() {
   return vi.mocked(invoke).mock.calls.filter(([command]) => command === "report_correction_dispatch");
 }
 
-function context(): ChatContext {
-  const store = createBoardStore("ws-correction", "C:\\projet", []);
+function context(nodes: BoardNode[] = []): ChatContext {
+  const store = createBoardStore("ws-correction", "C:\\projet", nodes);
   return {
     store,
     screenCenter: () => ({ x: 0, y: 0 }),
@@ -241,5 +242,65 @@ describe("plan dev de l'orchestrateur", () => {
 
     expect(invoke).toHaveBeenCalledWith("dispatch_dev_plan", input);
     expect(invoke).not.toHaveBeenCalledWith("report_dev_dispatch_refusal", expect.anything());
+  });
+});
+
+describe("rollback d'un lot de correction : cartes réutilisées", () => {
+  const groupNode = (id: string, title: string) => ({ id, type: "group", position: { x: 0, y: 0 }, data: { title, role: "general" } }) as unknown as BoardNode;
+
+  // Carte libre d'une correction précédente, dans l'équipe de la review.
+  function freeCard(id: string, personId: string, role: "orchestrateur" | "dev", extra: Record<string, unknown> = {}): BoardNode {
+    return {
+      id,
+      type: "agent",
+      position: { x: 0, y: 0 },
+      parentId: "g1",
+      data: {
+        title: personId,
+        displayName: personId,
+        personId,
+        status: "idle",
+        collapsed: false,
+        assignment: "libre",
+        startCommand: "ancienne mission",
+        correction: { reviewId: "rev-1", role },
+        terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: `session-${id}` },
+        ...extra,
+      },
+    } as unknown as BoardNode;
+  }
+
+  const appendedLines = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === "append_agent_log").map(([, a]) => (a as { text: string }).text);
+
+  it("un lot de revue qui échoue remet l'orchestrateur réaffecté libre, sans lancement en attente", async () => {
+    const ctx = context([groupNode("g1", "Équipe Dev"), freeCard("a1", "orchestrateur", "orchestrateur")]);
+    setChatContext("ws-correction", ctx);
+    // L'orchestrateur est réaffecté sans création ; l'architecte demande une nouvelle carte, qui échoue.
+    ctx.store.setState({ addCard: () => { throw new Error("board plein"); } });
+
+    handler({ payload: plan(ORCH, ARCHI) });
+
+    await vi.waitFor(() => expect(reports()).toHaveLength(1));
+    expect(reports()[0][1]).toMatchObject({ outcome: "refused" });
+    const orch = ctx.store.getState().nodes.find((n) => n.id === "a1");
+    expect(orch?.data).toMatchObject({ assignment: "libre", startCommand: "ancienne mission", correction: { reviewId: "rev-1", role: "orchestrateur" } });
+    expect(orch?.data.pendingLaunch).toBeUndefined();
+    await vi.waitFor(() => expect(appendedLines()).toContainEqual(expect.stringContaining("→ libre (échec du lot)")));
+  });
+
+  it("un lot de dev qui échoue remet le dev réaffecté libre, avec son worktree d'avant", async () => {
+    mockInvoke({ read_correction: devRecord() });
+    const ctx = context([groupNode("g1", "Équipe Dev"), freeCard("a1", "dev-1", "dev", { workdir: "C:\\projet\\ancien-worktree" })]);
+    setChatContext("ws-correction", ctx);
+    ctx.store.setState({ addCard: () => { throw new Error("board plein"); } });
+
+    handler({ payload: { ...plan(DEV(1), DEV(2)), kind: "dev", worktree: "C:\\projet\\correction", headRefName: "feat/x" } });
+
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("report_dev_dispatch_refusal", expect.anything()));
+    const dev = ctx.store.getState().nodes.find((n) => n.id === "a1");
+    expect(dev?.data).toMatchObject({ assignment: "libre", startCommand: "ancienne mission", workdir: "C:\\projet\\ancien-worktree" });
+    expect(dev?.data.pendingLaunch).toBeUndefined();
+    expect(agentCards(ctx)).toHaveLength(1);
+    await vi.waitFor(() => expect(appendedLines()).toContainEqual(expect.stringContaining("→ libre (échec du lot)")));
   });
 });

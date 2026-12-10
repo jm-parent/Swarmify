@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BoardStore } from "./boardStore";
+import type { BoardNode } from "./types";
 
 // Une résolution de agent_log_path par personne ; un échec retire l'entrée, il sera réessayé.
 const logPaths = new Map<string, Promise<string>>();
@@ -39,4 +40,25 @@ export function takeCard(store: BoardStore, cardId: string, reason: string): voi
   if (!node || node.data.assignment === "en mission") return;
   store.getState().updateCard(cardId, { assignment: "en mission" });
   if (node.data.personId) logAgentLine(store.getState().workspaceId, node.data.personId, `→ en mission (${reason})`);
+}
+
+type CardData = BoardNode["data"];
+
+// Données des cartes libres avant un lot : un lot réaffecte ces cartes sans les créer.
+export function snapshotFreeCards(store: BoardStore): Map<string, CardData> {
+  const free = new Map<string, CardData>();
+  for (const node of store.getState().nodes) if (node.type === "agent" && node.data.assignment === "libre") free.set(node.id, node.data);
+  return free;
+}
+
+// Après l'échec d'un lot : chaque carte libre réaffectée par ce lot revient à son état d'avant (libre, sans lancement en attente).
+// Les clés ajoutées par la réaffectation sont effacées, pour qu'un doublon de reviewer ne reste pas attaché à la revue.
+export function restoreFreeCards(store: BoardStore, snapshot: ReadonlyMap<string, CardData>, reason: string): void {
+  for (const node of store.getState().nodes) {
+    const before = snapshot.get(node.id);
+    if (!before || node.data.assignment !== "en mission") continue;
+    const cleared = Object.fromEntries(Object.keys(node.data).map((key) => [key, undefined])) as Partial<CardData>;
+    store.getState().updateCard(node.id, { ...cleared, ...before });
+    if (node.data.personId) logAgentLine(store.getState().workspaceId, node.data.personId, `→ libre (${reason})`);
+  }
 }

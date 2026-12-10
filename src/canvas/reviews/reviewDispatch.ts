@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getChatContext } from "../../chat/chatRegistry";
 import { planLot, runLot, type LotAction } from "../../chat/executor";
 import { useWorkspaceStore } from "../../workspaces/workspaceStore";
-import { freeCard, takeCard } from "../agentLog";
+import { freeCard, restoreFreeCards, snapshotFreeCards, takeCard } from "../agentLog";
 import { AGENT_NAMES } from "../agentNames";
 import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
@@ -259,7 +259,7 @@ async function verdictOf(d: Dispatch, reviewer: Reviewer): Promise<Verdict> {
     const card = d.store.getState().nodes.find((n) => n.id === reviewer.cardId);
     if (card && card.data.status !== "error") d.store.getState().updateCard(card.id, { status: "error" });
   }
-  if (verdict.status !== "running") freeCard(d.store, reviewer.cardId, verdict.status === "error" ? "erreur" : "avis rendu");
+  if (verdict.status !== "running") freeCard(d.store, reviewer.cardId, verdict.status === "error" ? "erreur" : "finding remis");
   return verdict;
 }
 
@@ -567,10 +567,12 @@ async function handlePlan(d: Dispatch, raw: string) {
       return;
     }
     const before = new Set(d.store.getState().nodes.map((n) => n.id));
+    const freeBefore = snapshotFreeCards(d.store);
     const failed = runLot(planned.plan, ctx).find((r) => r.status !== "done");
     if (failed) {
       let cleanupError: string | null = null;
       try {
+        restoreFreeCards(d.store, freeBefore, "échec du lot");
         removeLotCards(d, before);
       } catch (cleanup) {
         cleanupError = errorMessage(cleanup);

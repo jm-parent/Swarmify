@@ -372,6 +372,41 @@ describe("startReviewDispatch : plan refusé ou déjà dispatché", () => {
     ]);
   });
 
+  it("un échec de lot remet un relecteur réaffecté libre, avec son état d'avant", async () => {
+    const free = {
+      id: "a1",
+      type: "agent",
+      position: { x: 0, y: 0 },
+      parentId: "group",
+      data: {
+        title: "Sec",
+        displayName: "Sec",
+        personId: "sec",
+        reviewer: "sec",
+        reviewId: "r0",
+        assignment: "libre",
+        startCommand: "ancienne mission",
+        status: "idle",
+        collapsed: false,
+        terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: "sess-sec" },
+      },
+    } as unknown as BoardNode;
+    const { reviewId, store } = setup([planOf(reviewer("sec"), reviewer("perf"))], () => [free]);
+    store.setState({ addAgentToGroup: () => { throw new Error("groupe verrouillé"); } });
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+
+    const card = store.getState().nodes.find((n) => n.id === "a1");
+    expect(card?.data).toMatchObject({ assignment: "libre", reviewId: "r0", startCommand: "ancienne mission", terminal: { sessionId: "sess-sec" } });
+    expect(card?.data.pendingLaunch).toBeUndefined();
+    expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(1);
+    expect(outcomes()).toEqual([expect.objectContaining({ state: "error", errorReason: "Plan refusé : groupe verrouillé" })]);
+    await vi.waitFor(() =>
+      expect(calls("append_agent_log").map(([, args]) => (args as { text: string }).text)).toContainEqual(expect.stringContaining("→ libre (échec du lot)")),
+    );
+  });
+
   it("un nettoyage qui échoue garde le motif du refus dans le message", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
     const addToGroup = store.getState().addAgentToGroup;
@@ -1063,7 +1098,7 @@ describe("startReviewDispatch : libération des cartes", () => {
     await poll(POLL_MS * 3);
 
     expect(agentCards(store, reviewId)[0].data.assignment).toBe("libre");
-    expect(libreLogs()).toEqual([expect.stringContaining("(avis rendu)")]);
+    expect(libreLogs()).toEqual([expect.stringContaining("(finding remis)")]);
   });
 
   it("un reviewer en erreur est libéré une seule fois, sans nouvelle libération aux sondages suivants", async () => {

@@ -5,7 +5,7 @@ import { getChatContext, onChatContextSet } from "../../../chat/chatRegistry";
 import { planLot, runLot, type LotAction, type PlannedAction } from "../../../chat/executor";
 import type { ActionResult } from "../../../chat/registry";
 import type { BoardStore } from "../../boardStore";
-import { freeCard } from "../../agentLog";
+import { freeCard, restoreFreeCards, snapshotFreeCards } from "../../agentLog";
 import { readCorrection } from "./correctionApi";
 import { reviewFolder } from "../reviewDispatch";
 import { devTasks, observeTurn, turnTimedOut, watchDevCard } from "./devCards";
@@ -204,12 +204,14 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
 
 type RunOutcome = { ok: true; results: ActionResult[] } | { ok: false; message: string };
 
-// Exécute le lot ; s'il échoue, retire les cartes créées pour lui.
+// Exécute le lot ; s'il échoue, remet les cartes libres réaffectées dans leur état d'avant et retire les cartes créées pour lui.
 function runCards(ctx: ChatContext, plan: PlannedAction<ChatContext>[]): RunOutcome {
   const before = new Set(ctx.store.getState().nodes.map((node) => node.id));
+  const freeBefore = snapshotFreeCards(ctx.store);
   const results = runLot(plan, ctx);
   const failed = results.find((result) => result.status !== "done");
   if (!failed) return { ok: true, results };
+  restoreFreeCards(ctx.store, freeBefore, "échec du lot");
   for (const node of ctx.store.getState().nodes) {
     if (!before.has(node.id) && node.type === "agent") ctx.store.getState().removeCard(node.id);
   }
