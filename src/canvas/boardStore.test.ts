@@ -733,6 +733,7 @@ describe("boardStore", () => {
     setState({ nodes: [group, { ...leo, parentId: "g1" }] });
     getState().deleteGroup("g1");
     await flush();
+    expect(getState().nodes.find((n) => n.id === leo.id)).toBeDefined();
     expect(getState().nodes.find((n) => n.id === leo.id)?.parentId).toBeUndefined();
     expect(invoke).not.toHaveBeenCalledWith("delete_agent_log", expect.anything());
   });
