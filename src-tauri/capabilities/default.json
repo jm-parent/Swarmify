@@ -79,6 +79,7 @@
     "allow-set-archive-dir",
     "allow-append-agent-log",
     "allow-read-agent-log",
-    "allow-delete-agent-log"
+    "allow-delete-agent-log",
+    "allow-agent-log-path"
   ]
 }

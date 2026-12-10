@@ -165,6 +165,32 @@ pub fn delete_agent_log(app: AppHandle, path: PathBuf) -> Result<(), String> {
     delete_file(&path)
 }
 
+// Ne crée ni le dossier ni le fichier : append_capped s'en charge à la première écriture.
+fn log_path_for(root: &Path, workspace_id: &str, person_id: &str) -> Result<PathBuf, String> {
+    workspaces::valid_id(workspace_id)?;
+    if !is_valid_id(person_id) {
+        return Err(format!("identifiant de personne invalide : « {person_id} »"));
+    }
+    let path = root
+        .join(workspace_id)
+        .join("logs")
+        .join(format!("{person_id}.log"));
+    check_log_path(root, &path)?;
+    Ok(path)
+}
+
+#[tauri::command]
+pub fn agent_log_path(
+    app: AppHandle,
+    workspace_id: String,
+    person_id: String,
+) -> Result<String, String> {
+    let path = log_path_for(&workspaces_root(&app)?, &workspace_id, &person_id)?;
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "chemin du journal non UTF-8".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,5 +280,16 @@ mod tests {
     #[test]
     fn delete_of_missing_file_succeeds() {
         assert!(delete_file(Path::new("absent-dir/absent.log")).is_ok());
+    }
+
+    #[test]
+    fn log_path_for_is_accepted_by_tee_check_and_rejects_bad_ids() {
+        let root = Path::new("/data/workspaces");
+        let path = log_path_for(root, WS, "leo-1").unwrap();
+        assert_eq!(path, root.join(WS).join("logs").join("leo-1.log"));
+        assert!(check_log_path(root, &path).is_ok());
+        assert!(log_path_for(root, "../../etc", "leo-1").is_err());
+        assert!(log_path_for(root, WS, "../leo").is_err());
+        assert!(log_path_for(root, WS, "Léo").is_err());
     }
 }

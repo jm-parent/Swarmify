@@ -73,6 +73,7 @@ fn main() {
             "append_agent_log",
             "read_agent_log",
             "delete_agent_log",
+            "agent_log_path",
         ])),
     )
     .expect("échec de la génération des permissions Tauri");

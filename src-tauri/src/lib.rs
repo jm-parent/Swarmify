@@ -48,6 +48,7 @@ pub fn run() {
             agent_log::append_agent_log,
             agent_log::read_agent_log,
             agent_log::delete_agent_log,
+            agent_log::agent_log_path,
             workspaces::list_workspaces,
             workspaces::create_workspace,
             workspaces::rename_workspace,
