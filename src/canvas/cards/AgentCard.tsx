@@ -8,6 +8,7 @@ import { useBoardApi, useBoardStore, type CardSignalState } from "../boardStore"
 import type { BoardNode, CardStatus } from "../types";
 import { buildLaunch, type AgentPreset, type TerminalConfig } from "../terminal/launch";
 import { onPtyExit, onPtyOutput, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../terminal/ptyBridge";
+import { agentLogPath } from "../agentLog";
 import { awaitPtyQuiet, markPtyOutput, submitWhenReady } from "../terminal/submit";
 import { PROVIDERS, useCliStatus } from "../providers";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -45,6 +46,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const launchedAt = useBoardStore((s) => s.launchedAt[id]);
   const boardApi = useBoardApi();
   const folder = useBoardStore((s) => s.folder);
+  const workspaceId = useBoardStore((s) => s.workspaceId);
   const config = data.terminal as TerminalConfig;
   // Logo du CLI en en-tête ; « Shell seul » n'a pas de logo.
   const provider = PROVIDERS.find((p) => p.id === config.preset);
@@ -133,7 +135,15 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       const spec = buildLaunch(cfg, resume, scope);
       // Avant ptySpawn : les signaux écrits après ce lancement ont at >= spawnedAt.
       updateCard(id, { spawnedAt: Date.now() });
-      await ptySpawn(session, spec, cwd, term.cols, term.rows, { SWARMIFY_CARD_ID: id });
+      // Journal de la personne (FR-009) : résolu à chaque lancement, sans rien stocker sur la carte. Son échec ne bloque pas le lancement.
+      const personId = node?.personId;
+      const logPath = personId
+        ? await agentLogPath(workspaceId, personId).catch((err: unknown) => {
+            console.warn(`Journal de ${personId} indisponible, lancement sans journal.`, err);
+            return undefined;
+          })
+        : undefined;
+      await ptySpawn(session, spec, cwd, term.cols, term.rows, { SWARMIFY_CARD_ID: id }, logPath);
       markCardLaunched(id);
       setRunning(true);
       updateCard(id, { status: "running" });

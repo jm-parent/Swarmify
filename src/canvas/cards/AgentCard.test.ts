@@ -5,6 +5,7 @@ import type { NodeProps } from "@xyflow/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardContext, createBoardStore } from "../boardStore";
 import { onPtyExit, ptySpawn } from "../terminal/ptyBridge";
+import { agentLogPath } from "../agentLog";
 import { submitWhenReady } from "../terminal/submit";
 import type { BoardNode } from "../types";
 import { AgentCard, statusFromSignal } from "./AgentCard";
@@ -40,6 +41,10 @@ vi.mock("../terminal/ptyBridge", () => ({
   sessionForCard: vi.fn(),
 }));
 vi.mock("../providers", () => ({ PROVIDERS: [], useCliStatus: () => null }));
+vi.mock("../agentLog", () => ({
+  agentLogPath: vi.fn(async () => "C:\\data\\workspaces\\ws\\logs\\lea-1.log"),
+  logAgentLine: vi.fn(),
+}));
 vi.mock("../terminal/submit", () => ({
   awaitPtyQuiet: vi.fn(async () => {}),
   markPtyOutput: vi.fn(),
@@ -176,6 +181,34 @@ describe("AgentCard", () => {
     });
     return store;
   }
+
+  it("passe le journal de la personne à ptySpawn", async () => {
+    const store = await renderAgent({ personId: "lea-1" });
+
+    await vi.waitFor(() => expect(vi.mocked(ptySpawn)).toHaveBeenCalledTimes(1));
+    expect(agentLogPath).toHaveBeenCalledWith(store.getState().workspaceId, "lea-1");
+    expect(vi.mocked(ptySpawn).mock.calls[0][6]).toBe("C:\\data\\workspaces\\ws\\logs\\lea-1.log");
+  });
+
+  it("ne demande pas de journal pour une carte sans personne", async () => {
+    await renderAgent({});
+
+    await vi.waitFor(() => expect(vi.mocked(ptySpawn)).toHaveBeenCalledTimes(1));
+    expect(agentLogPath).not.toHaveBeenCalled();
+    expect(vi.mocked(ptySpawn).mock.calls[0][6]).toBeUndefined();
+  });
+
+  it("lance la carte sans journal si sa résolution échoue", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(agentLogPath).mockRejectedValueOnce(new Error("workspace inconnu"));
+
+    await renderAgent({ personId: "lea-1" });
+
+    await vi.waitFor(() => expect(vi.mocked(ptySpawn)).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(ptySpawn).mock.calls[0][6]).toBeUndefined();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
 
   it("affiche le prénom recruté (displayName) plutôt que le titre", async () => {
     await renderAgent({ title: "Ancien", displayName: "Léa", personId: "lea-1" });

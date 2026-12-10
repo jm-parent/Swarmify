@@ -31,9 +31,12 @@ export function ptySpawn(
   cols: number,
   rows: number,
   env: Record<string, string> = {},
+  logPath?: string,
 ) {
   sessionByCard.set(cardIdOf(id), id);
-  return invoke<void>("pty_spawn", { id, file: spec.file, args: spec.args, cwd, cols, rows, env });
+  // La clé logPath n'part que si elle est définie : sans journal, l'appel reste celui d'avant.
+  const args = { id, file: spec.file, args: spec.args, cwd, cols, rows, env, ...(logPath ? { logPath } : {}) };
+  return invoke<void>("pty_spawn", args);
 }
 
 export function ptyWrite(id: string, data: string) {
