@@ -73,9 +73,11 @@ export interface CorrectionRecord {
   updatedAt: number;
 }
 
-// Clé stable d'une alerte. Un blocage de revue de contrôle est identifié par sa revue et son occurrence (le message n'entre pas dans la clé) ; une décision garde l'ancien format pour que les acquittements stockés restent valides.
+// Clé stable d'une alerte. Un blocage de revue de contrôle est identifié par sa revue et son occurrence (le message n'entre pas dans la clé) ; un blocage sans occurrence (absente ou null) et une décision gardent le format fondé sur le message, pour qu'un blocage distinct ne soit pas masqué par un acquittement antérieur.
 export function cleAlerte(alerte: Alerte, reviewId: string): string {
-  if (alerte.kind === "blocage") return `${reviewId}:blocage:${alerte.occurrence ?? ""}`;
+  if (alerte.kind === "blocage" && alerte.occurrence !== undefined && alerte.occurrence !== null) {
+    return `${reviewId}:blocage:${alerte.occurrence}`;
+  }
   return [alerte.kind, alerte.agent ?? "", alerte.id ?? "", alerte.message].join("\u001f");
 }
 

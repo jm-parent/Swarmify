@@ -284,6 +284,26 @@ describe("deriveSupervision, alertes de correction", () => {
     expect(result.entries).toEqual([]);
   });
 
+  it("garde en attente un blocage sans occurrence distinct de celui acquitté", () => {
+    const blocageA: Alerte = { kind: "blocage", message: "A" };
+    const blocageB: Alerte = { kind: "blocage", message: "B" };
+    const acquittee = { ...correction("rev-1", "arrêtée", [blocageA, blocageB]), alertesAcquittees: [cleAlerte(blocageA, "rev-1")] };
+
+    const result = deriveSupervision([], {}, undefined, true, [acquittee]);
+
+    expect(result.counts.waiting).toBe(1);
+    expect(result.entries).toHaveLength(1);
+  });
+
+  it("masque un blocage de contrôle acquitté par occurrence, mais réaffiche une nouvelle occurrence au même message", () => {
+    const blocage = (occurrence: string): Alerte => ({ kind: "blocage", message: "Revue bloquée", occurrence });
+    const acquittee = { ...correction("rev-1", "arrêtée", [blocage("o1")]), alertesAcquittees: [cleAlerte(blocage("o1"), "rev-1")] };
+    const nouvelle = { ...correction("rev-1", "arrêtée", [blocage("o2")]), alertesAcquittees: [cleAlerte(blocage("o1"), "rev-1")] };
+
+    expect(deriveSupervision([], {}, undefined, true, [acquittee]).counts.waiting).toBe(0);
+    expect(deriveSupervision([], {}, undefined, true, [nouvelle]).counts.waiting).toBe(1);
+  });
+
   it("distingue les blocages de revue de contrôle par leur occurrence, et garde l'ancienne clé des décisions", () => {
     const blocage = (occurrence: string): Alerte => ({ kind: "blocage", message: "Revue bloquée", occurrence });
     const decision = (id: string): Alerte => ({ kind: "decision", id, message: "Choisir", agent: "orchestrateur" });
