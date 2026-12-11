@@ -109,6 +109,17 @@ describe("disposerPieuvre", () => {
       ligne: "Lance les tests",
     });
   });
+  it("ne montre pas la ligne d'état d'une recrue libre", () => {
+    const { nodes } = disposer([
+      orchestrateur,
+      carte("dev2", { reviewId: REVIEW, role: "dev", personId: "p-dev2", assignment: "libre", statusLine: "Ancienne ligne" }),
+    ]);
+    expect(nodes.find((n) => n.id === "pieuvre-recrue-dev2")?.data).toEqual({
+      nom: "dev2",
+      statut: "libre",
+      ligne: "",
+    });
+  });
 });
 
 describe("statutRecrue", () => {

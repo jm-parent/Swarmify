@@ -87,6 +87,7 @@ export function disposerPieuvre(
     groupe.membres.forEach((membre, j) => {
       const decalage = (j - (groupe.membres.length - 1) / 2) * ESPACEMENT_RECRUES;
       const id = `pieuvre-recrue-${membre.id}`;
+      const statut = statutRecrue(membre, correction, enAttente);
       nodes.push({
         id,
         type: "recrue",
@@ -96,8 +97,8 @@ export function disposerPieuvre(
         },
         data: {
           nom: libelle(membre.data),
-          statut: statutRecrue(membre, correction, enAttente),
-          ligne: membre.data.statusLine ?? "",
+          statut,
+          ligne: statut === "libre" ? "" : (membre.data.statusLine ?? ""),
         },
         draggable: false,
       });
