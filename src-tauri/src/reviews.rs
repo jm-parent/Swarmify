@@ -14,7 +14,7 @@ use crate::workspaces::workspace_dir;
 
 const REVIEW_VERSION: u32 = 1;
 
-const MAX_ID_LEN: usize = 40;
+const MAX_ID_LEN: usize = 64;
 
 const RESERVED_WINDOWS_NAMES: [&str; 22] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
@@ -850,10 +850,20 @@ mod tests {
     }
 
     #[test]
-    fn is_valid_id_bounds_length_to_forty_chars() {
-        assert!(is_valid_id(&"a".repeat(40)));
-        assert!(!is_valid_id(&"a".repeat(41)));
+    fn is_valid_id_bounds_length_to_sixty_four_chars() {
+        assert!(is_valid_id(&"a".repeat(64)));
+        assert!(!is_valid_id(&"a".repeat(65)));
         assert!(is_valid_id("0f8fad5b-d9cb-469f-a165-8c45a3b9f1e2"));
+    }
+
+    #[test]
+    fn control_review_ids_are_valid() {
+        assert!(is_valid_review_id(
+            "0f8fad5b-d9cb-469f-a165-8c45a3b9f1e2-control-1"
+        ));
+        assert!(is_valid_review_id(
+            "0f8fad5b-d9cb-469f-a165-8c45a3b9f1e2-control-1000000000"
+        ));
     }
 
     #[test]
