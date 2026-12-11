@@ -11,7 +11,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import type { CardData } from "./types";
-import { deriveEquipePR, type EquipeCarte } from "./reviews/reviewDispatch";
+import { deriveEquipePR, reviewIdOrchestrateur, type EquipeCarte } from "./reviews/reviewDispatch";
 import { groupesPieuvre, type PieuvreGroupe, type PieuvreMember, type PieuvreRole } from "./groups/groupOps";
 import { cleAlerte, type CorrectionRecord } from "./reviews/correction/types";
 
@@ -113,6 +113,16 @@ export function disposerPieuvre(
   return { nodes, edges };
 }
 
+// Revues des cartes orchestrateur présentes sur le canevas, sans doublon, dans l'ordre d'entrée.
+export function reviewIdsOrchestrateurs(cartes: EquipeCarte[]): string[] {
+  const ids = new Set<string>();
+  for (const { data } of cartes) {
+    const reviewId = reviewIdOrchestrateur(data);
+    if (reviewId !== undefined) ids.add(reviewId);
+  }
+  return [...ids];
+}
+
 const OVERLAY_STYLE: React.CSSProperties = {
   position: "fixed",
   inset: 0,
@@ -125,6 +135,10 @@ const OVERLAY_STYLE: React.CSSProperties = {
 const CANVAS_STYLE: React.CSSProperties = { flex: 1, minHeight: 0, position: "relative" };
 
 const MESSAGE_STYLE: React.CSSProperties = { padding: 16 };
+
+const BARRE_STYLE: React.CSSProperties = { display: "flex", alignItems: "center", gap: 8, padding: "8px 16px" };
+
+const FERMER_STYLE: React.CSSProperties = { marginLeft: "auto", fontSize: 18, lineHeight: 1, cursor: "pointer" };
 
 const RECRUE_STYLE: React.CSSProperties = {
   display: "flex",
@@ -179,11 +193,19 @@ export function PieuvreView({
   cartes,
   correction,
   enAttente = AUCUNE_ATTENTE,
+  reviewIds,
+  onChoisirReview,
+  onClose,
 }: {
   reviewId: string;
   cartes: EquipeCarte[];
   correction?: CorrectionRecord;
   enAttente?: ReadonlySet<string>;
+  // Choix de PR affiché quand il y en a plusieurs ; onChoisirReview reçoit le reviewId retenu.
+  reviewIds?: string[];
+  onChoisirReview?: (reviewId: string) => void;
+  // Sans onClose, pas de bouton fermer.
+  onClose?: () => void;
 }) {
   const equipe = useMemo(() => deriveEquipePR(cartes, reviewId), [cartes, reviewId]);
   const { nodes, edges } = useMemo(
@@ -192,9 +214,29 @@ export function PieuvreView({
   );
   const cleNoeuds = nodes.map((n) => n.id).join("|");
 
+  const barre = (
+    <div style={BARRE_STYLE}>
+      {reviewIds !== undefined && reviewIds.length > 1 && (
+        <select aria-label="Pull request" value={reviewId} onChange={(e) => onChoisirReview?.(e.target.value)}>
+          {reviewIds.map((id) => (
+            <option key={id} value={id}>
+              {id}
+            </option>
+          ))}
+        </select>
+      )}
+      {onClose && (
+        <button type="button" aria-label="Fermer la pieuvre" title="Fermer la pieuvre" style={FERMER_STYLE} onClick={onClose}>
+          ×
+        </button>
+      )}
+    </div>
+  );
+
   if (!equipe.orchestrateur) {
     return (
       <div style={OVERLAY_STYLE}>
+        {barre}
         <p style={MESSAGE_STYLE}>Aucun orchestrateur pour cette PR.</p>
       </div>
     );
@@ -202,6 +244,7 @@ export function PieuvreView({
 
   return (
     <div style={OVERLAY_STYLE}>
+      {barre}
       {equipe.orchestrateurs.length > 1 && (
         <p role="alert" style={MESSAGE_STYLE}>
           Donnée incohérente : {equipe.orchestrateurs.length} orchestrateurs pour cette PR. Seul le premier est affiché.

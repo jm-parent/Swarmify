@@ -242,6 +242,11 @@ export interface EquipePR {
   recrues: EquipeCarte[];
 }
 
+// Revue dont une carte est l'orchestrateur, ou undefined : prédicat commun à deriveEquipePR et à la vue pieuvre.
+export function reviewIdOrchestrateur(data: CardData): string | undefined {
+  return data.orchestrator?.reviewId;
+}
+
 // Équipe d'une PR, dérivée des seules cartes : appartenance par reviewId (revues de contrôle comprises), correction ou orchestrateur.
 export function deriveEquipePR(cartes: EquipeCarte[], reviewId: string): EquipePR {
   const membres = cartes.filter(
@@ -249,13 +254,13 @@ export function deriveEquipePR(cartes: EquipeCarte[], reviewId: string): EquipeP
       data.reviewId === reviewId ||
       data.reviewId?.startsWith(`${reviewId}-control-`) ||
       data.correction?.reviewId === reviewId ||
-      data.orchestrator?.reviewId === reviewId,
+      reviewIdOrchestrateur(data) === reviewId,
   );
-  const orchestrateurs = membres.filter(({ data }) => data.orchestrator?.reviewId === reviewId);
+  const orchestrateurs = membres.filter(({ data }) => reviewIdOrchestrateur(data) === reviewId);
   return {
     orchestrateur: orchestrateurs[0],
     orchestrateurs,
-    recrues: membres.filter(({ data }) => data.orchestrator?.reviewId !== reviewId),
+    recrues: membres.filter(({ data }) => reviewIdOrchestrateur(data) !== reviewId),
   };
 }
 

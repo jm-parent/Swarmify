@@ -4,7 +4,7 @@ import type { EquipeCarte } from "./reviews/reviewDispatch";
 import { deriveEquipePR } from "./reviews/reviewDispatch";
 import { groupesPieuvre, type PieuvreMember } from "./groups/groupOps";
 import { cleAlerte, type Alerte, type CorrectionRecord } from "./reviews/correction/types";
-import { disposerPieuvre, statutRecrue } from "./PieuvreView";
+import { disposerPieuvre, reviewIdsOrchestrateurs, statutRecrue } from "./PieuvreView";
 
 const REVIEW = "r1";
 
@@ -26,6 +26,19 @@ function membre(data: Partial<CardData>): PieuvreMember {
 function correction(alertes: Partial<Alerte>[], alertesAcquittees: string[] = []): CorrectionRecord {
   return { reviewId: REVIEW, alertes, alertesAcquittees } as CorrectionRecord;
 }
+
+describe("reviewIdsOrchestrateurs", () => {
+  it("liste une fois chaque PR qui a un orchestrateur, en ignorant les cartes sans orchestrateur", () => {
+    const autre = carte("orch2", { orchestrator: { reviewId: "r2", reviewFolder: "", assignedAt: 0 } });
+    const doublon = carte("orch3", { orchestrator: { reviewId: REVIEW, reviewFolder: "", assignedAt: 0 } });
+    const dev = carte("dev1", { reviewId: "r3", role: "dev" });
+    expect(reviewIdsOrchestrateurs([orchestrateur, dev, autre, doublon])).toEqual([REVIEW, "r2"]);
+  });
+
+  it("donne une liste vide sans orchestrateur", () => {
+    expect(reviewIdsOrchestrateurs([carte("dev1", { reviewId: REVIEW, role: "dev" })])).toEqual([]);
+  });
+});
 
 describe("disposerPieuvre", () => {
   it("un orchestrateur seul donne un nœud central et aucune arête", () => {

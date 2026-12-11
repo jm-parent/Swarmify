@@ -20,6 +20,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   LayoutList,
+  Network,
   StickyNote,
   Users,
 } from "lucide-react";
@@ -65,6 +66,9 @@ import { SupervisionBanner } from "./supervision/SupervisionBanner";
 import { DashboardPanel } from "./dashboard/DashboardPanel";
 import { useDashboardStore } from "./dashboard/dashboardStore";
 import { useCardSignals } from "./supervision/useCardSignals";
+import { useCorrectionRecords } from "./supervision/useCorrectionRecords";
+import { PieuvreLayer } from "./PieuvreLayer";
+import { reviewIdsOrchestrateurs } from "./PieuvreView";
 
 function IssuesCard(props: NodeProps<BoardNode>) {
   return <GithubListCard {...props} kind="issues" />;
@@ -222,7 +226,9 @@ export function Board({ onOpenHistory }: { onOpenHistory?: () => void }) {
 function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const store = useBoardApi();
   useCardSignals();
+  const { records: corrections } = useCorrectionRecords();
   const nodes = useBoardStore((s) => s.nodes);
+  const hasOrchestrateur = reviewIdsOrchestrateurs(nodes).length > 0;
   // Les cartes rapport restent dans le store (dispatch) mais ne sont pas rendues.
   const visibleNodes = useMemo(() => hideRetiredReportNodes(nodes), [nodes]);
   const groupTitles = useMemo(
@@ -243,6 +249,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
   const [highlightType, setHighlightType] = useState<string | null>(null);
   const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
+  const [pieuvreOuverte, setPieuvreOuverte] = useState(false);
   // Nombre d'agents des cadres sélectionnés, quand la touche Suppr doit demander leur sort.
   const [deletePrompt, setDeletePrompt] = useState<number | null>(null);
   const deleteSelection = useCallback(
@@ -364,8 +371,12 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         icon: LayoutDashboard,
         onSelect: () => useDashboardStore.getState().setOpen(true),
       },
+      // Sans onSelect, RadialMenu désactive le bouton : pas de pieuvre sans orchestrateur sur le canevas.
+      hasOrchestrateur
+        ? { id: "pieuvre", label: "Pieuvre", icon: Network, onSelect: () => setPieuvreOuverte(true) }
+        : { id: "pieuvre", label: "Pieuvre (aucun orchestrateur)", icon: Network, onSelect: undefined },
     ],
-    [onOpenHistory],
+    [hasOrchestrateur, onOpenHistory],
   );
 
   useEffect(() => {
@@ -456,6 +467,9 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       <ProviderRail />
       <SupervisionBanner />
       {isActive && <DashboardPanel workspaceId={workspaceId} groupTitles={groupTitles} />}
+      {isActive && pieuvreOuverte && (
+        <PieuvreLayer cartes={nodes} records={corrections} onClose={() => setPieuvreOuverte(false)} />
+      )}
       <ImportNotice />
       {menu && (
         <RadialMenu
