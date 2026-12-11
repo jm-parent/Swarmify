@@ -14,7 +14,7 @@ export type CardType =
   | "pr-progress";
 export type CardStatus = "idle" | "active" | "running" | "waiting" | "error";
 export type PersonAssignment = "libre" | "en mission";
-export type PersonRole = "orchestrateur" | "architecte" | "reviewer" | "dev";
+export type PersonRole = "orchestrateur" | "architecte" | "reviewer" | "dev" | "testeur" | "autre";
 export type ImageFormat = "png" | "jpeg" | "gif" | "webp" | "svg";
 export type GithubKind = "issues" | "pulls";
 export type GithubStateFilter = "open" | "closed" | "all";

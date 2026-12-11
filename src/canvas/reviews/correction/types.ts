@@ -103,7 +103,7 @@ export interface CorrectionAlertPayload extends Omit<Alerte, "reponse"> {
   reviewId: string;
 }
 
-export type DispatchRole = "orchestrateur" | "dev" | "architecte";
+export type DispatchRole = "orchestrateur" | "dev" | "architecte" | "reviewer" | "testeur" | "autre";
 
 export interface DispatchAgent {
   role: DispatchRole;

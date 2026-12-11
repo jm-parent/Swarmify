@@ -48,6 +48,8 @@ const ROLE_LABELS: Record<PersonRole, string> = {
   architecte: "Architecte",
   reviewer: "Relecteur",
   dev: "Dev",
+  testeur: "Testeur",
+  autre: "Autre",
 };
 
 const STATUS_ORDER: Record<AgentStatus, number> = { waiting: 0, active: 1, error: 2, idle: 3 };
