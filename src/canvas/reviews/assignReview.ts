@@ -4,6 +4,7 @@ import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
 import { useImportNotice } from "../ImportNotice";
 import { membersOf } from "../groups/groupOps";
+import { listReviews } from "../persistence";
 import { closeReview, createReportCard, stackReportCards } from "../reports/reportOps";
 import type { BoardNode, PrRef } from "../types";
 import { reviewFolder, startReviewDispatch } from "./reviewDispatch";
@@ -39,6 +40,15 @@ async function hasVerdictFinal(workspaceId: string, reviewId: string): Promise<b
   }
 }
 
+// Les revues sur disque survivent à la suppression de l'équipe ou de leurs cartes : elles comptent aussi pour le verdict.
+async function listedReviewIds(workspaceId: string, prRef: PrRef): Promise<string[]> {
+  try {
+    return (await listReviews(workspaceId)).filter((review) => samePr(review.prRef, prRef)).map((review) => review.reviewId);
+  } catch {
+    return [];
+  }
+}
+
 function reviewRunning(nodes: BoardNode[], reviewId: string): boolean {
   return nodes.some((n) => n.type === "pr-report" && n.data.review?.reviewId === reviewId && n.data.review?.state === "running");
 }
@@ -63,10 +73,11 @@ export async function assignPrToReviewTeam(store: BoardStore, groupId: string, p
     return;
   }
   const { workspaceId } = store.getState();
-  const finishedReviews = store.getState().nodes.flatMap((n) => {
+  const boardReviews = store.getState().nodes.flatMap((n) => {
     const review = n.type === "pr-report" ? n.data.review : undefined;
     return review && samePr(review.prRef, prRef) ? [review.reviewId] : [];
   });
+  const finishedReviews = [...new Set([...boardReviews, ...(await listedReviewIds(workspaceId, prRef))])];
   const verdicts = await Promise.all(finishedReviews.map((reviewId) => hasVerdictFinal(workspaceId, reviewId)));
   if (verdicts.some(Boolean)) {
     notify("PR déjà terminée, aucun nouveau cycle");

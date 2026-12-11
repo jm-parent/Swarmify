@@ -22,6 +22,11 @@ const dispatchMock = vi.mocked(startReviewDispatch);
 const closeMock = vi.mocked(closeReview);
 const prRef = { owner: "acme", repo: "app", number: 7 };
 
+// La liste des revues sur disque part avant create_review : on isole l'appel de création.
+function createReviewArgs(): { reviewId: string } {
+  return invokeMock.mock.calls.find(([cmd]) => cmd === "create_review")?.[1] as { reviewId: string };
+}
+
 function reviewTeam(store: BoardStore): string {
   return store.getState().createGroup({ name: "Équipe Review", role: "reviewers", teamType: "review", position: { x: 0, y: 0 } });
 }
@@ -49,7 +54,7 @@ describe("assignPrToReviewTeam", () => {
       "create_review",
       expect.objectContaining({ workspaceId: "ws-test", groupId, prRef }),
     );
-    const { reviewId } = invokeMock.mock.calls[0][1] as { reviewId: string };
+    const reviewId = createReviewArgs().reviewId;
     const [, orchestratorId] = dispatchMock.mock.calls[0];
     const orchestrator = nodesAtDispatch.find((n) => n.id === orchestratorId);
     expect(orchestrator?.type).toBe("agent");
@@ -63,7 +68,10 @@ describe("assignPrToReviewTeam", () => {
     const store = createBoardStore("ws-test", "C:\\projet", []);
     const groupId = reviewTeam(store);
     const before = store.getState().nodes;
-    invokeMock.mockRejectedValueOnce(new Error("dépôt refusé"));
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "create_review") throw new Error("dépôt refusé");
+      return undefined;
+    });
 
     await assignPrToReviewTeam(store, groupId, prRef);
 
@@ -75,13 +83,14 @@ describe("assignPrToReviewTeam", () => {
   it("closes the review when the team disappears while it was being created", async () => {
     const store = createBoardStore("ws-test", "C:\\projet", []);
     const groupId = reviewTeam(store);
-    invokeMock.mockImplementationOnce(async () => {
-      store.setState({ nodes: [] });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "create_review") store.setState({ nodes: [] });
+      return undefined;
     });
 
     await assignPrToReviewTeam(store, groupId, prRef);
 
-    const { reviewId } = invokeMock.mock.calls[0][1] as { reviewId: string };
+    const reviewId = createReviewArgs().reviewId;
     expect(closeMock).toHaveBeenCalledWith("ws-test", reviewId);
     expect(dispatchMock).not.toHaveBeenCalled();
     expect(store.getState().nodes.some((n) => n.type === "pr-report")).toBe(false);
@@ -94,7 +103,7 @@ describe("assignPrToReviewTeam", () => {
 
     await assignPrToReviewTeam(store, groupId, prRef);
 
-    const { reviewId } = invokeMock.mock.calls[0][1] as { reviewId: string };
+    const reviewId = createReviewArgs().reviewId;
     expect(dispatchMock).toHaveBeenCalledWith(reviewId, agentId);
     expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(1);
     const agent = store.getState().nodes.find((n) => n.id === agentId);
@@ -110,7 +119,7 @@ describe("assignPrToReviewTeam", () => {
 
     await assignPrToReviewTeam(store, groupId, prRef);
 
-    const { reviewId } = invokeMock.mock.calls[0][1] as { reviewId: string };
+    const reviewId = createReviewArgs().reviewId;
     expect(reviewId).not.toBe("rev-old");
     expect(dispatchMock).toHaveBeenCalledWith(reviewId, orchestratorId);
     expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(1);
@@ -136,8 +145,7 @@ describe("assignPrToReviewTeam", () => {
 
     await assignPrToReviewTeam(store, groupId, prRef);
 
-    expect(invokeMock).not.toHaveBeenCalled();
-    expect(dispatchMock).not.toHaveBeenCalled();
+    expect(invokeMock).not.toHaveBeenCalledWith("create_review", expect.anything());
     expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(1);
     expect(useImportNotice.getState().messages[0]).toContain("déjà en revue");
   });
@@ -197,6 +205,23 @@ describe("assignPrToReviewTeam", () => {
 
       expect(invokeMock).toHaveBeenCalledWith("create_review", expect.objectContaining({ groupId, prRef }));
       expect(dispatchMock).toHaveBeenCalled();
+    });
+
+    it("refuse une nouvelle revue quand la revue terminée n'a plus de carte mais garde un verdict-final.json sur disque", async () => {
+      const store = createBoardStore("ws-test", "C:\\projet", []);
+      const groupId = reviewTeam(store);
+      const before = store.getState().nodes;
+      invokeMock.mockImplementation(async (cmd: string) => {
+        if (cmd === "list_review_reports") return [{ reviewId: "rev-supprimee", prRef, state: "done" }];
+        return cmd === "review_files_exist" ? [] : undefined;
+      });
+
+      await assignPrToReviewTeam(store, groupId, prRef);
+
+      expect(invokeMock).toHaveBeenCalledWith("review_files_exist", expect.objectContaining({ reviewId: "rev-supprimee" }));
+      expect(invokeMock).not.toHaveBeenCalledWith("create_review", expect.anything());
+      expect(store.getState().nodes).toBe(before);
+      expect(useImportNotice.getState().messages[0]).toBe("PR déjà terminée, aucun nouveau cycle");
     });
 
     it("ne bloque pas quand la vérification du verdict échoue", async () => {
