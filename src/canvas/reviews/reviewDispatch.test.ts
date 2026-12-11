@@ -4,7 +4,7 @@ import "../../chat/commands";
 import { forgetChat, setChatContext } from "../../chat/chatRegistry";
 import type { ChatContext } from "../../chat/commands";
 import { useWorkspaceStore } from "../../workspaces/workspaceStore";
-import { AGENT_NAMES } from "../agentNames";
+import { AGENT_NAMES, makePersonId } from "../agentNames";
 import { createBoardStore } from "../boardStore";
 import { ptyWrite, sessionForCard } from "../terminal/ptyBridge";
 import type { BoardNode, CardData, ReviewData } from "../types";
@@ -298,6 +298,20 @@ describe("startReviewDispatch : plan valide", () => {
     expect(first).not.toContain("« Autre »");
     expect(first).not.toContain("« Occupé »");
     expect(first).toContain("Réaffecte-les d'abord");
+  });
+
+  it("la demande de plan ne propose pas le prénom d'une carte dev libre du board", async () => {
+    const dev = {
+      id: "dev-libre",
+      type: "agent",
+      position: { x: 0, y: 0 },
+      data: { title: "Hugo", displayName: "Hugo", personId: makePersonId("Hugo"), assignment: "libre", status: "idle", collapsed: false },
+    } as unknown as BoardNode;
+    const { reviewId } = setup([], () => [dev]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+
+    expect(sent()[0]).not.toContain("Hugo");
   });
 
   it("un relecteur libre qui part en mission pendant l'attente de l'orchestrateur n'est pas proposé", async () => {

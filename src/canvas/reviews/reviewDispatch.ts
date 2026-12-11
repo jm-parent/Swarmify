@@ -114,10 +114,11 @@ function planRequest(d: Dispatch, free: FreeReviewer[]): string {
   const relance = d.planAttempt > 1
     ? ["Relance du plan : un relecteur de ton plan précédent n'est plus libre ; refais plan.json avec les relecteurs libres indiqués ci-dessus."]
     : [];
+  // Les cartes non relecteurs (devs, orchestrateur) gardent leur prénom : status/ et logs/ sont indexés par personId à l'échelle du board.
   const busy = new Set(
     d.store
       .getState()
-      .nodes.filter((n) => n.type === "agent" && n.data.assignment === "en mission")
+      .nodes.filter((n) => n.type === "agent" && (n.data.assignment === "en mission" || !n.data.reviewer))
       .flatMap((n) => [n.data.personId, n.data.reviewer]),
   );
   // Repli : si tous les prénoms sont en mission, la liste complète reste proposée (cas improbable).

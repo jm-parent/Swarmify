@@ -687,6 +687,19 @@ describe("commande add_reviewer, réutilisation et plafond", () => {
     expect(store.getState().nodes.find((n) => n.id === "a1")?.data.reviewId).toBe("r0");
   });
 
+  it("ne réaffecte pas une carte dev libre du même groupe : un relecteur neuf est créé", () => {
+    const base = agentNode("d1", "sec");
+    const dev = { ...base, parentId: "g1", data: { ...base.data, personId: "sec", displayName: "sec", assignment: "libre" } } as unknown as BoardNode;
+    const { store, ctx } = contextFor([groupNode("g1", "Revue"), dev]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    const result = add.run(reviewerArgs({ reviewer: "sec", reviewId: "r1" }), ctx);
+    const nodes = store.getState().nodes;
+    expect(result.cardId).not.toBe("d1");
+    expect(nodes.find((n) => n.id === "d1")?.data.assignment).toBe("libre");
+    expect(nodes.find((n) => n.id === "d1")?.data.reviewId).toBeUndefined();
+    expect(nodes.find((n) => n.id === result.cardId)?.data.reviewer).toBe("sec");
+  });
+
   it("refuse un 5e relecteur en mission sur la même review, même réutilisable", () => {
     const missions = ["p1", "p2", "p3", "p4"].map((name, i) => reviewerCard(`m${i}`, name, "r1", "en mission", "g1"));
     const { store, ctx } = contextFor([groupNode("g1", "Revue"), ...missions, reviewerCard("a1", "sec", "r0", "libre", "g1")]);

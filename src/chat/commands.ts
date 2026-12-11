@@ -425,6 +425,8 @@ register<AddReviewerArgs, ChatContext>({
         n.type === "agent" &&
         n.parentId === groupId &&
         n.data.assignment === "libre" &&
+        Boolean(n.data.reviewer) &&
+        !n.data.correction &&
         (n.data.personId === reviewer || n.data.reviewer === reviewer),
     );
     if (free) {
