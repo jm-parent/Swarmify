@@ -2132,7 +2132,19 @@ body,
 }
 
 .agents-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   min-width: 0;
+}
+
+.agents-panel-row__close {
+  opacity: 0.6;
+}
+
+.agents-panel-row:hover .agents-panel-row__close,
+.agents-panel-row__close:focus-visible {
+  opacity: 1;
 }
 
 .agents-panel-row__button {

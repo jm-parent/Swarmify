@@ -372,6 +372,29 @@ describe("AgentsPanelCard", () => {
     expect(onNodeClick).not.toHaveBeenCalled();
   });
 
+  it("la croix d'une ligne retire l'agent inactif ; un agent actif demande confirmation avant d'être retiré", () => {
+    const store = createBoardStore("ws-1", "C:\\projet", [
+      agent("a1", "Relecture", "running"),
+      agent("a2", "Repos", "idle"),
+      panel,
+    ]);
+    const { container } = render(store);
+    const closeOf = (name: string) =>
+      container.querySelector<HTMLButtonElement>(`button[aria-label="Retirer ${name} du canevas"]`);
+
+    act(() => closeOf("Repos")?.click());
+    expect(store.getState().nodes.map((n) => n.id)).not.toContain("a2");
+
+    act(() => closeOf("Relecture")?.click());
+    expect(store.getState().nodes.map((n) => n.id)).toContain("a1");
+    const confirm = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === "Retirer l'agent",
+    );
+    expect(confirm).toBeDefined();
+    act(() => confirm?.click());
+    expect(store.getState().nodes.map((n) => n.id)).not.toContain("a1");
+  });
+
   it("revient à « Tous » après un nouveau montage", () => {
     const store = createBoardStore("ws-1", "C:\\projet", [
       agent("run", "Actif", "running"),

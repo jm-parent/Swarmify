@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CardSignal } from "../boardStore";
 import type { BoardNode, CardStatus } from "../types";
-import type { Alerte, CorrectionRecord, CorrectionState } from "../reviews/correction/types";
+import { cleAlerte, type Alerte, type CorrectionRecord, type CorrectionState } from "../reviews/correction/types";
 import { agentSupervisionState, deriveSupervision } from "./deriveSupervision";
 
 function agent(id: string, title: string, status: CardStatus): BoardNode {
@@ -272,6 +272,16 @@ describe("deriveSupervision, alertes de correction", () => {
 
     expect(result.entries).toEqual([]);
     expect(result.counts).toEqual({ active: 0, waiting: 0, error: 0 });
+  });
+
+  it("ne compte plus une alerte acquittée, même si elle reste dans la correction", () => {
+    const alerte: Alerte = { kind: "blocage", message: "Identifiant de review invalide", agent: "orchestrateur" };
+    const acquittee = { ...correction("rev-1", "arrêtée", [alerte]), alertesAcquittees: [cleAlerte(alerte)] };
+
+    const result = deriveSupervision([], {}, undefined, true, [acquittee]);
+
+    expect(result.counts.waiting).toBe(0);
+    expect(result.entries).toEqual([]);
   });
 
   it("garde l'alerte en attente même quand les hooks sont désactivés", () => {

@@ -63,10 +63,17 @@ export interface CorrectionRecord {
   rejected: ConstatEcarte[];
   // Absent quand il n'y a aucune alerte ouverte ou répondue (data-model.md).
   alertes?: Alerte[];
+  // Clés (cleAlerte) des alertes que l'utilisateur a acquittées depuis le bandeau ; elles ne comptent plus en attente.
+  alertesAcquittees?: string[];
   controlReview?: ControlReview;
   mergeOutcome?: { result: "merged" | "refused" | "failed"; reason?: string };
   createdAt: number;
   updatedAt: number;
+}
+
+// Clé stable d'une alerte, sans identifiant pour les blocages : deux blocages identiques partagent la même clé.
+export function cleAlerte(alerte: Alerte): string {
+  return [alerte.kind, alerte.agent ?? "", alerte.id ?? "", alerte.message].join("\u001f");
 }
 
 export interface ControlReviewPayload {

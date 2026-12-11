@@ -1,5 +1,5 @@
 import type { CardSignal } from "../boardStore";
-import type { AlerteKind, CorrectionRecord } from "../reviews/correction/types";
+import { cleAlerte, type AlerteKind, type CorrectionRecord } from "../reviews/correction/types";
 import type { BoardNode } from "../types";
 
 export type SupervisionGroup = "waiting" | "active" | "error";
@@ -60,9 +60,12 @@ export function deriveSupervision(
   }
 
   for (const correction of corrections) {
+    const acquittees = new Set(correction.alertesAcquittees ?? []);
     for (const alerte of correction.alertes ?? []) {
       // Une décision répondue reste persistée jusqu'à la relance : elle n'attend plus rien.
       if (alerte.kind === "decision" && alerte.reponse !== undefined) continue;
+      // Une alerte acquittée depuis le bandeau sort du décompte sans être supprimée de la correction.
+      if (acquittees.has(cleAlerte(alerte))) continue;
       counts.waiting += 1;
       entries.push({
         cardId: null,

@@ -2,10 +2,10 @@ import { useState } from "react";
 import { Panel } from "@xyflow/react";
 import { X } from "lucide-react";
 import { useBoardStore } from "../boardStore";
-import { resumeCorrection } from "../reviews/correction/correctionApi";
+import { acknowledgeAlert, resumeCorrection } from "../reviews/correction/correctionApi";
 import { RESUMABLE_STATES } from "../reviews/correction/CorrectionReport";
 import { DECISION_REOPEN_EVENT, DecisionPopup } from "../reviews/correction/DecisionPopup";
-import type { CorrectionRecord } from "../reviews/correction/types";
+import { cleAlerte, type CorrectionRecord } from "../reviews/correction/types";
 import { cardStateView, type CardStateView } from "./cardStateView";
 import { deriveSupervision, type SupervisionEntry, type SupervisionGroup } from "./deriveSupervision";
 import { useCorrectionRecords } from "./useCorrectionRecords";
@@ -73,6 +73,19 @@ function rangAlerte(entry: SupervisionEntry): number {
   return entry.alerte?.kind === "blocage" ? 0 : 1;
 }
 
+// Retrouve l'alerte persistée derrière une entrée affichée, pour en calculer la clé d'acquittement.
+function cleAlerteAffichee(
+  correction: CorrectionRecord | undefined,
+  alerte: NonNullable<SupervisionEntry["alerte"]>,
+  message: string,
+): string | undefined {
+  const source = (correction?.alertes ?? []).find(
+    (candidate) =>
+      candidate.kind === alerte.kind && candidate.message === message && (candidate.agent ?? undefined) === alerte.agent,
+  );
+  return source ? cleAlerte(source) : undefined;
+}
+
 // Mêmes forme et couleur que l'indicateur d'état de la carte (cardStateView), pour que le bandeau et la carte se lisent pareil.
 const GROUP_STATE: Record<SupervisionGroup, CardStateView> = {
   waiting: cardStateView("waiting"),
@@ -99,8 +112,6 @@ export function SupervisionBanner() {
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
   const { records: corrections, readError } = useCorrectionRecords();
-  // Masquage local : l'alerte reste dans la correction et revient après un rechargement du tableau.
-  const [masquees, setMasquees] = useState<ReadonlySet<string>>(() => new Set());
   const { counts, entries } = deriveSupervision(
     nodes,
     signals,
@@ -119,7 +130,6 @@ export function SupervisionBanner() {
     occurrences.set(base, occurrence + 1);
     return { entry, key: `${base}-${occurrence}` };
   });
-  const alertesVisibles = alertesAvecClé.filter(({ key }) => !masquees.has(key));
   const reviewIdsDecision = Array.from(
     new Set(
       alertesAvecClé.flatMap(({ entry }) =>
@@ -127,6 +137,15 @@ export function SupervisionBanner() {
       ),
     ),
   );
+
+  // Le clic persiste l'acquittement dans la correction ; l'alerte sort du décompte via correction://updated.
+  // En cas d'échec, elle reste affichée : c'est le signal que rien n'a été enregistré.
+  function acquitter(reviewId: string, cle: string | undefined) {
+    if (!cle) return;
+    acknowledgeAlert(workspaceId, reviewId, cle).catch((err: unknown) => {
+      console.error("Acquittement de l'alerte impossible :", err);
+    });
+  }
 
   return (
     <Panel
@@ -165,9 +184,9 @@ export function SupervisionBanner() {
           </span>
         ))}
       </div>
-      {alertesVisibles.length > 0 && (
+      {alertesAvecClé.length > 0 && (
         <ul className="supervision-banner__entries" aria-label="Alertes de correction">
-          {alertesVisibles.map(({ entry, key }) => {
+          {alertesAvecClé.map(({ entry, key }) => {
             const alerte = entry.alerte;
             if (!alerte) return null;
             const modifier = alerte.kind === "blocage" ? " supervision-banner__entry--blocage" : "";
@@ -200,7 +219,7 @@ export function SupervisionBanner() {
                   style={{ pointerEvents: "auto" }}
                   aria-label="Masquer cette alerte"
                   title="Masquer cette alerte"
-                  onClick={() => setMasquees((prev) => new Set(prev).add(key))}
+                  onClick={() => acquitter(alerte.reviewId, cleAlerteAffichee(corrections[alerte.reviewId], alerte, entry.title))}
                 >
                   <X size={12} />
                 </button>

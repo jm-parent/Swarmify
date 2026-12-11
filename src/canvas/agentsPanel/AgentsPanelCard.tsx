@@ -1,6 +1,8 @@
 import type { NodeProps } from "@xyflow/react";
+import { X } from "lucide-react";
 import { useState } from "react";
 import { useBoardStore } from "../boardStore";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { CardFrame } from "../cards/CardFrame";
 import { PROVIDERS } from "../providers";
 import { cardStateView } from "../supervision/cardStateView";
@@ -31,8 +33,11 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
   // `undefined` (pas encore lu) se traite comme activé, comme le bandeau.
   const hooksEnabled = useHooksEnabled();
   const jumpToCard = useJumpToCard();
+  const removeCard = useBoardStore((s) => s.removeCard);
   // Filtre local : non persisté, un nouveau montage revient à « Tous ».
   const [filter, setFilter] = useState<AgentFilter>("all");
+  // Agent actif dont la fermeture attend une confirmation, comme la croix de la carte.
+  const [aConfirmer, setAConfirmer] = useState<{ cardId: string; name: string } | null>(null);
   const rows = agentRows(nodes, signals, hooksEnabled !== false, launchedAt);
   const counts = agentFilterCounts(rows);
   const sections = filterAgentSections(agentSections(rows), filter);
@@ -115,6 +120,19 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
                           <span className="card-state-label">{row.stateView.label}</span>
                         </span>
                       </button>
+                      <button
+                        type="button"
+                        className="card-close agents-panel-row__close"
+                        aria-label={`Retirer ${row.name} du canevas`}
+                        title="Retirer du canevas"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (row.effectiveStatus === "active") setAConfirmer({ cardId: row.cardId, name: row.name });
+                          else removeCard(row.cardId);
+                        }}
+                      >
+                        <X size={12} />
+                      </button>
                     </li>
                   );
                 })}
@@ -131,6 +149,18 @@ export function AgentsPanelCard({ id, data, selected }: NodeProps<BoardNode>) {
           </li>
         ))}
       </ul>
+      {aConfirmer && (
+        <ConfirmDialog
+          title="Retirer l'agent ?"
+          message={`${aConfirmer.name} est en cours. Le retirer du canevas arrête le processus.`}
+          confirmLabel="Retirer l'agent"
+          onConfirm={() => {
+            removeCard(aConfirmer.cardId);
+            setAConfirmer(null);
+          }}
+          onCancel={() => setAConfirmer(null)}
+        />
+      )}
     </CardFrame>
   );
 }

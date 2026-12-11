@@ -220,6 +220,9 @@ pub struct CorrectionRecord {
     /// Alertes de supervision ouvertes (`blocage` jusqu'à une relance humaine, `decision` jusqu'à réponse).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alertes: Vec<Alerte>,
+    /// Alertes que l'humain a acquittées (clé opaque construite côté interface) : elles sortent du décompte sans être supprimées.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alertes_acquittees: Vec<String>,
     /// Revue de contrôle de la branche corrigée, présente une fois le cycle fini (FR-011).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_review: Option<ControlReview>,
@@ -323,6 +326,7 @@ impl CorrectionRecord {
             tasks: Vec::new(),
             rejected: Vec::new(),
             alertes: Vec::new(),
+            alertes_acquittees: Vec::new(),
             control_review: None,
             target_head: None,
             control_runs: 0,
@@ -3949,6 +3953,31 @@ fn restore_brief(brief: &Path, original: &str) {
     }
 }
 
+/// Acquitte une alerte de correction : sa clé sort du décompte, rien n'est supprimé.
+pub(crate) fn acknowledge_alert_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    cle: &str,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    if cle.trim().is_empty() {
+        return Err("clé d'alerte vide".into());
+    }
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        if !record.alertes_acquittees.iter().any(|acquittee| acquittee == cle) {
+            record.alertes_acquittees.push(cle.into());
+            write_correction_record(dir, &record)?;
+            log_emit_failure("correction", emit_updated(&record));
+        }
+        Ok(record)
+    })?
+}
+
 fn read_correction_in(dir: &Path) -> Result<Option<CorrectionRecord>, String> {
     if !dir.join(CORRECTION_FILE).is_file() {
         return Ok(None);
@@ -4566,6 +4595,24 @@ fn published_comment_ids(dir: &Path, review_id: &str) -> Result<HashSet<String>,
 }
 
 #[tauri::command]
+pub async fn acknowledge_alert(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    cle: String,
+) -> Result<CorrectionRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let locks = app.state::<CorrectionLocks>();
+        acknowledge_alert_with(&dir, &workspace_id, &review_id, &locks, &cle, |record| {
+            emit_correction_updated(&app, record)
+        })
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
 pub async fn answer_decision(
     app: AppHandle,
     workspace_id: String,
@@ -4627,7 +4674,7 @@ mod tests {
         check_resume, clear_blocage_on_close,
         correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
         CONTROL_WORKTREE, control_block_motif, CONTROL_BLOCAGE_FILE,
-        fils_a_verifier, read_validated_constats,
+        acknowledge_alert_with, fils_a_verifier, read_validated_constats,
         ensure_correction_worktree,
         control_review_id, correction_branch,
         complete_record, finish_merge, git_stdout, head_step, gate_head_step, checked_task_result, open_thread_alertes, GateStep,
@@ -6958,6 +7005,28 @@ mod tests {
         assert_eq!(emitted.get(), 0);
         assert_eq!(fs::read_to_string(&brief).unwrap(), brief_after_first);
         assert_eq!(read_correction_record(&dir.0).unwrap(), first);
+    }
+
+    #[test]
+    fn acknowledging_an_alert_stores_its_key_once_and_leaves_the_alerts_alone() {
+        let dir = TempDir::new("alert-acknowledge");
+        let locks = CorrectionLocks::default();
+        write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
+        let emitted = Cell::new(0);
+
+        let first = acknowledge_alert_with(&dir.0, "ws-1", "rev-1", &locks, "cle-1", |_| {
+            emitted.set(emitted.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        let again = acknowledge_alert_with(&dir.0, "ws-1", "rev-1", &locks, "cle-1", |_| Ok(())).unwrap();
+
+        assert_eq!(first.alertes_acquittees, vec!["cle-1".to_string()]);
+        assert_eq!(again.alertes_acquittees, vec!["cle-1".to_string()]);
+        assert_eq!(emitted.get(), 1);
+        assert_eq!(read_correction_record(&dir.0).unwrap(), again);
+        assert_eq!(again.alertes, alert_waiting_for_answer().alertes);
+        assert!(acknowledge_alert_with(&dir.0, "ws-1", "rev-1", &locks, "  ", |_| Ok(())).is_err());
     }
 
     #[test]

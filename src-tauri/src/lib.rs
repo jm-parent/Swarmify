@@ -111,6 +111,7 @@ pub fn run() {
             review_correction::read_control_block_motif,
             review_correction::read_review_thread_counts,
             review_correction::answer_decision,
+            review_correction::acknowledge_alert,
             review_correction::report_correction_dispatch,
             review_correction::report_dev_dispatch_refusal,
             review_correction::report_late_commit,
