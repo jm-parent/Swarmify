@@ -9,6 +9,15 @@ describe("totalPanier", () => {
   it("vaut le prix unitaire quand la quantité est 1", () => {
     expect(totalPanier([{ libelle: "stylo", prixUnitaire: 2, quantite: 1 }])).toBe(2);
   });
+
+  it("somme toutes les lignes du panier", () => {
+    expect(
+      totalPanier([
+        { libelle: "a", prixUnitaire: 2, quantite: 3 },
+        { libelle: "b", prixUnitaire: 4, quantite: 2 },
+      ]),
+    ).toBe(14);
+  });
 });
 
 describe("appliquerRemise", () => {
@@ -17,8 +26,8 @@ describe("appliquerRemise", () => {
   });
 
   it("refuse une remise hors bornes", () => {
-    expect(() => appliquerRemise(100, -5)).toThrow("remise hors bornes");
-    expect(() => appliquerRemise(100, 150)).toThrow("remise hors bornes");
+    expect(() => appliquerRemise(100, -5)).toThrow(/^remise hors bornes$/);
+    expect(() => appliquerRemise(100, 150)).toThrow(/^remise hors bornes$/);
   });
 });
 
@@ -44,5 +53,9 @@ describe("cheminFactureClient", () => {
 
   it("refuse un nom client qui sort du dossier factures", () => {
     expect(() => cheminFactureClient("../secret")).toThrow("nom client invalide");
+  });
+
+  it.each(["", "a/b", "a\\b", "a b"])("refuse le nom client invalide %j", (nomClient) => {
+    expect(() => cheminFactureClient(nomClient)).toThrow("nom client invalide");
   });
 });
