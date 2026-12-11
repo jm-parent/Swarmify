@@ -1,42 +1,66 @@
-import { describe, expect, it } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { describe, expect, it, vi } from "vitest";
 import { buildLaunch } from "./launch";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 
 const base = { cwd: "C:\\projet", sessionId: "abc" };
 
 describe("buildLaunch", () => {
-  it("lance Claude Code avec un identifiant de session à la première exécution", () => {
-    const spec = buildLaunch({ ...base, shell: "powershell", preset: "claude" }, false);
+  it("lance Claude Code avec un identifiant de session à la première exécution", async () => {
+    const spec = await buildLaunch({ ...base, shell: "powershell", preset: "claude" }, false);
     expect(spec).toEqual({
       file: "powershell.exe",
       args: ["-NoLogo", "-NoExit", "-Command", "claude --session-id abc --model claude-haiku-5.5"],
     });
   });
 
-  it("reprend la session Claude Code existante", () => {
-    const spec = buildLaunch({ ...base, shell: "cmd", preset: "claude" }, true);
+  it("reprend la session Claude Code existante", async () => {
+    const spec = await buildLaunch({ ...base, shell: "cmd", preset: "claude" }, true);
     expect(spec.args).toEqual(["/k", "claude --resume abc"]);
   });
 
-  it("utilise l'option de reprise de Copilot CLI", () => {
-    const spec = buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, true);
+  it("utilise l'option de reprise de Copilot CLI", async () => {
+    const spec = await buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, true);
     expect(spec.args[spec.args.length - 1]).toBe("copilot --resume=abc");
   });
 
-  it("lance Copilot CLI en Haiku 5.5 à la première exécution, sans le forcer à la reprise", () => {
-    const created = buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false);
+  it("lance Copilot CLI en Haiku 5.5 à la première exécution, sans le forcer à la reprise", async () => {
+    const created = await buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false);
     expect(created.args[created.args.length - 1]).toBe("copilot --session-id=abc --model claude-haiku-5.5");
-    const resumed = buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, true);
+    const resumed = await buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, true);
     expect(resumed.args[resumed.args.length - 1]).toBe("copilot --resume=abc");
   });
 
-  it("ouvre WSL sans commande quand le preset est shell", () => {
-    const spec = buildLaunch({ ...base, shell: "wsl", preset: "shell" }, false);
+  it("lance l'orchestrateur sur le modèle enregistré dans les réglages", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce("claude-opus-5.5");
+    const scope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo", orchestrator: true };
+    const spec = await buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
+    expect(spec.args[spec.args.length - 1]).toContain("copilot --session-id=abc --model claude-opus-5.5 --autopilot");
+  });
+
+  it("lance l'orchestrateur sur Sonnet 5.5 si le réglage ne se lit pas", async () => {
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("indisponible"));
+    const scope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo", orchestrator: true };
+    const spec = await buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
+    expect(spec.args[spec.args.length - 1]).toContain("copilot --session-id=abc --model claude-sonnet-5.5 --autopilot");
+  });
+
+  it("garde Haiku 5.5 pour une recrue, même quand un modèle d'orchestrateur est enregistré", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce("claude-opus-5.5");
+    const scope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo" };
+    const spec = await buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
+    expect(spec.args[spec.args.length - 1]).toContain("copilot --session-id=abc --model claude-haiku-5.5 --autopilot");
+  });
+
+  it("ouvre WSL sans commande quand le preset est shell", async () => {
+    const spec = await buildLaunch({ ...base, shell: "wsl", preset: "shell" }, false);
     expect(spec).toEqual({ file: "wsl.exe", args: [] });
   });
 
-  it("borne l'orchestrateur Copilot à son dossier de revue, en autopilot, avec git diff, log, show et rev-parse en lecture seule", () => {
+  it("borne l'orchestrateur Copilot à son dossier de revue, en autopilot, avec git diff, log, show et rev-parse en lecture seule", async () => {
     const scope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo" };
-    const spec = buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
+    const spec = await buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
     const command = spec.args[spec.args.length - 1];
     expect(command).toBe(
       'copilot --session-id=abc --model claude-haiku-5.5 --autopilot --no-ask-user --allow-all-paths ' +
@@ -47,9 +71,9 @@ describe("buildLaunch", () => {
     );
   });
 
-  it("donne le shell au dev, sauf git push", () => {
+  it("donne le shell au dev, sauf git push", async () => {
     const scope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo", shell: true };
-    const spec = buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
+    const spec = await buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
     const command = spec.args[spec.args.length - 1];
     expect(command).toContain("--allow-tool=shell");
     expect(command).toContain('--deny-tool="shell(git push)"');

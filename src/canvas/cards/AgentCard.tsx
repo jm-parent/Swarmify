@@ -140,9 +140,14 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       // Orchestrateur, reviewer ou agent de correction : écriture limitée au dossier de revue (cf. copilotScopeFlags).
       const reviewDir = node?.orchestrator?.reviewFolder ?? node?.reviewFolder;
       const scope = reviewDir
-        ? { reviewFolder: reviewDir, repoFolder: folder, shell: node?.correction?.role === "dev" }
+        ? {
+            reviewFolder: reviewDir,
+            repoFolder: folder,
+            shell: node?.correction?.role === "dev",
+            orchestrator: Boolean(node?.orchestrator) || node?.correction?.role === "orchestrateur",
+          }
         : undefined;
-      const spec = buildLaunch(cfg, resume, scope);
+      const spec = await buildLaunch(cfg, resume, scope);
       // Avant ptySpawn : les signaux écrits après ce lancement ont at >= spawnedAt.
       updateCard(id, { spawnedAt: Date.now(), exitedAt: undefined });
       // Journal de la personne (FR-009) : résolu à chaque lancement, sans rien stocker sur la carte. Son échec ne bloque pas le lancement.

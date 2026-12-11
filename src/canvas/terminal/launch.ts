@@ -1,3 +1,5 @@
+import { DEFAULT_ORCHESTRATOR_MODEL, loadOrchestratorModel } from "../../settings/orchestratorModelConfig";
+
 export type ShellKind = "powershell" | "cmd" | "wsl" | "gitbash";
 export type AgentPreset = "shell" | "claude" | "codex" | "copilot";
 
@@ -23,6 +25,13 @@ export interface OrchestratorScope {
   repoFolder: string;
   // Dev de correction : il committe et lance les tests, donc le shell est ouvert sauf le push.
   shell?: boolean;
+  // Orchestrateur : son modèle vient du réglage (FR-018), les autres périmètres restent sur le modèle des recrues.
+  orchestrator?: boolean;
+}
+
+// Lu à chaque lancement : un changement de réglage vaut pour le prochain lancement. Un échec de lecture donne le défaut.
+async function orchestratorModel(): Promise<string> {
+  return loadOrchestratorModel().catch(() => DEFAULT_ORCHESTRATOR_MODEL);
 }
 
 // Les règles --deny-tool l'emportent sur les --allow-tool : le dépôt et le worktree restent en lecture seule.
@@ -53,7 +62,7 @@ function copilotScopeFlags(scope: OrchestratorScope): string {
 
 // Commande de l'agent. Codex n'expose pas d'identifiant de session à la création :
 // la reprise passe par « codex resume --last ». Le modèle n'est imposé qu'à la création, pas à la reprise.
-function agentCommand(config: TerminalConfig, resume: boolean, scope?: OrchestratorScope): string | undefined {
+async function agentCommand(config: TerminalConfig, resume: boolean, scope?: OrchestratorScope): Promise<string | undefined> {
   const { preset, sessionId } = config;
   switch (preset) {
     case "shell":
@@ -61,7 +70,8 @@ function agentCommand(config: TerminalConfig, resume: boolean, scope?: Orchestra
     case "claude":
       return resume ? `claude --resume ${sessionId}` : `claude --session-id ${sessionId} --model ${DEFAULT_AGENT_MODEL}`;
     case "copilot": {
-      const base = resume ? `copilot --resume=${sessionId}` : `copilot --session-id=${sessionId} --model ${DEFAULT_AGENT_MODEL}`;
+      const model = scope?.orchestrator ? await orchestratorModel() : DEFAULT_AGENT_MODEL;
+      const base = resume ? `copilot --resume=${sessionId}` : `copilot --session-id=${sessionId} --model ${model}`;
       return scope ? `${base} ${copilotScopeFlags(scope)}` : base;
     }
     case "codex":
@@ -70,8 +80,8 @@ function agentCommand(config: TerminalConfig, resume: boolean, scope?: Orchestra
 }
 
 // Enveloppe la commande dans le shell choisi. Sans commande, le shell reste ouvert.
-export function buildLaunch(config: TerminalConfig, resume: boolean, scope?: OrchestratorScope): LaunchSpec {
-  const command = agentCommand(config, resume, scope);
+export async function buildLaunch(config: TerminalConfig, resume: boolean, scope?: OrchestratorScope): Promise<LaunchSpec> {
+  const command = await agentCommand(config, resume, scope);
   switch (config.shell) {
     case "powershell":
       return command
