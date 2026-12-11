@@ -81,6 +81,8 @@ interface Dispatch {
   unknownChecks: Map<string, number>;
   // Lectures consécutives du rapport sans commentaires.json.
   missingComments: number;
+  // Reviewers en échec alors que d'autres ont abouti : la revue reste terminée (rapport produit), ils sont listés.
+  failedReviewers: FailedReviewer[];
 }
 
 // Pas de helper frontend pour reviews/ : le dossier est dérivé de images_dir, qui vit dans le même workspace_dir.
@@ -345,15 +347,14 @@ async function monitor(d: Dispatch) {
     return;
   }
   const failed = verdicts.filter((v) => v.status === "error");
-  if (failed.length === 0) {
-    await requestReport(d);
+  const failures = failed.map((v) => ({ name: v.name, reason: v.reason }));
+  // Tous en échec : rien à synthétiser. Sinon l'orchestrateur rédige avec les reviewers qui ont abouti.
+  if (failed.length > 0 && failed.length === verdicts.length) {
+    markError(d, `Reviewers en erreur : ${failed.map((v) => v.name).join(", ")}.`, failures);
     return;
   }
-  markError(
-    d,
-    `Reviewers en erreur : ${failed.map((v) => v.name).join(", ")}.`,
-    failed.map((v) => ({ name: v.name, reason: v.reason })),
-  );
+  d.failedReviewers = failures;
+  await requestReport(d);
 }
 
 // La review close depuis la carte de rapport n'est plus « running » sur le plateau : pas de demande de rapport.
@@ -438,7 +439,7 @@ async function pollReport(d: Dispatch) {
     await invoke("record_review_outcome", {
       workspaceId: d.workspaceId,
       reviewId: d.reviewId,
-      outcome: { state: "done" },
+      outcome: { state: "done", failedReviewers: d.failedReviewers },
     });
     releaseOrchestrator(d, "revue terminée");
     // Publication des commentaires en arrière-plan : elle ne bloque pas la fin de la revue.
@@ -728,6 +729,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
     reviewers: [],
     unknownChecks: new Map(),
     missingComments: 0,
+    failedReviewers: [],
   };
   // Le worktree doit exister avant le message 1, qui en transmet le chemin à l'orchestrateur. Une correction le fournit déjà.
   if (!control) {

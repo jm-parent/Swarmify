@@ -730,6 +730,7 @@ describe("startReviewDispatch : suivi des reviewers", () => {
   it("deux reviewers : l'issue n'est enregistrée qu'une fois les deux réglés, avec le seul échec", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
     findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
 
     await startReviewDispatch(reviewId, ORCH_CARD);
     await poll();
@@ -744,9 +745,10 @@ describe("startReviewDispatch : suivi des reviewers", () => {
 
     setHook(store, securite, "idle");
     await poll();
+    await poll();
 
-    expect(outcomes()).toEqual([
-      expect.objectContaining({ state: "error", failedReviewers: [expect.objectContaining({ name: "perf" })] }),
+    expect(outcomes().slice(-1)).toEqual([
+      expect.objectContaining({ state: "done", failedReviewers: [expect.objectContaining({ name: "perf" })] }),
     ]);
   });
 
@@ -1112,9 +1114,9 @@ describe("startReviewDispatch : rapport et fin de review (US4)", () => {
     await finishReviewers(store, reviewId, ["securite"]);
     await poll();
 
-    expect(outcomes()).toEqual([expect.objectContaining({ state: "running" }), { state: "done" }]);
+    expect(outcomes()).toEqual([expect.objectContaining({ state: "running" }), { state: "done", failedReviewers: [] }]);
     const [, doneArgs] = calls("record_review_outcome").slice(-1)[0];
-    expect(doneArgs).toEqual({ workspaceId: WS, reviewId, outcome: { state: "done" } });
+    expect(doneArgs).toEqual({ workspaceId: WS, reviewId, outcome: { state: "done", failedReviewers: [] } });
   });
 
   it("un rapport valide sans commentaires.json reste running tant que le fichier est absent", async () => {
@@ -1132,7 +1134,7 @@ describe("startReviewDispatch : rapport et fin de review (US4)", () => {
     commentsFileMissing(false);
     await poll(POLL_MS * 2);
 
-    expect(outcomes().slice(-1)).toEqual([{ state: "done" }]);
+    expect(outcomes().slice(-1)).toEqual([{ state: "done", failedReviewers: [] }]);
   });
 
   it("un commentaires.json toujours absent passe la review en error avec la raison (pas de blocage)", async () => {
@@ -1160,23 +1162,23 @@ describe("startReviewDispatch : rapport et fin de review (US4)", () => {
     await finishReviewers(store, reviewId, ["securite"]);
     await poll();
 
-    expect(outcomes().slice(-1)).toEqual([{ state: "done" }]);
+    expect(outcomes().slice(-1)).toEqual([{ state: "done", failedReviewers: [] }]);
   });
 
-  it("un reviewer en échec passe la review en error sans demande de rapport (FR-015)", async () => {
+  it("un reviewer en échec n'arrête pas la revue : le rapport est demandé et la review passe en done avec l'échec", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
     findingsPresent(["findings/perf.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
 
     await startReviewDispatch(reviewId, ORCH_CARD);
     await finishReviewers(store, reviewId, ["securite", "perf"]);
     await poll(POLL_MS * 3);
 
-    expect(outcomes()).toEqual([
-      expect.objectContaining({ state: "error", failedReviewers: [expect.objectContaining({ name: "securite" })] }),
+    expect(outcomes().slice(-1)).toEqual([
+      expect.objectContaining({ state: "done", failedReviewers: [expect.objectContaining({ name: "securite" })] }),
     ]);
-    expect(calls("check_review_worktree")).toHaveLength(0);
-    expect(calls("read_review_report")).toHaveLength(0);
-    expect(sent()).toHaveLength(1);
+    expect(calls("check_review_worktree")).toHaveLength(1);
+    expect(sent().filter((line) => line.includes("rapport.md"))).toHaveLength(1);
   });
 
   it("quatre reviewers finis n'envoient qu'une seule demande de rapport (SC-006)", async () => {
@@ -1203,13 +1205,13 @@ describe("startReviewDispatch : rapport et fin de review (US4)", () => {
     await finishReviewers(store, reviewId, ["securite", "perf"]);
     await poll();
 
-    expect(outcomes().slice(-1)).toEqual([{ state: "done" }]);
+    expect(outcomes().slice(-1)).toEqual([{ state: "done", failedReviewers: [] }]);
     expect(agentCards(store, reviewId).map((c) => c.data.reviewer).sort()).toEqual(["perf", "securite"]);
   });
 
   it("les cartes reviewers restent sur le plateau après error", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"), reviewer("perf"))]);
-    findingsPresent(["findings/perf.md"]);
+    findingsPresent([]);
 
     await startReviewDispatch(reviewId, ORCH_CARD);
     await finishReviewers(store, reviewId, ["securite", "perf"]);
@@ -1282,7 +1284,7 @@ describe("startReviewDispatch : libération des cartes", () => {
     await finishReviewers(store, reviewId, ["securite"]);
     await poll();
 
-    expect(outcomes().slice(-1)).toEqual([{ state: "done" }]);
+    expect(outcomes().slice(-1)).toEqual([{ state: "done", failedReviewers: [] }]);
     expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.assignment).toBe("libre");
   });
 
@@ -1295,7 +1297,7 @@ describe("startReviewDispatch : libération des cartes", () => {
     await finishReviewers(store, reviewId, ["securite"]);
     await poll();
 
-    expect(outcomes().slice(-1)).toEqual([{ state: "done" }]);
+    expect(outcomes().slice(-1)).toEqual([{ state: "done", failedReviewers: [] }]);
     expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.assignment).toBe("en mission");
   });
 });
