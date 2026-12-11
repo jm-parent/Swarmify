@@ -6,6 +6,7 @@ import { planLot, runLot, type LotAction, type PlannedAction } from "../../../ch
 import type { ActionResult } from "../../../chat/registry";
 import type { BoardStore } from "../../boardStore";
 import { freeCard, restoreFreeCards, snapshotFreeCards } from "../../agentLog";
+import { makePersonId } from "../../agentNames";
 import { readCorrection } from "./correctionApi";
 import { reviewFolder } from "../reviewDispatch";
 import { devTasks, observeTurn, turnTimedOut, watchDevCard, watchRecruitCard } from "./devCards";
@@ -166,30 +167,59 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
   const { folder } = await reviewFolder(plan.workspaceId, plan.reviewId);
   const devIndexes = plan.agents.flatMap((agent, i) => (agent.role === "dev" ? [i] : []));
   const recruitIndexes = plan.agents.flatMap((agent, i) => (agent.role === "dev" ? [] : [i]));
+  // Un slot dev sans carte libre de son nom reprend un dev libre de la PR (FR-006) : le lot part sous ce nom, les tâches et le brief restent ceux du slot.
+  const noms = attribuerDevsLibres(
+    devIndexes.map((i) => plan.agents[i].name),
+    devsLibres(ctx.store, plan.reviewId),
+  );
+  const effectif: DispatchPlan = {
+    ...plan,
+    agents: plan.agents.map((agent, i) => {
+      const k = devIndexes.indexOf(i);
+      return k < 0 ? agent : { ...agent, name: noms[k] };
+    }),
+  };
   await inDevGroup(plan, ctx, async (groupId) => {
     const devLot = { groupId, folder, indexes: devIndexes, tasksByAgent };
     const recruitLot = { groupId, folder, indexes: recruitIndexes, tasksByAgent };
     // Contrôle du lot testeurs avant tout départ : un refus après le travail des devs arrêterait la correction à tort.
     if (recruitIndexes.length > 0) {
-      const checked = planLot(lotActions(plan, recruitLot), ctx, { allowInternal: true });
+      const checked = planLot(lotActions(effectif, recruitLot), ctx, { allowInternal: true });
       if (checked.kind !== "ready") {
         refuse(plan, `Plan de correction refusé : ${checked.kind === "rejected" ? checked.message : "confirmation requise."}`);
         return;
       }
     }
-    const devCardIds = await launchLot(plan, ctx, devLot);
+    const devCardIds = await launchLot(effectif, ctx, devLot);
     if (!devCardIds) return;
+    // Le nom d'origine du slot : Rust relie chaque échec à l'agent qui porte ses tâches.
     await Promise.all(
       devIndexes.flatMap((i, k) => {
         const cardId = devCardIds[k];
         return cardId ? [watchDevCard(ctx.store, plan.workspaceId, plan.reviewId, plan.agents[i].name, cardId, tasksByAgent[i], plan.retryDelayMs)] : [];
       }),
     );
-    const recruitCardIds = await launchLot(plan, ctx, recruitLot);
+    const recruitCardIds = await launchLot(effectif, ctx, recruitLot);
     recruitCardIds?.forEach((cardId) => {
       if (cardId) void watchRecruitCard(ctx.store, plan.workspaceId, plan.reviewId, cardId);
     });
   });
+}
+
+// Personnes libres de l'équipe de cette PR : même critère que la carte réaffectée par add_correction_agent (sans import de reviewDispatch, cf. commands.ts).
+function devsLibres(store: BoardStore, reviewId: string): string[] {
+  return store
+    .getState()
+    .nodes.filter((n) => n.type === "agent" && n.data.correction?.reviewId === reviewId && n.data.correction?.role === "dev" && n.data.assignment === "libre")
+    .map((n) => n.data.personId ?? makePersonId(n.data.title));
+}
+
+// Nom effectif de chaque slot dev, dans l'ordre. Un slot sans libre de son nom prend un dev libre, qui ne sert qu'à un slot
+// et jamais à un nom que demande un autre slot du plan : un libre sans slot reste libre.
+export function attribuerDevsLibres(slots: string[], libres: string[]): string[] {
+  const demandes = new Set(slots);
+  const reserve = libres.filter((nom, i) => !demandes.has(nom) && libres.indexOf(nom) === i);
+  return slots.map((slot) => (libres.includes(slot) ? slot : (reserve.shift() ?? slot)));
 }
 
 // Actions `add_correction_agent` d'un lot (indices dans le plan), partagées entre le contrôle préalable et le lancement.

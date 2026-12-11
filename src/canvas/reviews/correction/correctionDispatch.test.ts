@@ -84,6 +84,29 @@ function devRecord(): CorrectionRecord {
   return { tasks: [task(1), task(2), task(3)] } as unknown as CorrectionRecord;
 }
 
+// Dev libre de la PR, membre de l'équipe Dev (groupe g1) : une correction précédente l'a laissé libre.
+function devLibre(personId: string): BoardNode[] {
+  return [
+    { id: "g1", type: "group", position: { x: 0, y: 0 }, data: { name: "Équipe Dev", role: "general", teamType: "standard" } } as unknown as BoardNode,
+    {
+      id: `libre-${personId}`,
+      type: "agent",
+      parentId: "g1",
+      position: { x: 0, y: 0 },
+      data: {
+        title: personId,
+        displayName: personId,
+        personId,
+        status: "idle",
+        collapsed: false,
+        assignment: "libre",
+        correction: { reviewId: "rev-1", role: "dev" },
+        terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: `session-${personId}` },
+      },
+    } as unknown as BoardNode,
+  ];
+}
+
 describe("dispatch de correction", () => {
   it("lance les tâches d'un plan dev, crée ses cartes dans le worktree, sans rapporter", async () => {
     mockInvoke({ read_correction: devRecord() });
@@ -110,6 +133,61 @@ describe("dispatch de correction", () => {
     for (const n of [1, 2]) {
       const card = agentCards(ctx).find((node) => node.data.personId === `dev-${n}`);
       expect(card?.data.startCommand).toContain(`"${DEV(n).brief}"`);
+    }
+  });
+
+  it("réutilise un dev libre de la PR à la place d'un nouveau dev, sous son nom et avec le brief du slot", async () => {
+    mockInvoke({ read_correction: devRecord() });
+    const ctx = context(devLibre("dev-9"));
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: { ...plan(DEV(1)), kind: "dev", worktree: "C:\\projet\\correction", headRefName: "feat/x" } });
+
+    await vi.waitFor(() => expect(agentCards(ctx).find((node) => node.id === "libre-dev-9")?.data.assignment).toBe("en mission"));
+    expect(agentCards(ctx).map((node) => [node.id, node.data.personId])).toEqual([["libre-dev-9", "dev-9"]]);
+    expect(agentCards(ctx)[0].data.startCommand).toContain(`"${DEV(1).brief}"`);
+    expect(invoke).toHaveBeenCalledWith("start_task", { workspaceId: "ws-correction", reviewId: "rev-1", taskId: "tache-c1" });
+  });
+
+  it("ne donne un dev libre qu'à un seul slot : le second slot garde une carte neuve", async () => {
+    mockInvoke({ read_correction: devRecord() });
+    const ctx = context(devLibre("dev-9"));
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: { ...plan(DEV(1), DEV(2)), kind: "dev", worktree: "C:\\projet\\correction", headRefName: "feat/x" } });
+
+    await vi.waitFor(() => expect(agentCards(ctx).map((node) => node.data.personId).sort()).toEqual(["dev-2", "dev-9"]));
+    expect(agentCards(ctx).find((node) => node.id === "libre-dev-9")?.data.assignment).toBe("en mission");
+  });
+
+  it("réutilise telle quelle une carte libre de même nom que le slot, sans renommage", async () => {
+    mockInvoke({ read_correction: devRecord() });
+    const ctx = context(devLibre("dev-1"));
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: { ...plan(DEV(1)), kind: "dev", worktree: "C:\\projet\\correction", headRefName: "feat/x" } });
+
+    await vi.waitFor(() => expect(agentCards(ctx).find((node) => node.id === "libre-dev-1")?.data.assignment).toBe("en mission"));
+    expect(agentCards(ctx)).toHaveLength(1);
+  });
+
+  it("enregistre l'échec d'un dev renommé sous le nom de l'agent qui porte ses tâches", async () => {
+    vi.useFakeTimers();
+    try {
+      mockInvoke({ read_correction: devRecord() });
+      const ctx = context(devLibre("dev-9"));
+      setChatContext("ws-correction", ctx);
+
+      handler({ payload: { ...plan(DEV(1)), kind: "dev", worktree: "C:\\projet\\correction", headRefName: "feat/x" } });
+
+      await vi.waitFor(() => expect(agentCards(ctx).find((node) => node.id === "libre-dev-9")?.data.assignment).toBe("en mission"));
+      ctx.store.getState().updateCard("libre-dev-9", { status: "error" });
+      await vi.advanceTimersByTimeAsync(10000);
+
+      // Rust refuse un échec dont l'agent ne porte pas la tâche : le nom enregistré est celui du slot, pas celui du dev libre.
+      expect(invoke).toHaveBeenCalledWith("record_dev_failures", expect.objectContaining({ agent: "dev-1", taskIds: ["tache-c1"] }));
+    } finally {
+      vi.useRealTimers();
     }
   });
 
