@@ -319,6 +319,30 @@ describe("startReviewDispatch : plan valide", () => {
     expect(first).toContain("Réaffecte-les d'abord");
   });
 
+  it("une revue de contrôle propose aussi les relecteurs libres de l'équipe avant d'en recruter", async () => {
+    const { reviewId } = setup([], () => [
+      {
+        id: "libre-equipe",
+        type: "agent",
+        parentId: "group",
+        position: { x: 0, y: 0 },
+        data: { title: "Sécurité", displayName: "Sécurité", personId: "securite", reviewer: "securite", assignment: "libre", status: "idle", collapsed: false },
+      } as unknown as BoardNode,
+    ]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD, {
+      workspaceId: WS,
+      worktree: "C:\\wt\\correction",
+      branch: "swarmify/correction-c1",
+      headSha: "abc1234def",
+      retryDelayMs: RETRY_DELAY_MS,
+      reviewId: `${reviewId}-control-1`,
+    });
+
+    const plan = sent().find((line) => line.includes("Réaffecte-les d'abord"));
+    expect(plan).toContain('« Sécurité » (personId « securite »)');
+  });
+
   it("la demande de plan ne propose pas le prénom d'une carte dev libre du board", async () => {
     const dev = {
       id: "dev-libre",
