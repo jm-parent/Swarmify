@@ -66,6 +66,7 @@ fn main() {
             "read_review_blocking_count",
             "read_review_thread_counts",
             "answer_decision",
+            "acknowledge_alert",
             "report_correction_dispatch",
             "report_dev_dispatch_refusal",
             "archive_correction",

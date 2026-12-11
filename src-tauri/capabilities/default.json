@@ -73,6 +73,7 @@
     "allow-read-review-blocking-count",
     "allow-read-review-thread-counts",
     "allow-answer-decision",
+    "allow-acknowledge-alert",
     "allow-report-correction-dispatch",
     "allow-report-dev-dispatch-refusal",
     "allow-archive-correction",
