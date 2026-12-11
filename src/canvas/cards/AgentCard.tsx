@@ -409,7 +409,12 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
         </p>
       )}
       {!onMission && testLabel && (
-        <p className="agent-status-line" data-test-etat={data.testResult?.etat}>
+        <p
+          className="agent-status-line"
+          title={testLabel}
+          data-test-etat={data.testResult?.etat}
+          style={data.testResult?.etat === "echec" ? { color: "var(--danger)" } : undefined}
+        >
           {testLabel}
         </p>
       )}

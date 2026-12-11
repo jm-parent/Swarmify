@@ -2526,7 +2526,8 @@ body,
   gap: 8px;
 }
 
-.settings-field-row input {
+.settings-field-row input,
+.settings-field-row select {
   flex: 1;
   min-width: 0;
   padding: 6px 8px;
@@ -2538,7 +2539,8 @@ body,
   font-size: 13px;
 }
 
-.settings-field-row input:focus-visible {
+.settings-field-row input:focus-visible,
+.settings-field-row select:focus-visible {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }

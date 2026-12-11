@@ -146,7 +146,7 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
               disabled={archiveSaving || !archiveLoaded}
               onChange={(e) => setArchiveDraft(e.currentTarget.value)}
             />
-            <button type="button" disabled={archiveSaving || !archiveLoaded} onClick={() => void saveArchiveDir()}>
+            <button type="button" aria-label="Enregistrer le dossier d'archives" disabled={archiveSaving || !archiveLoaded} onClick={() => void saveArchiveDir()}>
               Enregistrer
             </button>
           </div>
@@ -169,6 +169,7 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               disabled={orchestratorSaving || !orchestratorLoaded}
+              aria-label="Enregistrer le modèle de l'orchestrateur"
               onClick={() => void saveOrchestratorModelSetting()}
             >
               Enregistrer

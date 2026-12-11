@@ -16,7 +16,7 @@ import { groupesPieuvre, type PieuvreGroupe, type PieuvreMember, type PieuvreRol
 import { cleAlerte, type CorrectionRecord } from "./reviews/correction/types";
 
 const ROLE_LIBELLES: Record<PieuvreRole, string> = {
-  reviewer: "Reviewers",
+  reviewer: "Relecteurs",
   architecte: "Architectes",
   dev: "Devs",
   testeur: "Testeurs",
@@ -27,7 +27,8 @@ const ORCHESTRATEUR_ID = "pieuvre-orchestrateur";
 const RAYON_RECRUES = 420;
 // Libellé de rôle placé au-delà de sa rangée : les liens du centre ne le traversent pas.
 const RAYON_LIBELLE = RAYON_RECRUES + 160;
-const ESPACEMENT_RECRUES = 180;
+// Une recrue fait ~240 px de large (minWidth 120 + padding + ligne d'état 220) : moins, elles se chevauchent.
+const ESPACEMENT_RECRUES = 260;
 
 function libelle(data: CardData): string {
   return data.displayName || data.title;
@@ -129,7 +130,7 @@ const OVERLAY_STYLE: React.CSSProperties = {
   zIndex: 1000,
   display: "flex",
   flexDirection: "column",
-  background: "var(--bg, #111)",
+  background: "var(--bg-canvas)",
 };
 
 const CANVAS_STYLE: React.CSSProperties = { flex: 1, minHeight: 0, position: "relative" };
@@ -147,8 +148,8 @@ const RECRUE_STYLE: React.CSSProperties = {
   gap: 2,
   padding: "6px 10px",
   borderRadius: 6,
-  border: "1px solid var(--border, #555)",
-  background: "var(--bg, #111)",
+  border: "1px solid var(--border-strong)",
+  background: "var(--bg-surface)",
   color: "inherit",
   minWidth: 120,
 };
@@ -172,7 +173,11 @@ function NoeudRecrue({ data }: NodeProps<Node<DonneesRecrue, "recrue">>) {
       <Handle type="target" position={Position.Top} />
       <strong>{data.nom}</strong>
       <span style={STATUT_STYLE}>{data.statut}</span>
-      {data.ligne !== "" && <span style={LIGNE_STYLE}>{data.ligne}</span>}
+      {data.ligne !== "" && (
+        <span style={LIGNE_STYLE} title={data.ligne}>
+          {data.ligne}
+        </span>
+      )}
     </div>
   );
 }
@@ -215,7 +220,7 @@ export function PieuvreView({
   const cleNoeuds = nodes.map((n) => n.id).join("|");
 
   const barre = (
-    <div style={BARRE_STYLE}>
+    <div className="agent-toolbar" style={BARRE_STYLE}>
       {reviewIds !== undefined && reviewIds.length > 1 && (
         <select aria-label="Pull request" value={reviewId} onChange={(e) => onChoisirReview?.(e.target.value)}>
           {reviewIds.map((id) => (
@@ -226,7 +231,7 @@ export function PieuvreView({
         </select>
       )}
       {onClose && (
-        <button type="button" aria-label="Fermer la pieuvre" title="Fermer la pieuvre" style={FERMER_STYLE} onClick={onClose}>
+        <button type="button" aria-label="Fermer la pieuvre" title="Fermer la pieuvre" style={FERMER_STYLE} onClick={onClose} autoFocus>
           ×
         </button>
       )}
@@ -243,7 +248,7 @@ export function PieuvreView({
   }
 
   return (
-    <div style={OVERLAY_STYLE}>
+    <div style={OVERLAY_STYLE} role="dialog" aria-label="Pieuvre de l'équipe">
       {barre}
       {equipe.orchestrateurs.length > 1 && (
         <p role="alert" style={MESSAGE_STYLE}>
