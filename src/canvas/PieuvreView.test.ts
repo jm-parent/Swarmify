@@ -36,11 +36,33 @@ describe("disposerPieuvre", () => {
       orchestrateur,
       carte("dev1", { reviewId: REVIEW, role: "dev" }),
       carte("dev2", { reviewId: REVIEW, role: "dev" }),
-      carte("rev1", { reviewId: REVIEW, role: "reviewer" }),
+      carte("rev1", {
+        reviewId: REVIEW,
+        reviewer: "p-rev1",
+        personId: "p-rev1",
+        displayName: "Rev 1",
+        assignment: "en mission",
+      }),
     ]);
     const roles = nodes.map((n) => n.id).filter((id) => id.startsWith("pieuvre-role-"));
     expect(roles).toEqual(["pieuvre-role-reviewer", "pieuvre-role-dev"]);
     expect(edges.map((e) => e.target)).toEqual(["pieuvre-recrue-rev1", "pieuvre-recrue-dev1", "pieuvre-recrue-dev2"]);
+  });
+
+  it("place un reviewer ajouté par add_reviewer dans le groupe reviewer, relié à l'orchestrateur", () => {
+    const { nodes, edges } = disposer([
+      orchestrateur,
+      carte("rev1", {
+        reviewId: REVIEW,
+        reviewer: "p-rev1",
+        personId: "p-rev1",
+        displayName: "Rev 1",
+        assignment: "en mission",
+      }),
+    ]);
+    expect(nodes.map((n) => n.id)).toContain("pieuvre-role-reviewer");
+    expect(nodes.find((n) => n.id === "pieuvre-recrue-rev1")?.data.label).toBe("Rev 1");
+    expect(edges).toEqual([expect.objectContaining({ source: "pieuvre-orchestrateur", target: "pieuvre-recrue-rev1" })]);
   });
 
   it("place une recrue de correction.role testeur dans le groupe testeur", () => {

@@ -364,11 +364,44 @@ describe("groupesPieuvre", () => {
   });
 
   it("ignore un membre au rôle inconnu ou absent, sans créer de groupe", () => {
-    expect(groupesPieuvre([recrue("o1", "orchestrateur"), recrue("a1", "architecte"), recrue("n1")])).toEqual([]);
+    expect(groupesPieuvre([recrue("o1", "orchestrateur"), recrue("n1")])).toEqual([]);
   });
 
   it("range deux dev dans un seul groupe, dans l'ordre d'entrée", () => {
     const groupes = groupesPieuvre([recrue("d1", "dev"), recrue("r1", "reviewer"), recrue("d2", "dev")]);
     expect(groupes.find((g) => g.role === "dev")?.membres.map((m) => m.id)).toEqual(["d1", "d2"]);
+  });
+
+  it("place un reviewer ajouté par add_reviewer (reviewer renseigné, sans role ni correction) dans le groupe reviewer", () => {
+    const reviewer: PieuvreMember = {
+      id: "rev1",
+      data: {
+        title: "rev1",
+        status: "idle",
+        collapsed: false,
+        reviewId: "r1",
+        reviewer: "p-rev1",
+        personId: "p-rev1",
+        displayName: "Rev 1",
+        assignment: "en mission",
+      },
+    };
+    const groupes = groupesPieuvre([reviewer]);
+    expect(groupes.map((g) => g.role)).toEqual(["reviewer"]);
+    expect(groupes[0].membres.map((m) => m.id)).toEqual(["rev1"]);
+  });
+
+  it("place une recrue de correction architecte dans le groupe architecte", () => {
+    const groupes = groupesPieuvre([
+      { id: "a1", data: { title: "a1", status: "idle", collapsed: false, correction: { reviewId: "r1", role: "architecte" } } },
+    ]);
+    expect(groupes.map((g) => g.role)).toEqual(["architecte"]);
+  });
+
+  it("range un orchestrateur de correction dans le groupe autre", () => {
+    const groupes = groupesPieuvre([
+      { id: "o1", data: { title: "o1", status: "idle", collapsed: false, correction: { reviewId: "r1", role: "orchestrateur" } } },
+    ]);
+    expect(groupes.map((g) => g.role)).toEqual(["autre"]);
   });
 });

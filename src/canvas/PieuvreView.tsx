@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { ReactFlow, ReactFlowProvider, type Edge, type Node } from "@xyflow/react";
+import { useEffect, useMemo } from "react";
+import { ReactFlow, ReactFlowProvider, useReactFlow, type Edge, type Node } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import type { CardData } from "./types";
 import { deriveEquipePR, type EquipeCarte } from "./reviews/reviewDispatch";
@@ -7,6 +7,7 @@ import { groupesPieuvre, type PieuvreGroupe, type PieuvreMember, type PieuvreRol
 
 const ROLE_LIBELLES: Record<PieuvreRole, string> = {
   reviewer: "Reviewers",
+  architecte: "Architectes",
   dev: "Devs",
   testeur: "Testeurs",
   autre: "Autres",
@@ -75,12 +76,22 @@ const CANVAS_STYLE: React.CSSProperties = { flex: 1, minHeight: 0, position: "re
 
 const MESSAGE_STYLE: React.CSSProperties = { padding: 16 };
 
+// Recadre la vue quand l'ensemble des nœuds change (fitView de ReactFlow ne s'applique qu'au montage).
+function RecadrageAuto({ cle }: { cle: string }) {
+  const { fitView } = useReactFlow();
+  useEffect(() => {
+    fitView();
+  }, [cle, fitView]);
+  return null;
+}
+
 export function PieuvreView({ reviewId, cartes }: { reviewId: string; cartes: EquipeCarte[] }) {
   const equipe = useMemo(() => deriveEquipePR(cartes, reviewId), [cartes, reviewId]);
   const { nodes, edges } = useMemo(
     () => disposerPieuvre(equipe.orchestrateur, groupesPieuvre(equipe.recrues)),
     [equipe],
   );
+  const cleNoeuds = nodes.map((n) => n.id).join("|");
 
   if (!equipe.orchestrateur) {
     return (
@@ -105,7 +116,9 @@ export function PieuvreView({ reviewId, cartes }: { reviewId: string; cartes: Eq
             fitView
             nodesConnectable={false}
             proOptions={{ hideAttribution: true }}
-          />
+          >
+            <RecadrageAuto cle={cleNoeuds} />
+          </ReactFlow>
         </ReactFlowProvider>
       </div>
     </div>
