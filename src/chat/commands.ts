@@ -362,12 +362,14 @@ function statusNote(brief: string, personId: string): string {
 const MAX_REVIEWERS_IN_MISSION = 4;
 
 // Appartenance à l'équipe de la PR : reprend le prédicat de deriveEquipePR (reviews/reviewDispatch.ts), sans import pour éviter un cycle.
+// Un cycle de contrôle passe `<source>-control-<n>` : l'équipe se lit depuis la revue source.
 function estDansEquipePR(n: BoardNode, reviewId: string): boolean {
+  const racine = reviewId.replace(/-control-\d+$/, "");
   return (
-    n.data.reviewId === reviewId ||
-    n.data.reviewId?.startsWith(`${reviewId}-control-`) === true ||
-    n.data.correction?.reviewId === reviewId ||
-    n.data.orchestrator?.reviewId === reviewId
+    n.data.reviewId === racine ||
+    n.data.reviewId?.startsWith(`${racine}-control-`) === true ||
+    n.data.correction?.reviewId === racine ||
+    n.data.orchestrator?.reviewId === racine
   );
 }
 
