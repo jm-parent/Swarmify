@@ -5,6 +5,7 @@ use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -57,6 +58,12 @@ const SEVERITY_MISSING: &str = "gravité absente";
 const DISPATCH_REFUSED_MESSAGE: &str = "Dispatch de la correction refusé.";
 const INTERRUPTED_MESSAGE: &str =
     "Correction interrompue au redémarrage de Swarmify. Relance humaine requise.";
+/// Compteur atomique : deux blocages créés dans la même milliseconde gardent des occurrences distinctes.
+static OCCURRENCE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn nouvelle_occurrence() -> String {
+    format!("{}-{}", now_ms(), OCCURRENCE_SEQ.fetch_add(1, Ordering::Relaxed))
+}
 const CORRECTION_CONFIG_PATH: &str = ".swarmify/correction.json";
 const CORRECTION_VERSION: u32 = 1;
 /// Attente maximale d'une correction derrière celle qui tient le verrou de la PR (FR-033).
@@ -1625,7 +1632,9 @@ fn stop_with_blocage_occurrence(
         options: Vec::new(),
         reponse: None,
         id: None,
-        occurrence,
+        occurrence: occurrence
+            .filter(|occurrence| !occurrence.is_empty())
+            .or_else(|| Some(nouvelle_occurrence())),
     };
     if !record.state.can_move_to(CorrectionState::Stopped) {
         return Err("arrêt refusé : la correction ne peut pas être arrêtée dans cet état".to_string());
@@ -1779,7 +1788,7 @@ fn report_late_commit_with(
             options: Vec::new(),
             reponse: None,
             id: None,
-            occurrence: None,
+            occurrence: Some(nouvelle_occurrence()),
         };
         record.updated_at = now_ms();
         record.alertes.push(alerte.clone());
@@ -2209,7 +2218,7 @@ fn resolve_validated_threads_in(
             options: Vec::new(),
             reponse: None,
             id: None,
-            occurrence: None,
+            occurrence: Some(nouvelle_occurrence()),
         }],
     };
     if blocages.is_empty() {
@@ -3254,7 +3263,7 @@ fn thread_blocage(failure: &ThreadFailure, agent: Option<String>) -> Alerte {
         options: Vec::new(),
         reponse: None,
         id: None,
-        occurrence: None,
+        occurrence: Some(nouvelle_occurrence()),
     }
 }
 
@@ -3905,7 +3914,7 @@ pub(crate) fn apply_decision_answer(
             options: Vec::new(),
             reponse: None,
             id: None,
-            occurrence: None,
+            occurrence: Some(nouvelle_occurrence()),
         });
     } else if option_id != OPTION_PROLONGER && record.cycles >= CYCLE_LIMIT {
         // Au-delà de la limite, une réponse qui relance attend d'abord l'accord de l'utilisateur (FR-032).
@@ -4056,7 +4065,7 @@ fn interrupt_running_in(dir: &Path) -> Result<(), String> {
         options: Vec::new(),
         reponse: None,
         id: None,
-        occurrence: None,
+        occurrence: Some(nouvelle_occurrence()),
     });
     write_correction_record(dir, &record)
 }
@@ -4722,7 +4731,7 @@ mod tests {
         parse_correction_config,
         parse_triage, pr_pre_merge_stop, read_base_correction_config, read_correction_record,
         read_triage, record_control_review_outcome_with,
-        record_task_result_with, read_task_result_in, record_dev_failures_with, report_control_review_failure_with, stop_launch_with_blocage, stop_with_blocage,
+        record_task_result_with, read_task_result_in, record_dev_failures_with, report_control_review_failure_with, stop_launch_with_blocage, stop_with_blocage, stop_with_blocage_occurrence,
         report_dev_dispatch_refusal_with, report_late_commit_with,
         report_dispatch_with, answer_decision_with, apply_control_gate_decision,
         raise_decision, open_task_decision, OPTION_ARRETER, TaskOutcome,
@@ -10161,5 +10170,68 @@ mod tests {
         assert!(json.contains(r#""mergeOutcome":{"result":"merged"}"#));
         let back: CorrectionRecord = serde_json::from_str(&json).unwrap();
         assert_eq!(back, record);
+    }
+
+    #[test]
+    fn blocages_of_the_same_cause_get_distinct_occurrences() {
+        let dir = TempDir::new("occurrence-distinct");
+        let review = review_in(&dir);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        write_correction_record(&review, &record).unwrap();
+
+        for _ in 0..2 {
+            record.state = CorrectionState::Running;
+            stop_with_blocage(&review, &mut record, "même cause".into(), None, |_| Ok(()), |_| Ok(())).unwrap();
+        }
+
+        let first = record.alertes[0].occurrence.clone().unwrap();
+        let second = record.alertes[1].occurrence.clone().unwrap();
+        assert!(!first.is_empty() && !second.is_empty());
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn stop_with_blocage_occurrence_keeps_the_given_occurrence() {
+        let dir = TempDir::new("occurrence-given");
+        let review = review_in(&dir);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        write_correction_record(&review, &record).unwrap();
+
+        stop_with_blocage_occurrence(
+            &review,
+            &mut record,
+            "motif".into(),
+            None,
+            Some("x".into()),
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(record.alertes[0].occurrence.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn stop_with_blocage_occurrence_mints_one_for_an_empty_occurrence() {
+        let dir = TempDir::new("occurrence-empty");
+        let review = review_in(&dir);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        write_correction_record(&review, &record).unwrap();
+
+        stop_with_blocage_occurrence(
+            &review,
+            &mut record,
+            "motif".into(),
+            None,
+            Some(String::new()),
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        let occurrence = record.alertes[0].occurrence.clone().unwrap();
+        assert!(!occurrence.is_empty());
     }
 }
