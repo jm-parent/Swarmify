@@ -14,6 +14,7 @@ import { cleAlerte, type Alerte, type CorrectionRecord } from "../reviews/correc
 import type { BoardNode, CardStatus, ReviewData } from "../types";
 import { hooksStatus } from "./hookConfig";
 import { SupervisionBanner } from "./SupervisionBanner";
+import { useCorrectionRecords } from "./useCorrectionRecords";
 
 vi.mock("./hookConfig", () => ({ hooksStatus: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => []) }));
@@ -54,11 +55,16 @@ function agent(id: string, title: string, status: CardStatus): BoardNode {
 
 let unmounts: Array<() => void> = [];
 
+// Comme Board : le hook est lu une fois, puis passé à la bannière.
+function BannerWithRecords() {
+  return createElement(SupervisionBanner, { correctionRecords: useCorrectionRecords() });
+}
+
 function render(store: BoardStore): HTMLDivElement {
   const container = document.createElement("div");
   const root: Root = createRoot(container);
   act(() => {
-    root.render(createElement(BoardContext.Provider, { value: store }, createElement(SupervisionBanner)));
+    root.render(createElement(BoardContext.Provider, { value: store }, createElement(BannerWithRecords)));
   });
   unmounts.push(() => act(() => root.unmount()));
   return container;

@@ -8,7 +8,7 @@ import { DECISION_REOPEN_EVENT, DecisionPopup } from "../reviews/correction/Deci
 import { cleAlerte, type CorrectionRecord } from "../reviews/correction/types";
 import { cardStateView, type CardStateView } from "./cardStateView";
 import { deriveSupervision, type SupervisionEntry, type SupervisionGroup } from "./deriveSupervision";
-import { useCorrectionRecords } from "./useCorrectionRecords";
+import type { CorrectionRecords } from "./useCorrectionRecords";
 import { useHooksEnabled } from "./useHooksEnabled";
 
 const ALERTE_LABEL: Record<"decision" | "blocage", string> = {
@@ -103,7 +103,7 @@ function GroupShape({ group }: { group: SupervisionGroup }) {
 }
 
 // Le bandeau ne capte pas le pointeur : le canvas et les autres panneaux restent utilisables dessous, sauf le lien et les entrées.
-export function SupervisionBanner() {
+export function SupervisionBanner({ correctionRecords }: { correctionRecords: CorrectionRecords }) {
   const nodes = useBoardStore((s) => s.nodes);
   const signals = useBoardStore((s) => s.signals);
   const launchedAt = useBoardStore((s) => s.launchedAt);
@@ -111,7 +111,7 @@ export function SupervisionBanner() {
   const setSettingsOpen = useBoardStore((s) => s.setSettingsOpen);
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
-  const { records: corrections, readError } = useCorrectionRecords();
+  const { records: corrections, readError } = correctionRecords;
   const { counts, entries } = deriveSupervision(
     nodes,
     signals,
