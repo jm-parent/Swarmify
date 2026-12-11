@@ -30,7 +30,7 @@ use crate::review_merge::{
     sensitive_files, should_merge, verify,
 };
 use crate::reviews::{
-    PrRef, Severity, is_valid_reviewer_name, read_review_record, review_dir,
+    PrRef, Severity, is_valid_id, is_valid_reviewer_name, read_review_record, review_dir,
 };
 use crate::workspaces::workspace_dir;
 
@@ -3705,6 +3705,64 @@ fn control_block_motif(dir: &Path, control_review_id: &str) -> Result<Option<Con
     Ok(Some(blocage))
 }
 
+/// Résultat de la suite de tests, déposé par le testeur dans son dossier de statut (`status/<nom>/`).
+const TEST_RESULT_FILE: &str = "test-result.json";
+
+/// Issue de la suite de tests : seul `reussi` est un succès, `non_execute` n'en est pas un.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestEtat {
+    Reussi,
+    Echec,
+    NonExecute,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestResult {
+    pub etat: TestEtat,
+    pub commande: Option<String>,
+    pub motif: Option<String>,
+}
+
+/// Résultat de test du testeur, s'il en a déposé un. Un fichier malformé est une erreur, jamais un succès.
+fn read_test_result_in(
+    dir: &Path,
+    review_id: &str,
+    person_id: &str,
+) -> Result<Option<TestResult>, String> {
+    if !is_valid_id(person_id) {
+        return Err("personId invalide".to_string());
+    }
+    let Some(record) = read_correction_in(dir)? else {
+        return Ok(None);
+    };
+    let path = cycle_folder(dir, review_id, &record)
+        .join("status")
+        .join(person_id)
+        .join(TEST_RESULT_FILE);
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("lecture de {} impossible : {err}", path.display())),
+    };
+    let result: TestResult =
+        serde_json::from_str(&raw).map_err(|err| format!("{} invalide : {err}", path.display()))?;
+    let motif_renseigne = result
+        .motif
+        .as_deref()
+        .is_some_and(|motif| !motif.trim().is_empty());
+    match result.etat {
+        TestEtat::Reussi if result.motif.is_some() => {
+            Err("test-result.json : motif interdit pour reussi".to_string())
+        }
+        TestEtat::Echec | TestEtat::NonExecute if !motif_renseigne => {
+            Err("test-result.json : motif obligatoire pour echec et non_execute".to_string())
+        }
+        _ => Ok(Some(result)),
+    }
+}
+
 /// Fils à vérifier, écrits par Swarmify dans le dossier de contrôle au lancement (FR-021).
 const FILS_A_VERIFIER_FILE: &str = "fils-a-verifier.json";
 /// Verdict par fil du reviewer de contrôle (FR-021).
@@ -4654,6 +4712,20 @@ pub fn read_control_block_motif(
     control_review_id: String,
 ) -> Result<Option<ControlBlocage>, String> {
     control_block_motif(&review_dir(&app, &workspace_id, &review_id)?, &control_review_id)
+}
+
+#[tauri::command]
+pub fn read_test_result(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    person_id: String,
+) -> Result<Option<TestResult>, String> {
+    read_test_result_in(
+        &review_dir(&app, &workspace_id, &review_id)?,
+        &review_id,
+        &person_id,
+    )
 }
 
 /// Compteurs GitHub de la PR (commentaires, réponses, résolutions) pour la carte d'avancement.
