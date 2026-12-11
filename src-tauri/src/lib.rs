@@ -7,6 +7,7 @@ mod agent_log;
 mod pty;
 mod review_comments;
 mod correction_archive;
+mod orchestrator_model;
 mod review_correction;
 mod review_dispatch;
 mod review_merge;
@@ -82,6 +83,8 @@ pub fn run() {
             correction_archive::archive_correction,
             correction_archive::get_archive_dir,
             correction_archive::set_archive_dir,
+            orchestrator_model::get_orchestrator_model,
+            orchestrator_model::set_orchestrator_model,
             review_dispatch::read_review_plan,
             review_dispatch::clear_review_plan,
             review_dispatch::record_review_reviewers,

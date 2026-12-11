@@ -2,6 +2,13 @@ import { useEffect, useState } from "react";
 import { errorMessage } from "../canvas/images";
 import { hooksStatus, installHooks, uninstallHooks } from "../canvas/supervision/hookConfig";
 import { getArchiveDir, setArchiveDir } from "./archiveDirConfig";
+import { loadOrchestratorModel, saveOrchestratorModel, type OrchestratorModel } from "./orchestratorModelConfig";
+
+const ORCHESTRATOR_MODEL_OPTIONS: { value: OrchestratorModel; label: string }[] = [
+  { value: "claude-haiku-5.5", label: "Haiku 5.5" },
+  { value: "claude-sonnet-5.5", label: "Sonnet 5.5" },
+  { value: "claude-opus-5.5", label: "Opus 5.5" },
+];
 
 async function readEnabled(): Promise<boolean> {
   return (await hooksStatus()).enabled;
@@ -15,6 +22,9 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
   const [archiveSaving, setArchiveSaving] = useState(false);
   // Tant que le dossier actuel n'est pas lu, enregistrer enverrait une saisie vide et effacerait la configuration.
   const [archiveLoaded, setArchiveLoaded] = useState(false);
+  const [orchestratorModel, setOrchestratorModel] = useState<OrchestratorModel>("claude-sonnet-5.5");
+  const [orchestratorSaving, setOrchestratorSaving] = useState(false);
+  const [orchestratorLoaded, setOrchestratorLoaded] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -30,6 +40,16 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
         if (active) {
           setArchiveDraft(value);
           setArchiveLoaded(true);
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) setError(errorMessage(err));
+      });
+    loadOrchestratorModel()
+      .then((value) => {
+        if (active) {
+          setOrchestratorModel(value);
+          setOrchestratorLoaded(true);
         }
       })
       .catch((err: unknown) => {
@@ -85,6 +105,18 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const saveOrchestratorModelSetting = async () => {
+    setOrchestratorSaving(true);
+    setError(null);
+    try {
+      await saveOrchestratorModel(orchestratorModel);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setOrchestratorSaving(false);
+    }
+  };
+
   return (
     <div className="settings-screen" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div className="settings-panel">
@@ -115,6 +147,30 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
               onChange={(e) => setArchiveDraft(e.currentTarget.value)}
             />
             <button type="button" disabled={archiveSaving || !archiveLoaded} onClick={() => void saveArchiveDir()}>
+              Enregistrer
+            </button>
+          </div>
+        </div>
+        <div className="settings-field">
+          <label htmlFor="orchestrator-model">Modèle de l'orchestrateur</label>
+          <div className="settings-field-row">
+            <select
+              id="orchestrator-model"
+              value={orchestratorModel}
+              disabled={orchestratorSaving || !orchestratorLoaded}
+              onChange={(e) => setOrchestratorModel(e.currentTarget.value as OrchestratorModel)}
+            >
+              {ORCHESTRATOR_MODEL_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={orchestratorSaving || !orchestratorLoaded}
+              onClick={() => void saveOrchestratorModelSetting()}
+            >
               Enregistrer
             </button>
           </div>

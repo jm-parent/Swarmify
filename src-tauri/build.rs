@@ -73,6 +73,8 @@ fn main() {
             "archive_correction",
             "get_archive_dir",
             "set_archive_dir",
+            "get_orchestrator_model",
+            "set_orchestrator_model",
             "append_agent_log",
             "read_agent_log",
             "delete_agent_log",

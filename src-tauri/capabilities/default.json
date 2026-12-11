@@ -80,6 +80,8 @@
     "allow-archive-correction",
     "allow-get-archive-dir",
     "allow-set-archive-dir",
+    "allow-get-orchestrator-model",
+    "allow-set-orchestrator-model",
     "allow-append-agent-log",
     "allow-read-agent-log",
     "allow-delete-agent-log",
