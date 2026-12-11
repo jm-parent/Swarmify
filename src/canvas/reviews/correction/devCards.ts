@@ -105,11 +105,12 @@ export function watchDevTurn(store: BoardStore, cardId: string, onEnd: (timedOut
     const node = state.nodes.find((n) => n.id === cardId);
     const turn = observeTurn(node?.data.spawnedAt, runningAt, state.signals[cardId]);
     runningAt = turn.runningAt;
+    // Le délai se lit avant la fin : un tour qui finit juste après le délai reste signalé comme tel.
+    if (!timedOut && turnTimedOut(startedAt, Date.now())) timedOut = true;
     if (!node || node.data.status === "error" || turn.ended) {
       void onEnd(timedOut);
       return;
     }
-    if (!timedOut && turnTimedOut(startedAt, Date.now())) timedOut = true;
     setTimeout(tick, DEV_POLL_MS);
   };
   setTimeout(tick, DEV_POLL_MS);

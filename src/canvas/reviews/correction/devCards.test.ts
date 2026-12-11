@@ -14,6 +14,7 @@ import {
   trackDevCard,
   turnTimedOut,
   watchDevCard,
+  watchDevTurn,
   watchRecruitCard,
   type TaskOutcome,
 } from "./devCards";
@@ -473,6 +474,21 @@ describe("watchDevCard", () => {
       "record_task_result",
       expect.objectContaining({ result: expect.objectContaining({ taskId: "tache-c1", commitSha: "abc123" }) }),
     );
+  });
+
+  it("signale le délai quand le tour finit juste après lui", async () => {
+    const board = devBoard({ spawnedAt: Date.now() });
+    const onEnd = vi.fn(async () => {});
+    board.state.signals["dev-card"] = { state: "running", at: Date.now() };
+    watchDevTurn(board.store, "dev-card", onEnd);
+
+    // Le signal de fin est posé juste avant le premier tick qui franchit le délai : ce tick doit voir les deux.
+    await vi.advanceTimersByTimeAsync(DEV_TURN_TIMEOUT_MS - 1);
+    board.state.signals["dev-card"] = { state: "idle", at: Date.now() };
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(onEnd).toHaveBeenCalledWith(true);
   });
 
   it("libère la carte même si le journal ne peut pas être écrit", async () => {
