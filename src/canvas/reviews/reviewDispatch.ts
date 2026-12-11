@@ -193,6 +193,8 @@ async function sendLine(d: Dispatch, cardId: string, line: string): Promise<void
     return signal?.state === "running" && signal.at >= since;
   };
   await ptySubmitConfirmed(session, line, taken);
+  // Prompt pris en compte : l'orchestrateur est actif sans attendre le prochain signal.
+  d.store.getState().updateCard(cardId, { status: "running" });
 }
 
 // Prêt = session lancée après l'affectation, puis sortie PTY calme. Sans marqueur d'affectation, seule la session compte.
@@ -475,7 +477,7 @@ async function finishControlReview(d: Dispatch) {
   }
   try {
     await withRetry(
-      () => invoke("record_review_outcome", { workspaceId: d.workspaceId, reviewId: d.reviewId, outcome: { state: "done" } }),
+      () => invoke("record_review_outcome", { workspaceId: d.workspaceId, reviewId: d.reviewId, outcome: { state: "done", failedReviewers: d.failedReviewers } }),
       d.retryDelayMs,
     );
     releaseOrchestrator(d, "revue de contrôle terminée");
