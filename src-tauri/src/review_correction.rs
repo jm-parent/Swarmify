@@ -4941,7 +4941,7 @@ mod tests {
         complete_record, finish_merge, git_stdout, head_step, gate_head_step, checked_task_result, open_thread_alertes, GateStep,
         HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
         cycle_folder, dev_agents_for, dev_dispatch_plan_with, finish_cycle, import_control_constats, dev_plan_ready_in, ensure_cycle_briefs, parse_dev_plan, recycle_failed_constats, TriageOutcome,
-        TEST_RESULT_FILE, test_failures_block_verdict_in,
+        TEST_RESULT_FILE, TestEtat, TestResult, read_test_result_at, test_failures_block_verdict_in,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
         merge_target, MergeSnapshot, MergeTarget, order_tasks, push_fast_forward,
         parse_correction_config,
@@ -5955,6 +5955,48 @@ mod tests {
         write_correction_record(&dir, &CorrectionRecord::new("rev-1", "abc123", 1)).unwrap();
         write_test_result(&dir, "testeur-1", "{");
         assert_eq!(test_failures_block_verdict_in(&dir, "rev-1"), Ok(true));
+    }
+
+    #[test]
+    fn test_result_states_are_read_with_their_motif_rules() {
+        let root = TempDir::new("test-result-states");
+        let folder = review_in(&root);
+        write_test_result(&folder, "testeur-1", r#"{"etat":"reussi"}"#);
+        assert!(matches!(
+            read_test_result_at(&folder, "testeur-1"),
+            Ok(Some(TestResult { etat: TestEtat::Reussi, .. }))
+        ));
+        write_test_result(&folder, "testeur-1", r#"{"etat":"echec","motif":"1 test rouge"}"#);
+        assert!(matches!(
+            read_test_result_at(&folder, "testeur-1"),
+            Ok(Some(TestResult { etat: TestEtat::Echec, .. }))
+        ));
+        write_test_result(&folder, "testeur-1", r#"{"etat":"non_execute","motif":"pas de script"}"#);
+        assert!(matches!(
+            read_test_result_at(&folder, "testeur-1"),
+            Ok(Some(TestResult { etat: TestEtat::NonExecute, .. }))
+        ));
+        assert!(matches!(read_test_result_at(&folder, "absent"), Ok(None)));
+    }
+
+    #[test]
+    fn test_result_rejects_inconsistent_motif_and_unknown_states() {
+        let root = TempDir::new("test-result-invalid");
+        let folder = review_in(&root);
+        for body in [
+            r#"{"etat":"reussi","motif":"tout va bien"}"#,
+            r#"{"etat":"echec"}"#,
+            r#"{"etat":"non_execute","motif":"   "}"#,
+            r#"{"etat":"ok"}"#,
+            r#"{"etat":"Reussi"}"#,
+            r#"{}"#,
+        ] {
+            write_test_result(&folder, "testeur-1", body);
+            assert!(
+                read_test_result_at(&folder, "testeur-1").is_err(),
+                "doit être rejeté : {body}"
+            );
+        }
     }
 
     #[test]
