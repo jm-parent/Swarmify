@@ -307,6 +307,56 @@ function markError(d: Dispatch, reason: string, failedReviewers?: FailedReviewer
   }).catch(() => {});
 }
 
+// Une seule surveillance par carte d'orchestrateur : la plus récente remplace les précédentes, qui s'arrêtent.
+const outageWatchers = new Map<string, BoardStore>();
+
+// Panne en plein cycle : carte sans session ni verdict, hors relance (pendingLaunch). Signalée après deux relevés consécutifs, une fois.
+function watchOrchestratorOutage(d: Dispatch) {
+  const { store, workspaceId, sourceReviewId, orchestratorCardId: cardId } = d;
+  outageWatchers.set(cardId, store);
+  let absentReads = 0;
+  let signaled = false;
+  const node = () => store.getState().nodes.find((n) => n.id === cardId);
+  const owned = () => node()?.data.orchestrator?.reviewId === sourceReviewId;
+  const absent = () => {
+    const data = node()?.data;
+    return data !== undefined && !data.pendingLaunch && data.spawnedAt !== undefined && sessionForCard(cardId) === undefined;
+  };
+  // Une erreur IPC n'est pas une panne : elle ne compte pas.
+  const verdictAbsent = async () => {
+    try {
+      return (await invoke<string[]>("review_files_exist", { workspaceId, reviewId: sourceReviewId, paths: ["verdict-final.json"] })).length > 0;
+    } catch {
+      return false;
+    }
+  };
+  const tick = async () => {
+    if (outageWatchers.get(cardId) !== store) return;
+    const phase = phases.get(d.reviewId);
+    if (!owned() || phase === undefined || phase === "error") {
+      outageWatchers.delete(cardId);
+      return;
+    }
+    const outage = absent() && (await verdictAbsent()) && absent();
+    if (outage) {
+      absentReads += 1;
+      if (absentReads >= 2 && !signaled) {
+        signaled = true;
+        void invoke("record_review_outcome", {
+          workspaceId,
+          reviewId: sourceReviewId,
+          outcome: { state: "error", errorReason: "l'orchestrateur de la PR n'est plus actif en plein cycle de revue ; recrée un orchestrateur pour cette PR." },
+        }).catch(() => {});
+      }
+    } else {
+      absentReads = 0;
+      signaled = false;
+    }
+    setTimeout(() => void tick(), POLL_MS);
+  };
+  setTimeout(() => void tick(), POLL_MS);
+}
+
 // Refus de plan : passage en erreur puis message 3, une seule fois.
 function fail(d: Dispatch, reason: string) {
   markError(d, reason);
@@ -823,6 +873,7 @@ export async function startReviewDispatch(reviewId: string, orchestratorCardId: 
   }
   try {
     await awaitOrchestratorReady(store, orchestratorCardId);
+    watchOrchestratorOutage(d);
     await requestPlan(d);
   } catch (err) {
     fail(d, `Demande de plan non envoyée : ${errorMessage(err)}`);

@@ -1458,6 +1458,64 @@ describe("startReviewDispatch : libération des cartes", () => {
   });
 });
 
+describe("startReviewDispatch : panne de l'orchestrateur en plein cycle (T045)", () => {
+  const outages = () => outcomes().filter((outcome) => outcome.state === "error");
+
+  const launchedOrchestrator = (owner: string, extra: Partial<CardData> = {}): BoardNode =>
+    ({
+      id: ORCH_CARD,
+      type: "agent",
+      position: { x: 0, y: 0 },
+      data: {
+        title: "Orchestrateur",
+        personId: "orchestrateur",
+        assignment: "en mission",
+        spawnedAt: Date.now(),
+        orchestrator: { reviewId: owner, reviewFolder: reviewFolder(owner), assignedAt: 0 },
+        ...extra,
+      },
+    }) as unknown as BoardNode;
+
+  it("panne confirmée sur deux relevés sans session ni verdict : un seul signal d'erreur", async () => {
+    const { reviewId } = setup([planOf(reviewer("securite"))], (id) => [launchedOrchestrator(id)]);
+    verdictFileMissing(true);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    vi.mocked(sessionForCard).mockImplementation(() => undefined);
+    await poll();
+    expect(outages()).toHaveLength(0);
+    await poll(POLL_MS * 4);
+
+    expect(outages()).toEqual([expect.objectContaining({ state: "error" })]);
+  });
+
+  it("pas de panne tant que la carte est en pendingLaunch ; signal une fois la carte relancée sans session", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))], (id) => [launchedOrchestrator(id, { pendingLaunch: true })]);
+    verdictFileMissing(true);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    vi.mocked(sessionForCard).mockImplementation(() => undefined);
+    await poll(POLL_MS * 3);
+    expect(outages()).toHaveLength(0);
+
+    store.getState().updateCard(ORCH_CARD, { pendingLaunch: false });
+    await poll(POLL_MS * 2);
+
+    expect(outages()).toEqual([expect.objectContaining({ state: "error" })]);
+  });
+
+  it("pas de panne si verdict-final.json existe, même sans session", async () => {
+    const { reviewId } = setup([planOf(reviewer("securite"))], (id) => [launchedOrchestrator(id)]);
+    verdictFileMissing(false);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    vi.mocked(sessionForCard).mockImplementation(() => undefined);
+    await poll(POLL_MS * 3);
+
+    expect(outages()).toHaveLength(0);
+  });
+});
+
 describe("deriveEquipePR", () => {
   const carte = (id: string, data: Partial<CardData> = {}) => ({
     id,
