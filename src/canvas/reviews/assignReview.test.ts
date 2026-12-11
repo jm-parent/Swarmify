@@ -102,6 +102,21 @@ describe("assignPrToReviewTeam", () => {
     expect(agent?.data.pendingLaunch).toBe(true);
   });
 
+  it("reuses the orchestrator still in mission from a finished review, without creating a second one", async () => {
+    const store = createBoardStore("ws-test", "C:\\projet", []);
+    const groupId = reviewTeam(store);
+    const orchestratorId = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET])[0];
+    store.getState().updateCard(orchestratorId, { orchestrator: { reviewId: "rev-old", reviewFolder: "C:\\x", assignedAt: 0 } });
+
+    await assignPrToReviewTeam(store, groupId, prRef);
+
+    const { reviewId } = invokeMock.mock.calls[0][1] as { reviewId: string };
+    expect(reviewId).not.toBe("rev-old");
+    expect(dispatchMock).toHaveBeenCalledWith(reviewId, orchestratorId);
+    expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(1);
+    expect(store.getState().nodes.find((n) => n.id === orchestratorId)?.data.orchestrator?.reviewId).toBe(reviewId);
+  });
+
   it("refuses the assignment when the orchestrator of the team is already in a running review", async () => {
     const store = createBoardStore("ws-test", "C:\\projet", []);
     const groupId = reviewTeam(store);
