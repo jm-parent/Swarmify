@@ -361,6 +361,16 @@ function statusNote(brief: string, personId: string): string {
 // Plafond FR-011 : relecteurs en mission dans une même revue (aligné sur MAX_REVIEWERS de planValidation.ts).
 const MAX_REVIEWERS_IN_MISSION = 4;
 
+// Appartenance à l'équipe de la PR : reprend le prédicat de deriveEquipePR (reviews/reviewDispatch.ts), sans import pour éviter un cycle.
+function estDansEquipePR(n: BoardNode, reviewId: string): boolean {
+  return (
+    n.data.reviewId === reviewId ||
+    n.data.reviewId?.startsWith(`${reviewId}-control-`) === true ||
+    n.data.correction?.reviewId === reviewId ||
+    n.data.orchestrator?.reviewId === reviewId
+  );
+}
+
 // Vérifié aussi à l'exécution : resolve d'un lot ne voit pas les relecteurs créés par les actions précédentes du même lot.
 function assertReviewerSlot(nodes: readonly BoardNode[], reviewId: string, reviewer: string) {
   const inMission = nodes.filter((n) => n.data.reviewId === reviewId && n.data.assignment === "en mission").length;
@@ -398,6 +408,17 @@ register<AddReviewerArgs, ChatContext>({
     const wanted = reviewer.toLowerCase();
     if (nodes.some((n) => n.data.reviewId === reviewId && n.data.reviewer?.toLowerCase() === wanted)) {
       throw new Error(`Reviewer déjà présent sur la review : « ${reviewer} ».`);
+    }
+    // Un agent de correction de l'équipe porte déjà ce personId : le constat et le suivi se mêleraient (FR-005).
+    const correctionHomonyme = nodes.some(
+      (n) =>
+        n.type === "agent" &&
+        n.data.correction !== undefined &&
+        estDansEquipePR(n, reviewId) &&
+        (n.data.personId ?? makePersonId(n.data.title)) === reviewer,
+    );
+    if (correctionHomonyme) {
+      throw new Error(`Reviewer refusé : personId « ${reviewer} » déjà porté par un agent de correction de l'équipe de la PR.`);
     }
     // Un personId en mission écrit dans status/ et logs/ : il ne peut pas servir à une autre review. Une carte libre n'écrit rien.
     const inOtherMission = nodes.some(
@@ -552,15 +573,11 @@ register<AddCorrectionAgentArgs, ChatContext>({
       throw new Error(`Groupe de correction introuvable : ${groupId}.`);
     }
     // Les personIds sont réutilisés d'une review à l'autre (cycles de contrôle) : seul un doublon dans l'équipe de la PR compte.
-    // L'appartenance à l'équipe reprend le prédicat de deriveEquipePR (reviews/reviewDispatch.ts), sans import pour éviter un cycle.
     // Une relance remplace sa propre carte (même équipe, même rôle) : elle n'est pas un doublon.
     const duplicate = nodes.some(
       (n) =>
         n.type === "agent" &&
-        (n.data.reviewId === reviewId ||
-          n.data.reviewId?.startsWith(`${reviewId}-control-`) ||
-          n.data.correction?.reviewId === reviewId ||
-          n.data.orchestrator?.reviewId === reviewId) &&
+        estDansEquipePR(n, reviewId) &&
         (n.data.personId ?? makePersonId(n.data.title)) === name &&
         !(n.parentId === groupId && n.data.correction?.role === role),
     );

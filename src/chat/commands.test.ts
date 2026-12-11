@@ -684,6 +684,17 @@ describe("commande add_reviewer, doublons sur une review", () => {
     expect(store.getState().nodes.find((n) => n.id === "a1")?.data.startCommand).toContain(oldPath);
   });
 
+  it("refuse un reviewer dont le personId est déjà porté par un agent de correction de l'équipe de la PR", () => {
+    const dev = { ...agentNode("a1", "Léo"), parentId: "g1", data: { ...agentNode("a1", "Léo").data, personId: "leo", correction: { reviewId: "r1", role: "dev" } } } as unknown as BoardNode;
+    const { store, ctx } = contextFor([groupNode("g1", "Revue"), dev]);
+    const before = store.getState().nodes;
+    const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
+    expect(() => add.resolve!(reviewerArgs({ reviewer: "leo", briefPath: "C:/projet/reviews/r1/briefs/leo.md" }), ctx)).toThrow(
+      "Reviewer refusé : personId « leo » déjà porté par un agent de correction de l'équipe de la PR.",
+    );
+    expect(store.getState().nodes).toBe(before);
+  });
+
   it("accepte un autre reviewer sur une autre review", () => {
     const { ctx } = contextFor([groupNode("g1", "Revue"), reviewerCard("a1", "r0", "Sec", "C:/projet/reviews/r0/briefs/Sec.md")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
