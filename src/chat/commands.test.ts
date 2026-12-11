@@ -287,6 +287,17 @@ describe("commande add_correction_agent, brief du dev", () => {
     expect(startCommand).toContain('"C:/rev/status/dev1.md"');
   });
 
+  it("donne à la carte dev le nom choisi par l'orchestrateur comme titre, personId inchangé", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+    const args = { name: "dev1", role: "dev", brief: "C:/rev/briefs/Dev1.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1", workdir: "C:/worktree", tasks: "T1,T2", headRef: "feat/x" };
+    const { cardId } = add.run(args, ctx);
+    const card = store.getState().nodes.find((n) => n.id === cardId);
+    expect(card?.data.title).toBe("dev1");
+    expect(card?.data.personId).toBe("dev1");
+    expect(card?.data.displayName).not.toBe("dev1");
+  });
+
   it("indique le fichier de statut de l'architecte, sans consigne quand le brief n'est pas dans briefs/", () => {
     const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
@@ -521,6 +532,12 @@ describe("commande add_correction_agent, réutilisation d'un dev libre", () => {
     const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
     const { cardId } = add().run(devArgs, ctx);
     expect(store.getState().nodes.find((n) => n.id === cardId)?.data.assignment).toBe("en mission");
+  });
+
+  it("réaffecte le dev libre avec le nom choisi par l'orchestrateur comme titre", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev"), devCard("a1", "libre")]);
+    add().run(devArgs, ctx);
+    expect(store.getState().nodes.find((n) => n.id === "a1")?.data.title).toBe("dev1");
   });
 });
 

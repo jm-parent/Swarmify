@@ -96,6 +96,8 @@ function setup(
       }
       case "review_files_exist":
         return missingBriefs;
+      case "test_failures_block_verdict":
+        return false;
       case "prepare_review_worktree":
         return "C:\\data\\workspaces\\ws-dispatch\\reviews\\rev\\worktree";
       case "clear_review_plan":
@@ -194,6 +196,18 @@ function verdictFileMissing(missing: boolean) {
     const paths = (args as { paths?: string[] } | undefined)?.paths ?? [];
     if (command === "review_files_exist" && paths[0] === "verdict-final.json") {
       return missing ? ["verdict-final.json"] : [];
+    }
+    return base?.(command, args);
+  });
+}
+
+// Résultat de test_failures_block_verdict : true bloque le verdict, une erreur IPC aussi.
+function testFailuresBlock(result: boolean | Error) {
+  const base = vi.mocked(invoke).getMockImplementation();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "test_failures_block_verdict") {
+      if (result instanceof Error) throw result;
+      return result;
     }
     return base?.(command, args);
   });
@@ -1399,6 +1413,35 @@ describe("startReviewDispatch : libération des cartes", () => {
 
     expect(calls("review_files_exist").map(([, args]) => (args as { paths: string[] }).paths)).toContainEqual(["verdict-final.json"]);
     expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.assignment).toBe("libre");
+  });
+
+  it("un test en échec bloque le verdict : l'orchestrateur reste en mission même avec verdict-final.json", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))], (id) => [orchestratorNode(id)]);
+    verdictFileMissing(false);
+    testFailuresBlock(true);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll();
+
+    expect(calls("test_failures_block_verdict")).toHaveLength(1);
+    expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.assignment).toBe("en mission");
+  });
+
+  it("une erreur IPC de test_failures_block_verdict garde l'orchestrateur en mission", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))], (id) => [orchestratorNode(id)]);
+    verdictFileMissing(false);
+    testFailuresBlock(new Error("ipc"));
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll();
+
+    expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.assignment).toBe("en mission");
   });
 
   it("un orchestrateur réaffecté à une autre revue n'est pas libéré par la fin de celle-ci", async () => {

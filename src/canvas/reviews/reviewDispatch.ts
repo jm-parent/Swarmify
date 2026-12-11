@@ -267,7 +267,7 @@ function ptyLine(text: string): string {
 }
 
 // L'orchestrateur est libéré au verdict final de la revue qui le détient ; une carte réaffectée depuis ne l'est pas.
-// Sans verdict-final.json (ou si la vérification échoue), il reste en mission.
+// Sans verdict-final.json, ou avec un test en échec (ou si une vérification échoue), il reste en mission.
 async function releaseOrchestratorAtVerdict(d: Dispatch, reason: string) {
   const owns = () => d.store.getState().nodes.find((n) => n.id === d.orchestratorCardId)?.data.orchestrator?.reviewId === d.sourceReviewId;
   if (!owns()) return;
@@ -278,6 +278,12 @@ async function releaseOrchestratorAtVerdict(d: Dispatch, reason: string) {
       paths: ["verdict-final.json"],
     });
     if (missing.length > 0) return;
+    // Seul un refus explicite (false) libère : un résultat absent ou une erreur garde l'orchestrateur en mission.
+    const blocked = await invoke<boolean>("test_failures_block_verdict", {
+      workspaceId: d.workspaceId,
+      reviewId: d.sourceReviewId,
+    });
+    if (blocked !== false) return;
   } catch {
     return;
   }

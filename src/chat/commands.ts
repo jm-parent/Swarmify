@@ -601,6 +601,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
         assignment: "en mission",
         pendingLaunch: true,
         startCommand,
+        ...(role === "dev" ? { title: name } : {}),
         ...(agent ? { workdir: agent.workdir } : {}),
         reviewFolder,
         correction: { reviewId, role },
@@ -619,7 +620,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
     // addCard recrute toujours le displayName (createCard).
     const displayName = ctx.store.getState().nodes.find((n) => n.id === id)!.data.displayName!;
     ctx.store.getState().updateCard(id, {
-      title: displayName,
+      title: role === "dev" ? name : displayName,
       displayName,
       personId: name,
       assignment: "en mission",
