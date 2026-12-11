@@ -69,6 +69,7 @@ fn main() {
             "acknowledge_alert",
             "read_control_block_motif",
             "read_test_result",
+            "test_failures_block_verdict",
             "report_correction_dispatch",
             "report_dev_dispatch_refusal",
             "archive_correction",

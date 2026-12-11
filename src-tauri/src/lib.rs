@@ -113,6 +113,7 @@ pub fn run() {
             review_correction::read_review_blocking_count,
             review_correction::read_control_block_motif,
             review_correction::read_test_result,
+            review_correction::test_failures_block_verdict,
             review_correction::read_review_thread_counts,
             review_correction::answer_decision,
             review_correction::acknowledge_alert,

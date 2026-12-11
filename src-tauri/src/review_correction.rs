@@ -974,6 +974,15 @@ pub(crate) fn read_dev_plan(dir: &Path) -> Result<DevPlanFile, String> {
     parse_dev_plan(&body)
 }
 
+/// Insensible à la casse : sous Windows, `Architecte.md` désigne le brief de l'architecte.
+const RESERVED_AGENT_NAMES: [&str; 2] = ["orchestrateur", "architecte"];
+
+fn is_reserved_agent_name(name: &str) -> bool {
+    RESERVED_AGENT_NAMES
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+}
+
 /// Agents dev du plan, validés contre les tâches triées : chaque tâche a exactement un dev,
 /// et le brief se dérive du nom (`briefs/<dev>.md`), jamais d'un chemin écrit dans le plan.
 pub(crate) fn dev_agents_for(
@@ -999,6 +1008,9 @@ pub(crate) fn dev_agents_for(
         };
         if !is_valid_name(&args.dev) {
             return Err(format!("nom de dev invalide : {}", args.dev));
+        }
+        if is_reserved_agent_name(&args.dev) {
+            return Err(format!("nom de dev réservé : {}", args.dev));
         }
         if !names.insert(args.dev.as_str()) {
             return Err(format!("dev en double : {}", args.dev));
@@ -1034,8 +1046,7 @@ pub(crate) fn dev_agents_for(
             return Err(format!("nom d'agent invalide : {}", args.name));
         }
         // Insensible à la casse : sous Windows, `Architecte.md` désigne le brief de l'architecte.
-        let reserved = ["orchestrateur", "architecte"];
-        if reserved.iter().any(|name| args.name.eq_ignore_ascii_case(name)) {
+        if is_reserved_agent_name(&args.name) {
             return Err(format!("nom d'agent réservé : {}", args.name));
         }
         if !names.insert(args.name.as_str()) {
@@ -1406,6 +1417,22 @@ pub(crate) fn start_correction_in(
     )
 }
 
+/// Retire le résultat de test précédent des testeurs du plan, dans le dossier du cycle seulement : les cycles antérieurs restent lisibles par le verdict.
+fn clear_test_results(folder: &Path, plan: &DevPlanFile) -> Result<(), String> {
+    for action in &plan.actions {
+        let DevPlanAction::AddTestAgent(args) = action else {
+            continue;
+        };
+        let path = folder.join("status").join(&args.name).join(TEST_RESULT_FILE);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(format!("suppression de {} impossible : {err}", path.display())),
+        }
+    }
+    Ok(())
+}
+
 /// Plan des devs, lu après le triage : `triage.json` et `plan-dev.json` du dossier du cycle, validés puis émis sous le verrou de la PR.
 fn dev_dispatch_plan_with(
     dir: &Path,
@@ -1463,6 +1490,8 @@ fn dev_dispatch_plan_with(
                 return Err(message);
             }
         };
+        // Un résultat de test déposé avant ce plan vient d'une passe antérieure : il ne vaut plus pour ce cycle.
+        clear_test_results(&folder, &read_dev_plan(&folder)?)?;
         // Une tâche `en cours` au moment d'un plan dev n'a plus de carte : un démarrage partiel l'a laissée ainsi. Elle repasse en attente pour être relancée.
         for task in record.tasks.iter_mut().filter(|task| task.state == TaskState::Running) {
             task.state = TaskState::Pending;
@@ -3737,10 +3766,15 @@ fn read_test_result_in(
     let Some(record) = read_correction_in(dir)? else {
         return Ok(None);
     };
-    let path = cycle_folder(dir, review_id, &record)
-        .join("status")
-        .join(person_id)
-        .join(TEST_RESULT_FILE);
+    read_test_result_at(&cycle_folder(dir, review_id, &record), person_id)
+}
+
+/// Résultat de test déposé dans le dossier de statut du cycle `folder`.
+fn read_test_result_at(folder: &Path, person_id: &str) -> Result<Option<TestResult>, String> {
+    if !is_valid_id(person_id) {
+        return Err("personId invalide".to_string());
+    }
+    let path = folder.join("status").join(person_id).join(TEST_RESULT_FILE);
     let raw = match fs::read_to_string(&path) {
         Ok(raw) => raw,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -3761,6 +3795,51 @@ fn read_test_result_in(
         }
         _ => Ok(Some(result)),
     }
+}
+
+/// Vrai si un test bloque le verdict. Pour chaque testeur, seul son résultat le plus récent (tous cycles confondus) compte :
+/// il doit être `reussi`. Un fichier illisible ou invalide bloque ; un testeur sans fichier ne bloque rien.
+fn test_failures_block_verdict_in(dir: &Path, review_id: &str) -> Result<bool, String> {
+    let runs = read_correction_in(dir)?.map_or(0, |record| record.control_runs);
+    let mut blocking: HashMap<String, bool> = HashMap::new();
+    for n in 0..=runs {
+        let folder = if n == 0 {
+            dir.to_path_buf()
+        } else {
+            control_folder(dir, &control_review_id(review_id, n))
+        };
+        let status = folder.join("status");
+        let entries = match fs::read_dir(&status) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(format!("lecture de {} impossible : {err}", status.display())),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|err| format!("lecture de {} impossible : {err}", status.display()))?;
+            let person_dir = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|err| format!("lecture de {} impossible : {err}", person_dir.display()))?;
+            if !file_type.is_dir() {
+                continue;
+            }
+            let result_path = person_dir.join(TEST_RESULT_FILE);
+            let deposited = result_path
+                .try_exists()
+                .map_err(|err| format!("lecture de {} impossible : {err}", result_path.display()))?;
+            if !deposited {
+                continue;
+            }
+            let person_id = entry.file_name().to_string_lossy().into_owned();
+            let blocks = match read_test_result_at(&folder, &person_id) {
+                Ok(Some(result)) => !matches!(result.etat, TestEtat::Reussi),
+                Ok(None) => continue,
+                Err(_) => true,
+            };
+            blocking.insert(person_id, blocks);
+        }
+    }
+    Ok(blocking.values().any(|blocks| *blocks))
 }
 
 /// Fils à vérifier, écrits par Swarmify dans le dossier de contrôle au lancement (FR-021).
@@ -4728,6 +4807,16 @@ pub fn read_test_result(
     )
 }
 
+/// Vrai si un test en échec ou non exécuté bloque le verdict de la review (FR-012, FR-020).
+#[tauri::command]
+pub fn test_failures_block_verdict(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<bool, String> {
+    test_failures_block_verdict_in(&review_dir(&app, &workspace_id, &review_id)?, &review_id)
+}
+
 /// Compteurs GitHub de la PR (commentaires, réponses, résolutions) pour la carte d'avancement.
 #[tauri::command]
 pub async fn read_review_thread_counts(
@@ -4852,6 +4941,7 @@ mod tests {
         complete_record, finish_merge, git_stdout, head_step, gate_head_step, checked_task_result, open_thread_alertes, GateStep,
         HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
         cycle_folder, dev_agents_for, dev_dispatch_plan_with, finish_cycle, import_control_constats, dev_plan_ready_in, ensure_cycle_briefs, parse_dev_plan, recycle_failed_constats, TriageOutcome,
+        TEST_RESULT_FILE, test_failures_block_verdict_in,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
         merge_target, MergeSnapshot, MergeTarget, order_tasks, push_fast_forward,
         parse_correction_config,
@@ -5398,6 +5488,12 @@ mod tests {
         }
     }
 
+    fn write_test_result(folder: &Path, person: &str, body: &str) {
+        let person_dir = folder.join("status").join(person);
+        fs::create_dir_all(&person_dir).unwrap();
+        fs::write(person_dir.join(TEST_RESULT_FILE), body).unwrap();
+    }
+
     #[test]
     fn dev_plan_persists_each_tasks_dev_and_emits_a_dev_dispatch() {
         let root = TempDir::new("dev-plan-dispatch");
@@ -5768,6 +5864,97 @@ mod tests {
         assert!(dev_agents_for(&dir, &outcome.tasks, &plan("Orchestrateur"))
             .unwrap_err()
             .contains("réservé"));
+    }
+
+    #[test]
+    fn dev_plan_refuses_a_reserved_dev_name() {
+        let root = TempDir::new("dev-plan-reserved-dev");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["architecte", "Orchestrateur"]);
+        let outcome = dev_plan_outcome();
+        for dev in ["architecte", "Orchestrateur"] {
+            let plan = parse_dev_plan(&format!(
+                r#"{{"version":1,"actions":[
+                    {{"name":"add_correction_agent","args":{{"dev":"{dev}","taskIds":["tache-c1","tache-c2"]}}}}
+                ]}}"#
+            ))
+            .unwrap();
+            assert!(dev_agents_for(&dir, &outcome.tasks, &plan)
+                .unwrap_err()
+                .contains("réservé"));
+        }
+    }
+
+    #[test]
+    fn dispatch_clears_the_test_result_of_the_plan_testers_in_the_current_cycle_only() {
+        let root = TempDir::new("dev-plan-fresh-results");
+        let dir = review_in(&root);
+        let current = control_folder(&dir, &control_review_id("rev-1", 1));
+        write_briefs(&current, &["dev-1", "testeur-1"]);
+        fs::write(
+            current.join(DEV_PLAN_FILE),
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-c1"]}},
+                {"name":"add_test_agent","args":{"name":"testeur-1","role":"testeur"}}
+            ]}"#,
+        )
+        .unwrap();
+        write_test_result(&current, "testeur-1", r#"{"etat":"echec","motif":"ancien"}"#);
+        write_test_result(&dir, "testeur-1", r#"{"etat":"echec","motif":"ancien"}"#);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.control_runs = 1;
+        record.tasks = vec![Tache {
+            id: "tache-c1".into(),
+            constat_ids: vec!["c1".into()],
+            agent: String::new(),
+            state: TaskState::Pending,
+            commit_sha: None,
+            fichiers: vec![],
+            depends_on: vec![],
+        }];
+        write_correction_record(&dir, &record).unwrap();
+        let locks = CorrectionLocks::default();
+
+        dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, RETRY_DELAY_MS, "feat/x", |_| Ok(()), |_| Ok(()), |_| Ok(()))
+            .unwrap();
+
+        assert!(!current.join("status").join("testeur-1").join(TEST_RESULT_FILE).exists());
+        assert!(dir.join("status").join("testeur-1").join(TEST_RESULT_FILE).is_file());
+    }
+
+    #[test]
+    fn verdict_is_not_blocked_without_test_results() {
+        let root = TempDir::new("verdict-none");
+        let dir = review_in(&root);
+        write_correction_record(&dir, &CorrectionRecord::new("rev-1", "abc123", 1)).unwrap();
+        fs::create_dir_all(dir.join("status").join("sans-resultat")).unwrap();
+        assert_eq!(test_failures_block_verdict_in(&dir, "rev-1"), Ok(false));
+    }
+
+    #[test]
+    fn verdict_follows_the_latest_result_of_each_tester() {
+        let root = TempDir::new("verdict-latest");
+        let dir = review_in(&root);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.control_runs = 1;
+        write_correction_record(&dir, &record).unwrap();
+        let cycle_one = control_folder(&dir, &control_review_id("rev-1", 1));
+        write_test_result(&dir, "testeur-1", r#"{"etat":"echec","motif":"1 test rouge"}"#);
+        write_test_result(&cycle_one, "testeur-1", r#"{"etat":"reussi"}"#);
+        assert_eq!(test_failures_block_verdict_in(&dir, "rev-1"), Ok(false));
+
+        write_test_result(&cycle_one, "testeur-1", r#"{"etat":"non_execute","motif":"pas de script"}"#);
+        assert_eq!(test_failures_block_verdict_in(&dir, "rev-1"), Ok(true));
+    }
+
+    #[test]
+    fn verdict_is_blocked_by_an_unreadable_test_result() {
+        let root = TempDir::new("verdict-invalid");
+        let dir = review_in(&root);
+        write_correction_record(&dir, &CorrectionRecord::new("rev-1", "abc123", 1)).unwrap();
+        write_test_result(&dir, "testeur-1", "{");
+        assert_eq!(test_failures_block_verdict_in(&dir, "rev-1"), Ok(true));
     }
 
     #[test]
