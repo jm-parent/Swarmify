@@ -1837,51 +1837,6 @@ fn report_dev_dispatch_refusal_with(
     })?
 }
 
-/// Commit tardif d'une tâche déjà mise en échec au délai : le commit reste dans la branche, un blocage le signale sans changer la tâche ni l'état de la correction.
-fn report_late_commit_with(
-    dir: &Path,
-    workspace_id: &str,
-    review_id: &str,
-    locks: &CorrectionLocks,
-    task_id: &str,
-    commit_sha: &str,
-    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
-    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
-) -> Result<CorrectionRecord, String> {
-    if commit_sha.is_empty() || !commit_sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(format!("commit tardif invalide : {commit_sha}"));
-    }
-    let key = correction_lock_key(dir, workspace_id, review_id);
-    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
-        let mut record = read_correction_in(dir)?
-            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
-        let task = record
-            .tasks
-            .iter()
-            .find(|task| task.id == task_id)
-            .ok_or_else(|| format!("tâche absente de la correction : {task_id}"))?;
-        if task.state != TaskState::Failed {
-            return Err(format!("commit tardif non attendu : la tâche {task_id} n'est pas en échec"));
-        }
-        let alerte = Alerte {
-            kind: AlerteKind::Blocage,
-            message: format!("Commit tardif sur la tâche {task_id} ({commit_sha}) : conservé dans la branche, à vérifier."),
-            agent: Some(task.agent.clone()),
-            question: None,
-            options: Vec::new(),
-            reponse: None,
-            id: None,
-            occurrence: Some(nouvelle_occurrence()),
-        };
-        record.updated_at = now_ms();
-        record.alertes.push(alerte.clone());
-        write_correction_record(dir, &record)?;
-        log_emit_failure("correction", emit_updated(&record));
-        log_emit_failure("alerte de commit tardif", emit_alert(&alerte));
-        Ok(record)
-    })?
-}
-
 /// Nom de l'orchestrateur du plan initial : l'agent qui porte une alerte `blocage` levée par la correction (U10).
 fn orchestrator_name(workspace_id: &str, review_id: &str, dir: &Path) -> Option<String> {
     initial_dispatch_plan(workspace_id, review_id, dir)
@@ -4522,32 +4477,6 @@ pub async fn report_dev_dispatch_refusal(
 }
 
 #[tauri::command]
-pub async fn report_late_commit(
-    app: AppHandle,
-    workspace_id: String,
-    review_id: String,
-    task_id: String,
-    commit_sha: String,
-) -> Result<CorrectionRecord, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let dir = review_dir(&app, &workspace_id, &review_id)?;
-        let locks = app.state::<CorrectionLocks>();
-        report_late_commit_with(
-            &dir,
-            &workspace_id,
-            &review_id,
-            &locks,
-            &task_id,
-            &commit_sha,
-            |record| emit_correction_updated(&app, record),
-            |alerte| emit_correction_alert(&app, &review_id, alerte),
-        )
-    })
-    .await
-    .map_err(|err| err.to_string())?
-}
-
-#[tauri::command]
 pub async fn record_control_review_outcome(
     app: AppHandle,
     workspace_id: String,
@@ -4948,7 +4877,7 @@ mod tests {
         parse_triage, pr_pre_merge_stop, read_base_correction_config, read_correction_record,
         read_triage, record_control_review_outcome_with,
         record_task_result_with, read_task_result_in, record_dev_failures_with, report_control_review_failure_with, stop_launch_with_blocage, stop_with_blocage, stop_with_blocage_occurrence,
-        report_dev_dispatch_refusal_with, report_late_commit_with,
+        report_dev_dispatch_refusal_with,
         report_dispatch_with, answer_decision_with, apply_control_gate_decision,
         raise_decision, open_task_decision, OPTION_ARRETER, TaskOutcome,
         resume_correction_with,
@@ -8972,77 +8901,6 @@ mod tests {
             "dev-a",
             &["t1".to_string()],
             &quiet_hooks(),
-            |_| Ok(()),
-        );
-
-        assert!(refused.is_err());
-        assert_eq!(read_correction_record(&review).unwrap(), record);
-    }
-
-    #[test]
-    fn late_commit_on_a_failed_task_raises_a_blocage_and_keeps_the_task_failed() {
-        let dir = TempDir::new("late-commit");
-        let review = review_in(&dir);
-        let locks = CorrectionLocks::default();
-        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
-        record.state = CorrectionState::Stopped;
-        record.tasks.push(Tache {
-            id: "t1".into(),
-            constat_ids: Vec::new(),
-            agent: "dev-a".into(),
-            state: TaskState::Failed,
-            commit_sha: None,
-            fichiers: Vec::new(),
-            depends_on: Vec::new(),
-        });
-        write_correction_record(&review, &record).unwrap();
-
-        let reported = report_late_commit_with(
-            &review,
-            "ws-1",
-            "rev-1",
-            &locks,
-            "t1",
-            "abcdef1",
-            |_| Ok(()),
-            |_| Ok(()),
-        )
-        .unwrap();
-
-        assert_eq!(reported.state, CorrectionState::Stopped);
-        assert_eq!(reported.tasks[0].state, TaskState::Failed);
-        let alerte = reported.alertes.last().unwrap();
-        assert_eq!(alerte.kind, AlerteKind::Blocage);
-        assert_eq!(alerte.agent.as_deref(), Some("dev-a"));
-        assert_eq!(read_correction_record(&review).unwrap(), reported);
-    }
-
-    #[test]
-    fn late_commit_on_a_task_that_is_not_failed_is_refused_and_writes_nothing() {
-        let dir = TempDir::new("late-commit-refused");
-        let review = review_in(&dir);
-        let locks = CorrectionLocks::default();
-        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
-        record.state = CorrectionState::Running;
-        record.tasks.push(Tache {
-            id: "t1".into(),
-            constat_ids: Vec::new(),
-            agent: "dev-a".into(),
-            state: TaskState::Done,
-            commit_sha: Some("abcdef1".into()),
-            fichiers: Vec::new(),
-            depends_on: Vec::new(),
-        });
-        write_correction_record(&review, &record).unwrap();
-
-        let refused = report_late_commit_with(
-            &review,
-            "ws-1",
-            "rev-1",
-            &locks,
-            "t1",
-            "abcdef1",
-            |_| Ok(()),
             |_| Ok(()),
         );
 

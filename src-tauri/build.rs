@@ -60,7 +60,6 @@ fn main() {
             "record_dev_failures",
             "raise_task_decision",
             "start_task",
-            "report_late_commit",
             "dispatch_dev_plan",
             "dev_plan_ready",
             "read_review_blocking_count",

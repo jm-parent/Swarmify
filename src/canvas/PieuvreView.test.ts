@@ -97,6 +97,15 @@ describe("disposerPieuvre", () => {
     expect(edges.find((e) => e.target === "pieuvre-recrue-rev2")?.animated).toBe(false);
   });
 
+  it("relie l'architecte de correction à l'orchestrateur, même seul", () => {
+    const { nodes, edges } = disposer([
+      orchestrateur,
+      carte("arch1", { reviewId: REVIEW, role: "dev", correction: { reviewId: REVIEW, role: "architecte" } }),
+    ]);
+    expect(nodes.map((n) => n.id)).toContain("pieuvre-role-architecte");
+    expect(edges).toEqual([expect.objectContaining({ source: "pieuvre-orchestrateur", target: "pieuvre-recrue-arch1" })]);
+  });
+
   it("place une recrue de correction.role testeur dans le groupe testeur", () => {
     const { nodes } = disposer([
       orchestrateur,

@@ -67,7 +67,6 @@
     "allow-record-dev-failures",
     "allow-raise-task-decision",
     "allow-start-task",
-    "allow-report-late-commit",
     "allow-dispatch-dev-plan",
     "allow-dev-plan-ready",
     "allow-read-review-blocking-count",

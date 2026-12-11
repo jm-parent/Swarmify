@@ -29,6 +29,7 @@ const RAYON_RECRUES = 420;
 const RAYON_LIBELLE = RAYON_RECRUES + 160;
 // Une recrue fait ~240 px de large (minWidth 120 + padding + ligne d'état 220) : moins, elles se chevauchent.
 const ESPACEMENT_RECRUES = 260;
+const LIEN_MISSION_STYLE: React.CSSProperties = { stroke: "var(--accent)", strokeWidth: 2 };
 
 function libelle(data: CardData): string {
   return data.displayName || data.title;
@@ -103,11 +104,14 @@ export function disposerPieuvre(
         },
         draggable: false,
       });
+      // Le flux (pointillés animés, couleur d'accent) ne circule que sur le lien d'une recrue en mission.
+      const enMission = membre.data.assignment === "en mission";
       edges.push({
         id: `pieuvre-lien-${membre.id}`,
         source: ORCHESTRATEUR_ID,
         target: id,
-        animated: membre.data.assignment === "en mission",
+        animated: enMission,
+        style: enMission ? LIEN_MISSION_STYLE : undefined,
       });
     });
   });
