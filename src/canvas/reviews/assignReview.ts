@@ -21,6 +21,24 @@ function isCopilotAgent(n: BoardNode): boolean {
   return n.data.terminal?.preset === ORCHESTRATOR_PRESET && n.data.terminal.shell === "powershell" && !n.data.reviewId;
 }
 
+function samePr(a: PrRef | undefined, b: PrRef): boolean {
+  return a?.owner === b.owner && a.repo === b.repo && a.number === b.number;
+}
+
+// Une erreur de vérification ne bloque pas : la revue est alors traitée comme sans verdict.
+async function hasVerdictFinal(workspaceId: string, reviewId: string): Promise<boolean> {
+  try {
+    const missing = await invoke<string[]>("review_files_exist", {
+      workspaceId,
+      reviewId,
+      paths: ["verdict-final.json"],
+    });
+    return missing.length === 0;
+  } catch {
+    return false;
+  }
+}
+
 function reviewRunning(nodes: BoardNode[], reviewId: string): boolean {
   return nodes.some((n) => n.type === "pr-report" && n.data.review?.reviewId === reviewId && n.data.review?.state === "running");
 }
@@ -44,12 +62,21 @@ export async function assignPrToReviewTeam(store: BoardStore, groupId: string, p
     notify("Équipe introuvable sur le board");
     return;
   }
+  const { workspaceId } = store.getState();
+  const finishedReviews = store.getState().nodes.flatMap((n) => {
+    const review = n.type === "pr-report" ? n.data.review : undefined;
+    return review && samePr(review.prRef, prRef) ? [review.reviewId] : [];
+  });
+  const verdicts = await Promise.all(finishedReviews.map((reviewId) => hasVerdictFinal(workspaceId, reviewId)));
+  if (verdicts.some(Boolean)) {
+    notify("PR déjà terminée, aucun nouveau cycle");
+    return;
+  }
   const incumbent = pickOrchestrator(store, groupId);
   if (incumbent?.data.orchestrator && reviewRunning(store.getState().nodes, incumbent.data.orchestrator.reviewId)) {
     notify("L'orchestrateur de l'équipe est déjà en revue");
     return;
   }
-  const { workspaceId } = store.getState();
   const reviewId = crypto.randomUUID();
   try {
     await invoke("create_review", { workspaceId, reviewId, groupId, prRef });

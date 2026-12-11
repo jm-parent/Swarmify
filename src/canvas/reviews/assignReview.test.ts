@@ -156,4 +156,62 @@ describe("assignPrToReviewTeam", () => {
     const orchestrator = store.getState().nodes.find((n) => n.id === orchestratorId);
     expect(orchestrator?.data.orchestrator?.reviewId).toBeDefined();
   });
+
+  describe("PR déjà terminée", () => {
+    function addReviewReport(store: BoardStore, groupId: string, reviewId: string) {
+      store.setState({
+        nodes: [
+          ...store.getState().nodes,
+          {
+            id: `report-${reviewId}`,
+            type: "pr-report",
+            position: { x: 0, y: 0 },
+            data: { review: { reviewId, groupId, prRef, state: "done" } },
+          } as unknown as BoardNode,
+        ],
+      });
+    }
+
+    it("refuse une nouvelle revue quand une revue de la même PR a un verdict-final.json", async () => {
+      const store = createBoardStore("ws-test", "C:\\projet", []);
+      const groupId = reviewTeam(store);
+      addReviewReport(store, groupId, "rev-old");
+      const before = store.getState().nodes;
+      invokeMock.mockImplementation(async (cmd: string) => (cmd === "review_files_exist" ? [] : undefined));
+
+      await assignPrToReviewTeam(store, groupId, prRef);
+
+      expect(invokeMock).not.toHaveBeenCalledWith("create_review", expect.anything());
+      expect(dispatchMock).not.toHaveBeenCalled();
+      expect(store.getState().nodes).toBe(before);
+      expect(useImportNotice.getState().messages[0]).toBe("PR déjà terminée, aucun nouveau cycle");
+    });
+
+    it("accepte une nouvelle revue quand la revue existante n'a pas de verdict-final.json", async () => {
+      const store = createBoardStore("ws-test", "C:\\projet", []);
+      const groupId = reviewTeam(store);
+      addReviewReport(store, groupId, "rev-old");
+      invokeMock.mockImplementation(async (cmd: string) => (cmd === "review_files_exist" ? ["verdict-final.json"] : undefined));
+
+      await assignPrToReviewTeam(store, groupId, prRef);
+
+      expect(invokeMock).toHaveBeenCalledWith("create_review", expect.objectContaining({ groupId, prRef }));
+      expect(dispatchMock).toHaveBeenCalled();
+    });
+
+    it("ne bloque pas quand la vérification du verdict échoue", async () => {
+      const store = createBoardStore("ws-test", "C:\\projet", []);
+      const groupId = reviewTeam(store);
+      addReviewReport(store, groupId, "rev-old");
+      invokeMock.mockImplementation(async (cmd: string) => {
+        if (cmd === "review_files_exist") throw new Error("ipc indisponible");
+        return undefined;
+      });
+
+      await assignPrToReviewTeam(store, groupId, prRef);
+
+      expect(invokeMock).toHaveBeenCalledWith("create_review", expect.objectContaining({ groupId, prRef }));
+      expect(useImportNotice.getState().messages).toEqual([]);
+    });
+  });
 });
