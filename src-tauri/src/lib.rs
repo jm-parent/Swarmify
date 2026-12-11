@@ -108,6 +108,7 @@ pub fn run() {
             review_correction::raise_task_decision,
             review_correction::start_task,
             review_correction::read_review_blocking_count,
+            review_correction::read_control_block_motif,
             review_correction::read_review_thread_counts,
             review_correction::answer_decision,
             review_correction::report_correction_dispatch,

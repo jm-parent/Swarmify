@@ -1021,6 +1021,26 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
     });
   }, 20000);
 
+  it("un blocage écrit par le reviewer de contrôle passe la revue en bloquée, sans issue d'aucun verdict", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    const controlId = `${reviewId}-control-1`;
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "read_control_block_motif" ? "worktree illisible" : base?.(command, args),
+    );
+
+    await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: controlId });
+    await finishReviewers(store, controlId, ["securite"]);
+    await vi.waitFor(() => expect(calls("report_control_review_failure")).toHaveLength(1), { timeout: 15000 });
+
+    expect(calls("report_control_review_failure")[0][1]).toEqual(
+      expect.objectContaining({ motif: expect.stringContaining("worktree illisible") }),
+    );
+    expect(calls("record_control_review_outcome")).toHaveLength(0);
+  }, 20000);
+
   it("un résultat déjà enregistré avec le même verdict n'est pas un échec (R7)", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
     const controlId = `${reviewId}-control-1`;

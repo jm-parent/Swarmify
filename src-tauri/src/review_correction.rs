@@ -45,6 +45,8 @@ const CORRECTION_ALERT_EVENT: &str = "correction://alert";
 const CORRECTION_CONTROL_REVIEW_EVENT: &str = "correction://control-review";
 /// Suffixe du dossier de la revue de contrôle, frère de la review source.
 const CONTROL_REVIEW_SUFFIX: &str = "-control";
+/// Copie détachée de la tête relue, posée dans le dossier de la passe de contrôle.
+const CONTROL_WORKTREE: &str = "worktree";
 /// Plafonds de FR-005, hors orchestrateur.
 const MAX_DEV_AGENTS: usize = 3;
 const MAX_ARCHITECT_AGENTS: usize = 1;
@@ -2502,15 +2504,32 @@ fn control_review_event(
     head_sha: &str,
     retry_delay_ms: u64,
 ) -> ControlReviewEvent {
+    let control_review_id = control_review_id(review_id, runs);
+    let worktree = control_folder(dir, &control_review_id).join(CONTROL_WORKTREE);
     ControlReviewEvent {
         workspace_id: workspace_id.into(),
         review_id: review_id.into(),
-        control_review_id: control_review_id(review_id, runs),
+        control_review_id,
         branch: correction_branch(review_id),
-        worktree: dir.join(CORRECTION_WORKTREE).to_string_lossy().into_owned(),
+        worktree: worktree.to_string_lossy().into_owned(),
         head_sha: head_sha.into(),
         retry_delay_ms,
     }
+}
+
+/// Pose dans le dossier de la passe une copie détachée de la tête relue : le contrôleur n'a accès qu'à ce dossier.
+/// Idempotent, pour qu'une relance retrouve la copie déjà posée.
+fn checkout_control_worktree(dir: &Path, folder: &Path, head_sha: &str) -> Result<(), String> {
+    let worktree = folder.join(CONTROL_WORKTREE);
+    if worktree.exists() {
+        return Ok(());
+    }
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    git_stdout(
+        &dir.join(CORRECTION_WORKTREE),
+        &["worktree", "add", "--detach", path_str(&worktree)?, head_sha],
+    )
+    .map(|_| ())
 }
 
 /// Crée le dossier de la revue de contrôle (`briefs/`, `findings/`), y écrit les fils à vérifier, puis émet l'événement.
@@ -2523,6 +2542,7 @@ fn launch_control_review(
     let folder = control_folder(dir, &event.control_review_id);
     fs::create_dir_all(folder.join("briefs")).map_err(|err| err.to_string())?;
     fs::create_dir_all(folder.join("findings")).map_err(|err| err.to_string())?;
+    checkout_control_worktree(dir, &folder, &event.head_sha)?;
     let source = read_review_record(dir)?;
     write_control_publication_source(&folder, &source.pr_ref, &event.head_sha, &event.review_id)?;
     let fils = serde_json::to_string_pretty(&fils_a_verifier(triage)).map_err(|err| err.to_string())?;
@@ -3565,6 +3585,27 @@ fn control_blocking_count(dir: &Path, control_review_id: &str) -> Result<u32, St
     crate::review_comments::blocking_comment_count(&control_folder(dir, control_review_id))
 }
 
+/// Blocage déclaré par le reviewer de contrôle quand il ne peut pas relire la correction : il l'écrit dans son dossier.
+const CONTROL_BLOCAGE_FILE: &str = "blocage.json";
+
+#[derive(Deserialize)]
+struct ControlBlocage {
+    motif: String,
+}
+
+/// Motif du blocage de la revue de contrôle, s'il y en a un. Sans fichier, la revue a relu la correction.
+fn control_block_motif(dir: &Path, control_review_id: &str) -> Result<Option<String>, String> {
+    let path = control_folder(dir, control_review_id).join(CONTROL_BLOCAGE_FILE);
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("lecture de {} impossible : {err}", path.display())),
+    };
+    let blocage: ControlBlocage =
+        serde_json::from_str(&raw).map_err(|err| format!("{} invalide : {err}", path.display()))?;
+    Ok(Some(blocage.motif))
+}
+
 /// Fils à vérifier, écrits par Swarmify dans le dossier de contrôle au lancement (FR-021).
 const FILS_A_VERIFIER_FILE: &str = "fils-a-verifier.json";
 /// Verdict par fil du reviewer de contrôle (FR-021).
@@ -4476,6 +4517,16 @@ pub fn read_review_blocking_count(
     control_blocking_count(&review_dir(&app, &workspace_id, &review_id)?, &control_review_id)
 }
 
+#[tauri::command]
+pub fn read_control_block_motif(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    control_review_id: String,
+) -> Result<Option<String>, String> {
+    control_block_motif(&review_dir(&app, &workspace_id, &review_id)?, &control_review_id)
+}
+
 /// Compteurs GitHub de la PR (commentaires, réponses, résolutions) pour la carte d'avancement.
 #[tauri::command]
 pub async fn read_review_thread_counts(
@@ -4575,6 +4626,7 @@ mod tests {
         TaskResult, apply_task_result, triage_after_task_result, base_correction_inputs, base_correction_settings,
         check_resume, clear_blocage_on_close,
         correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
+        CONTROL_WORKTREE, control_block_motif, CONTROL_BLOCAGE_FILE,
         fils_a_verifier, read_validated_constats,
         ensure_correction_worktree,
         control_review_id, correction_branch,
@@ -6457,11 +6509,15 @@ mod tests {
         assert_eq!(heads.into_inner(), [head]);
     }
 
-    fn interrupted_control_pending_in(review: &Path, head_sha: Option<&str>) -> CorrectionRecord {
+    fn interrupted_control_pending_in(
+        review: &Path,
+        head_sha: Option<&str>,
+        task_commit: &str,
+    ) -> CorrectionRecord {
         fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
         let mut record = running_with_task();
         record.tasks[0].state = TaskState::Done;
-        record.tasks[0].commit_sha = Some("def456".into());
+        record.tasks[0].commit_sha = Some(task_commit.into());
         record.state = CorrectionState::Interrupted;
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
@@ -6477,7 +6533,8 @@ mod tests {
     fn resume_relaunches_a_pending_control_review_instead_of_the_dev_plan() {
         let dir = TempDir::new("resume-control-relaunch");
         let review = review_in(&dir);
-        let record = interrupted_control_pending_in(&review, Some("abc"));
+        let head = correction_worktree_head(&review);
+        let record = interrupted_control_pending_in(&review, Some(&head), &head);
         let events = RefCell::new(Vec::new());
         let emit_control = |event: &ControlReviewEvent| {
             events.borrow_mut().push(event.clone());
@@ -6508,7 +6565,7 @@ mod tests {
         let events = events.into_inner();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].control_review_id, "rev-1-control-1");
-        assert_eq!(events[0].head_sha, "abc");
+        assert_eq!(events[0].head_sha, head);
         assert_eq!(resumed.state, CorrectionState::Running);
         assert_eq!(resumed.control_runs, 1);
         assert_eq!(resumed.cycles, record.cycles);
@@ -6522,7 +6579,8 @@ mod tests {
     fn resume_control_pass_without_recorded_head_falls_back_to_the_last_task_commit() {
         let dir = TempDir::new("resume-control-head-fallback");
         let review = review_in(&dir);
-        interrupted_control_pending_in(&review, None);
+        let head = correction_worktree_head(&review);
+        interrupted_control_pending_in(&review, None, &head);
         let heads = RefCell::new(Vec::new());
         let emit_control = |event: &ControlReviewEvent| {
             heads.borrow_mut().push(event.head_sha.clone());
@@ -6545,14 +6603,14 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(heads.into_inner(), ["def456"]);
+        assert_eq!(heads.into_inner(), [head]);
     }
 
     #[test]
     fn failed_control_relaunch_stops_with_its_own_blocage() {
         let dir = TempDir::new("resume-control-relaunch-fails");
         let review = review_in(&dir);
-        interrupted_control_pending_in(&review, Some("abc"));
+        interrupted_control_pending_in(&review, Some("abc"), "def456");
         let emit_control = |_: &ControlReviewEvent| -> Result<(), String> {
             Err("émission impossible".to_string())
         };
@@ -7955,12 +8013,13 @@ mod tests {
         };
         let mut emit = |_: &CorrectionRecord| -> Result<(), String> { Ok(()) };
 
+        let head = correction_worktree_head(&review);
         let launched = start_control_review(
             &review,
             "ws-1",
             "rev-1",
             &mut record,
-            "abc123",
+            &head,
             &hooks,
             &mut emit,
         );
@@ -9342,16 +9401,46 @@ mod tests {
         write_correction_record(&review, &record).unwrap();
         let hooks = quiet_hooks();
         let mut emit = |_: &CorrectionRecord| -> Result<(), String> { Ok(()) };
+        let head = correction_worktree_head(&review);
 
-        start_control_review(&review, "ws-1", "rev-1", &mut record, "abc123", &hooks, &mut emit).unwrap();
+        start_control_review(&review, "ws-1", "rev-1", &mut record, &head, &hooks, &mut emit).unwrap();
         assert_eq!(record.control_runs, 1);
         assert!(dir.0.join("rev-1-control-1").join("briefs").is_dir());
 
-        start_control_review(&review, "ws-1", "rev-1", &mut record, "abc123", &hooks, &mut emit).unwrap();
+        start_control_review(&review, "ws-1", "rev-1", &mut record, &head, &hooks, &mut emit).unwrap();
         assert_eq!(record.control_runs, 2);
         assert_eq!(record.cycles, 1);
         assert!(dir.0.join("rev-1-control-1").is_dir());
         assert!(dir.0.join("rev-1-control-2").join("briefs").is_dir());
+    }
+
+    #[test]
+    fn control_launch_checks_out_the_reviewed_head_inside_its_folder() {
+        let dir = TempDir::new("control-worktree");
+        let review = review_in(&dir);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        let head = correction_worktree_head(&review);
+        let mut record = running_with_task();
+        record.cycles = 1;
+        write_correction_record(&review, &record).unwrap();
+        let events = RefCell::new(Vec::new());
+        let emit_control = |event: &ControlReviewEvent| -> Result<(), String> {
+            events.borrow_mut().push(event.clone());
+            Ok(())
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &emit_control,
+            emit_alert: &no_emit_alert,
+        };
+        let mut emit = |_: &CorrectionRecord| -> Result<(), String> { Ok(()) };
+
+        start_control_review(&review, "ws-1", "rev-1", &mut record, &head, &hooks, &mut emit).unwrap();
+
+        let worktree = dir.0.join("rev-1-control-1").join(CONTROL_WORKTREE);
+        assert_eq!(git_stdout(&worktree, &["rev-parse", "HEAD"]).unwrap().trim(), head);
+        let events = events.into_inner();
+        assert_eq!(events[0].worktree, worktree.to_string_lossy().into_owned());
     }
 
     #[test]
@@ -9489,6 +9578,24 @@ mod tests {
         )
         .unwrap();
         assert_eq!(control_blocking_count(&review, "rev-1-control-1").unwrap(), 3);
+    }
+
+    #[test]
+    fn control_block_motif_reads_the_blocage_written_by_the_control_reviewer() {
+        let dir = TempDir::new("control-blocage");
+        let review = review_in(&dir);
+        let control = dir.0.join("rev-1-control-1");
+        fs::create_dir_all(&control).unwrap();
+        assert_eq!(control_block_motif(&review, "rev-1-control-1").unwrap(), None);
+
+        fs::write(control.join(CONTROL_BLOCAGE_FILE), r#"{"motif":"worktree illisible"}"#).unwrap();
+        assert_eq!(
+            control_block_motif(&review, "rev-1-control-1").unwrap().as_deref(),
+            Some("worktree illisible")
+        );
+
+        fs::write(control.join(CONTROL_BLOCAGE_FILE), "pas du json").unwrap();
+        assert!(control_block_motif(&review, "rev-1-control-1").is_err());
     }
 
     #[test]
