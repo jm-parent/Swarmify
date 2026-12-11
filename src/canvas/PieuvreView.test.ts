@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { CardData } from "./types";
 import type { EquipeCarte } from "./reviews/reviewDispatch";
 import { deriveEquipePR } from "./reviews/reviewDispatch";
-import { groupesPieuvre } from "./groups/groupOps";
-import { disposerPieuvre } from "./PieuvreView";
+import { groupesPieuvre, type PieuvreMember } from "./groups/groupOps";
+import { cleAlerte, type Alerte, type CorrectionRecord } from "./reviews/correction/types";
+import { disposerPieuvre, statutRecrue } from "./PieuvreView";
 
 const REVIEW = "r1";
 
@@ -13,9 +14,17 @@ function carte(id: string, data: Partial<CardData>): EquipeCarte {
 
 const orchestrateur = carte("orch", { orchestrator: { reviewId: REVIEW, reviewFolder: "", assignedAt: 0 } });
 
-function disposer(cartes: EquipeCarte[]) {
+function disposer(cartes: EquipeCarte[], correction?: CorrectionRecord, enAttente?: ReadonlySet<string>) {
   const equipe = deriveEquipePR(cartes, REVIEW);
-  return disposerPieuvre(equipe.orchestrateur, groupesPieuvre(equipe.recrues));
+  return disposerPieuvre(equipe.orchestrateur, groupesPieuvre(equipe.recrues), correction, enAttente);
+}
+
+function membre(data: Partial<CardData>): PieuvreMember {
+  return { id: "dev1", data: { title: "dev1", status: "idle", collapsed: false, personId: "p-dev1", ...data } as CardData };
+}
+
+function correction(alertes: Partial<Alerte>[], alertesAcquittees: string[] = []): CorrectionRecord {
+  return { reviewId: REVIEW, alertes, alertesAcquittees } as CorrectionRecord;
 }
 
 describe("disposerPieuvre", () => {
@@ -61,7 +70,7 @@ describe("disposerPieuvre", () => {
       }),
     ]);
     expect(nodes.map((n) => n.id)).toContain("pieuvre-role-reviewer");
-    expect(nodes.find((n) => n.id === "pieuvre-recrue-rev1")?.data.label).toBe("Rev 1");
+    expect(nodes.find((n) => n.id === "pieuvre-recrue-rev1")?.data.nom).toBe("Rev 1");
     expect(edges).toEqual([expect.objectContaining({ source: "pieuvre-orchestrateur", target: "pieuvre-recrue-rev1" })]);
   });
 
@@ -84,5 +93,58 @@ describe("disposerPieuvre", () => {
     expect(ids).toContain("pieuvre-role-testeur");
     expect(ids).not.toContain("pieuvre-role-dev");
     expect(ids).toContain("pieuvre-recrue-t1");
+  });
+
+  it("donne à chaque nœud recrue son statut et sa ligne d'état", () => {
+    const { nodes } = disposer(
+      [
+        orchestrateur,
+        carte("dev1", { reviewId: REVIEW, role: "dev", personId: "p-dev1", statusLine: "Lance les tests" }),
+      ],
+      correction([{ kind: "blocage", agent: "p-dev1", message: "bloqué" } as Alerte]),
+    );
+    expect(nodes.find((n) => n.id === "pieuvre-recrue-dev1")?.data).toEqual({
+      nom: "dev1",
+      statut: "bloquée",
+      ligne: "Lance les tests",
+    });
+  });
+});
+
+describe("statutRecrue", () => {
+  const alerte = (data: Partial<Alerte>) => ({ kind: "blocage", agent: "p-dev1", message: "m", ...data }) as Alerte;
+
+  it("un blocage ouvert prime sur une décision en attente", () => {
+    const c = correction([
+      { kind: "decision", agent: "p-dev1", message: "q" },
+      alerte({ kind: "blocage" }),
+    ]);
+    expect(statutRecrue(membre({}), c, new Set(["dev1"]))).toBe("bloquée");
+  });
+
+  it("une décision non répondue ou une carte listée en attente donne en attente", () => {
+    const c = correction([{ kind: "decision", agent: "p-dev1", message: "q" }]);
+    expect(statutRecrue(membre({ assignment: "en mission" }), c, new Set())).toBe("en attente");
+    expect(statutRecrue(membre({}), undefined, new Set(["dev1"]))).toBe("en attente");
+  });
+
+  it("ignore un blocage acquitté, un blocage d'un autre agent, une décision répondue et un blocage sans agent", () => {
+    const acquitte = alerte({ occurrence: "3" });
+    const c = correction(
+      [
+        acquitte,
+        alerte({ agent: "p-autre" }),
+        { kind: "decision", agent: "p-dev1", message: "q", reponse: "oui" },
+        { kind: "blocage", message: "sans agent" },
+      ],
+      [cleAlerte(acquitte, REVIEW)],
+    );
+    expect(statutRecrue(membre({ assignment: "en mission" }), c, new Set())).toBe("en mission");
+    expect(statutRecrue(membre({}), c, new Set())).toBe("libre");
+  });
+
+  it("une recrue sans personId ne reçoit aucune alerte", () => {
+    const c = correction([{ kind: "blocage", message: "sans agent" }]);
+    expect(statutRecrue(membre({ personId: undefined }), c, new Set())).toBe("libre");
   });
 });

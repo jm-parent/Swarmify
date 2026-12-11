@@ -1,9 +1,19 @@
 import { useEffect, useMemo } from "react";
-import { ReactFlow, ReactFlowProvider, useReactFlow, type Edge, type Node } from "@xyflow/react";
+import {
+  Handle,
+  Position,
+  ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
+  type Edge,
+  type Node,
+  type NodeProps,
+} from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import type { CardData } from "./types";
 import { deriveEquipePR, type EquipeCarte } from "./reviews/reviewDispatch";
 import { groupesPieuvre, type PieuvreGroupe, type PieuvreMember, type PieuvreRole } from "./groups/groupOps";
+import { cleAlerte, type CorrectionRecord } from "./reviews/correction/types";
 
 const ROLE_LIBELLES: Record<PieuvreRole, string> = {
   reviewer: "Reviewers",
@@ -23,11 +33,40 @@ function libelle(data: CardData): string {
   return data.displayName || data.title;
 }
 
+export type PieuvreStatut = "libre" | "en mission" | "en attente" | "bloquée";
+
+const AUCUNE_ATTENTE: ReadonlySet<string> = new Set();
+
+// Priorité : bloquée > en attente > en mission > libre. Une alerte n'est attribuée qu'à la recrue dont le personId est son agent.
+// `enAttente` porte les identifiants de carte fournis par l'appelant.
+export function statutRecrue(
+  membre: PieuvreMember,
+  correction: CorrectionRecord | undefined,
+  enAttente: ReadonlySet<string>,
+): PieuvreStatut {
+  const personId = membre.data.personId;
+  const ouvertes =
+    correction && personId !== undefined
+      ? (correction.alertes ?? []).filter(
+          (a) =>
+            a.agent === personId &&
+            !(correction.alertesAcquittees ?? []).includes(cleAlerte(a, correction.reviewId)),
+        )
+      : [];
+  if (ouvertes.some((a) => a.kind === "blocage")) return "bloquée";
+  if (enAttente.has(membre.id) || ouvertes.some((a) => a.kind === "decision" && a.reponse === undefined)) {
+    return "en attente";
+  }
+  return membre.data.assignment === "en mission" ? "en mission" : "libre";
+}
+
 // Disposition pure : orchestrateur au centre, un libellé par rôle présent, recrues en rangée sur un rayon.
 // Chaque groupe occupe un secteur du cercle ; les groupes sont répartis à intervalles égaux, en partant du haut.
 export function disposerPieuvre(
   orchestrateur: PieuvreMember | undefined,
   groupes: PieuvreGroupe[],
+  correction?: CorrectionRecord,
+  enAttente: ReadonlySet<string> = AUCUNE_ATTENTE,
 ): { nodes: Node[]; edges: Edge[] } {
   if (!orchestrateur) return { nodes: [], edges: [] };
   const nodes: Node[] = [
@@ -50,11 +89,16 @@ export function disposerPieuvre(
       const id = `pieuvre-recrue-${membre.id}`;
       nodes.push({
         id,
+        type: "recrue",
         position: {
           x: dir.x * RAYON_RECRUES + tangente.x * decalage,
           y: dir.y * RAYON_RECRUES + tangente.y * decalage,
         },
-        data: { label: libelle(membre.data) },
+        data: {
+          nom: libelle(membre.data),
+          statut: statutRecrue(membre, correction, enAttente),
+          ligne: membre.data.statusLine ?? "",
+        },
         draggable: false,
       });
       edges.push({
@@ -81,6 +125,45 @@ const CANVAS_STYLE: React.CSSProperties = { flex: 1, minHeight: 0, position: "re
 
 const MESSAGE_STYLE: React.CSSProperties = { padding: 16 };
 
+const RECRUE_STYLE: React.CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  gap: 2,
+  padding: "6px 10px",
+  borderRadius: 6,
+  border: "1px solid var(--border, #555)",
+  background: "var(--bg, #111)",
+  color: "inherit",
+  minWidth: 120,
+};
+
+const STATUT_STYLE: React.CSSProperties = { fontSize: 12, opacity: 0.8 };
+
+const LIGNE_STYLE: React.CSSProperties = {
+  fontSize: 11,
+  opacity: 0.7,
+  maxWidth: 220,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+
+type DonneesRecrue = { nom: string; statut: PieuvreStatut; ligne: string };
+
+function NoeudRecrue({ data }: NodeProps<Node<DonneesRecrue, "recrue">>) {
+  return (
+    <div style={RECRUE_STYLE}>
+      <Handle type="target" position={Position.Top} />
+      <strong>{data.nom}</strong>
+      <span style={STATUT_STYLE}>{data.statut}</span>
+      {data.ligne !== "" && <span style={LIGNE_STYLE}>{data.ligne}</span>}
+    </div>
+  );
+}
+
+const nodeTypes = { recrue: NoeudRecrue };
+
 // Recadre la vue quand l'ensemble des nœuds change (fitView de ReactFlow ne s'applique qu'au montage).
 function RecadrageAuto({ cle }: { cle: string }) {
   const { fitView } = useReactFlow();
@@ -90,11 +173,21 @@ function RecadrageAuto({ cle }: { cle: string }) {
   return null;
 }
 
-export function PieuvreView({ reviewId, cartes }: { reviewId: string; cartes: EquipeCarte[] }) {
+export function PieuvreView({
+  reviewId,
+  cartes,
+  correction,
+  enAttente = AUCUNE_ATTENTE,
+}: {
+  reviewId: string;
+  cartes: EquipeCarte[];
+  correction?: CorrectionRecord;
+  enAttente?: ReadonlySet<string>;
+}) {
   const equipe = useMemo(() => deriveEquipePR(cartes, reviewId), [cartes, reviewId]);
   const { nodes, edges } = useMemo(
-    () => disposerPieuvre(equipe.orchestrateur, groupesPieuvre(equipe.recrues)),
-    [equipe],
+    () => disposerPieuvre(equipe.orchestrateur, groupesPieuvre(equipe.recrues), correction, enAttente),
+    [equipe, correction, enAttente],
   );
   const cleNoeuds = nodes.map((n) => n.id).join("|");
 
@@ -118,6 +211,7 @@ export function PieuvreView({ reviewId, cartes }: { reviewId: string; cartes: Eq
           <ReactFlow
             nodes={nodes}
             edges={edges}
+            nodeTypes={nodeTypes}
             fitView
             nodesConnectable={false}
             proOptions={{ hideAttribution: true }}

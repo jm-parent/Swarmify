@@ -223,8 +223,9 @@ async function readTestResult(workspaceId: string, reviewId: string, personId: s
 }
 
 // Testeur ou autre membre du lot : son tour fini (ou délai), il est libéré. Pas de relance ni de résultat dev.
-// Un testeur affiche son résultat de test structuré avant d'être libéré.
+// Un testeur affiche son résultat de test structuré avant d'être libéré. Sa ligne de statut est suivie pendant son tour.
 export function watchRecruitCard(store: BoardStore, workspaceId: string, reviewId: string, cardId: string): Promise<void> {
+  watchCardStatus(store, cardId);
   return new Promise<void>((resolve) => {
     watchDevTurn(store, cardId, async () => {
       try {
@@ -234,6 +235,7 @@ export function watchRecruitCard(store: BoardStore, workspaceId: string, reviewI
           store.getState().updateCard(cardId, { testResult });
         }
       } finally {
+        stopCardStatus(cardId);
         freeCard(store, cardId, "fin du travail");
         resolve();
       }

@@ -22,6 +22,10 @@ import {
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 vi.mock("../../terminal/submit", () => ({ ptySubmitConfirmed: vi.fn(async () => undefined) }));
 vi.mock("../../terminal/ptyBridge", () => ({ sessionForCard: vi.fn(() => "session-1") }));
+vi.mock("../../statusFile", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../statusFile")>();
+  return { ...actual, stopCardStatus: vi.fn(actual.stopCardStatus) };
+});
 
 // Répond `outcome` à read_task_result, et null aux autres commandes.
 function readsOutcome(outcome: TaskOutcome | null) {
@@ -398,6 +402,31 @@ describe("watchRecruitCard", () => {
     expect(invoke).not.toHaveBeenCalledWith("read_test_result", expect.anything());
     expect(board.state.updateCard).not.toHaveBeenCalledWith("dev-card", expect.objectContaining({ testResult: expect.anything() }));
   });
+
+  it.each(["testeur", "autre"] as const)(
+    "reporte la ligne de statut d'un %s pendant son tour, puis arrête son suivi avant de le libérer",
+    async (role) => {
+      const statusPath = "C:\\ws\\reviews\\rev-r\\status\\p-recruit.md";
+      vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) =>
+        cmd === "read_agent_log" && (args as { path: string }).path === statusPath ? "Lance les tests\n" : null,
+      );
+      const board = devBoard({ personId: "p-recruit", reviewFolder: "C:\\ws\\reviews\\rev-r", correction: { reviewId: "rev-1", role } });
+
+      const done = watchRecruitCard(board.store, "ws", "rev-1", "dev-card");
+      await vi.waitFor(() =>
+        expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", { statusLine: "Lance les tests" }),
+      );
+      board.state.updateCard("dev-card", { status: "error" });
+      await vi.advanceTimersByTimeAsync(2000);
+      await done;
+
+      const released = board.state.updateCard.mock.calls.findIndex(([, patch]) => patch.assignment === "libre");
+      expect(released).toBeGreaterThanOrEqual(0);
+      expect(vi.mocked(stopCardStatus).mock.invocationCallOrder[0]).toBeLessThan(
+        board.state.updateCard.mock.invocationCallOrder[released],
+      );
+    },
+  );
 });
 
 describe("watchDevCard", () => {
