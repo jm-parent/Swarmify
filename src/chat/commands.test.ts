@@ -361,6 +361,12 @@ describe("commande add_correction_agent, testeur et autre", () => {
     expect(card?.data.workdir).toBe("C:/worktree");
   });
 
+  it("refuse un testeur dont le brief n'est pas dans briefs/, sans toucher au board", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    expect(() => add().run({ ...testeur, brief: "C:/rev/testeur1.md" }, ctx)).toThrow("hors de briefs/");
+    expect(store.getState().nodes.some((n) => n.type === "agent")).toBe(false);
+  });
+
   it("donne à l'autre la consigne de travail sans suite de tests ni test-result.json", () => {
     const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
     const { cardId } = add().run({ ...testeur, name: "autre1", role: "autre", brief: "C:/rev/briefs/autre1.md" }, ctx);

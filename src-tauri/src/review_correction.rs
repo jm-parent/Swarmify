@@ -1033,6 +1033,11 @@ pub(crate) fn dev_agents_for(
         if !is_valid_name(&args.name) {
             return Err(format!("nom d'agent invalide : {}", args.name));
         }
+        // Insensible à la casse : sous Windows, `Architecte.md` désigne le brief de l'architecte.
+        let reserved = ["orchestrateur", "architecte"];
+        if reserved.iter().any(|name| args.name.eq_ignore_ascii_case(name)) {
+            return Err(format!("nom d'agent réservé : {}", args.name));
+        }
         if !names.insert(args.name.as_str()) {
             return Err(format!("agent en double : {}", args.name));
         }
@@ -5667,6 +5672,30 @@ mod tests {
         .contains("maximum 2"));
         assert!(refused(r#",{"name":"add_test_agent","args":{"name":"test-4","role":"testeur"}}"#)
             .contains("brief manquant"));
+    }
+
+    #[test]
+    fn dev_plan_refuses_recruits_named_like_the_orchestrateur_or_architecte() {
+        let root = TempDir::new("dev-plan-reserved");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["dev-1", "architecte", "Orchestrateur"]);
+        let outcome = dev_plan_outcome();
+        let plan = |recruit: &str| {
+            parse_dev_plan(&format!(
+                r#"{{"version":1,"actions":[
+                    {{"name":"add_correction_agent","args":{{"dev":"dev-1","taskIds":["tache-c1","tache-c2"]}}}},
+                    {{"name":"add_test_agent","args":{{"name":"{recruit}","role":"testeur"}}}}
+                ]}}"#
+            ))
+            .unwrap()
+        };
+
+        assert!(dev_agents_for(&dir, &outcome.tasks, &plan("architecte"))
+            .unwrap_err()
+            .contains("réservé"));
+        assert!(dev_agents_for(&dir, &outcome.tasks, &plan("Orchestrateur"))
+            .unwrap_err()
+            .contains("réservé"));
     }
 
     #[test]

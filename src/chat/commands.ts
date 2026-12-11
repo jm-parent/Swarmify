@@ -502,6 +502,8 @@ function devStartCommand(name: string, brief: string, tasks: string, workdir: st
 
 // Le testeur lance la suite de tests du dépôt et dépose test-result.json dans son dossier de statut (contracts/dispatch-plan.md). Il n'édite ni ne committe.
 function testeurStartCommand(name: string, brief: string, workdir: string): string {
+  // Sans briefs/ dans le chemin, le remplacement ne change rien et test-result.json écraserait le brief.
+  if (!/briefs[\\/][^\\/]+$/.test(brief)) throw new Error(`Brief de testeur hors de briefs/ : « ${brief} ».`);
   const resultPath = brief.replace(/briefs([\\/])[^\\/]+$/, `status$1${name}$1test-result.json`);
   return `Tu es l'agent testeur de la correction. Lis le brief puis applique-le : "${brief}". Ton worktree de correction est "${workdir}" : tu y lances les tests, mais tu n'édites aucun fichier et tu ne committes rien. Lance la suite de tests du dépôt (par exemple "rtk proxy npm test"), sauf si ton brief donne une autre commande. Préfixe toutes tes commandes shell par "rtk proxy", sans quoi le hook RTK refuse la commande.${statusNote(brief, name)} Ensuite, écris dans "${resultPath}" un seul objet JSON : etat ("reussi" si la suite passe, "echec" si elle échoue, "non_execute" si elle ne peut pas tourner), commande (la commande exacte lancée) et motif (obligatoire pour "echec" et "non_execute" : la raison précise ; null sinon). Puis termine ton tour.`;
 }
