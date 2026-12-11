@@ -158,7 +158,7 @@ describe("assignPrToReviewTeam", () => {
   });
 
   describe("PR déjà terminée", () => {
-    function addReviewReport(store: BoardStore, groupId: string, reviewId: string) {
+    function addReviewReport(store: BoardStore, groupId: string, reviewId: string, reportPrRef = prRef) {
       store.setState({
         nodes: [
           ...store.getState().nodes,
@@ -166,7 +166,7 @@ describe("assignPrToReviewTeam", () => {
             id: `report-${reviewId}`,
             type: "pr-report",
             position: { x: 0, y: 0 },
-            data: { review: { reviewId, groupId, prRef, state: "done" } },
+            data: { review: { reviewId, groupId, prRef: reportPrRef, state: "done" } },
           } as unknown as BoardNode,
         ],
       });
@@ -211,6 +211,31 @@ describe("assignPrToReviewTeam", () => {
       await assignPrToReviewTeam(store, groupId, prRef);
 
       expect(invokeMock).toHaveBeenCalledWith("create_review", expect.objectContaining({ groupId, prRef }));
+      expect(useImportNotice.getState().messages).toEqual([]);
+    });
+
+    it("une revue terminée d'une AUTRE PR n'empêche pas l'affectation", async () => {
+      const store = createBoardStore("ws-test", "C:\\projet", []);
+      const groupId = reviewTeam(store);
+      addReviewReport(store, groupId, "rev-other", { owner: "acme", repo: "app", number: 8 });
+      invokeMock.mockImplementation(async (cmd: string) => (cmd === "review_files_exist" ? [] : undefined));
+
+      await assignPrToReviewTeam(store, groupId, prRef);
+
+      expect(invokeMock).toHaveBeenCalledWith("create_review", expect.objectContaining({ groupId, prRef }));
+      expect(dispatchMock).toHaveBeenCalled();
+      expect(useImportNotice.getState().messages).not.toContain("PR déjà terminée, aucun nouveau cycle");
+    });
+
+    it("PR sans carte : pas de refus, aucune vérification de verdict", async () => {
+      const store = createBoardStore("ws-test", "C:\\projet", []);
+      const groupId = reviewTeam(store);
+
+      await assignPrToReviewTeam(store, groupId, prRef);
+
+      expect(invokeMock).not.toHaveBeenCalledWith("review_files_exist", expect.anything());
+      expect(invokeMock).toHaveBeenCalledWith("create_review", expect.objectContaining({ groupId, prRef }));
+      expect(dispatchMock).toHaveBeenCalled();
       expect(useImportNotice.getState().messages).toEqual([]);
     });
   });
