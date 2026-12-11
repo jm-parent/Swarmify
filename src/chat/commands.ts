@@ -532,13 +532,14 @@ register<AddCorrectionAgentArgs, ChatContext>({
     if (!nodes.some((n) => n.id === groupId && n.type === "group")) {
       throw new Error(`Groupe de correction introuvable : ${groupId}.`);
     }
-    // Les personIds sont réutilisés d'une review à l'autre (cycles de contrôle) : seul un doublon dans la même review compte.
+    // Les personIds sont réutilisés d'une review à l'autre (cycles de contrôle) : seul un doublon dans l'équipe de la PR compte.
+    // L'appartenance à l'équipe reprend le prédicat de deriveEquipePR (reviews/reviewDispatch.ts), sans import pour éviter un cycle.
     // Une relance remplace sa propre carte (même équipe, même rôle) : elle n'est pas un doublon.
     const duplicate = nodes.some(
       (n) =>
         n.type === "agent" &&
+        (n.data.reviewId === reviewId || n.data.correction?.reviewId === reviewId || n.data.orchestrator?.reviewId === reviewId) &&
         (n.data.personId ?? makePersonId(n.data.title)) === name &&
-        n.data.correction?.reviewId === reviewId &&
         !(n.parentId === groupId && n.data.correction?.role === role),
     );
     if (duplicate) throw new Error(`Agent déjà présent sur le board : personId « ${name} ».`);
