@@ -332,4 +332,22 @@ describe("SupervisionBanner", () => {
 
     expect(received).toEqual(["rev-1"]);
   });
+
+  it("masque une alerte au clic sur sa croix, sans toucher aux autres ni au compteur", async () => {
+    vi.mocked(readCorrection).mockResolvedValue(
+      correction("rev-1", [
+        { kind: "blocage", message: "Build cassé" },
+        { kind: "decision", message: "Choisir A ou B ?", agent: "reviewer-1" },
+      ]),
+    );
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
+    const container = render(store);
+    await act(async () => {});
+
+    act(() => container.querySelector<HTMLButtonElement>(".supervision-banner__dismiss")!.click());
+
+    const messages = Array.from(container.querySelectorAll(".supervision-banner__entry-message"), (el) => el.textContent);
+    expect(messages).toEqual(["Choisir A ou B ?"]);
+    expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 2");
+  });
 });

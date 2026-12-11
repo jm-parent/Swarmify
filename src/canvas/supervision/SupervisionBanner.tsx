@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Panel } from "@xyflow/react";
+import { X } from "lucide-react";
 import { useBoardStore } from "../boardStore";
 import { resumeCorrection } from "../reviews/correction/correctionApi";
 import { RESUMABLE_STATES } from "../reviews/correction/CorrectionReport";
@@ -98,6 +99,8 @@ export function SupervisionBanner() {
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
   const { records: corrections, readError } = useCorrectionRecords();
+  // Masquage local : l'alerte reste dans la correction et revient après un rechargement du tableau.
+  const [masquees, setMasquees] = useState<ReadonlySet<string>>(() => new Set());
   const { counts, entries } = deriveSupervision(
     nodes,
     signals,
@@ -116,6 +119,7 @@ export function SupervisionBanner() {
     occurrences.set(base, occurrence + 1);
     return { entry, key: `${base}-${occurrence}` };
   });
+  const alertesVisibles = alertesAvecClé.filter(({ key }) => !masquees.has(key));
   const reviewIdsDecision = Array.from(
     new Set(
       alertesAvecClé.flatMap(({ entry }) =>
@@ -161,9 +165,9 @@ export function SupervisionBanner() {
           </span>
         ))}
       </div>
-      {alertes.length > 0 && (
+      {alertesVisibles.length > 0 && (
         <ul className="supervision-banner__entries" aria-label="Alertes de correction">
-          {alertesAvecClé.map(({ entry, key }) => {
+          {alertesVisibles.map(({ entry, key }) => {
             const alerte = entry.alerte;
             if (!alerte) return null;
             const modifier = alerte.kind === "blocage" ? " supervision-banner__entry--blocage" : "";
@@ -190,6 +194,16 @@ export function SupervisionBanner() {
                 {alerte.kind === "blocage" && peutRelancer(corrections[alerte.reviewId]) && (
                   <RelancerOrchestrateur workspaceId={workspaceId} reviewId={alerte.reviewId} />
                 )}
+                <button
+                  type="button"
+                  className="card-close supervision-banner__dismiss"
+                  style={{ pointerEvents: "auto" }}
+                  aria-label="Masquer cette alerte"
+                  title="Masquer cette alerte"
+                  onClick={() => setMasquees((prev) => new Set(prev).add(key))}
+                >
+                  <X size={12} />
+                </button>
               </li>
             );
           })}

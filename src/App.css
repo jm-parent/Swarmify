@@ -1998,6 +1998,10 @@ body,
   overflow-wrap: anywhere;
 }
 
+.supervision-banner__dismiss {
+  margin-left: auto;
+}
+
 .supervision-banner__settings {
   padding: 4px 12px;
   border: 1px solid var(--warn);
