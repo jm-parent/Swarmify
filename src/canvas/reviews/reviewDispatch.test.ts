@@ -975,6 +975,22 @@ describe("startReviewDispatch : demande de rapport", () => {
     expect(sent()[1]).toContain('"severity":"<bloquant|majeur|mineur|information>"');
   });
 
+  it("la demande de rapport dit d'écrire verdict-final.json seulement quand la PR est entièrement revue", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    findingsPresent(["findings/securite.md"]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    launchReviewers(store, reviewId);
+    setHook(store, cardOf(store, reviewId, "securite"), "idle");
+    await poll();
+
+    const report = sent()[1];
+    expect(report).toContain(`${reviewId}\\verdict-final.json`);
+    expect(report).toContain('{"decision":"pr_complete","date":"<horodatage ISO 8601>"}');
+    expect(report).toContain("Sinon, n'écris pas ce fichier");
+  });
+
   it("ne envoie pas le message 2 quand la review a été close pendant le tour des reviewers", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))]);
     findingsPresent(["findings/securite.md"]);
