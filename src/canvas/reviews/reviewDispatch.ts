@@ -263,16 +263,28 @@ function ptyLine(text: string): string {
 }
 
 // L'orchestrateur est libéré au verdict final de la revue qui le détient ; une carte réaffectée depuis ne l'est pas.
-function releaseOrchestrator(d: Dispatch, reason: string) {
-  const card = d.store.getState().nodes.find((n) => n.id === d.orchestratorCardId);
-  if (card?.data.orchestrator?.reviewId !== d.sourceReviewId) return;
+// Sans verdict-final.json (ou si la vérification échoue), il reste en mission.
+async function releaseOrchestratorAtVerdict(d: Dispatch, reason: string) {
+  const owns = () => d.store.getState().nodes.find((n) => n.id === d.orchestratorCardId)?.data.orchestrator?.reviewId === d.sourceReviewId;
+  if (!owns()) return;
+  try {
+    const missing = await invoke<string[]>("review_files_exist", {
+      workspaceId: d.workspaceId,
+      reviewId: d.sourceReviewId,
+      paths: ["verdict-final.json"],
+    });
+    if (missing.length > 0) return;
+  } catch {
+    return;
+  }
+  // Revérifié après l'appel : la carte a pu être réaffectée pendant l'attente.
+  if (!owns()) return;
   stopCardStatus(d.orchestratorCardId);
   freeCard(d.store, d.orchestratorCardId, reason);
 }
 
 function markError(d: Dispatch, reason: string, failedReviewers?: FailedReviewer[]) {
   phases.set(d.reviewId, "error");
-  releaseOrchestrator(d, "erreur");
   void invoke("record_review_outcome", {
     workspaceId: d.workspaceId,
     reviewId: d.reviewId,
@@ -471,7 +483,7 @@ async function pollReport(d: Dispatch) {
       reviewId: d.reviewId,
       outcome: { state: "done", failedReviewers: d.failedReviewers },
     });
-    releaseOrchestrator(d, "revue terminée");
+    await releaseOrchestratorAtVerdict(d, "revue terminée");
     // Publication des commentaires en arrière-plan : elle ne bloque pas la fin de la revue.
     publishReviewCommentsAuto(d.workspaceId, d.reviewId, reviewerNames(d)).catch(console.error);
   } catch {
@@ -522,7 +534,7 @@ async function finishControlReview(d: Dispatch) {
       () => invoke("record_review_outcome", { workspaceId: d.workspaceId, reviewId: d.reviewId, outcome: { state: "done", failedReviewers: d.failedReviewers } }),
       d.retryDelayMs,
     );
-    releaseOrchestrator(d, "revue de contrôle terminée");
+    await releaseOrchestratorAtVerdict(d, "revue de contrôle terminée");
   } catch (err) {
     markError(d, `Clôture de la revue de contrôle impossible : ${errorMessage(err)}`);
   }

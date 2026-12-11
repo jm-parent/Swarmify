@@ -187,6 +187,18 @@ function commentsFileMissing(missing: boolean) {
   });
 }
 
+// Présence de verdict-final.json : l'orchestrateur n'est libéré qu'à son existence.
+function verdictFileMissing(missing: boolean) {
+  const base = vi.mocked(invoke).getMockImplementation();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const paths = (args as { paths?: string[] } | undefined)?.paths ?? [];
+    if (command === "review_files_exist" && paths[0] === "verdict-final.json") {
+      return missing ? ["verdict-final.json"] : [];
+    }
+    return base?.(command, args);
+  });
+}
+
 async function poll(ms = POLL_MS) {
   await vi.advanceTimersByTimeAsync(ms);
 }
@@ -1344,6 +1356,34 @@ describe("startReviewDispatch : libération des cartes", () => {
     await poll();
 
     expect(outcomes().slice(-1)).toEqual([{ state: "done", failedReviewers: [] }]);
+    expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.assignment).toBe("libre");
+  });
+
+  it("fin de revue sans verdict-final.json : l'orchestrateur reste en mission", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))], (id) => [orchestratorNode(id)]);
+    verdictFileMissing(true);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll();
+
+    expect(outcomes().slice(-1)).toEqual([{ state: "done", failedReviewers: [] }]);
+    expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.assignment).toBe("en mission");
+  });
+
+  it("fin de revue avec verdict-final.json présent : l'orchestrateur passe libre après vérification du fichier", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))], (id) => [orchestratorNode(id)]);
+    verdictFileMissing(false);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll();
+
+    expect(calls("review_files_exist").map(([, args]) => (args as { paths: string[] }).paths)).toContainEqual(["verdict-final.json"]);
     expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.assignment).toBe("libre");
   });
 
