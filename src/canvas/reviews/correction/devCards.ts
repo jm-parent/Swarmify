@@ -92,28 +92,61 @@ export function turnTimedOut(startedAt: number, now: number, timeoutMs: number =
   return now - startedAt >= timeoutMs;
 }
 
+// État du tour à sa fin : `ended` si le signal de fin a été vu. `spawnedAt` et `runningAt` permettent d'attendre
+// ensuite ce signal quand la carte a disparu du board entre-temps.
+export interface TurnWatch {
+  ended: boolean;
+  spawnedAt?: number;
+  runningAt?: number;
+}
+
 // Scrute la carte dev jusqu'à la fin de son tour, sa fermeture ou son erreur, puis appelle onEnd une seule fois.
 // Le délai ne termine pas la surveillance : la carte reste suivie et on continue de la sonder, sans réarmer le délai.
 // onEnd reçoit `true` si le délai a été atteint avant la fin du tour.
 // `since` : instant d'envoi d'une relance, pour ne pas manquer un tour plus court que le premier poll.
-export function watchDevTurn(store: BoardStore, cardId: string, onEnd: (timedOut: boolean) => Promise<void>, since?: number): void {
+export function watchDevTurn(
+  store: BoardStore,
+  cardId: string,
+  onEnd: (timedOut: boolean, turn: TurnWatch) => Promise<void>,
+  since?: number,
+): void {
   let runningAt: number | undefined = since;
+  let spawnedAt: number | undefined;
   let timedOut = false;
   const startedAt = Date.now();
   const tick = () => {
     const state = store.getState();
     const node = state.nodes.find((n) => n.id === cardId);
-    const turn = observeTurn(node?.data.spawnedAt, runningAt, state.signals[cardId]);
+    // Le départ se retient tant que la carte existe : son tour reste lisible après son retrait du board.
+    if (node) spawnedAt = node.data.spawnedAt;
+    const turn = observeTurn(spawnedAt, runningAt, state.signals[cardId]);
     runningAt = turn.runningAt;
     // Le délai se lit avant la fin : un tour qui finit juste après le délai reste signalé comme tel.
     if (!timedOut && turnTimedOut(startedAt, Date.now())) timedOut = true;
     if (!node || node.data.status === "error" || turn.ended) {
-      void onEnd(timedOut);
+      void onEnd(timedOut, { ended: turn.ended, spawnedAt, runningAt });
       return;
     }
     setTimeout(tick, DEV_POLL_MS);
   };
   setTimeout(tick, DEV_POLL_MS);
+}
+
+// Carte arrêtée par une décision alors que son tour tourne encore : le board ne la suit plus, mais son signal reste lisible.
+// On attend donc le vrai signal de fin, sans délai, pour ne pas lancer les testeurs sur un dev encore en train de travailler.
+function awaitTurnEnd(store: BoardStore, cardId: string, turn: TurnWatch): Promise<void> {
+  // Sans départ connu, aucun signal ne peut être relié au tour : rien à attendre.
+  if (turn.spawnedAt === undefined) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let runningAt = turn.runningAt;
+    const tick = () => {
+      const observed = observeTurn(turn.spawnedAt, runningAt, store.getState().signals[cardId]);
+      runningAt = observed.runningAt;
+      if (observed.ended) return resolve();
+      setTimeout(tick, DEV_POLL_MS);
+    };
+    tick();
+  });
 }
 
 // Une carte encore suivie n'a pas été arrêtée par une décision entre-temps.
@@ -188,12 +221,16 @@ export function watchDevCard(
   trackDevCard(workspaceId, reviewId, cardId, store);
   watchCardStatus(store, cardId);
   return new Promise<void>((resolve) => {
-    const onTurnEnd = async (timedOut: boolean, relaunchedAt?: number): Promise<void> => {
-      if (!isTracked(workspaceId, reviewId, cardId)) return resolve();
+    const onTurnEnd = async (timedOut: boolean, turn: TurnWatch, relaunchedAt?: number): Promise<void> => {
+      if (!isTracked(workspaceId, reviewId, cardId)) {
+        // Carte arrêtée par une décision : son tour peut encore tourner, les testeurs attendent sa vraie fin.
+        if (!turn.ended) await awaitTurnEnd(store, cardId, turn);
+        return resolve();
+      }
       if (!timedOut && relaunchedAt === undefined) {
         const sentAt = await relaunchFailedTasks(store, workspaceId, reviewId, cardId, taskIds, retryDelayMs);
         if (sentAt !== undefined) {
-          watchDevTurn(store, cardId, (again) => onTurnEnd(again, sentAt), sentAt);
+          watchDevTurn(store, cardId, (again, next) => onTurnEnd(again, next, sentAt), sentAt);
           return;
         }
       }
@@ -206,7 +243,7 @@ export function watchDevCard(
         resolve();
       }
     };
-    watchDevTurn(store, cardId, (timedOut) => onTurnEnd(timedOut));
+    watchDevTurn(store, cardId, (timedOut, turn) => onTurnEnd(timedOut, turn));
   });
 }
 

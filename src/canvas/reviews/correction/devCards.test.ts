@@ -488,7 +488,67 @@ describe("watchDevCard", () => {
     await vi.advanceTimersByTimeAsync(2000);
 
     expect(onEnd).toHaveBeenCalledTimes(1);
-    expect(onEnd).toHaveBeenCalledWith(true);
+    expect(onEnd).toHaveBeenCalledWith(true, expect.objectContaining({ ended: true }));
+  });
+
+  // Une décision d'un autre dev retire la carte du board pendant que son tour tourne encore.
+  // Les testeurs ne partent qu'à la vraie fin de ce tour, pas au retrait de la carte.
+  describe("carte arrêtée par une décision", () => {
+    // Board dont la carte disparaît réellement au retrait, comme le board réel.
+    function removableDevBoard() {
+      const board = devBoard({ spawnedAt: Date.now(), personId: "p-drain" });
+      board.state.removeCard = vi.fn((id: string) => {
+        board.state.nodes = board.state.nodes.filter((n) => n.id !== id);
+      });
+      return board;
+    }
+
+    // Une décision levée par un autre dev arrête toutes les cartes de la revue.
+    async function stopByDecision() {
+      readsOutcome({
+        kind: "decision",
+        taskId: "tache-x",
+        agent: "Dev 2",
+        request: { question: "Quel correctif ?", explication: "Deux options.", options: [{ id: "a", libelle: "A" }] },
+      });
+      await recordDevResults("ws", "rev-drain", "Dev 2", ["tache-x"]);
+    }
+
+    it("attend la fin réelle du tour avant de résoudre la promesse", async () => {
+      const board = removableDevBoard();
+      board.state.signals["dev-card"] = { state: "running", at: Date.now() };
+      let settled = false;
+      const done = watchDevCard(board.store, "ws", "rev-drain", "Dev 1", "dev-card", ["tache-c1"], 0).then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(2000);
+
+      await stopByDecision();
+      expect(board.state.nodes).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(settled).toBe(false);
+
+      board.state.signals["dev-card"] = { state: "idle", at: Date.now() };
+      await vi.advanceTimersByTimeAsync(2000);
+      await done;
+      expect(settled).toBe(true);
+    });
+
+    it("résout tout de suite si le tour s'était déjà terminé avant l'arrêt", async () => {
+      const board = removableDevBoard();
+      board.state.signals["dev-card"] = { state: "running", at: Date.now() };
+      let settled = false;
+      const done = watchDevCard(board.store, "ws", "rev-drain", "Dev 1", "dev-card", ["tache-c1"], 0).then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(2000);
+
+      board.state.signals["dev-card"] = { state: "idle", at: Date.now() };
+      await stopByDecision();
+      await vi.advanceTimersByTimeAsync(2000);
+      await done;
+      expect(settled).toBe(true);
+    });
   });
 
   it("libère la carte même si le journal ne peut pas être écrit", async () => {
