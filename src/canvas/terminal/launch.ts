@@ -67,8 +67,11 @@ async function agentCommand(config: TerminalConfig, resume: boolean, scope?: Orc
   switch (preset) {
     case "shell":
       return undefined;
-    case "claude":
-      return resume ? `claude --resume ${sessionId}` : `claude --session-id ${sessionId} --model ${DEFAULT_AGENT_MODEL}`;
+    case "claude": {
+      if (resume) return `claude --resume ${sessionId}`;
+      const model = scope?.orchestrator ? await orchestratorModel() : DEFAULT_AGENT_MODEL;
+      return `claude --session-id ${sessionId} --model ${model}`;
+    }
     case "copilot": {
       const model = scope?.orchestrator ? await orchestratorModel() : DEFAULT_AGENT_MODEL;
       const base = resume ? `copilot --resume=${sessionId}` : `copilot --session-id=${sessionId} --model ${model}`;

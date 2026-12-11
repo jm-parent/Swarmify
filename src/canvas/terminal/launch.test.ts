@@ -47,10 +47,19 @@ describe("buildLaunch", () => {
   });
 
   it("garde Haiku 5.5 pour une recrue, même quand un modèle d'orchestrateur est enregistré", async () => {
-    vi.mocked(invoke).mockResolvedValueOnce("claude-opus-5.5");
     const scope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo" };
     const spec = await buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
     expect(spec.args[spec.args.length - 1]).toContain("copilot --session-id=abc --model claude-haiku-5.5 --autopilot");
+  });
+
+  it("lance Claude Code de l'orchestrateur sur le modèle enregistré, et une recrue sur Haiku 5.5", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce("claude-opus-5.5");
+    const orchestratorScope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo", orchestrator: true };
+    const orchestrator = await buildLaunch({ ...base, shell: "powershell", preset: "claude" }, false, orchestratorScope);
+    expect(orchestrator.args[orchestrator.args.length - 1]).toBe("claude --session-id abc --model claude-opus-5.5");
+    const recruitScope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo" };
+    const recruit = await buildLaunch({ ...base, shell: "powershell", preset: "claude" }, false, recruitScope);
+    expect(recruit.args[recruit.args.length - 1]).toBe("claude --session-id abc --model claude-haiku-5.5");
   });
 
   it("ouvre WSL sans commande quand le preset est shell", async () => {
@@ -58,7 +67,7 @@ describe("buildLaunch", () => {
     expect(spec).toEqual({ file: "wsl.exe", args: [] });
   });
 
-  it("borne l'orchestrateur Copilot à son dossier de revue, en autopilot, avec git diff, log, show et rev-parse en lecture seule", async () => {
+  it("borne un reviewer Copilot à son dossier de revue, en autopilot, avec git diff, log, show et rev-parse en lecture seule", async () => {
     const scope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo" };
     const spec = await buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
     const command = spec.args[spec.args.length - 1];
