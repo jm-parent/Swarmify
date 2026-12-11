@@ -68,6 +68,7 @@ fn main() {
             "answer_decision",
             "acknowledge_alert",
             "read_control_block_motif",
+            "read_test_result",
             "report_correction_dispatch",
             "report_dev_dispatch_refusal",
             "archive_correction",

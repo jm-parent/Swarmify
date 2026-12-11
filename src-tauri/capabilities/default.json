@@ -75,6 +75,7 @@
     "allow-answer-decision",
     "allow-acknowledge-alert",
     "allow-read-control-block-motif",
+    "allow-read-test-result",
     "allow-report-correction-dispatch",
     "allow-report-dev-dispatch-refusal",
     "allow-archive-correction",
