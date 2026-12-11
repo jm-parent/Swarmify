@@ -51,6 +51,8 @@ const CONTROL_WORKTREE: &str = "worktree";
 /// Plafonds de FR-005, hors orchestrateur.
 const MAX_DEV_AGENTS: usize = 3;
 const MAX_ARCHITECT_AGENTS: usize = 1;
+/// Plafond des recrues hors dev (testeur et autre cumulés), hors orchestrateur et architecte.
+const MAX_TEST_AGENTS: usize = 2;
 /// Motif d'un constat informatif : il est hors périmètre, sans décision de l'orchestrateur.
 const OUT_OF_SCOPE: &str = "hors périmètre";
 /// Motif d'un constat sans gravité valide (spec, FR-002) : il reste listé mais hors tâches.
@@ -620,6 +622,8 @@ pub enum AgentRole {
     Orchestrateur,
     Dev,
     Architecte,
+    Testeur,
+    Autre,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -734,7 +738,7 @@ fn ensure_cycle_briefs(
         let body = match agent.role {
             AgentRole::Orchestrateur => orchestrator_brief(dir, &cycle, &constats),
             AgentRole::Architecte => architect_brief(dir, &cycle, &constats),
-            AgentRole::Dev => continue,
+            AgentRole::Dev | AgentRole::Testeur | AgentRole::Autre => continue,
         };
         write_atomic(&path, &body)?;
     }
@@ -822,11 +826,11 @@ fn orchestrator_brief(dir: &Path, cycle: &Path, constats: &str) -> String {
             cycle.join(TRIAGE_FILE).display()
         ),
         format!(
-            "3. Un brief par dev dans {} : les tâches qu'il porte, avec leur identifiant tache-<constatId>, le fichier, la ligne et ce qu'il faut corriger. Un dev peut porter plusieurs tâches ; les tâches qui touchent le même fichier vont dans un même dev.",
-            cycle.join("briefs").join("<dev>.md").display()
+            "3. Un brief par dev dans {} : les tâches qu'il porte, avec leur identifiant tache-<constatId>, le fichier, la ligne et ce qu'il faut corriger. Un dev peut porter plusieurs tâches ; les tâches qui touchent le même fichier vont dans un même dev. Un brief par testeur ou autre recruté, dans le même dossier : ce qu'il doit vérifier ou faire, sans tâche.",
+            cycle.join("briefs").join("<nom>.md").display()
         ),
         format!(
-            "4. {} en dernier : {{\"version\":1,\"actions\":[{{\"name\":\"add_correction_agent\",\"args\":{{\"dev\":\"<nom du dev>\",\"taskIds\":[\"tache-<constatId>\"]}}}}]}}. Un dev par action. Le nombre de devs suit la recommandation de l'architecte, sans dépasser 3. Chaque tâche retenue, mineurs compris (ils n'ont pas de décision, ils sont retenus d'office), doit être portée par exactement un dev : une tâche sans dev bloque la correction. Le nom du dev est celui de son brief.",
+            "4. {} en dernier : {{\"version\":1,\"actions\":[{{\"name\":\"add_correction_agent\",\"args\":{{\"dev\":\"<nom du dev>\",\"taskIds\":[\"tache-<constatId>\"]}}}},{{\"name\":\"add_test_agent\",\"args\":{{\"name\":\"<nom>\",\"role\":\"testeur|autre\"}}}}]}}. Un dev par action add_correction_agent. Le nombre de devs suit la recommandation de l'architecte, sans dépasser 3. Chaque tâche retenue, mineurs compris (ils n'ont pas de décision, ils sont retenus d'office), doit être portée par exactement un dev : une tâche sans dev bloque la correction. Le nom du dev est celui de son brief. Une action add_test_agent recrute un testeur (role « testeur » : il lance la suite de tests du dépôt) ou un autre (role « autre » : il exécute son brief, sans suite de tests). Son brief est briefs/<nom>.md ; il ne porte aucune tâche. Au plus 2 recrues de ces deux rôles par cycle.",
             cycle.join(DEV_PLAN_FILE).display()
         ),
         "Si ce brief contient une section « ## Décision de l'utilisateur », l'utilisateur a déjà tranché : applique son choix tel quel, sans le remettre en question. Le choix « Continuer » signifie que la correction va au bout, les fils restés ouverts étant repris à la fusion. Le choix « Arrêter » ne te relance pas : Swarmify arrête la correction lui-même.".to_string(),
@@ -865,7 +869,7 @@ struct CorrectionEmitters<'a> {
     retry_delay_ms: u64,
 }
 
-/// Plafonds de FR-005, orchestrateur exclu : 3 devs au plus, 1 architecte au plus.
+/// Plafonds de FR-005, orchestrateur exclu : 3 devs au plus, 1 architecte au plus, 2 testeurs ou autres au plus.
 pub(crate) fn validate_dispatch_plan(agents: &[DispatchAgent]) -> Result<(), String> {
     let count = |role: AgentRole| agents.iter().filter(|agent| agent.role == role).count();
     let devs = count(AgentRole::Dev);
@@ -878,6 +882,12 @@ pub(crate) fn validate_dispatch_plan(agents: &[DispatchAgent]) -> Result<(), Str
     if architects > MAX_ARCHITECT_AGENTS {
         return Err(format!(
             "plan refusé : {architects} agents architecte, maximum {MAX_ARCHITECT_AGENTS}"
+        ));
+    }
+    let recruits = count(AgentRole::Testeur) + count(AgentRole::Autre);
+    if recruits > MAX_TEST_AGENTS {
+        return Err(format!(
+            "plan refusé : {recruits} testeurs ou autres, maximum {MAX_TEST_AGENTS}"
         ));
     }
     Ok(())
@@ -930,6 +940,7 @@ pub(crate) struct DevPlanFile {
 #[serde(tag = "name", content = "args", rename_all = "snake_case")]
 pub(crate) enum DevPlanAction {
     AddCorrectionAgent(AddCorrectionAgentArgs),
+    AddTestAgent(AddTestAgentArgs),
 }
 
 #[derive(Debug, Deserialize)]
@@ -937,6 +948,20 @@ pub(crate) enum DevPlanAction {
 pub(crate) struct AddCorrectionAgentArgs {
     pub dev: String,
     pub task_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum TestAgentRole {
+    Testeur,
+    Autre,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AddTestAgentArgs {
+    pub name: String,
+    pub role: TestAgentRole,
 }
 
 pub(crate) fn parse_dev_plan(body: &str) -> Result<DevPlanFile, String> {
@@ -965,15 +990,17 @@ pub(crate) fn dev_agents_for(
         .iter()
         .filter(|task| matches!(task.state, TaskState::Pending | TaskState::Running))
         .collect();
-    let mut devs = HashSet::new();
+    let mut names = HashSet::new();
     let mut assigned = HashMap::new();
     let mut agents = Vec::new();
     for action in &plan.actions {
-        let DevPlanAction::AddCorrectionAgent(args) = action;
+        let DevPlanAction::AddCorrectionAgent(args) = action else {
+            continue;
+        };
         if !is_valid_name(&args.dev) {
             return Err(format!("nom de dev invalide : {}", args.dev));
         }
-        if !devs.insert(args.dev.as_str()) {
+        if !names.insert(args.dev.as_str()) {
             return Err(format!("dev en double : {}", args.dev));
         }
         if args.task_ids.is_empty() {
@@ -998,6 +1025,26 @@ pub(crate) fn dev_agents_for(
     }
     if let Some(task) = open.iter().find(|task| !assigned.contains_key(task.id.as_str())) {
         return Err(format!("tâche sans dev : {}", task.id));
+    }
+    for action in &plan.actions {
+        let DevPlanAction::AddTestAgent(args) = action else {
+            continue;
+        };
+        if !is_valid_name(&args.name) {
+            return Err(format!("nom d'agent invalide : {}", args.name));
+        }
+        if !names.insert(args.name.as_str()) {
+            return Err(format!("agent en double : {}", args.name));
+        }
+        let role = match args.role {
+            TestAgentRole::Testeur => AgentRole::Testeur,
+            TestAgentRole::Autre => AgentRole::Autre,
+        };
+        let agent = dispatch_agent(dir, role, &args.name);
+        if !Path::new(&agent.brief).is_file() {
+            return Err(format!("brief manquant pour {} : {}", args.name, agent.brief));
+        }
+        agents.push(agent);
     }
     let open_ids: HashSet<&str> = open.iter().map(|task| task.id.as_str()).collect();
     // Les tâches liées s'exécutent en série dans le tour d'un même dev (FR-007).
@@ -1466,7 +1513,9 @@ fn dev_assignments(
     }
     let mut assignments = Vec::new();
     for action in &plan.actions {
-        let DevPlanAction::AddCorrectionAgent(args) = action;
+        let DevPlanAction::AddCorrectionAgent(args) = action else {
+            continue;
+        };
         for id in &args.task_ids {
             if !record.tasks.iter().any(|task| &task.id == id) {
                 return Err(format!("tâche absente de la correction : {id}"));
@@ -5569,6 +5618,70 @@ mod tests {
             ]}"#
         )
         .contains("brief manquant"));
+    }
+
+    #[test]
+    fn dev_plan_recruits_testers_and_others_within_the_cap() {
+        let root = TempDir::new("dev-plan-recruits");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["dev-1", "test-1", "autre-1", "test-2", "test-3"]);
+        let outcome = dev_plan_outcome();
+        let plan = |recruits: &str| {
+            parse_dev_plan(&format!(
+                r#"{{"version":1,"actions":[
+                    {{"name":"add_correction_agent","args":{{"dev":"dev-1","taskIds":["tache-c1","tache-c2"]}}}}
+                    {recruits}
+                ]}}"#
+            ))
+            .unwrap()
+        };
+
+        let agents = dev_agents_for(
+            &dir,
+            &outcome.tasks,
+            &plan(r#",{"name":"add_test_agent","args":{"name":"test-1","role":"testeur"}}
+                    ,{"name":"add_test_agent","args":{"name":"autre-1","role":"autre"}}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            agents.iter().map(|agent| agent.role).collect::<Vec<_>>(),
+            [AgentRole::Dev, AgentRole::Testeur, AgentRole::Autre]
+        );
+        assert!(Path::new(&agents[1].brief).ends_with(Path::new("briefs").join("test-1.md")));
+
+        let refused = |recruits: &str| {
+            dev_agents_for(&dir, &outcome.tasks, &plan(recruits)).unwrap_err()
+        };
+        assert!(refused(r#",{"name":"add_test_agent","args":{"name":"dev-1","role":"testeur"}}"#)
+            .contains("en double"));
+        assert!(refused(
+            r#",{"name":"add_test_agent","args":{"name":"test-1","role":"testeur"}},
+                {"name":"add_test_agent","args":{"name":"test-1","role":"autre"}}"#
+        )
+        .contains("en double"));
+        assert!(refused(
+            r#",{"name":"add_test_agent","args":{"name":"test-1","role":"testeur"}},
+                {"name":"add_test_agent","args":{"name":"test-2","role":"testeur"}},
+                {"name":"add_test_agent","args":{"name":"test-3","role":"testeur"}}"#
+        )
+        .contains("maximum 2"));
+        assert!(refused(r#",{"name":"add_test_agent","args":{"name":"test-4","role":"testeur"}}"#)
+            .contains("brief manquant"));
+    }
+
+    #[test]
+    fn dev_plan_accepts_only_testeur_or_autre_as_test_role() {
+        let plan = parse_dev_plan(
+            r#"{"version":1,"actions":[
+                {"name":"add_test_agent","args":{"name":"test-1","role":"testeur"}},
+                {"name":"add_test_agent","args":{"name":"autre-1","role":"autre"}}
+            ]}"#,
+        );
+        assert!(plan.is_ok());
+        assert!(parse_dev_plan(
+            r#"{"version":1,"actions":[{"name":"add_test_agent","args":{"name":"x","role":"architecte"}}]}"#
+        )
+        .is_err());
     }
 
     #[test]
