@@ -294,6 +294,13 @@ describe("AgentCard", () => {
     expect(line?.getAttribute("data-test-etat")).toBe("non_execute");
   });
 
+  it("masque l'ancien résultat de test pendant un nouveau tour en mission", async () => {
+    await renderAgent({ assignment: "en mission", correction: { reviewId: "r1", role: "testeur" }, testResult: { etat: "reussi" } });
+
+    expect(container.querySelector("[data-test-etat]")).toBeNull();
+    expect(container.textContent).not.toContain("Test réussi");
+  });
+
   it("écrit le prénom dans displayName et title, sans changer personId", async () => {
     const store = await renderAgent({ title: "Léa", displayName: "Léa", personId: "lea-1" });
 

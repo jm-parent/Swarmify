@@ -408,7 +408,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           {statusLine}
         </p>
       )}
-      {testLabel && (
+      {!onMission && testLabel && (
         <p className="agent-status-line" data-test-etat={data.testResult?.etat}>
           {testLabel}
         </p>
