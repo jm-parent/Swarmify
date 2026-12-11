@@ -538,7 +538,10 @@ register<AddCorrectionAgentArgs, ChatContext>({
     const duplicate = nodes.some(
       (n) =>
         n.type === "agent" &&
-        (n.data.reviewId === reviewId || n.data.correction?.reviewId === reviewId || n.data.orchestrator?.reviewId === reviewId) &&
+        (n.data.reviewId === reviewId ||
+          n.data.reviewId?.startsWith(`${reviewId}-control-`) ||
+          n.data.correction?.reviewId === reviewId ||
+          n.data.orchestrator?.reviewId === reviewId) &&
         (n.data.personId ?? makePersonId(n.data.title)) === name &&
         !(n.parentId === groupId && n.data.correction?.role === role),
     );

@@ -421,6 +421,13 @@ describe("commande add_correction_agent, personId et displayName", () => {
     expect(() => add().resolve!(archiArgs, ctx)).toThrow("Agent déjà présent sur le board : personId « archi ».");
   });
 
+  it("rejette un personId déjà pris par un relecteur réaffecté au contrôle de la même PR", () => {
+    const base = agentNode("a2", "Léa");
+    const reviewer = { ...base, data: { ...base.data, displayName: "Léa", personId: "archi", reviewId: "r1-control-1" } } as unknown as BoardNode;
+    const { ctx } = contextFor([groupNode("g1", "Équipe Dev"), reviewer]);
+    expect(() => add().resolve!(archiArgs, ctx)).toThrow("Agent déjà présent sur le board : personId « archi ».");
+  });
+
   it("accepte un personId repris par une carte d'une autre review, comme dans un cycle de contrôle", () => {
     const base = agentNode("a2", "Léa");
     const previousReview = { ...base, parentId: "g2", data: { ...base.data, displayName: "Léa", personId: "archi", correction: { reviewId: "r0", role: "architecte" } } } as unknown as BoardNode;
