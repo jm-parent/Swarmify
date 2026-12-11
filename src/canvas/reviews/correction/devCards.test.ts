@@ -10,7 +10,6 @@ import {
   observeTurn,
   recordDevResults,
   relaunchFailedTasks,
-  reportLateCommits,
   resultsFolder,
   trackDevCard,
   turnTimedOut,
@@ -194,7 +193,7 @@ describe("recordDevResults", () => {
     });
   });
 
-  it("renvoie les tâches enregistrées en échec, pour une surveillance d'un commit tardif", async () => {
+  it("renvoie les tâches enregistrées en échec", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd !== "read_task_result") return null;
       const { taskId } = args as { taskId: string };
@@ -298,29 +297,6 @@ describe("relaunchFailedTasks", () => {
   });
 });
 
-
-describe("reportLateCommits", () => {
-  it("signale seulement les tâches dont le fichier déposé a un commit terminé", async () => {
-    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
-      if (cmd !== "read_task_result") return null;
-      const { taskId } = args as { taskId: string };
-      if (taskId === "tache-c1") {
-        return { kind: "result", taskId, agent: "Dev 1", state: "terminée", commitSha: "abc123" };
-      }
-      return { kind: "result", taskId, agent: "Dev 1", state: "échec", commitSha: null };
-    });
-
-    await reportLateCommits("ws", "rev-1", ["tache-c1", "tache-c2"]);
-
-    expect(invoke).toHaveBeenCalledWith("report_late_commit", {
-      workspaceId: "ws",
-      reviewId: "rev-1",
-      taskId: "tache-c1",
-      commitSha: "abc123",
-    });
-    expect(invoke).not.toHaveBeenCalledWith("report_late_commit", expect.objectContaining({ taskId: "tache-c2" }));
-  });
-});
 
 // Carte dev « en mission » avec son état et un store minimal qui applique les mises à jour.
 function devBoard(data: Record<string, unknown>) {
@@ -471,16 +447,32 @@ describe("watchDevCard", () => {
     expect(board.state.updateCard).toHaveBeenCalledTimes(1);
   });
 
-  it("garde la carte dev en mission tant que le délai n'est pas atteint, puis la libère au délai", async () => {
+  // Au délai, la carte reste en mission : rien n'est libéré ni enregistré, la promesse reste en attente.
+  // Seule la fin réelle du tour libère la carte, enregistre ses résultats et résout la promesse.
+  it("garde la carte dev en mission au délai, sans libération ni résultat, jusqu'à la fin réelle du tour", async () => {
     const board = devBoard({ personId: "p-timeout" });
     readsOutcome({ kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123" });
+    let settled = false;
 
-    watchDevCard(board.store, "ws", "rev-w3", "Dev 1", "dev-card", ["tache-c1"], 0);
-    await vi.advanceTimersByTimeAsync(DEV_TURN_TIMEOUT_MS - 2000);
+    const done = watchDevCard(board.store, "ws", "rev-w3", "Dev 1", "dev-card", ["tache-c1"], 0).then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(DEV_TURN_TIMEOUT_MS + 10000);
+
+    expect(settled).toBe(false);
     expect(board.state.updateCard).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("record_task_result", expect.anything());
+    expect(board.state.nodes[0].data.assignment).toBe("en mission");
 
+    board.state.updateCard("dev-card", { status: "error" });
     await vi.advanceTimersByTimeAsync(2000);
-    await vi.waitFor(() => expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre));
+    await done;
+
+    expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre);
+    expect(invoke).toHaveBeenCalledWith(
+      "record_task_result",
+      expect.objectContaining({ result: expect.objectContaining({ taskId: "tache-c1", commitSha: "abc123" }) }),
+    );
   });
 
   it("libère la carte même si le journal ne peut pas être écrit", async () => {
