@@ -57,7 +57,12 @@ export function disposerPieuvre(
         data: { label: libelle(membre.data) },
         draggable: false,
       });
-      edges.push({ id: `pieuvre-lien-${membre.id}`, source: ORCHESTRATEUR_ID, target: id });
+      edges.push({
+        id: `pieuvre-lien-${membre.id}`,
+        source: ORCHESTRATEUR_ID,
+        target: id,
+        animated: membre.data.assignment === "en mission",
+      });
     });
   });
   return { nodes, edges };

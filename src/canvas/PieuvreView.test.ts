@@ -65,6 +65,16 @@ describe("disposerPieuvre", () => {
     expect(edges).toEqual([expect.objectContaining({ source: "pieuvre-orchestrateur", target: "pieuvre-recrue-rev1" })]);
   });
 
+  it("anime le lien vers une recrue en mission et seulement celui-là", () => {
+    const { edges } = disposer([
+      orchestrateur,
+      carte("rev1", { reviewId: REVIEW, reviewer: "p-rev1", personId: "p-rev1", assignment: "en mission" }),
+      carte("rev2", { reviewId: REVIEW, reviewer: "p-rev2", personId: "p-rev2", assignment: "libre" }),
+    ]);
+    expect(edges.find((e) => e.target === "pieuvre-recrue-rev1")?.animated).toBe(true);
+    expect(edges.find((e) => e.target === "pieuvre-recrue-rev2")?.animated).toBe(false);
+  });
+
   it("place une recrue de correction.role testeur dans le groupe testeur", () => {
     const { nodes } = disposer([
       orchestrateur,
