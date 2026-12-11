@@ -1464,7 +1464,13 @@ describe("startReviewDispatch : libération des cartes", () => {
 });
 
 describe("startReviewDispatch : panne de l'orchestrateur en plein cycle (T045)", () => {
-  const outages = () => outcomes().filter((outcome) => outcome.state === "error");
+  // Signaux d'erreur reçus par une revue donnée : le signal part sur la revue en cours.
+  const outages = (reviewId: string) =>
+    calls("record_review_outcome")
+      .map(([, args]) => args as { reviewId: string; outcome: { state: string } })
+      .filter((call) => call.reviewId === reviewId && call.outcome.state === "error")
+      .map((call) => call.outcome);
+  const controlTarget = { workspaceId: WS, worktree: "C:\\wt\\correction", branch: "swarmify/correction-c1", headSha: "abc1234def", retryDelayMs: RETRY_DELAY_MS };
 
   const launchedOrchestrator = (owner: string, extra: Partial<CardData> = {}): BoardNode =>
     ({
@@ -1488,10 +1494,10 @@ describe("startReviewDispatch : panne de l'orchestrateur en plein cycle (T045)",
     await startReviewDispatch(reviewId, ORCH_CARD);
     vi.mocked(sessionForCard).mockImplementation(() => undefined);
     await poll();
-    expect(outages()).toHaveLength(0);
+    expect(outages(reviewId)).toHaveLength(0);
     await poll(POLL_MS * 4);
 
-    expect(outages()).toEqual([expect.objectContaining({ state: "error" })]);
+    expect(outages(reviewId)).toEqual([expect.objectContaining({ state: "error" })]);
   });
 
   it("pas de panne tant que la carte est en pendingLaunch ; signal une fois la carte relancée sans session", async () => {
@@ -1501,12 +1507,12 @@ describe("startReviewDispatch : panne de l'orchestrateur en plein cycle (T045)",
     await startReviewDispatch(reviewId, ORCH_CARD);
     vi.mocked(sessionForCard).mockImplementation(() => undefined);
     await poll(POLL_MS * 3);
-    expect(outages()).toHaveLength(0);
+    expect(outages(reviewId)).toHaveLength(0);
 
     store.getState().updateCard(ORCH_CARD, { pendingLaunch: false });
     await poll(POLL_MS * 2);
 
-    expect(outages()).toEqual([expect.objectContaining({ state: "error" })]);
+    expect(outages(reviewId)).toEqual([expect.objectContaining({ state: "error" })]);
   });
 
   it("pas de panne si verdict-final.json existe, même sans session", async () => {
@@ -1517,7 +1523,7 @@ describe("startReviewDispatch : panne de l'orchestrateur en plein cycle (T045)",
     vi.mocked(sessionForCard).mockImplementation(() => undefined);
     await poll(POLL_MS * 3);
 
-    expect(outages()).toHaveLength(0);
+    expect(outages(reviewId)).toHaveLength(0);
   });
 
   it("verdict-final.json tardif : le sondage s'arrête et ne relit plus le verdict", async () => {
@@ -1534,7 +1540,7 @@ describe("startReviewDispatch : panne de l'orchestrateur en plein cycle (T045)",
     await poll(POLL_MS * 5);
 
     expect(verdictReads()).toHaveLength(reads);
-    expect(outages()).toHaveLength(0);
+    expect(outages(reviewId)).toHaveLength(0);
   });
 
   it("une erreur IPC de verdict-final.json ne remet pas le décompte de panne à zéro", async () => {
@@ -1546,24 +1552,17 @@ describe("startReviewDispatch : panne de l'orchestrateur en plein cycle (T045)",
     await poll();
     verdictFileMissing(new Error("IPC indisponible"));
     await poll();
-    expect(outages()).toHaveLength(0);
+    expect(outages(reviewId)).toHaveLength(0);
     verdictFileMissing(true);
     await poll();
 
-    expect(outages()).toEqual([expect.objectContaining({ state: "error" })]);
+    expect(outages(reviewId)).toEqual([expect.objectContaining({ state: "error" })]);
   });
 
   it("deux surveillances sur la même carte ne signalent qu'une seule panne", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))], (id) => [launchedOrchestrator(id)]);
     verdictFileMissing(true);
-    const control = {
-      workspaceId: WS,
-      worktree: "C:\\wt\\correction",
-      branch: "swarmify/correction-c1",
-      headSha: "abc1234def",
-      retryDelayMs: RETRY_DELAY_MS,
-      reviewId: `${reviewId}-control-1`,
-    };
+    const control = { ...controlTarget, reviewId: `${reviewId}-control-1` };
 
     await startReviewDispatch(reviewId, ORCH_CARD);
     await startReviewDispatch(reviewId, ORCH_CARD, control);
@@ -1571,7 +1570,7 @@ describe("startReviewDispatch : panne de l'orchestrateur en plein cycle (T045)",
     vi.mocked(sessionForCard).mockImplementation(() => undefined);
     await poll(POLL_MS * 4);
 
-    expect(outages()).toHaveLength(1);
+    expect(outcomes().filter((outcome) => outcome.state === "error")).toHaveLength(1);
   });
 
   it("une revue terminée arrête la surveillance de l'orchestrateur", async () => {
@@ -1588,7 +1587,55 @@ describe("startReviewDispatch : panne de l'orchestrateur en plein cycle (T045)",
     vi.mocked(sessionForCard).mockImplementation(() => undefined);
     await poll(POLL_MS * 4);
 
-    expect(outages()).toHaveLength(0);
+    expect(outages(reviewId)).toHaveLength(0);
+  });
+
+  // Revue source terminée, puis revue de contrôle en cours : l'orchestrateur est seul, sans session ni verdict.
+  async function controlCycleAfterOutage() {
+    const { reviewId, store } = setup([planOf(reviewer("securite")), planOf(reviewer("securite"))], (id) => [launchedOrchestrator(id)]);
+    const controlId = `${reviewId}-control-1`;
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    verdictFileMissing(true);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll();
+    expect(outcomes().slice(-1)).toEqual([{ state: "done", failedReviewers: [] }]);
+
+    const started = startReviewDispatch(reviewId, ORCH_CARD, { ...controlTarget, reviewId: controlId });
+    started.catch(() => {});
+    await vi.waitFor(() =>
+      expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.orchestrator?.controlReviewId).toBe(controlId),
+    );
+    // Relance de l'orchestrateur pour la revue de contrôle : session et terminal prêts.
+    store.getState().updateCard(ORCH_CARD, { spawnedAt: Date.now(), pendingLaunch: false });
+    await poll();
+    vi.mocked(sessionForCard).mockImplementation(() => undefined);
+    await poll(POLL_MS * 4);
+    return { reviewId, controlId, store };
+  }
+
+  it("en cycle de contrôle, le signal part sur la revue en cours, pas sur la revue source terminée", async () => {
+    const { reviewId, controlId } = await controlCycleAfterOutage();
+
+    expect(outages(controlId)).toEqual([expect.objectContaining({ state: "error" })]);
+    expect(outages(reviewId)).toHaveLength(0);
+  });
+
+  it("après le signal, la revue de contrôle est en erreur : elle ne se termine plus et ne re-signale pas", async () => {
+    const { controlId, store } = await controlCycleAfterOutage();
+    expect(outages(controlId)).toHaveLength(1);
+
+    vi.mocked(sessionForCard).mockImplementation((cardId) => (cardId === ORCH_CARD ? ORCH_SESSION : undefined));
+    reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    const base = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (command, args) => (command === "read_review_blocking_count" ? 0 : base?.(command, args)));
+    await finishReviewers(store, controlId, ["securite"]);
+    await poll(POLL_MS * 3);
+
+    expect(outages(controlId)).toHaveLength(1);
+    expect(calls("record_control_review_outcome")).toHaveLength(0);
   });
 });
 

@@ -307,7 +307,7 @@ function markError(d: Dispatch, reason: string, failedReviewers?: FailedReviewer
   }).catch(() => {});
 }
 
-// Une seule surveillance par carte : la plus récente remplace la précédente, qui s'arrête à son prochain relevé.
+// Une seule surveillance par carte : une nouvelle surveillance remplace l'ancienne, dont le jeton ne correspond plus et qui s'arrête au relevé suivant.
 const outageWatchers = new Map<string, object>();
 
 // Panne en plein cycle : carte sans session ni verdict, hors relance (pendingLaunch). Signalée après deux relevés consécutifs, une fois.
@@ -366,9 +366,10 @@ function watchOrchestratorOutage(d: Dispatch) {
         absentReads += 1;
         if (absentReads >= 2 && !signaled) {
           signaled = true;
+          phases.set(d.reviewId, "error");
           void invoke("record_review_outcome", {
             workspaceId,
-            reviewId: sourceReviewId,
+            reviewId: d.reviewId,
             outcome: { state: "error", errorReason: "l'orchestrateur de la PR n'est plus actif en plein cycle de revue ; recrée un orchestrateur pour cette PR." },
           }).catch(() => {});
         }
