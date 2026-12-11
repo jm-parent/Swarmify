@@ -353,10 +353,10 @@ describe("SupervisionBanner", () => {
     await act(async () => {});
 
     act(() => container.querySelector<HTMLButtonElement>(".supervision-banner__dismiss")!.click());
-    expect(acknowledgeAlert).toHaveBeenCalledWith("ws-1", "rev-1", cleAlerte(blocage));
+    expect(acknowledgeAlert).toHaveBeenCalledWith("ws-1", "rev-1", cleAlerte(blocage, "rev-1"));
 
     const emitUpdated = (next: CorrectionRecord) => listeners.forEach((cb) => cb(next));
-    act(() => emitUpdated({ ...correction("rev-1", [blocage, choix]), alertesAcquittees: [cleAlerte(blocage)] }));
+    act(() => emitUpdated({ ...correction("rev-1", [blocage, choix]), alertesAcquittees: [cleAlerte(blocage, "rev-1")] }));
 
     const messages = Array.from(container.querySelectorAll(".supervision-banner__entry-message"), (el) => el.textContent);
     expect(messages).toEqual(["Choisir A ou B ?"]);

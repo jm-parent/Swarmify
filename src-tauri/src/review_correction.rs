@@ -204,6 +204,9 @@ pub struct Alerte {
     /// Décision seulement : jeton qui identifie la décision ouverte, pour refuser une réponse tardive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Blocage de la revue de contrôle seulement : horodatage du blocage, qui fait la clé d'acquittement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1601,6 +1604,19 @@ fn stop_with_blocage(
     emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
     emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
 ) -> Result<(), String> {
+    stop_with_blocage_occurrence(dir, record, message, agent, None, emit_updated, emit_alert)
+}
+
+/// `stop_with_blocage` portant l'occurrence d'un blocage de contrôle (voir `Alerte::occurrence`).
+fn stop_with_blocage_occurrence(
+    dir: &Path,
+    record: &mut CorrectionRecord,
+    message: String,
+    agent: Option<String>,
+    occurrence: Option<String>,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
+) -> Result<(), String> {
     let alerte = Alerte {
         kind: AlerteKind::Blocage,
         message,
@@ -1609,6 +1625,7 @@ fn stop_with_blocage(
         options: Vec::new(),
         reponse: None,
         id: None,
+        occurrence,
     };
     if !record.state.can_move_to(CorrectionState::Stopped) {
         return Err("arrêt refusé : la correction ne peut pas être arrêtée dans cet état".to_string());
@@ -1762,6 +1779,7 @@ fn report_late_commit_with(
             options: Vec::new(),
             reponse: None,
             id: None,
+            occurrence: None,
         };
         record.updated_at = now_ms();
         record.alertes.push(alerte.clone());
@@ -2191,6 +2209,7 @@ fn resolve_validated_threads_in(
             options: Vec::new(),
             reponse: None,
             id: None,
+            occurrence: None,
         }],
     };
     if blocages.is_empty() {
@@ -2573,6 +2592,7 @@ fn finish_cycle(
                 review_id,
                 record,
                 format!("revue de contrôle impossible : {err}"),
+                None,
                 hooks.emit_alert,
                 emit_updated,
             );
@@ -2595,6 +2615,7 @@ fn finish_cycle(
                 review_id,
                 record,
                 format!("revue de contrôle non lancée : {err}"),
+                None,
                 hooks.emit_alert,
                 emit_updated,
             );
@@ -2636,6 +2657,7 @@ fn start_control_review(
             review_id,
             record,
             format!("écriture de la correction impossible : {err}"),
+            None,
             hooks.emit_alert,
             emit_updated,
         ) {
@@ -2656,6 +2678,7 @@ fn start_control_review(
             review_id,
             record,
             format!("revue de contrôle non lancée : {err}"),
+            None,
             hooks.emit_alert,
             emit_updated,
         );
@@ -2671,16 +2694,18 @@ fn stop_control_review(
     review_id: &str,
     record: &mut CorrectionRecord,
     motif: String,
+    occurrence: Option<String>,
     emit_alert: &dyn Fn(&Alerte) -> Result<(), String>,
     emit_updated: &mut impl FnMut(&CorrectionRecord) -> Result<(), String>,
 ) -> Result<(), String> {
     let lead = orchestrator_name(workspace_id, review_id, dir);
     record.control_review = None;
-    stop_with_blocage(
+    stop_with_blocage_occurrence(
         dir,
         record,
         motif,
         lead,
+        occurrence,
         |updated| emit_updated(updated),
         emit_alert,
     )
@@ -3229,6 +3254,7 @@ fn thread_blocage(failure: &ThreadFailure, agent: Option<String>) -> Alerte {
         options: Vec::new(),
         reponse: None,
         id: None,
+        occurrence: None,
     }
 }
 
@@ -3556,6 +3582,7 @@ fn report_control_review_failure_with(
     review_id: &str,
     locks: &CorrectionLocks,
     motif: String,
+    occurrence: Option<String>,
     emit_alert: &dyn Fn(&Alerte) -> Result<(), String>,
     mut emit_updated: impl FnMut(&CorrectionRecord) -> Result<(), String>,
 ) -> Result<CorrectionRecord, String> {
@@ -3577,6 +3604,7 @@ fn report_control_review_failure_with(
             review_id,
             &mut record,
             motif,
+            Some(occurrence.unwrap_or_default()),
             emit_alert,
             &mut emit_updated,
         )?;
@@ -3784,6 +3812,7 @@ fn decision_alerte(request: DecisionRequest, agent: &str, now: u64, index: usize
         options: request.options,
         reponse: None,
         id: Some(format!("decision-{now}-{index}")),
+        occurrence: None,
     }
 }
 
@@ -3876,6 +3905,7 @@ pub(crate) fn apply_decision_answer(
             options: Vec::new(),
             reponse: None,
             id: None,
+            occurrence: None,
         });
     } else if option_id != OPTION_PROLONGER && record.cycles >= CYCLE_LIMIT {
         // Au-delà de la limite, une réponse qui relance attend d'abord l'accord de l'utilisateur (FR-032).
@@ -4026,6 +4056,7 @@ fn interrupt_running_in(dir: &Path) -> Result<(), String> {
         options: Vec::new(),
         reponse: None,
         id: None,
+        occurrence: None,
     });
     write_correction_record(dir, &record)
 }
@@ -4521,6 +4552,7 @@ pub async fn report_control_review_failure(
     workspace_id: String,
     review_id: String,
     motif: String,
+    occurrence: Option<String>,
 ) -> Result<CorrectionRecord, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dir = review_dir(&app, &workspace_id, &review_id)?;
@@ -4532,6 +4564,7 @@ pub async fn report_control_review_failure(
             &review_id,
             &locks,
             motif,
+            occurrence,
             &emit_alert,
             |record| emit_correction_updated(&app, record),
         )
@@ -5084,6 +5117,7 @@ mod tests {
             options: Vec::new(),
             reponse: None,
             id: None,
+            occurrence: None,
         });
 
         write_correction_record(&dir.0, &record).unwrap();
@@ -5169,6 +5203,7 @@ mod tests {
             }],
             reponse: None,
             id: None,
+            occurrence: None,
         };
         assert!(check_resume(&record, std::slice::from_ref(&open)).is_err());
         let answered = Alerte {
@@ -6411,6 +6446,7 @@ mod tests {
             }],
             reponse: None,
             id: None,
+            occurrence: None,
         };
         record.alertes.push(blocage("Terminal perdu"));
         record.alertes.push(decision.clone());
@@ -6711,6 +6747,7 @@ mod tests {
             }],
             reponse: None,
             id: None,
+            occurrence: None,
         });
         record.alertes.push(blocage("Terminal perdu"));
         write_correction_record(&dir.0, &record).unwrap();
@@ -7351,6 +7388,7 @@ mod tests {
             options: Vec::new(),
             reponse: None,
             id: None,
+            occurrence: None,
         }
     }
 
@@ -8286,6 +8324,7 @@ mod tests {
             "rev-1",
             &locks,
             "orchestrateur absent".into(),
+            None,
             &no_emit_alert,
             |_| Ok(()),
         )
@@ -8305,10 +8344,42 @@ mod tests {
             "rev-1",
             &locks,
             "encore".into(),
+            None,
             &no_emit_alert,
             |_| Ok(()),
         );
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn control_review_failure_stores_the_blocage_occurrence() {
+        let dir = TempDir::new("control-failure-occurrence");
+        let review = review_in(&dir);
+        let locks = CorrectionLocks::default();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.control_review = Some(ControlReview {
+            status: ControlReviewStatus::Pending,
+            outcome: None,
+            head_sha: None,
+        });
+        write_correction_record(&review, &record).unwrap();
+
+        report_control_review_failure_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &locks,
+            "orchestrateur absent".into(),
+            Some("2026-12-11T10:42:00Z".into()),
+            &no_emit_alert,
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        let stored = read_correction_record(&review).unwrap();
+        let alerte = stored.alertes.last().unwrap();
+        assert_eq!(alerte.occurrence.as_deref(), Some("2026-12-11T10:42:00Z"));
     }
 
     #[test]

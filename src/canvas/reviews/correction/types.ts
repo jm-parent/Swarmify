@@ -46,6 +46,8 @@ export interface Alerte {
   question?: string;
   options?: AlerteOption[];
   reponse?: string;
+  // Occurrence d'un blocage de revue de contrôle (blocage.json) ; sert à distinguer deux blocages de même message.
+  occurrence?: string;
 }
 
 export interface CorrectionRecord {
@@ -71,8 +73,9 @@ export interface CorrectionRecord {
   updatedAt: number;
 }
 
-// Clé stable d'une alerte, sans identifiant pour les blocages : deux blocages identiques partagent la même clé.
-export function cleAlerte(alerte: Alerte): string {
+// Clé stable d'une alerte. Un blocage de revue de contrôle est identifié par sa revue et son occurrence (le message n'entre pas dans la clé) ; une décision garde l'ancien format pour que les acquittements stockés restent valides.
+export function cleAlerte(alerte: Alerte, reviewId: string): string {
+  if (alerte.kind === "blocage") return `${reviewId}:blocage:${alerte.occurrence ?? ""}`;
   return [alerte.kind, alerte.agent ?? "", alerte.id ?? "", alerte.message].join("\u001f");
 }
 

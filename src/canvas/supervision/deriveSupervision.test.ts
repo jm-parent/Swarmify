@@ -276,12 +276,22 @@ describe("deriveSupervision, alertes de correction", () => {
 
   it("ne compte plus une alerte acquittée, même si elle reste dans la correction", () => {
     const alerte: Alerte = { kind: "blocage", message: "Identifiant de review invalide", agent: "orchestrateur" };
-    const acquittee = { ...correction("rev-1", "arrêtée", [alerte]), alertesAcquittees: [cleAlerte(alerte)] };
+    const acquittee = { ...correction("rev-1", "arrêtée", [alerte]), alertesAcquittees: [cleAlerte(alerte, "rev-1")] };
 
     const result = deriveSupervision([], {}, undefined, true, [acquittee]);
 
     expect(result.counts.waiting).toBe(0);
     expect(result.entries).toEqual([]);
+  });
+
+  it("distingue les blocages de revue de contrôle par leur occurrence, et garde l'ancienne clé des décisions", () => {
+    const blocage = (occurrence: string): Alerte => ({ kind: "blocage", message: "Revue bloquée", occurrence });
+    const decision = (id: string): Alerte => ({ kind: "decision", id, message: "Choisir", agent: "orchestrateur" });
+
+    expect(cleAlerte(blocage("A"), "rev-1")).not.toBe(cleAlerte(blocage("B"), "rev-1"));
+    expect(cleAlerte(blocage("A"), "rev-1")).toBe("rev-1:blocage:A");
+    expect(cleAlerte(decision("d1"), "rev-1")).toBe(["decision", "orchestrateur", "d1", "Choisir"].join("\u001f"));
+    expect(cleAlerte(decision("d1"), "rev-1")).toBe(cleAlerte(decision("d1"), "rev-2"));
   });
 
   it("garde l'alerte en attente même quand les hooks sont désactivés", () => {

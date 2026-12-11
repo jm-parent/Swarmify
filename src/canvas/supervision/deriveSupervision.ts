@@ -65,7 +65,7 @@ export function deriveSupervision(
       // Une décision répondue reste persistée jusqu'à la relance : elle n'attend plus rien.
       if (alerte.kind === "decision" && alerte.reponse !== undefined) continue;
       // Une alerte acquittée depuis le bandeau sort du décompte sans être supprimée de la correction.
-      if (acquittees.has(cleAlerte(alerte))) continue;
+      if (acquittees.has(cleAlerte(alerte, correction.reviewId))) continue;
       counts.waiting += 1;
       entries.push({
         cardId: null,

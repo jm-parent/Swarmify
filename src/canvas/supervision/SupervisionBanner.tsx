@@ -83,7 +83,7 @@ function cleAlerteAffichee(
     (candidate) =>
       candidate.kind === alerte.kind && candidate.message === message && (candidate.agent ?? undefined) === alerte.agent,
   );
-  return source ? cleAlerte(source) : undefined;
+  return source ? cleAlerte(source, alerte.reviewId) : undefined;
 }
 
 // Mêmes forme et couleur que l'indicateur d'état de la carte (cardStateView), pour que le bandeau et la carte se lisent pareil.

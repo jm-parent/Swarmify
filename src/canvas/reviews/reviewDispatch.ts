@@ -460,7 +460,7 @@ async function finishControlReview(d: Dispatch) {
       d.retryDelayMs,
     );
     if (blocage !== null) {
-      await failControlReview(d, `Revue de contrôle bloquée : ${blocage.motif.trim() || "aucun motif indiqué"}`);
+      await failControlReview(d, `Revue de contrôle bloquée : ${blocage.motif.trim() || "aucun motif indiqué"}`, blocage.occurrence);
       return;
     }
   } catch (err) {
@@ -518,10 +518,10 @@ async function recordControlOutcome(d: Dispatch, outcome: ControlReviewOutcome):
 }
 
 // La correction s'arrête sur un blocage nommant l'orchestrateur (FR-025) ; si le blocage ne s'enregistre pas, le motif le dit.
-async function failControlReview(d: Dispatch, reason: string) {
+async function failControlReview(d: Dispatch, reason: string, occurrence?: string) {
   let message = reason;
   try {
-    await invoke("report_control_review_failure", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId, motif: reason });
+    await invoke("report_control_review_failure", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId, motif: reason, occurrence });
   } catch (err) {
     message = `${reason} (blocage non enregistré : ${errorMessage(err)})`;
   }

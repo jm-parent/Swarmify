@@ -1040,7 +1040,10 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
     await vi.waitFor(() => expect(calls("report_control_review_failure")).toHaveLength(1), { timeout: 15000 });
 
     expect(calls("report_control_review_failure")[0][1]).toEqual(
-      expect.objectContaining({ motif: expect.stringContaining("worktree illisible") }),
+      expect.objectContaining({
+        motif: expect.stringContaining("worktree illisible"),
+        occurrence: "2026-12-11T10:42:00Z",
+      }),
     );
     expect(calls("record_control_review_outcome")).toHaveLength(0);
   }, 20000);
