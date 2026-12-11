@@ -120,6 +120,10 @@ function readCount() {
   return calls("read_review_plan").length;
 }
 
+function verdictReads() {
+  return calls("review_files_exist").filter(([, args]) => (args as { paths?: string[] }).paths?.[0] === "verdict-final.json");
+}
+
 function outcomes() {
   return calls("record_review_outcome").map(([, args]) => (args as { outcome: { state: string; errorReason?: string } }).outcome);
 }
@@ -189,12 +193,13 @@ function commentsFileMissing(missing: boolean) {
   });
 }
 
-// Présence de verdict-final.json : l'orchestrateur n'est libéré qu'à son existence.
-function verdictFileMissing(missing: boolean) {
+// Présence de verdict-final.json : l'orchestrateur n'est libéré qu'à son existence ; une erreur simule un échec IPC.
+function verdictFileMissing(missing: boolean | Error) {
   const base = vi.mocked(invoke).getMockImplementation();
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const paths = (args as { paths?: string[] } | undefined)?.paths ?? [];
     if (command === "review_files_exist" && paths[0] === "verdict-final.json") {
+      if (missing instanceof Error) throw missing;
       return missing ? ["verdict-final.json"] : [];
     }
     return base?.(command, args);
@@ -1511,6 +1516,77 @@ describe("startReviewDispatch : panne de l'orchestrateur en plein cycle (T045)",
     await startReviewDispatch(reviewId, ORCH_CARD);
     vi.mocked(sessionForCard).mockImplementation(() => undefined);
     await poll(POLL_MS * 3);
+
+    expect(outages()).toHaveLength(0);
+  });
+
+  it("verdict-final.json tardif : le sondage s'arrête et ne relit plus le verdict", async () => {
+    const { reviewId } = setup([planOf(reviewer("securite"))], (id) => [launchedOrchestrator(id)]);
+    verdictFileMissing(true);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    vi.mocked(sessionForCard).mockImplementation(() => undefined);
+    await poll();
+    expect(verdictReads()).toHaveLength(1);
+    verdictFileMissing(false);
+    await poll();
+    const reads = verdictReads().length;
+    await poll(POLL_MS * 5);
+
+    expect(verdictReads()).toHaveLength(reads);
+    expect(outages()).toHaveLength(0);
+  });
+
+  it("une erreur IPC de verdict-final.json ne remet pas le décompte de panne à zéro", async () => {
+    const { reviewId } = setup([planOf(reviewer("securite"))], (id) => [launchedOrchestrator(id)]);
+    verdictFileMissing(true);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    vi.mocked(sessionForCard).mockImplementation(() => undefined);
+    await poll();
+    verdictFileMissing(new Error("IPC indisponible"));
+    await poll();
+    expect(outages()).toHaveLength(0);
+    verdictFileMissing(true);
+    await poll();
+
+    expect(outages()).toEqual([expect.objectContaining({ state: "error" })]);
+  });
+
+  it("deux surveillances sur la même carte ne signalent qu'une seule panne", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))], (id) => [launchedOrchestrator(id)]);
+    verdictFileMissing(true);
+    const control = {
+      workspaceId: WS,
+      worktree: "C:\\wt\\correction",
+      branch: "swarmify/correction-c1",
+      headSha: "abc1234def",
+      retryDelayMs: RETRY_DELAY_MS,
+      reviewId: `${reviewId}-control-1`,
+    };
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await startReviewDispatch(reviewId, ORCH_CARD, control);
+    store.getState().updateCard(ORCH_CARD, { pendingLaunch: false });
+    vi.mocked(sessionForCard).mockImplementation(() => undefined);
+    await poll(POLL_MS * 4);
+
+    expect(outages()).toHaveLength(1);
+  });
+
+  it("une revue terminée arrête la surveillance de l'orchestrateur", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))], (id) => [launchedOrchestrator(id)]);
+    findingsPresent(["findings/securite.md"]);
+    reportReplies(reviewId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
+    verdictFileMissing(true);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await finishReviewers(store, reviewId, ["securite"]);
+    await poll();
+    expect(outcomes().slice(-1)).toEqual([{ state: "done", failedReviewers: [] }]);
+
+    vi.mocked(sessionForCard).mockImplementation(() => undefined);
+    await poll(POLL_MS * 4);
 
     expect(outages()).toHaveLength(0);
   });

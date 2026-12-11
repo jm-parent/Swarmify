@@ -17,7 +17,7 @@ import type { ControlReviewOutcome } from "./correction/types";
 import { validatePlan } from "./planValidation";
 import { exitedCleanly, reviewerStatus, type ReviewerStatus } from "./reviewerTracking";
 
-type Phase = "awaiting_plan" | "dispatched" | "awaiting_report" | "error";
+type Phase = "awaiting_plan" | "dispatched" | "awaiting_report" | "error" | "done";
 
 const POLL_MS = 2000;
 const READY_POLL_MS = 250;
@@ -307,55 +307,81 @@ function markError(d: Dispatch, reason: string, failedReviewers?: FailedReviewer
   }).catch(() => {});
 }
 
-// Une seule surveillance par carte d'orchestrateur : la plus récente remplace les précédentes, qui s'arrêtent.
-const outageWatchers = new Map<string, BoardStore>();
+// Une seule surveillance par carte : la plus récente remplace la précédente, qui s'arrête à son prochain relevé.
+const outageWatchers = new Map<string, object>();
 
 // Panne en plein cycle : carte sans session ni verdict, hors relance (pendingLaunch). Signalée après deux relevés consécutifs, une fois.
 function watchOrchestratorOutage(d: Dispatch) {
   const { store, workspaceId, sourceReviewId, orchestratorCardId: cardId } = d;
-  outageWatchers.set(cardId, store);
+  const token = {};
+  outageWatchers.set(cardId, token);
+  const stop = () => {
+    if (outageWatchers.get(cardId) === token) outageWatchers.delete(cardId);
+  };
   let absentReads = 0;
   let signaled = false;
   const node = () => store.getState().nodes.find((n) => n.id === cardId);
   const owned = () => node()?.data.orchestrator?.reviewId === sourceReviewId;
+  const live = () => {
+    const phase = phases.get(d.reviewId);
+    return owned() && phase !== undefined && phase !== "error" && phase !== "done";
+  };
   const absent = () => {
     const data = node()?.data;
     return data !== undefined && !data.pendingLaunch && data.spawnedAt !== undefined && sessionForCard(cardId) === undefined;
   };
-  // Une erreur IPC n'est pas une panne : elle ne compte pas.
-  const verdictAbsent = async () => {
+  // true : verdict absent ; false : verdict présent ; undefined : erreur IPC, on ne sait pas.
+  const verdictAbsent = async (): Promise<boolean | undefined> => {
     try {
       return (await invoke<string[]>("review_files_exist", { workspaceId, reviewId: sourceReviewId, paths: ["verdict-final.json"] })).length > 0;
     } catch {
-      return false;
+      return undefined;
     }
   };
-  const tick = async () => {
-    if (outageWatchers.get(cardId) !== store) return;
-    const phase = phases.get(d.reviewId);
-    if (!owned() || phase === undefined || phase === "error") {
-      outageWatchers.delete(cardId);
+  const reschedule = () => setTimeout(() => void tick(), POLL_MS);
+  const tick = async (): Promise<void> => {
+    if (outageWatchers.get(cardId) !== token) return;
+    if (!live()) {
+      stop();
       return;
     }
-    const outage = absent() && (await verdictAbsent()) && absent();
-    if (outage) {
-      absentReads += 1;
-      if (absentReads >= 2 && !signaled) {
-        signaled = true;
-        void invoke("record_review_outcome", {
-          workspaceId,
-          reviewId: sourceReviewId,
-          outcome: { state: "error", errorReason: "l'orchestrateur de la PR n'est plus actif en plein cycle de revue ; recrée un orchestrateur pour cette PR." },
-        }).catch(() => {});
-      }
-    } else {
+    if (!absent()) {
       absentReads = 0;
       signaled = false;
+      reschedule();
+      return;
     }
-    setTimeout(() => void tick(), POLL_MS);
+    const missing = await verdictAbsent();
+    if (outageWatchers.get(cardId) !== token) return;
+    if (!live()) {
+      stop();
+      return;
+    }
+    if (missing === false) {
+      stop();
+      return;
+    }
+    if (missing === true) {
+      if (absent()) {
+        absentReads += 1;
+        if (absentReads >= 2 && !signaled) {
+          signaled = true;
+          void invoke("record_review_outcome", {
+            workspaceId,
+            reviewId: sourceReviewId,
+            outcome: { state: "error", errorReason: "l'orchestrateur de la PR n'est plus actif en plein cycle de revue ; recrée un orchestrateur pour cette PR." },
+          }).catch(() => {});
+        }
+      } else {
+        absentReads = 0;
+        signaled = false;
+      }
+    }
+    reschedule();
   };
-  setTimeout(() => void tick(), POLL_MS);
+  reschedule();
 }
+
 
 // Refus de plan : passage en erreur puis message 3, une seule fois.
 function fail(d: Dispatch, reason: string) {
@@ -548,6 +574,7 @@ async function pollReport(d: Dispatch) {
       reviewId: d.reviewId,
       outcome: { state: "done", failedReviewers: d.failedReviewers },
     });
+    phases.set(d.reviewId, "done");
     await releaseOrchestratorAtVerdict(d, "revue terminée");
     // Publication des commentaires en arrière-plan : elle ne bloque pas la fin de la revue.
     publishReviewCommentsAuto(d.workspaceId, d.reviewId, reviewerNames(d)).catch(console.error);
@@ -599,6 +626,7 @@ async function finishControlReview(d: Dispatch) {
       () => invoke("record_review_outcome", { workspaceId: d.workspaceId, reviewId: d.reviewId, outcome: { state: "done", failedReviewers: d.failedReviewers } }),
       d.retryDelayMs,
     );
+    phases.set(d.reviewId, "done");
     await releaseOrchestratorAtVerdict(d, "revue de contrôle terminée");
   } catch (err) {
     markError(d, `Clôture de la revue de contrôle impossible : ${errorMessage(err)}`);
