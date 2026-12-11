@@ -100,7 +100,7 @@ function planRequest(d: Dispatch, free: FreeReviewer[]): string {
     ? "Les reviewers de contrôle n'ont que git en lecture (diff, log, show, rev-parse) et lisent le worktree."
     : "Les reviewers n'ont pas le shell : ils lisent pr.md, pr.diff et le worktree.";
   const context = d.control
-    ? `Revue de contrôle ${d.reviewId} de la branche corrigée ${d.control.branch}, issue de la review ${d.sourceReviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Le commit à relire est ${d.control.headSha}. Lis en lecture seule le worktree ${d.control.worktree}, qui doit être sur ce commit (git -C <worktree> rev-parse HEAD) : c'est le code corrigé à reviewer. Ne lis jamais la branche principale. Si tu ne peux pas lire ce worktree sur ce commit, n'écris aucun verdict : écris dans ${d.folder}${d.sep}blocage.json un objet {"motif": "..."} qui dit pourquoi, puis arrête.`
+    ? `Revue de contrôle ${d.reviewId} de la branche corrigée ${d.control.branch}, issue de la review ${d.sourceReviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Le commit à relire est ${d.control.headSha}. Lis en lecture seule le worktree ${d.control.worktree}, qui doit être sur ce commit (git -C <worktree> rev-parse HEAD) : c'est le code corrigé à reviewer. Ne lis jamais la branche principale. Si tu ne peux pas lire ce worktree sur ce commit, n'écris aucun verdict : écris dans ${d.folder}${d.sep}blocage.json un objet {"motif": "...", "occurrence": "<horodatage ISO 8601 du blocage>"} qui dit pourquoi, puis arrête.`
     : `Review ${d.reviewId} : dossier ${d.folder}. PR ${owner}/${repo}#${number}. Lis ${d.folder}${d.sep}pr.md (titre, description, stats) et ${d.folder}${d.sep}pr.diff (diff complet) ; le worktree en lecture seule ${d.folder}${d.sep}worktree sert à lire le code complet.`;
   const controlFils = d.control
     ? [`${d.folder}${d.sep}fils-a-verifier.json liste les fils à vérifier (constatId, path, line, reponse). Chaque brief doit demander au reviewer de vérifier, dans le worktree, si la correction de chaque constatId est présente, et de le consigner dans son findings.`]
@@ -455,12 +455,12 @@ async function pollReport(d: Dispatch) {
 async function finishControlReview(d: Dispatch) {
   // Un reviewer qui n'a pas pu relire la correction laisse son motif : sans relecture, il n'y a pas de verdict.
   try {
-    const motif = await withRetry(
-      () => invoke<string | null>("read_control_block_motif", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId, controlReviewId: d.reviewId }),
+    const blocage = await withRetry(
+      () => invoke<{ motif: string; occurrence: string } | null>("read_control_block_motif", { workspaceId: d.workspaceId, reviewId: d.sourceReviewId, controlReviewId: d.reviewId }),
       d.retryDelayMs,
     );
-    if (typeof motif === "string") {
-      await failControlReview(d, `Revue de contrôle bloquée : ${motif.trim() || "aucun motif indiqué"}`);
+    if (blocage !== null) {
+      await failControlReview(d, `Revue de contrôle bloquée : ${blocage.motif.trim() || "aucun motif indiqué"}`);
       return;
     }
   } catch (err) {

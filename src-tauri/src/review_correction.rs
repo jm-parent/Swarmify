@@ -3592,13 +3592,17 @@ fn control_blocking_count(dir: &Path, control_review_id: &str) -> Result<u32, St
 /// Blocage déclaré par le reviewer de contrôle quand il ne peut pas relire la correction : il l'écrit dans son dossier.
 const CONTROL_BLOCAGE_FILE: &str = "blocage.json";
 
-#[derive(Deserialize)]
-struct ControlBlocage {
-    motif: String,
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlBlocage {
+    pub motif: String,
+    /// Horodatage ISO 8601 du blocage ; absent dans l'ancienne forme (chaîne vide).
+    #[serde(default)]
+    pub occurrence: String,
 }
 
-/// Motif du blocage de la revue de contrôle, s'il y en a un. Sans fichier, la revue a relu la correction.
-fn control_block_motif(dir: &Path, control_review_id: &str) -> Result<Option<String>, String> {
+/// Blocage de la revue de contrôle, s'il y en a un. Sans fichier, la revue a relu la correction.
+fn control_block_motif(dir: &Path, control_review_id: &str) -> Result<Option<ControlBlocage>, String> {
     let path = control_folder(dir, control_review_id).join(CONTROL_BLOCAGE_FILE);
     let raw = match fs::read_to_string(&path) {
         Ok(raw) => raw,
@@ -3607,7 +3611,7 @@ fn control_block_motif(dir: &Path, control_review_id: &str) -> Result<Option<Str
     };
     let blocage: ControlBlocage =
         serde_json::from_str(&raw).map_err(|err| format!("{} invalide : {err}", path.display()))?;
-    Ok(Some(blocage.motif))
+    Ok(Some(blocage))
 }
 
 /// Fils à vérifier, écrits par Swarmify dans le dossier de contrôle au lancement (FR-021).
@@ -4552,7 +4556,7 @@ pub fn read_control_block_motif(
     workspace_id: String,
     review_id: String,
     control_review_id: String,
-) -> Result<Option<String>, String> {
+) -> Result<Option<ControlBlocage>, String> {
     control_block_motif(&review_dir(&app, &workspace_id, &review_id)?, &control_review_id)
 }
 
@@ -9655,13 +9659,21 @@ mod tests {
         let review = review_in(&dir);
         let control = dir.0.join("rev-1-control-1");
         fs::create_dir_all(&control).unwrap();
-        assert_eq!(control_block_motif(&review, "rev-1-control-1").unwrap(), None);
+        assert!(control_block_motif(&review, "rev-1-control-1").unwrap().is_none());
 
-        fs::write(control.join(CONTROL_BLOCAGE_FILE), r#"{"motif":"worktree illisible"}"#).unwrap();
-        assert_eq!(
-            control_block_motif(&review, "rev-1-control-1").unwrap().as_deref(),
-            Some("worktree illisible")
-        );
+        fs::write(
+            control.join(CONTROL_BLOCAGE_FILE),
+            r#"{"motif":"worktree illisible","occurrence":"2026-12-11T10:42:00Z"}"#,
+        )
+        .unwrap();
+        let blocage = control_block_motif(&review, "rev-1-control-1").unwrap().unwrap();
+        assert_eq!(blocage.motif, "worktree illisible");
+        assert_eq!(blocage.occurrence, "2026-12-11T10:42:00Z");
+
+        fs::write(control.join(CONTROL_BLOCAGE_FILE), r#"{"motif":"ancienne forme"}"#).unwrap();
+        let blocage = control_block_motif(&review, "rev-1-control-1").unwrap().unwrap();
+        assert_eq!(blocage.motif, "ancienne forme");
+        assert_eq!(blocage.occurrence, "");
 
         fs::write(control.join(CONTROL_BLOCAGE_FILE), "pas du json").unwrap();
         assert!(control_block_motif(&review, "rev-1-control-1").is_err());

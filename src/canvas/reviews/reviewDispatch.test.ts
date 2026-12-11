@@ -100,6 +100,8 @@ function setup(
         return "C:\\data\\workspaces\\ws-dispatch\\reviews\\rev\\worktree";
       case "clear_review_plan":
         return undefined;
+      case "read_control_block_motif":
+        return null;
       default:
         return undefined;
     }
@@ -1028,7 +1030,9 @@ describe("startReviewDispatch : revue de contrôle (T029)", () => {
     reportReplies(controlId, [{ report: { kind: "text", raw: VALID_REPORT } }]);
     const base = vi.mocked(invoke).getMockImplementation();
     vi.mocked(invoke).mockImplementation(async (command, args) =>
-      command === "read_control_block_motif" ? "worktree illisible" : base?.(command, args),
+      command === "read_control_block_motif"
+        ? { motif: "worktree illisible", occurrence: "2026-12-11T10:42:00Z" }
+        : base?.(command, args),
     );
 
     await startReviewDispatch(reviewId, ORCH_CARD, { ...target, reviewId: controlId });
