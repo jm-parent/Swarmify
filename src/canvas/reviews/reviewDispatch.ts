@@ -387,6 +387,7 @@ function watchOrchestratorOutage(d: Dispatch) {
 // Refus de plan : passage en erreur puis message 3, une seule fois.
 function fail(d: Dispatch, reason: string) {
   markError(d, reason);
+  stopCardStatus(d.orchestratorCardId);
   sendLine(d, d.orchestratorCardId, ptyLine(`Review ${d.reviewId} : ${reason}`)).catch(() => {});
 }
 

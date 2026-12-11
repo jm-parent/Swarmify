@@ -500,6 +500,24 @@ describe("startReviewDispatch : plan refusé ou déjà dispatché", () => {
     ]);
   });
 
+  it("un plan refusé arrête le suivi de statut de l'orchestrateur", async () => {
+    const { reviewId } = setup([planOf(reviewer("securite", "shell"))], (id) => [
+      {
+        id: ORCH_CARD,
+        type: "agent",
+        position: { x: 0, y: 0 },
+        data: { title: "Orchestrateur", status: "idle", orchestrator: { reviewId: id, reviewFolder: reviewFolder(id), assignedAt: 0 } },
+      } as unknown as BoardNode,
+    ]);
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    vi.mocked(invoke).mockClear();
+    await poll(POLL_MS * 3);
+
+    expect(calls("read_agent_log")).toHaveLength(0);
+  });
+
   it("un brief absent fait refuser le plan sans créer de carte", async () => {
     const { reviewId, store } = setup([planOf(reviewer("securite"))], () => [], ["briefs/securite.md"]);
 
