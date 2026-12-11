@@ -10,7 +10,7 @@ import { toReportContent, type RawReport, type ReviewRecord } from "../persisten
 import { stopCardStatus, watchCardStatus } from "../statusFile";
 import { sessionForCard } from "../terminal/ptyBridge";
 import { awaitPtyQuiet, ptySubmitConfirmed } from "../terminal/submit";
-import type { FailedReviewer, ReviewData } from "../types";
+import type { CardData, FailedReviewer, ReviewData } from "../types";
 import { publishReviewCommentsAuto, publishReviewCommentsNow } from "./commentsApi";
 import { readCorrection } from "./correction/correctionApi";
 import type { ControlReviewOutcome } from "./correction/types";
@@ -225,6 +225,34 @@ function freeReviewers(store: BoardStore, groupId: string): FreeReviewer[] {
     if (n.type !== "agent" || n.parentId !== groupId || n.data.assignment !== "libre" || !n.data.reviewer) return [];
     return [{ personId: n.data.personId ?? n.data.reviewer, displayName: cleanLine(n.data.displayName ?? n.data.title) }];
   });
+}
+
+export interface EquipeCarte {
+  id: string;
+  data: CardData;
+}
+
+export interface EquipePR {
+  // Premier orchestrateur par ordre d'entrée ; undefined s'il n'y en a aucun.
+  orchestrateur: EquipeCarte | undefined;
+  // Tous les orchestrateurs de la PR : plus d'un élément est un défaut de données à signaler.
+  orchestrateurs: EquipeCarte[];
+  // Membres qui ne sont pas orchestrateurs : un doublon d'orchestrateur n'y figure pas.
+  recrues: EquipeCarte[];
+}
+
+// Équipe d'une PR, dérivée des seules cartes : appartenance par reviewId, correction ou orchestrateur.
+export function deriveEquipePR(cartes: EquipeCarte[], reviewId: string): EquipePR {
+  const membres = cartes.filter(
+    ({ data }) =>
+      data.reviewId === reviewId || data.correction?.reviewId === reviewId || data.orchestrator?.reviewId === reviewId,
+  );
+  const orchestrateurs = membres.filter(({ data }) => data.orchestrator?.reviewId === reviewId);
+  return {
+    orchestrateur: orchestrateurs[0],
+    orchestrateurs,
+    recrues: membres.filter(({ data }) => data.orchestrator?.reviewId !== reviewId),
+  };
 }
 
 // Message de refus : 300 caractères au plus, sans couper un caractère.

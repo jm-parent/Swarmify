@@ -7,8 +7,8 @@ import { useWorkspaceStore } from "../../workspaces/workspaceStore";
 import { AGENT_NAMES } from "../agentNames";
 import { createBoardStore } from "../boardStore";
 import { ptyWrite, sessionForCard } from "../terminal/ptyBridge";
-import type { BoardNode, ReviewData } from "../types";
-import { startReviewDispatch } from "./reviewDispatch";
+import type { BoardNode, CardData, ReviewData } from "../types";
+import { deriveEquipePR, startReviewDispatch } from "./reviewDispatch";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), convertFileSrc: vi.fn() }));
 vi.mock("../terminal/ptyBridge", () => ({ ptyWrite: vi.fn(), sessionForCard: vi.fn() }));
@@ -1358,6 +1358,46 @@ describe("startReviewDispatch : libération des cartes", () => {
 
     expect(outcomes().slice(-1)).toEqual([{ state: "done", failedReviewers: [] }]);
     expect(store.getState().nodes.find((n) => n.id === ORCH_CARD)?.data.assignment).toBe("en mission");
+  });
+});
+
+describe("deriveEquipePR", () => {
+  const carte = (id: string, data: Partial<CardData> = {}) => ({
+    id,
+    data: { title: id, status: "idle", collapsed: false, ...data } as CardData,
+  });
+  const orchestrateur = (reviewId: string) => ({ orchestrator: { reviewId, reviewFolder: "dossier", assignedAt: 0 } });
+
+  it("sépare un orchestrateur et ses recrues, et ignore les cartes d'une autre PR", () => {
+    const cartes = [
+      carte("orch", orchestrateur("pr-1")),
+      carte("reviewer", { reviewId: "pr-1", reviewer: "securite" }),
+      carte("testeur", { reviewId: "pr-1" }),
+      carte("autre-pr", { reviewId: "pr-2", reviewer: "perf" }),
+      carte("orch-autre", orchestrateur("pr-2")),
+    ];
+
+    const equipe = deriveEquipePR(cartes, "pr-1");
+
+    expect(equipe.orchestrateur?.id).toBe("orch");
+    expect(equipe.orchestrateurs.map((c) => c.id)).toEqual(["orch"]);
+    expect(equipe.recrues.map((c) => c.id)).toEqual(["reviewer", "testeur"]);
+  });
+
+  it("une carte de dev (correction.reviewId) est une recrue", () => {
+    const cartes = [carte("orch", orchestrateur("pr-1")), carte("dev", { correction: { reviewId: "pr-1", role: "dev" } })];
+
+    expect(deriveEquipePR(cartes, "pr-1").recrues.map((c) => c.id)).toEqual(["dev"]);
+  });
+
+  it("deux orchestrateurs pour une même PR sont tous deux retournés, le premier étant l'orchestrateur", () => {
+    const cartes = [carte("orch-1", orchestrateur("pr-1")), carte("reviewer", { reviewId: "pr-1" }), carte("orch-2", orchestrateur("pr-1"))];
+
+    const equipe = deriveEquipePR(cartes, "pr-1");
+
+    expect(equipe.orchestrateur?.id).toBe("orch-1");
+    expect(equipe.orchestrateurs.map((c) => c.id)).toEqual(["orch-1", "orch-2"]);
+    expect(equipe.recrues.map((c) => c.id)).toEqual(["reviewer"]);
   });
 });
 
