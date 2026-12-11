@@ -46,7 +46,7 @@ describe("buildLaunch", () => {
     expect(spec.args[spec.args.length - 1]).toContain("copilot --session-id=abc --model claude-sonnet-5.5 --autopilot");
   });
 
-  it("garde Haiku 5.5 pour une recrue, même quand un modèle d'orchestrateur est enregistré", async () => {
+  it("garde Haiku 5.5 pour une recrue Copilot", async () => {
     const scope = { reviewFolder: "C:\\rev\\r1", repoFolder: "C:\\repo" };
     const spec = await buildLaunch({ ...base, shell: "powershell", preset: "copilot" }, false, scope);
     expect(spec.args[spec.args.length - 1]).toContain("copilot --session-id=abc --model claude-haiku-5.5 --autopilot");
