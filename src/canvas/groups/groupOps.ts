@@ -1,5 +1,5 @@
 import type { XYPosition } from "@xyflow/react";
-import type { BoardNode, GroupRole, GroupTeamType } from "../types";
+import type { BoardNode, CardData, GroupRole, GroupTeamType } from "../types";
 import { removeReportCards } from "../reports/reportOps";
 
 export const GROUP_ROLES = [
@@ -353,5 +353,28 @@ export function dropPreview(
     groupId: target.id,
     rect: { x: placed.position.x, y: placed.position.y, width: placed.width ?? 0, height: placed.height ?? 0 },
   };
+}
+
+export const PIEUVRE_ROLES = ["reviewer", "dev", "testeur", "autre"] as const;
+export type PieuvreRole = (typeof PIEUVRE_ROLES)[number];
+
+export interface PieuvreMember {
+  id: string;
+  data: CardData;
+}
+
+export interface PieuvreGroupe {
+  role: PieuvreRole;
+  membres: PieuvreMember[];
+}
+
+// Ne reçoit que les recrues : l'orchestrateur est placé au centre par l'appelant, donc un orchestrateur seul donne [].
+export function groupesPieuvre(recrues: PieuvreMember[]): PieuvreGroupe[] {
+  const groupes: PieuvreGroupe[] = [];
+  for (const role of PIEUVRE_ROLES) {
+    const membres = recrues.filter((m) => (m.data.correction?.role ?? m.data.role) === role);
+    if (membres.length > 0) groupes.push({ role, membres });
+  }
+  return groupes;
 }
 

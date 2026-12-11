@@ -11,6 +11,8 @@ import {
   fitGroup,
   GroupError,
   groupOf,
+  groupesPieuvre,
+  type PieuvreMember,
   removeAgentFromGroup,
   renameGroup,
   settleMembership,
@@ -342,5 +344,31 @@ describe("groupOps", () => {
     expect(after.map((n) => n.id)).toEqual(["gB", "r3"]);
     expect(after.find((n) => n.id === "r3")?.data.review?.dismissed).toBe(false);
     expect(nodes.find((n) => n.id === "r1")?.data.review?.dismissed).toBe(false);
+  });
+});
+
+describe("groupesPieuvre", () => {
+  const recrue = (id: string, role?: BoardNode["data"]["role"]): PieuvreMember => ({
+    id,
+    data: { title: id, status: "idle", collapsed: false, role },
+  });
+
+  it("produit un groupe par rôle présent, dans l'ordre reviewer, dev, testeur, sans groupe vide", () => {
+    const groupes = groupesPieuvre([recrue("d1", "dev"), recrue("r1", "reviewer"), recrue("t1", "testeur")]);
+    expect(groupes.map((g) => g.role)).toEqual(["reviewer", "dev", "testeur"]);
+    expect(groupes.every((g) => g.membres.length > 0)).toBe(true);
+  });
+
+  it("sans recrue, ne produit aucun groupe (un orchestrateur seul)", () => {
+    expect(groupesPieuvre([])).toEqual([]);
+  });
+
+  it("ignore un membre au rôle inconnu ou absent, sans créer de groupe", () => {
+    expect(groupesPieuvre([recrue("o1", "orchestrateur"), recrue("a1", "architecte"), recrue("n1")])).toEqual([]);
+  });
+
+  it("range deux dev dans un seul groupe, dans l'ordre d'entrée", () => {
+    const groupes = groupesPieuvre([recrue("d1", "dev"), recrue("r1", "reviewer"), recrue("d2", "dev")]);
+    expect(groupes.find((g) => g.role === "dev")?.membres.map((m) => m.id)).toEqual(["d1", "d2"]);
   });
 });
