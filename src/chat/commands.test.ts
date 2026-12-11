@@ -287,6 +287,19 @@ describe("commande add_correction_agent, brief du dev", () => {
     expect(startCommand).toContain('"C:/rev/status/dev1.md"');
   });
 
+  it("écrit dans le démarrage le nom du slot (taskAgent) quand la carte porte un autre nom, et refuse un taskAgent invalide", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+    const args = { name: "dev9", role: "dev", brief: "C:/rev/briefs/Dev1.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1", workdir: "C:/worktree", tasks: "T1", headRef: "feat/x", taskAgent: "dev1" };
+    const { cardId } = add.run(args, ctx);
+    const startCommand = store.getState().nodes.find((n) => n.id === cardId)?.data.startCommand as string;
+    expect(startCommand).toContain("agent (dev1)");
+    expect(startCommand).not.toContain("agent (dev9)");
+    expect(startCommand).toContain("[dev: dev9]");
+    expect(startCommand).toContain('"C:/rev/status/dev9.md"');
+    expect(() => add.resolve!({ ...args, taskAgent: "dev 1" }, ctx)).toThrow("personId de tâche invalide");
+  });
+
   it("donne à la carte dev le nom choisi par l'orchestrateur comme titre, personId inchangé", () => {
     const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
     const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;

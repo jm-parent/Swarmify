@@ -146,6 +146,8 @@ describe("dispatch de correction", () => {
     await vi.waitFor(() => expect(agentCards(ctx).find((node) => node.id === "libre-dev-9")?.data.assignment).toBe("en mission"));
     expect(agentCards(ctx).map((node) => [node.id, node.data.personId])).toEqual([["libre-dev-9", "dev-9"]]);
     expect(agentCards(ctx)[0].data.startCommand).toContain(`"${DEV(1).brief}"`);
+    expect(agentCards(ctx)[0].data.startCommand).toContain("agent (dev-1)");
+    expect(agentCards(ctx)[0].data.startCommand).not.toContain("agent (dev-9)");
     expect(invoke).toHaveBeenCalledWith("start_task", { workspaceId: "ws-correction", reviewId: "rev-1", taskId: "tache-c1" });
   });
 

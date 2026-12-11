@@ -480,6 +480,7 @@ interface AddCorrectionAgentArgs {
   workdir?: string;
   tasks?: string;
   headRef?: string;
+  taskAgent?: string;
 }
 
 const CORRECTION_ROLES = ["orchestrateur", "dev", "architecte", "testeur", "autre"] as const;
@@ -495,9 +496,10 @@ const HEAD_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 
 // Le dev committe une fois dans son worktree, puis dépose un résultat par tâche (cf. read_task_result).
 // Si une tâche demande un choix humain, il dépose une décision à la place (cf. TASK_DECISION_STATE).
-function devStartCommand(name: string, brief: string, tasks: string, workdir: string, headRef: string): string {
+// name est le nom de la carte et du statut ; taskAgent est le nom de la tâche dans le plan, celui que Rust relit dans les décisions et résultats.
+function devStartCommand(name: string, taskAgent: string, brief: string, tasks: string, workdir: string, headRef: string): string {
   const results = resultsFolder(brief);
-  return `Tu es l'agent dev de la correction. Lis le brief puis applique-le : "${brief}". Tes tâches : ${tasks}. Ton worktree de correction est "${workdir}", partagé avec les autres devs : c'est le seul endroit où tu édites, et tu ne dois jamais écrire dans le dossier worktree de la revue (checkout des relecteurs, en lecture seule). Ne modifie que les fichiers de tes tâches. Préfixe toutes tes commandes shell par "rtk proxy" (par exemple "rtk proxy git add ...", "rtk proxy git commit ...", "rtk proxy npm test") : sans ce préfixe, le hook RTK refuse la commande faute de pouvoir demander confirmation.${statusNote(brief, name)} Avant toute édition, vérifie qu'aucune décision n'est requise : si une tâche suppose un choix que le brief ne tranche pas (par exemple une décision d'architecture), n'édite aucun fichier, ne committe pas : écris dans le dossier "${results}" un fichier <id de la tâche>.json contenant taskId, agent (${name}), state "décision" et decision { question, explication, options }, où options est une liste d'au moins deux { id, libelle } aux identifiants distincts, puis termine ton tour. Sinon, implémente la correction avec les skills ponytail et superpowers, pour l'implémentation comme pour les tests. Lance les tests qui couvrent tes fichiers : s'ils échouent, ne committe pas et écris un résultat en échec (motif : les tests en échec). Sinon, fais un seul commit dont le sujet commence par [dev: ${name}] , puis pousse-le sur la branche de la PR avec "rtk proxy git push origin HEAD:refs/heads/${headRef}". Si le push échoue, n'écris aucun résultat « terminée » : écris un résultat en échec avec le motif du push. Ensuite, pour chaque tâche, crée le dossier "${results}" si besoin et écris dedans un fichier <id de la tâche>.json contenant les champs taskId (l'id de la tâche), agent (${name}), state (terminée ou échec), commitSha (le SHA complet de ce commit, ou null si la tâche a échoué) et motif (si la tâche a échoué : la raison précise, par exemple le fichier ou la commande refusés et la règle concernée ; null sinon) et reponse (si la tâche est terminée : une à trois phrases en français décrivant le correctif apporté, qui seront publiées en réponse au commentaire du relecteur ; null sinon). Tu ne publies rien sur GitHub : c'est le système qui le fait à partir de reponse. Ne laisse rien non commité ni non poussé, puis termine ton tour.`;
+  return `Tu es l'agent dev de la correction. Lis le brief puis applique-le : "${brief}". Tes tâches : ${tasks}. Ton worktree de correction est "${workdir}", partagé avec les autres devs : c'est le seul endroit où tu édites, et tu ne dois jamais écrire dans le dossier worktree de la revue (checkout des relecteurs, en lecture seule). Ne modifie que les fichiers de tes tâches. Préfixe toutes tes commandes shell par "rtk proxy" (par exemple "rtk proxy git add ...", "rtk proxy git commit ...", "rtk proxy npm test") : sans ce préfixe, le hook RTK refuse la commande faute de pouvoir demander confirmation.${statusNote(brief, name)} Avant toute édition, vérifie qu'aucune décision n'est requise : si une tâche suppose un choix que le brief ne tranche pas (par exemple une décision d'architecture), n'édite aucun fichier, ne committe pas : écris dans le dossier "${results}" un fichier <id de la tâche>.json contenant taskId, agent (${taskAgent}), state "décision" et decision { question, explication, options }, où options est une liste d'au moins deux { id, libelle } aux identifiants distincts, puis termine ton tour. Sinon, implémente la correction avec les skills ponytail et superpowers, pour l'implémentation comme pour les tests. Lance les tests qui couvrent tes fichiers : s'ils échouent, ne committe pas et écris un résultat en échec (motif : les tests en échec). Sinon, fais un seul commit dont le sujet commence par [dev: ${name}] , puis pousse-le sur la branche de la PR avec "rtk proxy git push origin HEAD:refs/heads/${headRef}". Si le push échoue, n'écris aucun résultat « terminée » : écris un résultat en échec avec le motif du push. Ensuite, pour chaque tâche, crée le dossier "${results}" si besoin et écris dedans un fichier <id de la tâche>.json contenant les champs taskId (l'id de la tâche), agent (${taskAgent}), state (terminée ou échec), commitSha (le SHA complet de ce commit, ou null si la tâche a échoué) et motif (si la tâche a échoué : la raison précise, par exemple le fichier ou la commande refusés et la règle concernée ; null sinon) et reponse (si la tâche est terminée : une à trois phrases en français décrivant le correctif apporté, qui seront publiées en réponse au commentaire du relecteur ; null sinon). Tu ne publies rien sur GitHub : c'est le système qui le fait à partir de reponse. Ne laisse rien non commité ni non poussé, puis termine ton tour.`;
 }
 
 // Le testeur lance la suite de tests du dépôt et dépose test-result.json dans son dossier de statut (contracts/dispatch-plan.md). Il n'édite ni ne committe.
@@ -528,12 +530,16 @@ register<AddCorrectionAgentArgs, ChatContext>({
     { name: "workdir", type: "string", required: false, description: "Worktree de correction (rôles dev, testeur, autre)" },
     { name: "tasks", type: "string", required: false, description: "Identifiants des tâches, séparés par des virgules (rôle dev)" },
     { name: "headRef", type: "string", required: false, description: "Branche de la PR, cible du push (rôle dev)" },
+    { name: "taskAgent", type: "string", required: false, description: "Nom de la tâche dans le plan, si un dev libre reprend le slot (rôle dev)" },
   ],
-  resolve: ({ name, brief, role, groupId, reviewId, reviewFolder, workdir, tasks, headRef }, ctx) => {
+  resolve: ({ name, brief, role, groupId, reviewId, reviewFolder, workdir, tasks, headRef, taskAgent }, ctx) => {
     if (UNSAFE_TEXT.test(name)) throw new Error(`Nom d'agent invalide : « ${name} ».`);
     // name est la clé des fichiers briefs/ : il doit déjà être un personId.
     if (makePersonId(name) !== name) {
       throw new Error(`personId de correction invalide : « ${name} ». Attendu : « ${makePersonId(name)} ».`);
+    }
+    if (taskAgent !== undefined && (UNSAFE_TEXT.test(taskAgent) || makePersonId(taskAgent) !== taskAgent)) {
+      throw new Error(`personId de tâche invalide : « ${taskAgent} ». Attendu : « ${makePersonId(taskAgent)} ».`);
     }
     if (!ABSOLUTE_PATH.test(brief) || UNSAFE_TEXT.test(brief)) {
       throw new Error(`Chemin de brief invalide : « ${brief} ».`);
@@ -575,7 +581,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
     }
     return { ok: true };
   },
-  run: ({ name, role, brief, groupId, reviewId, reviewFolder, workdir, tasks, headRef }, ctx) => {
+  run: ({ name, role, brief, groupId, reviewId, reviewFolder, workdir, tasks, headRef, taskAgent }, ctx) => {
     // Une relance de correction remplace la carte de même équipe, rôle et personId : jamais de doublon, session neuve.
     const { nodes } = ctx.store.getState();
     const previous = nodes.filter(
@@ -585,7 +591,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
         n.data.correction?.role === role &&
         (n.data.personId ?? makePersonId(n.data.title)) === name,
     );
-    const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir, headRef) } : null;
+    const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, taskAgent ?? name, brief, tasks, workdir, headRef) } : null;
     if (role === "dev" && !dev) throw new Error("Un agent dev a besoin de son worktree, de ses tâches et de la branche de la PR.");
     const worktreeAgent =
       (role === "testeur" || role === "autre") && workdir

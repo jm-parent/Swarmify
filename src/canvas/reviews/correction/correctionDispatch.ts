@@ -180,8 +180,8 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
     }),
   };
   await inDevGroup(plan, ctx, async (groupId) => {
-    const devLot = { groupId, folder, indexes: devIndexes, tasksByAgent };
-    const recruitLot = { groupId, folder, indexes: recruitIndexes, tasksByAgent };
+    const devLot = { groupId, folder, indexes: devIndexes, tasksByAgent, origine: plan };
+    const recruitLot = { groupId, folder, indexes: recruitIndexes, tasksByAgent, origine: plan };
     // Contrôle du lot testeurs avant tout départ : un refus après le travail des devs arrêterait la correction à tort.
     if (recruitIndexes.length > 0) {
       const checked = planLot(lotActions(effectif, recruitLot), ctx, { allowInternal: true });
@@ -223,7 +223,8 @@ export function attribuerDevsLibres(slots: string[], libres: string[]): string[]
 }
 
 // Actions `add_correction_agent` d'un lot (indices dans le plan), partagées entre le contrôle préalable et le lancement.
-function lotActions(plan: DispatchPlan, lot: { groupId: string; folder: string; indexes: number[]; tasksByAgent: string[][] }): LotAction[] {
+// `origine` est le plan avant renommage : un dev libre qui reprend un slot garde son nom de carte, mais ses décisions et résultats portent le nom du slot (taskAgent).
+function lotActions(plan: DispatchPlan, lot: { groupId: string; folder: string; indexes: number[]; tasksByAgent: string[][]; origine: DispatchPlan }): LotAction[] {
   return lot.indexes.map((i) => {
     const agent = plan.agents[i];
     return {
@@ -236,7 +237,7 @@ function lotActions(plan: DispatchPlan, lot: { groupId: string; folder: string; 
         reviewId: plan.reviewId,
         reviewFolder: lot.folder,
         workdir: plan.worktree,
-        ...(agent.role === "dev" ? { tasks: lot.tasksByAgent[i].join(","), headRef: plan.headRefName } : {}),
+        ...(agent.role === "dev" ? { tasks: lot.tasksByAgent[i].join(","), headRef: plan.headRefName, taskAgent: lot.origine.agents[i].name } : {}),
       },
     };
   });
@@ -247,7 +248,7 @@ function lotActions(plan: DispatchPlan, lot: { groupId: string; folder: string; 
 async function launchLot(
   plan: DispatchPlan,
   ctx: ChatContext,
-  lot: { groupId: string; folder: string; indexes: number[]; tasksByAgent: string[][] },
+  lot: { groupId: string; folder: string; indexes: number[]; tasksByAgent: string[][]; origine: DispatchPlan },
 ): Promise<(string | undefined)[] | undefined> {
   if (lot.indexes.length === 0) return [];
   const planned = planLot(lotActions(plan, lot), ctx, { allowInternal: true });
