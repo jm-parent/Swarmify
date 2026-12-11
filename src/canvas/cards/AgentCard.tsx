@@ -10,6 +10,7 @@ import type { BoardNode, CardStatus } from "../types";
 import { buildLaunch, type AgentPreset, type TerminalConfig } from "../terminal/launch";
 import { onPtyExit, onPtyOutput, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../terminal/ptyBridge";
 import { agentLogPath } from "../agentLog";
+import { testResultLabel } from "../statusFile";
 import { awaitPtyQuiet, markPtyOutput, submitWhenReady } from "../terminal/submit";
 import { PROVIDERS, useCliStatus } from "../providers";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -315,6 +316,8 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   // La ligne d'état n'existe que pour une personne en mission : une carte libre garde sa statusLine sans l'afficher.
   const onMission = data.assignment === "en mission";
   const statusLine = data.statusLine?.trim() || "Aucune ligne d'état pour l'instant";
+  // Résultat structuré du test : affiché même une fois la carte libérée, puisque la fin du tour libère le testeur.
+  const testLabel = testResultLabel(data.testResult);
 
   const title = data.displayName ?? data.title;
   // briefPathOf ne lit pas le reviewFolder de l'orchestrateur (rangé sous data.orchestrator) : son entrée de brief reste grisée.
@@ -403,6 +406,11 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       {onMission && (
         <p className="agent-status-line" title={statusLine}>
           {statusLine}
+        </p>
+      )}
+      {testLabel && (
+        <p className="agent-status-line" data-test-etat={data.testResult?.etat}>
+          {testLabel}
         </p>
       )}
       <div className="agent-toolbar nodrag">

@@ -286,6 +286,14 @@ describe("AgentCard", () => {
     expect(container.querySelector(".agent-status-line")).toBeNull();
   });
 
+  it("affiche le résultat de test structuré d'un testeur, même libéré", async () => {
+    await renderAgent({ assignment: "libre", correction: { reviewId: "r1", role: "testeur" }, testResult: { etat: "non_execute", motif: "commande absente" } });
+
+    const line = container.querySelector("[data-test-etat]");
+    expect(line?.textContent).toBe("Test non exécuté : commande absente");
+    expect(line?.getAttribute("data-test-etat")).toBe("non_execute");
+  });
+
   it("écrit le prénom dans displayName et title, sans changer personId", async () => {
     const store = await renderAgent({ title: "Léa", displayName: "Léa", personId: "lea-1" });
 

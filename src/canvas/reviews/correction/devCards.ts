@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { freeCard } from "../../agentLog";
 import type { BoardStore, CardSignal } from "../../boardStore";
+import type { TestResultView } from "../../types";
 import { stopCardStatus, watchCardStatus } from "../../statusFile";
 import { sessionForCard } from "../../terminal/ptyBridge";
 import { ptySubmitConfirmed } from "../../terminal/submit";
@@ -212,12 +213,30 @@ export function watchDevCard(
   });
 }
 
+// Résultat structuré du test d'un testeur. Fichier absent ou erreur d'IPC : aucun résultat déposé, jamais « réussi ».
+async function readTestResult(workspaceId: string, reviewId: string, personId: string): Promise<TestResultView> {
+  const result = await invoke<{ etat: TestResultView["etat"]; commande: string | null; motif: string | null } | null>(
+    "read_test_result",
+    { workspaceId, reviewId, personId },
+  ).catch(() => null);
+  return result ? { etat: result.etat, motif: result.motif ?? undefined } : { etat: "absent" };
+}
+
 // Testeur ou autre membre du lot : son tour fini (ou délai), il est libéré. Pas de relance ni de résultat dev.
-export function watchRecruitCard(store: BoardStore, cardId: string): Promise<void> {
+// Un testeur affiche son résultat de test structuré avant d'être libéré.
+export function watchRecruitCard(store: BoardStore, workspaceId: string, reviewId: string, cardId: string): Promise<void> {
   return new Promise<void>((resolve) => {
     watchDevTurn(store, cardId, async () => {
-      freeCard(store, cardId, "fin du travail");
-      resolve();
+      try {
+        const node = store.getState().nodes.find((n) => n.id === cardId);
+        if (node?.data.correction?.role === "testeur" && node.data.personId) {
+          const testResult = await readTestResult(workspaceId, reviewId, node.data.personId);
+          store.getState().updateCard(cardId, { testResult });
+        }
+      } finally {
+        freeCard(store, cardId, "fin du travail");
+        resolve();
+      }
     });
   });
 }

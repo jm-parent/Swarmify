@@ -143,7 +143,11 @@ export interface CardData extends Record<string, unknown> {
   role?: PersonRole;
   // Absente tant qu'aucune ligne d'état n'existe.
   statusLine?: string;
+  // État structuré du test, seul fait affiché sur la carte testeur.
+  testResult?: TestResultView;
 }
+
+export type TestResultView = { etat: "reussi" | "echec" | "non_execute" | "absent"; motif?: string };
 
 export interface OrchestratorRole {
   reviewId: string;

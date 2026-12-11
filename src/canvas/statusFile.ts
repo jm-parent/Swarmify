@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { makePersonId } from "./agentNames";
 import type { BoardStore } from "./boardStore";
+import type { TestResultView } from "./types";
 
 // Fichier `status/<personId>.md` du dossier de revue ou de cycle (file-contracts §1).
 export function statusFilePath(folder: string, personId: string): string {
@@ -81,4 +82,20 @@ export function watchCardStatus(store: BoardStore, cardId: string): void {
 export function stopCardStatus(cardId: string): void {
   cardWatches.get(cardId)?.();
   cardWatches.delete(cardId);
+}
+
+// Libellé de l'état structuré d'un test : jamais « réussi » pour un test non exécuté ou sans résultat lisible.
+export function testResultLabel(result: TestResultView | undefined): string | null {
+  if (!result) return null;
+  const motif = result.motif?.trim() ? ` : ${result.motif}` : "";
+  switch (result.etat) {
+    case "reussi":
+      return "Test réussi";
+    case "echec":
+      return `Test en échec${motif}`;
+    case "non_execute":
+      return `Test non exécuté${motif}`;
+    case "absent":
+      return "Aucun résultat de test déposé";
+  }
 }

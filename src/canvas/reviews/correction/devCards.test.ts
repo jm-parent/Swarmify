@@ -346,12 +346,57 @@ describe("watchRecruitCard", () => {
   it("libère la carte testeur à la fin de son tour et résout sa promesse", async () => {
     const board = devBoard({ status: "error", personId: "p-recruit" });
 
-    const done = watchRecruitCard(board.store, "dev-card");
+    const done = watchRecruitCard(board.store, "ws", "rev-1", "dev-card");
     await vi.advanceTimersByTimeAsync(2000);
     await done;
 
     expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre);
     expect(board.state.updateCard).toHaveBeenCalledTimes(1);
+  });
+
+  // Le testeur affiche son résultat structuré (motif compris) avant d'être libéré.
+  it("enregistre le résultat de test structuré du testeur puis le libère", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) =>
+      cmd === "read_test_result" ? { etat: "non_execute", commande: null, motif: "commande absente" } : null,
+    );
+    const board = devBoard({ status: "error", personId: "p-recruit", correction: { reviewId: "rev-1", role: "testeur" } });
+
+    const done = watchRecruitCard(board.store, "ws", "rev-1", "dev-card");
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+
+    expect(invoke).toHaveBeenCalledWith("read_test_result", { workspaceId: "ws", reviewId: "rev-1", personId: "p-recruit" });
+    expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", {
+      testResult: { etat: "non_execute", motif: "commande absente" },
+    });
+    expect(board.state.nodes[0].data.assignment).toBe("libre");
+  });
+
+  // Une erreur de lecture ne doit ni bloquer la libération ni faire croire à un test réussi.
+  it("affiche « absent » si la lecture du test échoue, et résout quand même la promesse", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "read_test_result") throw new Error("fichier illisible");
+      return null;
+    });
+    const board = devBoard({ status: "error", personId: "p-recruit", correction: { reviewId: "rev-1", role: "testeur" } });
+
+    const done = watchRecruitCard(board.store, "ws", "rev-1", "dev-card");
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+
+    expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", { testResult: { etat: "absent" } });
+    expect(board.state.nodes[0].data.assignment).toBe("libre");
+  });
+
+  it("ne lit aucun résultat de test pour une carte autre que testeur", async () => {
+    const board = devBoard({ status: "error", personId: "p-other", correction: { reviewId: "rev-1", role: "autre" } });
+
+    const done = watchRecruitCard(board.store, "ws", "rev-1", "dev-card");
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+
+    expect(invoke).not.toHaveBeenCalledWith("read_test_result", expect.anything());
+    expect(board.state.updateCard).not.toHaveBeenCalledWith("dev-card", expect.objectContaining({ testResult: expect.anything() }));
   });
 });
 

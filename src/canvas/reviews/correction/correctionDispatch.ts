@@ -187,7 +187,7 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
     );
     const recruitCardIds = await launchLot(plan, ctx, recruitLot);
     recruitCardIds?.forEach((cardId) => {
-      if (cardId) void watchRecruitCard(ctx.store, cardId);
+      if (cardId) void watchRecruitCard(ctx.store, plan.workspaceId, plan.reviewId, cardId);
     });
   });
 }

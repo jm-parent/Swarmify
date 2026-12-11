@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardStore } from "./boardStore";
-import { lastStatusLine, statusFilePath, stopCardStatus, watchCardStatus, watchStatusLine } from "./statusFile";
+import { lastStatusLine, statusFilePath, stopCardStatus, testResultLabel, watchCardStatus, watchStatusLine } from "./statusFile";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -157,5 +157,17 @@ describe("watchCardStatus pour un orchestrateur", () => {
     expect(invoke).toHaveBeenCalledWith("read_agent_log", { path: "C:\\r\\status\\theo.md" });
     expect(updateCard).toHaveBeenCalledWith("orch", { statusLine: "écrit plan.json" });
     stopCardStatus("orch");
+  });
+});
+
+describe("testResultLabel", () => {
+  it("libelle les cinq états, sans afficher « réussi » pour un test non exécuté ou sans résultat", () => {
+    expect(testResultLabel(undefined)).toBeNull();
+    expect(testResultLabel({ etat: "reussi" })).toBe("Test réussi");
+    expect(testResultLabel({ etat: "echec", motif: "3 tests rouges" })).toBe("Test en échec : 3 tests rouges");
+    expect(testResultLabel({ etat: "non_execute", motif: "commande absente" })).toBe("Test non exécuté : commande absente");
+    expect(testResultLabel({ etat: "absent" })).toBe("Aucun résultat de test déposé");
+    expect(testResultLabel({ etat: "non_execute" })).toBe("Test non exécuté");
+    expect(testResultLabel({ etat: "non_execute" })).not.toContain("réussi");
   });
 });
