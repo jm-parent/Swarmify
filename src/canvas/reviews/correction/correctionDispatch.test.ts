@@ -98,6 +98,21 @@ describe("dispatch de correction", () => {
     expect(reports()).toEqual([]);
   });
 
+  it("lance chaque dev avec le brief que le plan lui donne", async () => {
+    mockInvoke({ read_correction: devRecord() });
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: { ...plan(DEV(1), DEV(2)), kind: "dev", worktree: "C:\\projet\\correction", headRefName: "feat/x" } });
+
+    await vi.waitFor(() => expect(agentCards(ctx)).toHaveLength(2));
+    // La consigne de lancement lit le brief : elle doit porter celui de ce dev, pas celui d'un autre.
+    for (const n of [1, 2]) {
+      const card = agentCards(ctx).find((node) => node.data.personId === `dev-${n}`);
+      expect(card?.data.startCommand).toContain(`"${DEV(n).brief}"`);
+    }
+  });
+
   it("refuse un plan dev dont un agent n'a plus de tâche en attente, sans créer de carte", async () => {
     mockInvoke({ read_correction: devRecord() });
     const ctx = context();
@@ -234,6 +249,26 @@ describe("plan dev de l'orchestrateur", () => {
     await vi.advanceTimersByTimeAsync(2000);
 
     expect(agentCards(ctx).map((node) => node.data.assignment)).toEqual(["libre", "libre"]);
+  });
+
+  it("garde les devs de la PR en mission quand le cycle de l'orchestrateur se termine", async () => {
+    mockInvoke({ dev_plan_ready: true, read_correction: devRecord() });
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: { ...plan(DEV(1), DEV(2)), kind: "dev", worktree: "C:\\projet\\correction", headRefName: "feat/x" } });
+    await vi.waitFor(() => expect(agentCards(ctx)).toHaveLength(2));
+    handler({ payload: plan(ORCH, ARCHI) });
+    await vi.waitFor(() => expect(reports()).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(2000);
+
+    // Le cycle a bien été libéré : seuls l'orchestrateur et l'architecte le sont, les devs restent dans l'équipe de la PR.
+    expect(agentCards(ctx).filter((node) => node.data.correction?.role !== "dev").map((node) => node.data.assignment)).toEqual(["libre", "libre"]);
+    const devs = agentCards(ctx).filter((node) => node.data.correction?.role === "dev");
+    expect(devs.map((node) => [node.data.correction?.reviewId, node.data.assignment])).toEqual([
+      ["rev-1", "en mission"],
+      ["rev-1", "en mission"],
+    ]);
   });
 
   it("délègue à Rust quand l'orchestrateur termine sans plan dev, pour qu'il rapporte la vraie cause", async () => {
