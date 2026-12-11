@@ -347,6 +347,36 @@ describe("commande add_correction_agent, brief du dev", () => {
   });
 });
 
+describe("commande add_correction_agent, testeur et autre", () => {
+  const add = () => getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
+  const testeur = { name: "testeur1", role: "testeur", brief: "C:/rev/briefs/testeur1.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1", workdir: "C:/worktree" };
+
+  it("donne au testeur la suite de tests par défaut et le résultat dans son dossier de statut", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const { cardId } = add().run(testeur, ctx);
+    const card = store.getState().nodes.find((n) => n.id === cardId);
+    expect(card?.data.startCommand).toContain("suite de tests du dépôt");
+    expect(card?.data.startCommand).toContain('"C:/rev/status/testeur1/test-result.json"');
+    expect(card?.data.startCommand).not.toContain("[dev:");
+    expect(card?.data.workdir).toBe("C:/worktree");
+  });
+
+  it("donne à l'autre la consigne de travail sans suite de tests ni test-result.json", () => {
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const { cardId } = add().run({ ...testeur, name: "autre1", role: "autre", brief: "C:/rev/briefs/autre1.md" }, ctx);
+    const startCommand = store.getState().nodes.find((n) => n.id === cardId)?.data.startCommand as string;
+    expect(startCommand).toContain('"C:/rev/status/autre1.md"');
+    expect(startCommand).not.toContain("test-result.json");
+    expect(startCommand).not.toContain("suite de tests");
+  });
+
+  it("refuse un testeur sans worktree de correction, sans toucher au board", () => {
+    const { ctx } = contextFor([groupNode("g1", "Équipe Dev")]);
+    const sansWorktree = { name: "testeur1", role: "testeur", brief: "C:/rev/briefs/testeur1.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" };
+    expect(() => add().resolve!(sansWorktree, ctx)).toThrow("worktree de correction");
+  });
+});
+
 describe("commande add_correction_agent, personId et displayName", () => {
   const add = () => getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
   const archiArgs = { name: "archi", role: "architecte", brief: "C:/rev/briefs/archi.md", groupId: "g1", reviewId: "r1", reviewFolder: "C:/projet/reviews/r1" };

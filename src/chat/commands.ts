@@ -482,7 +482,7 @@ interface AddCorrectionAgentArgs {
   headRef?: string;
 }
 
-const CORRECTION_ROLES = ["orchestrateur", "dev", "architecte"] as const;
+const CORRECTION_ROLES = ["orchestrateur", "dev", "architecte", "testeur", "autre"] as const;
 type CorrectionRole = (typeof CORRECTION_ROLES)[number];
 
 const ABSOLUTE_PATH = /^([A-Za-z]:)?[\\/]/;
@@ -500,6 +500,17 @@ function devStartCommand(name: string, brief: string, tasks: string, workdir: st
   return `Tu es l'agent dev de la correction. Lis le brief puis applique-le : "${brief}". Tes tâches : ${tasks}. Ton worktree de correction est "${workdir}", partagé avec les autres devs : c'est le seul endroit où tu édites, et tu ne dois jamais écrire dans le dossier worktree de la revue (checkout des relecteurs, en lecture seule). Ne modifie que les fichiers de tes tâches. Préfixe toutes tes commandes shell par "rtk proxy" (par exemple "rtk proxy git add ...", "rtk proxy git commit ...", "rtk proxy npm test") : sans ce préfixe, le hook RTK refuse la commande faute de pouvoir demander confirmation.${statusNote(brief, name)} Avant toute édition, vérifie qu'aucune décision n'est requise : si une tâche suppose un choix que le brief ne tranche pas (par exemple une décision d'architecture), n'édite aucun fichier, ne committe pas : écris dans le dossier "${results}" un fichier <id de la tâche>.json contenant taskId, agent (${name}), state "décision" et decision { question, explication, options }, où options est une liste d'au moins deux { id, libelle } aux identifiants distincts, puis termine ton tour. Sinon, implémente la correction avec les skills ponytail et superpowers, pour l'implémentation comme pour les tests. Lance les tests qui couvrent tes fichiers : s'ils échouent, ne committe pas et écris un résultat en échec (motif : les tests en échec). Sinon, fais un seul commit dont le sujet commence par [dev: ${name}] , puis pousse-le sur la branche de la PR avec "rtk proxy git push origin HEAD:refs/heads/${headRef}". Si le push échoue, n'écris aucun résultat « terminée » : écris un résultat en échec avec le motif du push. Ensuite, pour chaque tâche, crée le dossier "${results}" si besoin et écris dedans un fichier <id de la tâche>.json contenant les champs taskId (l'id de la tâche), agent (${name}), state (terminée ou échec), commitSha (le SHA complet de ce commit, ou null si la tâche a échoué) et motif (si la tâche a échoué : la raison précise, par exemple le fichier ou la commande refusés et la règle concernée ; null sinon) et reponse (si la tâche est terminée : une à trois phrases en français décrivant le correctif apporté, qui seront publiées en réponse au commentaire du relecteur ; null sinon). Tu ne publies rien sur GitHub : c'est le système qui le fait à partir de reponse. Ne laisse rien non commité ni non poussé, puis termine ton tour.`;
 }
 
+// Le testeur lance la suite de tests du dépôt et dépose test-result.json dans son dossier de statut (contracts/dispatch-plan.md). Il n'édite ni ne committe.
+function testeurStartCommand(name: string, brief: string, workdir: string): string {
+  const resultPath = brief.replace(/briefs([\\/])[^\\/]+$/, `status$1${name}$1test-result.json`);
+  return `Tu es l'agent testeur de la correction. Lis le brief puis applique-le : "${brief}". Ton worktree de correction est "${workdir}" : tu y lances les tests, mais tu n'édites aucun fichier et tu ne committes rien. Lance la suite de tests du dépôt (par exemple "rtk proxy npm test"), sauf si ton brief donne une autre commande. Préfixe toutes tes commandes shell par "rtk proxy", sans quoi le hook RTK refuse la commande.${statusNote(brief, name)} Ensuite, écris dans "${resultPath}" un seul objet JSON : etat ("reussi" si la suite passe, "echec" si elle échoue, "non_execute" si elle ne peut pas tourner), commande (la commande exacte lancée) et motif (obligatoire pour "echec" et "non_execute" : la raison précise ; null sinon). Puis termine ton tour.`;
+}
+
+// L'autre suit la même consigne de travail que le testeur, sans suite de tests ni test-result.json.
+function autreStartCommand(name: string, brief: string, workdir: string): string {
+  return `Tu es l'agent autre de la correction. Lis le brief puis applique-le : "${brief}". Ton worktree de correction est "${workdir}" : tu peux y lire et y lancer des commandes, mais tu n'édites aucun fichier et tu ne committes rien. Préfixe toutes tes commandes shell par "rtk proxy", sans quoi le hook RTK refuse la commande.${statusNote(brief, name)} Puis termine ton tour.`;
+}
+
 // Commande interne du dispatch de correction : brief, nom et worktree sont validés comme dans checkBriefPath.
 register<AddCorrectionAgentArgs, ChatContext>({
   name: "add_correction_agent",
@@ -512,7 +523,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
     { name: "groupId", type: "string", required: true, description: "Groupe de l'équipe de correction" },
     { name: "reviewId", type: "string", required: true, description: "Identifiant de la review source" },
     { name: "reviewFolder", type: "string", required: true, description: "Dossier de la revue (périmètre d'écriture)" },
-    { name: "workdir", type: "string", required: false, description: "Worktree de correction (rôle dev)" },
+    { name: "workdir", type: "string", required: false, description: "Worktree de correction (rôles dev, testeur, autre)" },
     { name: "tasks", type: "string", required: false, description: "Identifiants des tâches, séparés par des virgules (rôle dev)" },
     { name: "headRef", type: "string", required: false, description: "Branche de la PR, cible du push (rôle dev)" },
   ],
@@ -554,6 +565,12 @@ register<AddCorrectionAgentArgs, ChatContext>({
       if (!TASK_IDS.test(tasks)) throw new Error(`Identifiants de tâches invalides : « ${tasks} ».`);
       if (!HEAD_REF.test(headRef) || headRef.includes("..")) throw new Error(`Branche de PR invalide : « ${headRef} ».`);
     }
+    if (role === "testeur" || role === "autre") {
+      if (!workdir) throw new Error(`Un agent ${role} a besoin du worktree de correction.`);
+      if (!ABSOLUTE_PATH.test(workdir) || UNSAFE_TEXT.test(workdir)) {
+        throw new Error(`Chemin de worktree invalide : « ${workdir} ».`);
+      }
+    }
     return { ok: true };
   },
   run: ({ name, role, brief, groupId, reviewId, reviewFolder, workdir, tasks, headRef }, ctx) => {
@@ -568,7 +585,12 @@ register<AddCorrectionAgentArgs, ChatContext>({
     );
     const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir, headRef) } : null;
     if (role === "dev" && !dev) throw new Error("Un agent dev a besoin de son worktree, de ses tâches et de la branche de la PR.");
-    const startCommand = dev?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".${statusNote(brief, name)}`;
+    const worktreeAgent =
+      (role === "testeur" || role === "autre") && workdir
+        ? { workdir, startCommand: role === "testeur" ? testeurStartCommand(name, brief, workdir) : autreStartCommand(name, brief, workdir) }
+        : null;
+    const agent = dev ?? worktreeAgent;
+    const startCommand = agent?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".${statusNote(brief, name)}`;
     // Un agent libre du même rôle est réaffecté (même carte, même session) : un agent en mission n'est jamais relancé.
     const free = previous.find((n) => n.data.assignment === "libre");
     if (free) {
@@ -577,7 +599,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
         assignment: "en mission",
         pendingLaunch: true,
         startCommand,
-        ...(dev ? { workdir: dev.workdir } : {}),
+        ...(agent ? { workdir: agent.workdir } : {}),
         reviewFolder,
         correction: { reviewId, role },
         terminal: {
@@ -603,7 +625,7 @@ register<AddCorrectionAgentArgs, ChatContext>({
       startCommand,
       reviewFolder,
       correction: { reviewId, role },
-      ...(dev ? { workdir: dev.workdir } : {}),
+      ...(agent ? { workdir: agent.workdir } : {}),
     });
     ctx.store.getState().addAgentToGroup(id, groupId);
     // Après la nouvelle carte : son personId reste présent, donc le journal de la personne n'est pas effacé.

@@ -155,7 +155,7 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
     return;
   }
   const tasksByAgent = plan.agents.map((agent) => devTasks(record, agent.name));
-  const idle = plan.agents.find((_, i) => tasksByAgent[i].length === 0);
+  const idle = plan.agents.find((agent, i) => agent.role === "dev" && tasksByAgent[i].length === 0);
   if (idle) {
     refuse(plan, `Plan de correction refusé : aucune tâche en attente pour ${idle.name}.`);
     return;
@@ -172,8 +172,7 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
         reviewId: plan.reviewId,
         reviewFolder: folder,
         workdir: plan.worktree,
-        tasks: tasksByAgent[i].join(","),
-        headRef: plan.headRefName,
+        ...(agent.role === "dev" ? { tasks: tasksByAgent[i].join(","), headRef: plan.headRefName } : {}),
       },
     }));
     const planned = planLot(lot, ctx, { allowInternal: true });
@@ -197,7 +196,7 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
     ctx.reorganize();
     plan.agents.forEach((agent, i) => {
       const cardId = run.results[i]?.cardId;
-      if (cardId) watchDevCard(ctx.store, plan.workspaceId, plan.reviewId, agent.name, cardId, tasksByAgent[i], plan.retryDelayMs);
+      if (agent.role === "dev" && cardId) watchDevCard(ctx.store, plan.workspaceId, plan.reviewId, agent.name, cardId, tasksByAgent[i], plan.retryDelayMs);
     });
   });
 }

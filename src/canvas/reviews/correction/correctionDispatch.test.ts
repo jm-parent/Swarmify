@@ -113,6 +113,22 @@ describe("dispatch de correction", () => {
     }
   });
 
+  it("lance un testeur avec son start command, sans tâche ni suivi de dev, hors du plafond des devs", async () => {
+    mockInvoke({ read_correction: devRecord() });
+    const ctx = context();
+    setChatContext("ws-correction", ctx);
+    const TESTEUR = { role: "testeur" as const, name: "testeur1", brief: "C:\\rev\\briefs\\testeur1.md" };
+
+    handler({ payload: { ...plan(DEV(1), DEV(2), DEV(3), TESTEUR), kind: "dev", worktree: "C:\\projet\\correction", headRefName: "feat/x" } });
+
+    await vi.waitFor(() => expect(agentCards(ctx)).toHaveLength(4));
+    const testeur = agentCards(ctx).find((node) => node.data.personId === "testeur1");
+    expect(testeur?.data).toMatchObject({ correction: { reviewId: "rev-1", role: "testeur" }, workdir: "C:\\projet\\correction" });
+    expect(testeur?.data.startCommand).toContain("test-result.json");
+    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "start_task")).toHaveLength(3);
+    expect(reports()).toEqual([]);
+  });
+
   it("refuse un plan dev dont un agent n'a plus de tâche en attente, sans créer de carte", async () => {
     mockInvoke({ read_correction: devRecord() });
     const ctx = context();
