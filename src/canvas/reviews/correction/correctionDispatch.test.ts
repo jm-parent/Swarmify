@@ -157,6 +157,40 @@ describe("dispatch de correction", () => {
     }
   });
 
+  it("refuse le lot dev avant tout départ quand le lot testeur est refusé, sans lancer de dev", async () => {
+    mockInvoke({ read_correction: devRecord() });
+    const holder = {
+      id: "t1",
+      type: "agent",
+      position: { x: 0, y: 0 },
+      data: {
+        title: "testeur1",
+        displayName: "testeur1",
+        personId: "testeur1",
+        status: "idle",
+        collapsed: false,
+        assignment: "libre",
+        correction: { reviewId: "rev-1", role: "dev" },
+        terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: "session-t1" },
+      },
+    } as unknown as BoardNode;
+    const ctx = context([holder]);
+    setChatContext("ws-correction", ctx);
+    const TESTEUR = { role: "testeur" as const, name: "testeur1", brief: "C:\\rev\\briefs\\testeur1.md" };
+
+    handler({ payload: { ...plan(DEV(1), TESTEUR), kind: "dev", worktree: "C:\\projet\\correction", headRefName: "feat/x" } });
+
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("report_dev_dispatch_refusal", {
+        workspaceId: "ws-correction",
+        reviewId: "rev-1",
+        motif: expect.stringContaining("testeur1"),
+      }),
+    );
+    expect(invoke).not.toHaveBeenCalledWith("start_task", expect.anything());
+    expect(agentCards(ctx).map((node) => node.id)).toEqual(["t1"]);
+  });
+
   it("refuse un plan dev dont un agent n'a plus de tâche en attente, sans créer de carte", async () => {
     mockInvoke({ read_correction: devRecord() });
     const ctx = context();

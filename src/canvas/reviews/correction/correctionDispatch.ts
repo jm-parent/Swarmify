@@ -147,7 +147,7 @@ async function inDevGroup(plan: DispatchPlan, ctx: ChatContext, body: (groupId: 
 
 // Les devs partent d'abord, avec leur worktree et leurs tâches passées en « en cours ».
 // Le lot des testeurs et autres membres ne démarre qu'après la libération de toutes les cartes dev : il teste le travail committé.
-// Un échec dev ne bloque pas les testeurs (ils sont lancés quand même), mais un refus de lot les arrête.
+// Un échec dev ne bloque pas les testeurs (ils sont lancés quand même). Le lot testeurs est contrôlé avant le départ des devs ; un refus de lot les arrête.
 async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
   // Correction sans tâche dev : Rust l'a déjà terminée, rien à lancer.
   if (plan.agents.length === 0) return;
@@ -168,6 +168,15 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
   const recruitIndexes = plan.agents.flatMap((agent, i) => (agent.role === "dev" ? [] : [i]));
   await inDevGroup(plan, ctx, async (groupId) => {
     const devLot = { groupId, folder, indexes: devIndexes, tasksByAgent };
+    const recruitLot = { groupId, folder, indexes: recruitIndexes, tasksByAgent };
+    // Contrôle du lot testeurs avant tout départ : un refus après le travail des devs arrêterait la correction à tort.
+    if (recruitIndexes.length > 0) {
+      const checked = planLot(lotActions(plan, recruitLot), ctx, { allowInternal: true });
+      if (checked.kind !== "ready") {
+        refuse(plan, `Plan de correction refusé : ${checked.kind === "rejected" ? checked.message : "confirmation requise."}`);
+        return;
+      }
+    }
     const devCardIds = await launchLot(plan, ctx, devLot);
     if (!devCardIds) return;
     await Promise.all(
@@ -176,22 +185,16 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
         return cardId ? [watchDevCard(ctx.store, plan.workspaceId, plan.reviewId, plan.agents[i].name, cardId, tasksByAgent[i], plan.retryDelayMs)] : [];
       }),
     );
-    const recruitCardIds = await launchLot(plan, ctx, { groupId, folder, indexes: recruitIndexes, tasksByAgent });
+    const recruitCardIds = await launchLot(plan, ctx, recruitLot);
     recruitCardIds?.forEach((cardId) => {
       if (cardId) void watchRecruitCard(ctx.store, cardId);
     });
   });
 }
 
-// Lance les agents d'un lot (indices dans le plan) : planifie, passe leurs tâches en « en cours », crée ou réaffecte leurs cartes, puis réorganise.
-// Renvoie les ids de cartes dans l'ordre des indices, ou undefined si le lot est refusé (le motif est signalé).
-async function launchLot(
-  plan: DispatchPlan,
-  ctx: ChatContext,
-  lot: { groupId: string; folder: string; indexes: number[]; tasksByAgent: string[][] },
-): Promise<(string | undefined)[] | undefined> {
-  if (lot.indexes.length === 0) return [];
-  const actions: LotAction[] = lot.indexes.map((i) => {
+// Actions `add_correction_agent` d'un lot (indices dans le plan), partagées entre le contrôle préalable et le lancement.
+function lotActions(plan: DispatchPlan, lot: { groupId: string; folder: string; indexes: number[]; tasksByAgent: string[][] }): LotAction[] {
+  return lot.indexes.map((i) => {
     const agent = plan.agents[i];
     return {
       name: "add_correction_agent",
@@ -207,7 +210,17 @@ async function launchLot(
       },
     };
   });
-  const planned = planLot(actions, ctx, { allowInternal: true });
+}
+
+// Lance les agents d'un lot (indices dans le plan) : planifie, passe leurs tâches en « en cours », crée ou réaffecte leurs cartes, puis réorganise.
+// Renvoie les ids de cartes dans l'ordre des indices, ou undefined si le lot est refusé (le motif est signalé).
+async function launchLot(
+  plan: DispatchPlan,
+  ctx: ChatContext,
+  lot: { groupId: string; folder: string; indexes: number[]; tasksByAgent: string[][] },
+): Promise<(string | undefined)[] | undefined> {
+  if (lot.indexes.length === 0) return [];
+  const planned = planLot(lotActions(plan, lot), ctx, { allowInternal: true });
   if (planned.kind !== "ready") {
     refuse(plan, `Plan de correction refusé : ${planned.kind === "rejected" ? planned.message : "confirmation requise."}`);
     return undefined;
