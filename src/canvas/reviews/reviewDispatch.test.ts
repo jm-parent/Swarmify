@@ -1444,6 +1444,16 @@ describe("deriveEquipePR", () => {
     expect(deriveEquipePR(cartes, "pr-1").recrues.map((c) => c.id)).toEqual(["dev"]);
   });
 
+  it("un reviewer réaffecté à la revue de contrôle reste une recrue de la PR source (FR-007)", () => {
+    const cartes = [
+      carte("orch", orchestrateur("pr-1")),
+      carte("reviewer", { reviewId: "pr-1-control-1", reviewer: "securite" }),
+      carte("autre-pr", { reviewId: "pr-10-control-1", reviewer: "perf" }),
+    ];
+
+    expect(deriveEquipePR(cartes, "pr-1").recrues.map((c) => c.id)).toEqual(["reviewer"]);
+  });
+
   it("deux orchestrateurs pour une même PR sont tous deux retournés, le premier étant l'orchestrateur", () => {
     const cartes = [carte("orch-1", orchestrateur("pr-1")), carte("reviewer", { reviewId: "pr-1" }), carte("orch-2", orchestrateur("pr-1"))];
 

@@ -242,11 +242,14 @@ export interface EquipePR {
   recrues: EquipeCarte[];
 }
 
-// Équipe d'une PR, dérivée des seules cartes : appartenance par reviewId, correction ou orchestrateur.
+// Équipe d'une PR, dérivée des seules cartes : appartenance par reviewId (revues de contrôle comprises), correction ou orchestrateur.
 export function deriveEquipePR(cartes: EquipeCarte[], reviewId: string): EquipePR {
   const membres = cartes.filter(
     ({ data }) =>
-      data.reviewId === reviewId || data.correction?.reviewId === reviewId || data.orchestrator?.reviewId === reviewId,
+      data.reviewId === reviewId ||
+      data.reviewId?.startsWith(`${reviewId}-control-`) ||
+      data.correction?.reviewId === reviewId ||
+      data.orchestrator?.reviewId === reviewId,
   );
   const orchestrateurs = membres.filter(({ data }) => data.orchestrator?.reviewId === reviewId);
   return {
