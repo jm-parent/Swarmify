@@ -15,6 +15,7 @@ import {
   trackDevCard,
   turnTimedOut,
   watchDevCard,
+  watchRecruitCard,
   type TaskOutcome,
 } from "./devCards";
 
@@ -334,6 +335,26 @@ function devBoard(data: Record<string, unknown>) {
 
 const libre = { assignment: "libre" };
 
+describe("watchRecruitCard", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    stopCardStatus("dev-card");
+    vi.useRealTimers();
+  });
+
+  // Un testeur n'a ni relance ni résultat de dev : la fin de son tour le libère, une seule fois.
+  it("libère la carte testeur à la fin de son tour et résout sa promesse", async () => {
+    const board = devBoard({ status: "error", personId: "p-recruit" });
+
+    const done = watchRecruitCard(board.store, "dev-card");
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+
+    expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre);
+    expect(board.state.updateCard).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("watchDevCard", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => {
@@ -351,6 +372,18 @@ describe("watchDevCard", () => {
 
     await vi.waitFor(() => expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre));
     expect(board.state.updateCard).toHaveBeenCalledTimes(1);
+  });
+
+  // La promesse du suivi est tenue à la libération : la séquence testeurs attend exactement cet instant.
+  it("résout la promesse du suivi une fois la carte dev libérée", async () => {
+    const board = devBoard({ status: "error", personId: "p-promise" });
+    readsOutcome({ kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123" });
+
+    const done = watchDevCard(board.store, "ws", "rev-promesse", "Dev 1", "dev-card", ["tache-c1"], 0);
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+
+    expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre);
   });
 
   it("libère la carte dev après un échec, une fois la relance épuisée", async () => {

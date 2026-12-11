@@ -174,6 +174,7 @@ export async function relaunchFailedTasks(
 // Suit le tour d'une carte dev et enregistre ses résultats à la fin, sauf si une décision l'a arrêtée entre-temps.
 // Un tour sans résultat vérifiable est relancé une fois ; un délai n'est pas relancé.
 // Après un délai, la carte reste vivante : on la suit jusqu'à son arrêt pour signaler un commit tardif.
+// La promesse se résout quand la carte est libérée ou sortie du suivi (une seule fois), relance comprise.
 export function watchDevCard(
   store: BoardStore,
   workspaceId: string,
@@ -182,27 +183,43 @@ export function watchDevCard(
   cardId: string,
   taskIds: string[],
   retryDelayMs: number = DEV_RETRY_DELAY_MS,
-): void {
+): Promise<void> {
   trackDevCard(workspaceId, reviewId, cardId, store);
   watchCardStatus(store, cardId);
-  const onTurnEnd = async (timedOut: boolean, relaunchedAt?: number): Promise<void> => {
-    if (!isTracked(workspaceId, reviewId, cardId)) return;
-    if (!timedOut && relaunchedAt === undefined) {
-      const sentAt = await relaunchFailedTasks(store, workspaceId, reviewId, cardId, taskIds, retryDelayMs);
-      if (sentAt !== undefined) {
-        watchDevTurn(store, cardId, (again) => onTurnEnd(again, sentAt), sentAt);
-        return;
+  return new Promise<void>((resolve) => {
+    const onTurnEnd = async (timedOut: boolean, relaunchedAt?: number): Promise<void> => {
+      if (!isTracked(workspaceId, reviewId, cardId)) return resolve();
+      if (!timedOut && relaunchedAt === undefined) {
+        const sentAt = await relaunchFailedTasks(store, workspaceId, reviewId, cardId, taskIds, retryDelayMs);
+        if (sentAt !== undefined) {
+          watchDevTurn(store, cardId, (again) => onTurnEnd(again, sentAt), sentAt);
+          return;
+        }
       }
-    }
-    if (!untrackDevCard(workspaceId, reviewId, cardId)) return;
-    stopCardStatus(cardId);
-    const failed = await recordDevResults(workspaceId, reviewId, agent, taskIds);
-    freeCard(store, cardId, failed.length === 0 ? "commit" : "échec");
-    if (timedOut && failed.length > 0) {
-      watchDevTurn(store, cardId, () => reportLateCommits(workspaceId, reviewId, failed));
-    }
-  };
-  watchDevTurn(store, cardId, (timedOut) => onTurnEnd(timedOut));
+      if (!untrackDevCard(workspaceId, reviewId, cardId)) return resolve();
+      stopCardStatus(cardId);
+      try {
+        const failed = await recordDevResults(workspaceId, reviewId, agent, taskIds);
+        freeCard(store, cardId, failed.length === 0 ? "commit" : "échec");
+        if (timedOut && failed.length > 0) {
+          watchDevTurn(store, cardId, () => reportLateCommits(workspaceId, reviewId, failed));
+        }
+      } finally {
+        resolve();
+      }
+    };
+    watchDevTurn(store, cardId, (timedOut) => onTurnEnd(timedOut));
+  });
+}
+
+// Testeur ou autre membre du lot : son tour fini (ou délai), il est libéré. Pas de relance ni de résultat dev.
+export function watchRecruitCard(store: BoardStore, cardId: string): Promise<void> {
+  return new Promise<void>((resolve) => {
+    watchDevTurn(store, cardId, async () => {
+      freeCard(store, cardId, "fin du travail");
+      resolve();
+    });
+  });
 }
 
 // Enregistre en une fois les échecs sans résultat vérifiable : un tour terminé sans fichier ne prouve rien.

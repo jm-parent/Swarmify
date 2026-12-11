@@ -8,7 +8,7 @@ import type { BoardStore } from "../../boardStore";
 import { freeCard, restoreFreeCards, snapshotFreeCards } from "../../agentLog";
 import { readCorrection } from "./correctionApi";
 import { reviewFolder } from "../reviewDispatch";
-import { devTasks, observeTurn, turnTimedOut, watchDevCard } from "./devCards";
+import { devTasks, observeTurn, turnTimedOut, watchDevCard, watchRecruitCard } from "./devCards";
 import {
   CORRECTION_DISPATCH_EVENT,
   type DispatchOutcome,
@@ -145,7 +145,9 @@ async function inDevGroup(plan: DispatchPlan, ctx: ChatContext, body: (groupId: 
   }
 }
 
-// Un dev reçoit son worktree et ses tâches, passées en « en cours » ; son tour terminé, ses résultats sont relus.
+// Les devs partent d'abord, avec leur worktree et leurs tâches passées en « en cours ».
+// Le lot des testeurs et autres membres ne démarre qu'après la libération de toutes les cartes dev : il teste le travail committé.
+// Un échec dev ne bloque pas les testeurs (ils sont lancés quand même), mais un refus de lot les arrête.
 async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
   // Correction sans tâche dev : Rust l'a déjà terminée, rien à lancer.
   if (plan.agents.length === 0) return;
@@ -154,51 +156,79 @@ async function dispatchDev(plan: DispatchPlan, ctx: ChatContext) {
     refuse(plan, "Plan de correction refusé : correction ou worktree introuvable.");
     return;
   }
-  const tasksByAgent = plan.agents.map((agent) => devTasks(record, agent.name));
+  // Seuls les devs ont des tâches : un testeur ou un autre membre n'en reçoit aucune.
+  const tasksByAgent = plan.agents.map((agent) => (agent.role === "dev" ? devTasks(record, agent.name) : []));
   const idle = plan.agents.find((agent, i) => agent.role === "dev" && tasksByAgent[i].length === 0);
   if (idle) {
     refuse(plan, `Plan de correction refusé : aucune tâche en attente pour ${idle.name}.`);
     return;
   }
   const { folder } = await reviewFolder(plan.workspaceId, plan.reviewId);
+  const devIndexes = plan.agents.flatMap((agent, i) => (agent.role === "dev" ? [i] : []));
+  const recruitIndexes = plan.agents.flatMap((agent, i) => (agent.role === "dev" ? [] : [i]));
   await inDevGroup(plan, ctx, async (groupId) => {
-    const lot: LotAction[] = plan.agents.map((agent, i) => ({
+    const devLot = { groupId, folder, indexes: devIndexes, tasksByAgent };
+    const devCardIds = await launchLot(plan, ctx, devLot);
+    if (!devCardIds) return;
+    await Promise.all(
+      devIndexes.flatMap((i, k) => {
+        const cardId = devCardIds[k];
+        return cardId ? [watchDevCard(ctx.store, plan.workspaceId, plan.reviewId, plan.agents[i].name, cardId, tasksByAgent[i], plan.retryDelayMs)] : [];
+      }),
+    );
+    const recruitCardIds = await launchLot(plan, ctx, { groupId, folder, indexes: recruitIndexes, tasksByAgent });
+    recruitCardIds?.forEach((cardId) => {
+      if (cardId) void watchRecruitCard(ctx.store, cardId);
+    });
+  });
+}
+
+// Lance les agents d'un lot (indices dans le plan) : planifie, passe leurs tâches en « en cours », crée ou réaffecte leurs cartes, puis réorganise.
+// Renvoie les ids de cartes dans l'ordre des indices, ou undefined si le lot est refusé (le motif est signalé).
+async function launchLot(
+  plan: DispatchPlan,
+  ctx: ChatContext,
+  lot: { groupId: string; folder: string; indexes: number[]; tasksByAgent: string[][] },
+): Promise<(string | undefined)[] | undefined> {
+  if (lot.indexes.length === 0) return [];
+  const actions: LotAction[] = lot.indexes.map((i) => {
+    const agent = plan.agents[i];
+    return {
       name: "add_correction_agent",
       args: {
         name: agent.name,
         role: agent.role,
         brief: agent.brief,
-        groupId,
+        groupId: lot.groupId,
         reviewId: plan.reviewId,
-        reviewFolder: folder,
+        reviewFolder: lot.folder,
         workdir: plan.worktree,
-        ...(agent.role === "dev" ? { tasks: tasksByAgent[i].join(","), headRef: plan.headRefName } : {}),
+        ...(agent.role === "dev" ? { tasks: lot.tasksByAgent[i].join(","), headRef: plan.headRefName } : {}),
       },
-    }));
-    const planned = planLot(lot, ctx, { allowInternal: true });
-    if (planned.kind !== "ready") {
-      refuse(plan, `Plan de correction refusé : ${planned.kind === "rejected" ? planned.message : "confirmation requise."}`);
-      return;
-    }
-    for (const taskId of tasksByAgent.flat()) {
+    };
+  });
+  const planned = planLot(actions, ctx, { allowInternal: true });
+  if (planned.kind !== "ready") {
+    refuse(plan, `Plan de correction refusé : ${planned.kind === "rejected" ? planned.message : "confirmation requise."}`);
+    return undefined;
+  }
+  for (const i of lot.indexes) {
+    for (const taskId of lot.tasksByAgent[i]) {
       try {
         await invoke("start_task", { workspaceId: plan.workspaceId, reviewId: plan.reviewId, taskId });
       } catch (err) {
         refuse(plan, `Plan de correction refusé : ${err}`);
-        return;
+        return undefined;
       }
     }
-    const run = runCards(ctx, planned.plan);
-    if (!run.ok) {
-      refuse(plan, `Plan de correction refusé : ${run.message}`);
-      return;
-    }
-    ctx.reorganize();
-    plan.agents.forEach((agent, i) => {
-      const cardId = run.results[i]?.cardId;
-      if (agent.role === "dev" && cardId) watchDevCard(ctx.store, plan.workspaceId, plan.reviewId, agent.name, cardId, tasksByAgent[i], plan.retryDelayMs);
-    });
-  });
+  }
+  const run = runCards(ctx, planned.plan);
+  if (!run.ok) {
+    refuse(plan, `Plan de correction refusé : ${run.message}`);
+    return undefined;
+  }
+  ctx.reorganize();
+  return run.results.map((result) => result.cardId);
 }
 
 type RunOutcome = { ok: true; results: ActionResult[] } | { ok: false; message: string };
