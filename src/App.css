@@ -1698,9 +1698,8 @@ body,
 }
 
 .dashboard-action__stat-value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Libellé lu par les lecteurs d'écran seulement ; l'infobulle (title) le montre au survol. */
