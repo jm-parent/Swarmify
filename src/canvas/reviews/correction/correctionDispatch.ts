@@ -7,7 +7,7 @@ import type { ActionResult } from "../../../chat/registry";
 import type { BoardStore } from "../../boardStore";
 import { freeCard, restoreFreeCards, snapshotFreeCards, takeCard } from "../../agentLog";
 import { makePersonId } from "../../agentNames";
-import { pickOrchestrator, samePr } from "../assignReview";
+import { pickOrchestrator, reviewRunning, samePr } from "../assignReview";
 import type { BoardNode } from "../../types";
 import { readCorrection } from "./correctionApi";
 import { reviewFolder } from "../reviewDispatch";
@@ -113,13 +113,22 @@ function cerveauDeLaPr(nodes: BoardNode[], reviewId: string): BoardNode | undefi
   return pickOrchestrator(nodes, prReviewIds);
 }
 
-// Prend le cerveau dès qu'il est libre. Un cerveau en mission (revue, autre cycle) est attendu. Undefined si la PR n'a pas de cerveau.
+// Cerveau retenu : sa revue tourne encore, ou un cycle de correction le tient. Une revue terminée sans verdict final ne le retient pas.
+function cerveauOccupe(nodes: BoardNode[], workspaceId: string, cerveau: BoardNode): boolean {
+  if (cerveau.data.assignment !== "en mission") return false;
+  const reviewId = cerveau.data.orchestrator?.reviewId;
+  if (!reviewId) return false;
+  return reviewRunning(nodes, reviewId) || planWatchers.has(`${workspaceId}/${reviewId}`);
+}
+
+// Prend le cerveau dès qu'il n'est plus occupé. Undefined si la PR n'a pas de cerveau.
 function prendreCerveau(store: BoardStore, reviewId: string): Promise<BoardNode | undefined> {
   return new Promise((resolve) => {
     let off: () => void = () => {};
     const attempt = () => {
-      const cerveau = cerveauDeLaPr(store.getState().nodes, reviewId);
-      if (cerveau && cerveau.data.assignment === "en mission") return;
+      const { nodes, workspaceId } = store.getState();
+      const cerveau = cerveauDeLaPr(nodes, reviewId);
+      if (cerveau && cerveauOccupe(nodes, workspaceId, cerveau)) return;
       off();
       if (cerveau) takeCard(store, cerveau.id, "correction");
       resolve(cerveau);

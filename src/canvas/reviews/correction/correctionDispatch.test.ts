@@ -79,14 +79,14 @@ function agentCards(ctx: ChatContext) {
 }
 
 // Cerveau d'une PR : carte copilot hors groupe, rattachée à sa revue source. Le nœud de revue porte le prRef qui relie la revue à la PR.
-function cerveau(options: { reviewId?: string; personId?: string; assignment?: "libre" | "en mission"; prNumber?: number } = {}): BoardNode[] {
-  const { reviewId = "rev-1", personId = "lea", assignment = "libre", prNumber = 7 } = options;
+function cerveau(options: { reviewId?: string; personId?: string; assignment?: "libre" | "en mission"; prNumber?: number; reviewState?: "running" | "done" } = {}): BoardNode[] {
+  const { reviewId = "rev-1", personId = "lea", assignment = "libre", prNumber = 7, reviewState = "done" } = options;
   return [
     {
       id: `rapport-${reviewId}`,
       type: "pr-report",
       position: { x: 0, y: 0 },
-      data: { review: { reviewId, groupId: null, prRef: { owner: "acme", repo: "app", number: prNumber }, state: "done" } },
+      data: { review: { reviewId, groupId: null, prRef: { owner: "acme", repo: "app", number: prNumber }, state: reviewState } },
     } as unknown as BoardNode,
     {
       id: `cerveau-${personId}`,
@@ -360,20 +360,42 @@ describe("dispatch de correction", () => {
     ]);
   });
 
-  it("attend que le cerveau de la PR soit libéré (revue en cours) puis le prend", async () => {
-    const ctx = context(cerveau({ assignment: "en mission" }));
+  it("attend que la revue du cerveau soit terminée puis le prend", async () => {
+    const ctx = context(cerveau({ reviewId: "rev-2", assignment: "en mission", reviewState: "running" }));
     setChatContext("ws-correction", ctx);
 
-    handler({ payload: plan(ORCH, ARCHI) });
+    handler({ payload: reviewPlan("ws-correction", "rev-2", ORCH, ARCHI) });
 
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("images_dir", expect.anything()));
     expect(reports()).toEqual([]);
     expect(agentCards(ctx)).toHaveLength(1);
 
-    ctx.store.getState().updateCard("cerveau-lea", { assignment: "libre" });
+    ctx.store.getState().updateCard("rapport-rev-2", { review: { reviewId: "rev-2", groupId: null, prRef: { owner: "acme", repo: "app", number: 7 }, state: "done" } });
 
     await vi.waitFor(() => expect(reports()).toHaveLength(1));
     expect(ctx.store.getState().nodes.find((n) => n.id === "cerveau-lea")?.data).toMatchObject({ assignment: "en mission", pendingLaunch: true });
+  });
+
+  it("prend le cerveau dès que sa revue est terminée, sans attendre le verdict final", async () => {
+    const ctx = context(cerveau({ reviewId: "rev-4", assignment: "en mission" }));
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: reviewPlan("ws-correction", "rev-4", ORCH, ARCHI) });
+
+    await vi.waitFor(() => expect(reports()).toHaveLength(1));
+    expect(ctx.store.getState().nodes.find((n) => n.id === "cerveau-lea")?.data).toMatchObject({ assignment: "en mission", pendingLaunch: true, orchestrator: { reviewId: "rev-4" } });
+  });
+
+  it("ne reprend pas le cerveau pendant un cycle de correction en cours sur sa revue", async () => {
+    const ctx = context(cerveau({ reviewId: "rev-3" }));
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: reviewPlan("ws-correction", "rev-3", ORCH, ARCHI) });
+    await vi.waitFor(() => expect(reports()).toHaveLength(1));
+
+    handler({ payload: reviewPlan("ws-correction", "rev-3", ORCH, ARCHI) });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(reports()).toHaveLength(1);
   });
 
   it("relance le cerveau libre sur le brief de correction, avec une affectation neuve", async () => {

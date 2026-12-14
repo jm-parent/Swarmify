@@ -49,7 +49,7 @@ async function listedReviewIds(workspaceId: string, prRef: PrRef): Promise<strin
   }
 }
 
-function reviewRunning(nodes: BoardNode[], reviewId: string): boolean {
+export function reviewRunning(nodes: BoardNode[], reviewId: string): boolean {
   return nodes.some((n) => n.type === "pr-report" && n.data.review?.reviewId === reviewId && n.data.review?.state === "running");
 }
 
