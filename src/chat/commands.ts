@@ -641,9 +641,13 @@ register<AddCorrectionAgentArgs, ChatContext>({
       logAgentLine(ctx.store.getState().workspaceId, name, `→ en mission (réaffecté, correction ${role})`);
       return { name: "add_correction_agent", status: "done", message: `Agent ${name} réaffecté.`, cardId: free.id };
     }
+    // Une personne garde son prénom d'une étape à l'autre : on reprend celui d'une carte déjà présente avec ce personId.
+    const prenomConnu = nodes.find(
+      (n) => n.type === "agent" && (n.data.personId ?? makePersonId(n.data.title)) === name && n.data.displayName,
+    )?.data.displayName;
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
-    // addCard recrute toujours le displayName (createCard).
-    const displayName = ctx.store.getState().nodes.find((n) => n.id === id)!.data.displayName!;
+    // addCard recrute toujours un displayName (createCard) : on le remplace par le prénom connu.
+    const displayName = prenomConnu ?? ctx.store.getState().nodes.find((n) => n.id === id)!.data.displayName!;
     ctx.store.getState().updateCard(id, {
       title: role === "dev" ? name : displayName,
       displayName,

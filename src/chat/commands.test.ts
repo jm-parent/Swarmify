@@ -455,6 +455,16 @@ describe("commande add_correction_agent, personId et displayName", () => {
     expect(invoke).not.toHaveBeenCalledWith("delete_agent_log", expect.anything());
   });
 
+  it("reprend le prénom connu d'un personId déjà présent dans une revue précédente, même dans un autre groupe", () => {
+    const base = agentNode("a3", "Théo");
+    const ancien = { ...base, parentId: "g2", data: { ...base.data, displayName: "Théo", personId: "archi", correction: { reviewId: "r0", role: "dev" } } } as unknown as BoardNode;
+    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev"), groupNode("g2", "Autre équipe"), ancien]);
+    const { cardId } = add().run(archiArgs, ctx);
+    const card = store.getState().nodes.find((n) => n.id === cardId);
+    expect(card?.data.displayName).toBe("Théo");
+    expect(card?.data.title).toBe("Théo");
+  });
+
   it("rejette un personId déjà pris dans la même review, par une carte d'un autre groupe, sans rien modifier", () => {
     const base = agentNode("a2", "Léa");
     const other = { ...base, parentId: "g2", data: { ...base.data, displayName: "Léa", personId: "archi", correction: { reviewId: "r1", role: "dev" } } } as unknown as BoardNode;

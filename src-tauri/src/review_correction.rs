@@ -72,7 +72,7 @@ const CORRECTION_VERSION: u32 = 1;
 pub(crate) const PR_LOCK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const PR_LOCK_POLL: Duration = Duration::from_millis(50);
 /// Nombre de cycles de correction par `headSha` (FR-032).
-const CYCLE_LIMIT: u32 = 2;
+const CYCLE_LIMIT: u32 = 4;
 /// Délai avant l'unique relance d'une tâche en échec (FR-035).
 pub(crate) const RETRY_DELAY_MS: u64 = 2000;
 /// Option de décision qui arrête la correction au lieu de la relancer.
@@ -3573,7 +3573,7 @@ fn prepare_cycle(
     Ok(plan)
 }
 
-/// Constat bloquant après la limite de deux cycles : avant tout arrêt, l'utilisateur décide d'un cycle de plus (FR-032).
+/// Constat bloquant après la limite de `CYCLE_LIMIT` cycles : avant tout arrêt, l'utilisateur décide d'un cycle de plus (FR-032).
 /// Le triage et les briefs sont préparés d'abord, pour que l'orchestrateur reçoive la réponse à jour.
 fn ask_cycle_extension(
     dir: &Path,
@@ -3595,12 +3595,12 @@ fn ask_cycle_extension(
 fn cycle_extension_request(choix: Option<&str>) -> DecisionRequest {
     let (question, explication, libelle) = match choix {
         None => (
-            "Limite de deux cycles atteinte : lancer un cycle de plus ?".to_string(),
-            "Un constat bloquant reste après deux cycles. Sans accord, la correction s'arrête.".to_string(),
+            format!("Limite de {CYCLE_LIMIT} cycles atteinte : lancer un cycle de plus ?"),
+            format!("Un constat bloquant reste après {CYCLE_LIMIT} cycles. Sans accord, la correction s'arrête."),
             "Oui, un cycle de plus".to_string(),
         ),
         Some(choix) => (
-            format!("Limite de deux cycles atteinte : lancer un cycle de plus pour appliquer « {choix} » ?"),
+            format!("Limite de {CYCLE_LIMIT} cycles atteinte : lancer un cycle de plus pour appliquer « {choix} » ?"),
             format!("La réponse « {choix} » demande un cycle de plus. Sans accord, la correction s'arrête."),
             format!("Oui, un cycle de plus pour appliquer « {choix} »"),
         ),
@@ -5092,12 +5092,13 @@ mod tests {
     }
 
     #[test]
-    fn third_cycle_on_the_same_head_is_refused_and_a_new_head_resets_the_count() {
+    fn cycle_after_the_limit_on_the_same_head_is_refused_and_a_new_head_resets_the_count() {
         let mut record = CorrectionRecord::new("rev-3", "abc", 1);
-        assert!(record.begin_cycle("abc"));
-        assert!(record.begin_cycle("abc"));
+        for _ in 0..CYCLE_LIMIT {
+            assert!(record.begin_cycle("abc"));
+        }
         assert!(!record.begin_cycle("abc"));
-        assert_eq!(record.cycles, 2);
+        assert_eq!(record.cycles, CYCLE_LIMIT);
 
         assert!(record.begin_cycle("def"));
         assert_eq!(record.cycles, 1);
