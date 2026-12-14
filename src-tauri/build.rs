@@ -37,6 +37,7 @@ fn main() {
             "record_review_outcome",
             "close_review",
             "create_review",
+            "set_review_group",
             "read_review_plan",
             "clear_review_plan",
             "record_review_reviewers",
