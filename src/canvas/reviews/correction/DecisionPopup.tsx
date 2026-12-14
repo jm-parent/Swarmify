@@ -1,34 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import { trapTab } from "../../modals/trapTab";
 import { answerDecision, listenCorrectionAlerts, listenCorrectionUpdated, readCorrection } from "./correctionApi";
 import type { Alerte, AlerteOption, CorrectionRecord } from "./types";
 
 export const DECISION_REOPEN_EVENT = "swarmify:decision-reopen";
-
-// Même mécanisme de focus que ConfirmDialog (non exporté par ce module).
-const FOCUSABLE =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function trapTab(e: KeyboardEvent, card: HTMLElement) {
-  const focusables = card.querySelectorAll<HTMLElement>(FOCUSABLE);
-  if (focusables.length === 0) {
-    e.preventDefault();
-    card.focus();
-    return;
-  }
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-  const active = document.activeElement;
-  const outside = active === card || !card.contains(active);
-  if (e.shiftKey && (active === first || outside)) {
-    e.preventDefault();
-    last.focus();
-  } else if (!e.shiftKey && (active === last || outside)) {
-    e.preventDefault();
-    first.focus();
-  }
-}
 
 function alerteDecisionOuverte(record: CorrectionRecord): Alerte | undefined {
   return record.alertes?.find((alerte) => alerte.kind === "decision" && !alerte.reponse);

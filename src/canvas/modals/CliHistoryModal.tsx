@@ -36,6 +36,7 @@ export function CliHistoryModal({ workspaceId, personId, title, onClose }: CliHi
       busy = true;
       try {
         const path = await agentLogPath(workspaceId, personId);
+        // ponytail: le journal entier est relu chaque seconde tant que la modale est ouverte. Plafond : coût proportionnel à la taille du journal. Mise à niveau : commande Rust qui renvoie taille et date, et ne lit que la fin du fichier.
         const text = await invoke<string>("read_agent_log", { path });
         if (!stopped) setHistory({ status: "ready", text: stripAnsi(text) });
       } catch (err) {
