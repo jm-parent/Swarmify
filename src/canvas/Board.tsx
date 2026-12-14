@@ -251,6 +251,19 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const [highlightType, setHighlightType] = useState<string | null>(null);
   const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
   const [pieuvreOuverte, setPieuvreOuverte] = useState(false);
+  // Une revue qui démarre ouvre la pieuvre. Les revues déjà en cours au premier passage ne la rouvrent pas.
+  const revuesVues = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const enCours = nodes.flatMap((n) => (n.type === "pr-report" && n.data.review?.state === "running" ? [n.data.review.reviewId] : []));
+    const vues = revuesVues.current;
+    if (!vues) {
+      revuesVues.current = new Set(enCours);
+      return;
+    }
+    const nouvelle = enCours.some((id) => !vues.has(id));
+    enCours.forEach((id) => vues.add(id));
+    if (nouvelle) setPieuvreOuverte(true);
+  }, [nodes]);
   // Sans orchestrateur, la pieuvre se referme : elle ne doit pas reapparaitre seule au retour d'un orchestrateur.
   useEffect(() => {
     if (!hasOrchestrateur) setPieuvreOuverte(false);

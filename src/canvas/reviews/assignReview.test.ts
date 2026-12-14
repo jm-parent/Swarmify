@@ -31,6 +31,30 @@ function reviewTeam(store: BoardStore): string {
   return store.getState().createGroup({ name: "Équipe Review", role: "reviewers", teamType: "review", position: { x: 0, y: 0 } });
 }
 
+// Orchestrateur hors équipe, tel que le crée assignPrToReviewTeam, rattaché à une revue de la PR.
+function addOrchestrator(store: BoardStore, reviewId: string): string {
+  const id = store.getState().addCard("agent", { x: 2000, y: 0 });
+  store.getState().updateCard(id, {
+    terminal: { shell: "powershell", preset: ORCHESTRATOR_PRESET, cwd: "", sessionId: "s-orchestrateur" },
+    orchestrator: { reviewId, reviewFolder: "C:\\x", assignedAt: 0 },
+  });
+  return id;
+}
+
+function addPrReport(store: BoardStore, groupId: string, reviewId: string, state: string, reportPrRef = prRef) {
+  store.setState({
+    nodes: [
+      ...store.getState().nodes,
+      {
+        id: `report-${reviewId}`,
+        type: "pr-report",
+        position: { x: 0, y: 0 },
+        data: { review: { reviewId, groupId, prRef: reportPrRef, state } },
+      } as unknown as BoardNode,
+    ],
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   invokeMock.mockResolvedValue(undefined);
@@ -59,6 +83,7 @@ describe("assignPrToReviewTeam", () => {
     const orchestrator = nodesAtDispatch.find((n) => n.id === orchestratorId);
     expect(orchestrator?.type).toBe("agent");
     expect(orchestrator?.data.terminal?.preset).toBe(ORCHESTRATOR_PRESET);
+    expect(orchestrator?.parentId).toBeUndefined();
     const report = nodesAtDispatch.find((n) => n.type === "pr-report" && n.data.review?.reviewId === reviewId);
     expect(report?.data.review).toMatchObject({ groupId, state: "running", report: { kind: "missing" } });
     expect(dispatchMock).toHaveBeenCalledWith(reviewId, orchestratorId);
@@ -96,26 +121,27 @@ describe("assignPrToReviewTeam", () => {
     expect(store.getState().nodes.some((n) => n.type === "pr-report")).toBe(false);
   });
 
-  it("reuses a fresh copilot agent of the team as orchestrator, without creating a second one", async () => {
+  it("ne reprend pas un agent copilot libre de l'équipe : l'orchestrateur est une carte hors groupe", async () => {
     const store = createBoardStore("ws-test", "C:\\projet", []);
     const groupId = reviewTeam(store);
-    const agentId = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET])[0];
+    const freeId = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET])[0];
 
     await assignPrToReviewTeam(store, groupId, prRef);
 
     const reviewId = createReviewArgs().reviewId;
-    expect(dispatchMock).toHaveBeenCalledWith(reviewId, agentId);
-    expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(1);
-    const agent = store.getState().nodes.find((n) => n.id === agentId);
-    expect(agent?.data.orchestrator).toMatchObject({ reviewId, reviewFolder: `C:\\data\\reviews\\${reviewId}` });
-    expect(agent?.data.pendingLaunch).toBe(true);
+    const [, orchestratorId] = dispatchMock.mock.calls[0];
+    expect(orchestratorId).not.toBe(freeId);
+    const orchestrator = store.getState().nodes.find((n) => n.id === orchestratorId);
+    expect(orchestrator?.parentId).toBeUndefined();
+    expect(orchestrator?.data.orchestrator?.reviewId).toBe(reviewId);
+    expect(store.getState().nodes.find((n) => n.id === freeId)?.data.orchestrator).toBeUndefined();
   });
 
-  it("reuses the orchestrator still in mission from a finished review, without creating a second one", async () => {
+  it("reprend l'orchestrateur de la PR encore en mission après une revue terminée, sans en créer un second", async () => {
     const store = createBoardStore("ws-test", "C:\\projet", []);
     const groupId = reviewTeam(store);
-    const orchestratorId = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET])[0];
-    store.getState().updateCard(orchestratorId, { orchestrator: { reviewId: "rev-old", reviewFolder: "C:\\x", assignedAt: 0 } });
+    addPrReport(store, groupId, "rev-old", "done");
+    const orchestratorId = addOrchestrator(store, "rev-old");
 
     await assignPrToReviewTeam(store, groupId, prRef);
 
@@ -126,22 +152,24 @@ describe("assignPrToReviewTeam", () => {
     expect(store.getState().nodes.find((n) => n.id === orchestratorId)?.data.orchestrator?.reviewId).toBe(reviewId);
   });
 
-  it("refuses the assignment when the orchestrator of the team is already in a running review", async () => {
+  it("ignore l'orchestrateur d'une AUTRE PR et en crée un nouveau pour celle-ci", async () => {
     const store = createBoardStore("ws-test", "C:\\projet", []);
     const groupId = reviewTeam(store);
-    const orchestratorId = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET])[0];
-    store.getState().updateCard(orchestratorId, { orchestrator: { reviewId: "rev-busy", reviewFolder: "C:\\x", assignedAt: 0 } });
-    store.setState({
-      nodes: [
-        ...store.getState().nodes,
-        {
-          id: "report-busy",
-          type: "pr-report",
-          position: { x: 0, y: 0 },
-          data: { review: { reviewId: "rev-busy", groupId, state: "running" } },
-        } as unknown as BoardNode,
-      ],
-    });
+    addPrReport(store, groupId, "rev-other", "done", { owner: "acme", repo: "app", number: 8 });
+    const otherId = addOrchestrator(store, "rev-other");
+
+    await assignPrToReviewTeam(store, groupId, prRef);
+
+    const [, orchestratorId] = dispatchMock.mock.calls[0];
+    expect(orchestratorId).not.toBe(otherId);
+    expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(2);
+  });
+
+  it("refuse l'affectation quand l'orchestrateur de la PR est déjà dans une revue en cours", async () => {
+    const store = createBoardStore("ws-test", "C:\\projet", []);
+    const groupId = reviewTeam(store);
+    addPrReport(store, groupId, "rev-busy", "running");
+    addOrchestrator(store, "rev-busy");
 
     await assignPrToReviewTeam(store, groupId, prRef);
 
@@ -150,35 +178,9 @@ describe("assignPrToReviewTeam", () => {
     expect(useImportNotice.getState().messages[0]).toContain("déjà en revue");
   });
 
-  it("does not take a copilot agent that is currently running, and adds a new orchestrator instead", async () => {
-    const store = createBoardStore("ws-test", "C:\\projet", []);
-    const groupId = reviewTeam(store);
-    const busyId = store.getState().addAgentsToGroup(groupId, [ORCHESTRATOR_PRESET])[0];
-    store.setState({ signals: { [busyId]: { state: "running", at: Date.now() } } as never });
-
-    await assignPrToReviewTeam(store, groupId, prRef);
-
-    const [, orchestratorId] = dispatchMock.mock.calls[0];
-    expect(orchestratorId).not.toBe(busyId);
-    expect(store.getState().nodes.filter((n) => n.type === "agent")).toHaveLength(2);
-    const orchestrator = store.getState().nodes.find((n) => n.id === orchestratorId);
-    expect(orchestrator?.data.orchestrator?.reviewId).toBeDefined();
-  });
-
   describe("PR déjà terminée", () => {
-    function addReviewReport(store: BoardStore, groupId: string, reviewId: string, reportPrRef = prRef) {
-      store.setState({
-        nodes: [
-          ...store.getState().nodes,
-          {
-            id: `report-${reviewId}`,
-            type: "pr-report",
-            position: { x: 0, y: 0 },
-            data: { review: { reviewId, groupId, prRef: reportPrRef, state: "done" } },
-          } as unknown as BoardNode,
-        ],
-      });
-    }
+    const addReviewReport = (store: BoardStore, groupId: string, reviewId: string, reportPrRef = prRef) =>
+      addPrReport(store, groupId, reviewId, "done", reportPrRef);
 
     it("refuse une nouvelle revue quand une revue de la même PR a un verdict-final.json", async () => {
       const store = createBoardStore("ws-test", "C:\\projet", []);
