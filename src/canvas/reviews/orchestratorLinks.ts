@@ -3,11 +3,10 @@ import type { CSSProperties } from "react";
 import type { BoardNode } from "../types";
 import { deriveEquipePR, reviewIdOrchestrateur } from "./reviewDispatch";
 
-// Même style que les liens de la pieuvre : le flux ne circule que vers une équipe qui a une recrue en mission.
 const LIEN_MISSION_STYLE: CSSProperties = { stroke: "var(--accent)", strokeWidth: 2 };
 
-// Liens du tableau : un lien par groupe qui porte une recrue d'une PR, depuis l'orchestrateur de cette PR.
-// Les recrues sans groupe n'ont pas de lien ici : elles restent visibles dans la pieuvre.
+// Un lien par groupe qui porte une recrue d'une PR, depuis l'orchestrateur de cette PR.
+// Les recrues sans groupe n'ont pas de lien.
 export function liensOrchestrateurs(nodes: BoardNode[]): Edge[] {
   const groupes = new Map(nodes.filter((n) => n.type === "group").map((n) => [n.id, n]));
   const agents = nodes.filter((n) => n.type === "agent");

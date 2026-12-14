@@ -277,7 +277,7 @@ export interface EquipePR<T extends EquipeCarte = EquipeCarte> {
   recrues: T[];
 }
 
-// Revue dont une carte est l'orchestrateur, ou undefined : prédicat commun à deriveEquipePR et à la vue pieuvre.
+// Revue dont une carte est l'orchestrateur, ou undefined : prédicat commun à deriveEquipePR et aux liens du tableau.
 export function reviewIdOrchestrateur(data: CardData): string | undefined {
   return data.orchestrator?.reviewId;
 }

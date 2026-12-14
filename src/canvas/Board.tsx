@@ -20,7 +20,6 @@ import {
   LayoutDashboard,
   LayoutGrid,
   LayoutList,
-  Network,
   StickyNote,
   Users,
 } from "lucide-react";
@@ -67,8 +66,6 @@ import { DashboardPanel } from "./dashboard/DashboardPanel";
 import { useDashboardStore } from "./dashboard/dashboardStore";
 import { useCardSignals } from "./supervision/useCardSignals";
 import { useCorrectionRecords } from "./supervision/useCorrectionRecords";
-import { PieuvreLayer } from "./PieuvreLayer";
-import { reviewIdsOrchestrateurs } from "./PieuvreView";
 import { liensOrchestrateurs } from "./reviews/orchestratorLinks";
 
 function IssuesCard(props: NodeProps<BoardNode>) {
@@ -227,10 +224,9 @@ export function Board({ onOpenHistory }: { onOpenHistory?: () => void }) {
 function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const store = useBoardApi();
   useCardSignals();
-  // Hook unique par canevas : la bannière et la pieuvre partagent ces enregistrements.
+  // Hook unique par canevas : la bannière de supervision partage ces enregistrements.
   const correctionRecords = useCorrectionRecords();
   const nodes = useBoardStore((s) => s.nodes);
-  const hasOrchestrateur = reviewIdsOrchestrateurs(nodes).length > 0;
   // Les cartes rapport restent dans le store (dispatch) mais ne sont pas rendues.
   const visibleNodes = useMemo(() => hideRetiredReportNodes(nodes), [nodes]);
   const liens = useMemo(() => liensOrchestrateurs(visibleNodes), [visibleNodes]);
@@ -252,24 +248,6 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const [menu, setMenu] = useState<{ x: number; y: number; flow: XYPosition } | null>(null);
   const [highlightType, setHighlightType] = useState<string | null>(null);
   const [composerAt, setComposerAt] = useState<XYPosition | null>(null);
-  const [pieuvreOuverte, setPieuvreOuverte] = useState(false);
-  // Une revue qui démarre ouvre la pieuvre. Les revues déjà en cours au premier passage ne la rouvrent pas.
-  const revuesVues = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    const enCours = nodes.flatMap((n) => (n.type === "pr-report" && n.data.review?.state === "running" ? [n.data.review.reviewId] : []));
-    const vues = revuesVues.current;
-    if (!vues) {
-      revuesVues.current = new Set(enCours);
-      return;
-    }
-    const nouvelle = enCours.some((id) => !vues.has(id));
-    enCours.forEach((id) => vues.add(id));
-    if (nouvelle) setPieuvreOuverte(true);
-  }, [nodes]);
-  // Sans orchestrateur, la pieuvre se referme : elle ne doit pas reapparaitre seule au retour d'un orchestrateur.
-  useEffect(() => {
-    if (!hasOrchestrateur) setPieuvreOuverte(false);
-  }, [hasOrchestrateur]);
   // Nombre d'agents des cadres sélectionnés, quand la touche Suppr doit demander leur sort.
   const [deletePrompt, setDeletePrompt] = useState<number | null>(null);
   const deleteSelection = useCallback(
@@ -391,27 +369,14 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
         icon: LayoutDashboard,
         onSelect: () => useDashboardStore.getState().setOpen(true),
       },
-      // Sans onSelect, RadialMenu désactive le bouton : pas de pieuvre sans orchestrateur sur le canevas.
-      hasOrchestrateur
-        ? { id: "pieuvre", label: "Pieuvre", icon: Network, onSelect: () => setPieuvreOuverte(true) }
-        : { id: "pieuvre", label: "Pieuvre (aucun orchestrateur)", icon: Network, onSelect: undefined },
     ],
-    [hasOrchestrateur, onOpenHistory],
+    [onOpenHistory],
   );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       // Space sur le bouton Supprimer / Remplacer d'une carte manquante l'active au lieu de déclencher le pan.
       if (e.code === "Space" && e.target instanceof HTMLButtonElement && e.target.closest(".image-missing")) return;
-      // Pieuvre ouverte en plein écran : le clavier ne touche pas au canevas situé dessous ; Échap ferme l'overlay,
-      // même si le focus est dans son sélecteur de PR (d'où le passage avant la garde isEditable).
-      if (pieuvreOuverte && isActiveBoard(store)) {
-        if (e.key === "Escape") {
-          setPieuvreOuverte(false);
-          e.preventDefault();
-        }
-        return;
-      }
       if (isEditable(e.target) || !isActiveBoard(store)) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
@@ -447,7 +412,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [deleteSelection, pasteFromClipboard, pieuvreOuverte, store]);
+  }, [deleteSelection, pasteFromClipboard, store]);
 
   return (
     <ReactFlow
@@ -497,9 +462,6 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
       <ProviderRail />
       <SupervisionBanner correctionRecords={correctionRecords} />
       {isActive && <DashboardPanel workspaceId={workspaceId} groupTitles={groupTitles} />}
-      {isActive && pieuvreOuverte && hasOrchestrateur && (
-        <PieuvreLayer cartes={nodes} records={correctionRecords.records} onClose={() => setPieuvreOuverte(false)} />
-      )}
       <ImportNotice />
       {menu && (
         <RadialMenu

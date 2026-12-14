@@ -1,5 +1,5 @@
 import type { XYPosition } from "@xyflow/react";
-import type { BoardNode, CardData, GroupRole, GroupTeamType } from "../types";
+import type { BoardNode, GroupRole, GroupTeamType } from "../types";
 import { removeReportCards } from "../reports/reportOps";
 
 export const GROUP_ROLES = [
@@ -355,34 +355,4 @@ export function dropPreview(
   };
 }
 
-export const PIEUVRE_ROLES = ["reviewer", "architecte", "dev", "testeur", "autre"] as const;
-export type PieuvreRole = (typeof PIEUVRE_ROLES)[number];
-
-export interface PieuvreMember {
-  id: string;
-  data: CardData;
-}
-
-export interface PieuvreGroupe {
-  role: PieuvreRole;
-  membres: PieuvreMember[];
-}
-
-// La correction prime ; un reviewer ajouté par add_reviewer n'a ni role ni correction, il est donc reviewer par défaut.
-// L'orchestrateur d'une équipe de correction n'est pas celui de la PR : il est rangé dans "autre".
-function roleDeGroupe(data: CardData): string | undefined {
-  if (data.correction) return data.correction.role === "orchestrateur" ? "autre" : data.correction.role;
-  if (data.role) return data.role;
-  return data.reviewer ? "reviewer" : undefined;
-}
-
-// Ne reçoit que les recrues : l'orchestrateur est placé au centre par l'appelant, donc un orchestrateur seul donne [].
-export function groupesPieuvre(recrues: PieuvreMember[]): PieuvreGroupe[] {
-  const groupes: PieuvreGroupe[] = [];
-  for (const role of PIEUVRE_ROLES) {
-    const membres = recrues.filter((m) => roleDeGroupe(m.data) === role);
-    if (membres.length > 0) groupes.push({ role, membres });
-  }
-  return groupes;
-}
 
