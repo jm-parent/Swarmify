@@ -1,7 +1,7 @@
 import type { Edge } from "@xyflow/react";
 import type { CSSProperties } from "react";
 import type { BoardNode } from "../types";
-import { deriveEquipePR, reviewIdOrchestrateur } from "./reviewDispatch";
+import { deriveEquipePR, reviewIdOrchestrateur } from "./equipePR";
 
 const LIEN_MISSION_STYLE: CSSProperties = { stroke: "var(--accent)", strokeWidth: 2 };
 
