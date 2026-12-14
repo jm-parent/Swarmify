@@ -22,7 +22,7 @@ function isCopilotAgent(n: BoardNode): boolean {
   return n.data.terminal?.preset === ORCHESTRATOR_PRESET && n.data.terminal.shell === "powershell" && !n.data.reviewId;
 }
 
-function samePr(a: PrRef | undefined, b: PrRef): boolean {
+export function samePr(a: PrRef | undefined, b: PrRef): boolean {
   return a?.owner === b.owner && a.repo === b.repo && a.number === b.number;
 }
 
@@ -54,7 +54,7 @@ function reviewRunning(nodes: BoardNode[], reviewId: string): boolean {
 }
 
 // L'orchestrateur est propre à la PR, pas à l'équipe : il est retrouvé par les revues de cette PR, et reçoit la nouvelle revue.
-function pickOrchestrator(nodes: BoardNode[], prReviewIds: string[]): BoardNode | undefined {
+export function pickOrchestrator(nodes: BoardNode[], prReviewIds: string[]): BoardNode | undefined {
   return nodes.find((n) => isCopilotAgent(n) && !!n.data.orchestrator && prReviewIds.includes(n.data.orchestrator.reviewId));
 }
 

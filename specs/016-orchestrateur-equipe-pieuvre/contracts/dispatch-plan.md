@@ -8,7 +8,7 @@ Contrat entre le frontend (`src/canvas/reviews/correction/types.ts`) et le backe
 DispatchRole = "orchestrateur" | "dev" | "architecte" | "reviewer" | "testeur" | "autre"
 ```
 
-Un plan qui ne contient que `orchestrateur`, `dev` et `architecte` reste valide (compatibilité).
+Un plan qui ne contient que `orchestrateur`, `dev` et `architecte` reste valide (compatibilité). L'entrée `orchestrateur` désigne le cerveau de la PR, déjà présent sur le tableau : le frontend ne crée pas de carte pour elle, il lui transmet le brief du plan (pas de rôle `orchestrateur` dans `add_correction_agent`).
 
 ## Entrée d'agent (`DispatchAgent`)
 

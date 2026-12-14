@@ -78,6 +78,35 @@ function agentCards(ctx: ChatContext) {
   return ctx.store.getState().nodes.filter((node) => node.type === "agent");
 }
 
+// Cerveau d'une PR : carte copilot hors groupe, rattachée à sa revue source. Le nœud de revue porte le prRef qui relie la revue à la PR.
+function cerveau(options: { reviewId?: string; personId?: string; assignment?: "libre" | "en mission"; prNumber?: number } = {}): BoardNode[] {
+  const { reviewId = "rev-1", personId = "lea", assignment = "libre", prNumber = 7 } = options;
+  return [
+    {
+      id: `rapport-${reviewId}`,
+      type: "pr-report",
+      position: { x: 0, y: 0 },
+      data: { review: { reviewId, groupId: null, prRef: { owner: "acme", repo: "app", number: prNumber }, state: "done" } },
+    } as unknown as BoardNode,
+    {
+      id: `cerveau-${personId}`,
+      type: "agent",
+      position: { x: 0, y: 0 },
+      data: {
+        title: personId,
+        displayName: personId,
+        personId,
+        status: "idle",
+        collapsed: false,
+        assignment,
+        startCommand: "ancienne mission",
+        orchestrator: { reviewId, reviewFolder: `C:\\projet\\reviews\\${reviewId}`, assignedAt: 1 },
+        terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: `session-${personId}` },
+      },
+    } as unknown as BoardNode,
+  ];
+}
+
 // Seules les tâches et leur agent comptent pour le dispatch dev ; le reste du record n'est pas lu ici.
 function devRecord(): CorrectionRecord {
   const task = (n: number) => ({ id: `tache-c${n}`, constatIds: [`c${n}`], agent: `dev-${n}`, state: "en attente" as const });
@@ -315,21 +344,50 @@ describe("dispatch de correction", () => {
     expect(reports()[0][1]).toMatchObject({ outcome: "refused" });
   });
 
-  it("crée une carte par agent d'un plan valide puis réorganise", async () => {
-    const ctx = context();
+  it("lance le cerveau de la PR, crée la carte de l'architecte puis réorganise", async () => {
+    const ctx = context(cerveau());
     setChatContext("ws-correction", ctx);
 
     handler({ payload: plan(ORCH, ARCHI) });
 
     await vi.waitFor(() => expect(reports()).toHaveLength(1));
     const cards = agentCards(ctx);
-    expect(cards.map((node) => node.data.personId)).toEqual(["orchestrateur", "architecte"]);
-    expect(cards.map((node) => [node.data.title, node.data.displayName])).toEqual(cards.map((node) => [node.data.displayName, expect.stringMatching(/\S/)]));
+    expect(cards.map((node) => node.data.personId)).toEqual(["lea", "architecte"]);
     expect(cards.map((node) => node.data.assignment)).toEqual(["en mission", "en mission"]);
     expect(ctx.reorganize).toHaveBeenCalledOnce();
     expect(reports()).toEqual([
       ["report_correction_dispatch", { workspaceId: "ws-correction", reviewId: "rev-1", outcome: "started" }],
     ]);
+  });
+
+  it("attend que le cerveau de la PR soit libéré (revue en cours) puis le prend", async () => {
+    const ctx = context(cerveau({ assignment: "en mission" }));
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: plan(ORCH, ARCHI) });
+
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("images_dir", expect.anything()));
+    expect(reports()).toEqual([]);
+    expect(agentCards(ctx)).toHaveLength(1);
+
+    ctx.store.getState().updateCard("cerveau-lea", { assignment: "libre" });
+
+    await vi.waitFor(() => expect(reports()).toHaveLength(1));
+    expect(ctx.store.getState().nodes.find((n) => n.id === "cerveau-lea")?.data).toMatchObject({ assignment: "en mission", pendingLaunch: true });
+  });
+
+  it("relance le cerveau libre sur le brief de correction, avec une affectation neuve", async () => {
+    const ctx = context(cerveau());
+    setChatContext("ws-correction", ctx);
+
+    handler({ payload: plan(ORCH, ARCHI) });
+
+    await vi.waitFor(() => expect(reports()).toHaveLength(1));
+    const data = ctx.store.getState().nodes.find((n) => n.id === "cerveau-lea")?.data;
+    expect(data).toMatchObject({ assignment: "en mission", pendingLaunch: true, orchestrator: { reviewId: "rev-1" } });
+    expect(data?.startCommand).toContain(ORCH.brief);
+    expect(data?.orchestrator?.assignedAt).toBeGreaterThan(1);
+    expect(data?.correction).toBeUndefined();
   });
 
   it("diffère le plan tant que le board du workspace n'est pas ouvert, sans rien signaler", () => {
@@ -341,17 +399,16 @@ describe("dispatch de correction", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("dispatche deux reviews différées d'un même workspace sans que l'une écrase l'autre", async () => {
-    const ctx = context();
+  it("dispatche deux reviews différées de deux PR sans que l'une écrase l'autre", async () => {
+    const ctx = context([...cerveau(), ...cerveau({ reviewId: "rev-2", personId: "marc", prNumber: 8 })]);
 
     handler({ payload: reviewPlan("ws-correction", "rev-1", ORCH) });
-    handler({ payload: reviewPlan("ws-correction", "rev-2", ARCHI) });
+    handler({ payload: reviewPlan("ws-correction", "rev-2", ORCH) });
     setChatContext("ws-correction", ctx);
 
     await vi.waitFor(() => expect(reports()).toHaveLength(2));
     const cards = agentCards(ctx);
-    expect(cards.map((node) => node.data.personId)).toEqual(["orchestrateur", "architecte"]);
-    expect(cards.map((node) => [node.data.title, node.data.displayName])).toEqual(cards.map((node) => [node.data.displayName, expect.stringMatching(/\S/)]));
+    expect(cards.map((node) => node.data.personId)).toEqual(["lea", "marc"]);
     expect(cards.map((node) => node.data.assignment)).toEqual(["en mission", "en mission"]);
     expect(reports().map(([, input]) => (input as { reviewId: string }).reviewId)).toEqual(["rev-1", "rev-2"]);
   });
@@ -386,7 +443,7 @@ describe("plan dev de l'orchestrateur", () => {
 
   it("dispatche le plan dev dès que plan-dev.json est prêt", async () => {
     mockInvoke({ dev_plan_ready: true });
-    const ctx = context();
+    const ctx = context(cerveau());
     setChatContext("ws-correction", ctx);
 
     handler({ payload: plan(ORCH, ARCHI) });
@@ -396,9 +453,9 @@ describe("plan dev de l'orchestrateur", () => {
     expect(invoke).toHaveBeenCalledWith("dispatch_dev_plan", input);
   });
 
-  it("libère l'orchestrateur et l'architecte du cycle une fois le plan dev dispatché", async () => {
+  it("libère le cerveau et l'architecte du cycle une fois le plan dev dispatché", async () => {
     mockInvoke({ dev_plan_ready: true });
-    const ctx = context();
+    const ctx = context(cerveau());
     setChatContext("ws-correction", ctx);
 
     handler({ payload: plan(ORCH, ARCHI) });
@@ -411,16 +468,16 @@ describe("plan dev de l'orchestrateur", () => {
 
   it("garde les devs de la PR en mission quand le cycle de l'orchestrateur se termine", async () => {
     mockInvoke({ dev_plan_ready: true, read_correction: devRecord() });
-    const ctx = context();
+    const ctx = context(cerveau());
     setChatContext("ws-correction", ctx);
 
     handler({ payload: { ...plan(DEV(1), DEV(2)), kind: "dev", worktree: "C:\\projet\\correction", headRefName: "feat/x" } });
-    await vi.waitFor(() => expect(agentCards(ctx)).toHaveLength(2));
+    await vi.waitFor(() => expect(agentCards(ctx)).toHaveLength(3));
     handler({ payload: plan(ORCH, ARCHI) });
     await vi.waitFor(() => expect(reports()).toHaveLength(1));
     await vi.advanceTimersByTimeAsync(2000);
 
-    // Le cycle a bien été libéré : seuls l'orchestrateur et l'architecte le sont, les devs restent dans l'équipe de la PR.
+    // Le cycle a bien été libéré : seuls le cerveau et l'architecte le sont, les devs restent dans l'équipe de la PR.
     expect(agentCards(ctx).filter((node) => node.data.correction?.role !== "dev").map((node) => node.data.assignment)).toEqual(["libre", "libre"]);
     const devs = agentCards(ctx).filter((node) => node.data.correction?.role === "dev");
     expect(devs.map((node) => [node.data.correction?.reviewId, node.data.assignment])).toEqual([
@@ -431,12 +488,12 @@ describe("plan dev de l'orchestrateur", () => {
 
   it("délègue à Rust quand l'orchestrateur termine sans plan dev, pour qu'il rapporte la vraie cause", async () => {
     mockInvoke({ dev_plan_ready: false });
-    const ctx = context();
+    const ctx = context(cerveau());
     setChatContext("ws-correction", ctx);
 
     handler({ payload: plan(ORCH, ARCHI) });
     await vi.waitFor(() => expect(reports()).toHaveLength(1));
-    ctx.store.getState().removeCard(agentCards(ctx)[0].id);
+    ctx.store.getState().removeCard("cerveau-lea");
     await vi.advanceTimersByTimeAsync(2000);
 
     expect(invoke).toHaveBeenCalledWith("dispatch_dev_plan", input);
@@ -448,7 +505,7 @@ describe("rollback d'un lot de correction : cartes réutilisées", () => {
   const groupNode = (id: string, title: string) => ({ id, type: "group", position: { x: 0, y: 0 }, data: { title, role: "general" } }) as unknown as BoardNode;
 
   // Carte libre d'une correction précédente, dans l'équipe de la review.
-  function freeCard(id: string, personId: string, role: "orchestrateur" | "dev", extra: Record<string, unknown> = {}): BoardNode {
+  function freeCard(id: string, personId: string, role: "dev", extra: Record<string, unknown> = {}): BoardNode {
     return {
       id,
       type: "agent",
@@ -471,20 +528,20 @@ describe("rollback d'un lot de correction : cartes réutilisées", () => {
 
   const appendedLines = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === "append_agent_log").map(([, a]) => (a as { text: string }).text);
 
-  it("un lot de revue qui échoue remet l'orchestrateur réaffecté libre, sans lancement en attente", async () => {
-    const ctx = context([groupNode("g1", "Équipe Dev"), freeCard("a1", "orchestrateur", "orchestrateur")]);
+  it("un lot de revue qui échoue remet le cerveau pris libre, sans relance en attente", async () => {
+    const ctx = context(cerveau());
     setChatContext("ws-correction", ctx);
-    // L'orchestrateur est réaffecté sans création ; l'architecte demande une nouvelle carte, qui échoue.
+    // Le cerveau est pris sans création ; l'architecte demande une nouvelle carte, qui échoue : le cerveau n'est pas relancé.
     ctx.store.setState({ addCard: () => { throw new Error("board plein"); } });
 
     handler({ payload: plan(ORCH, ARCHI) });
 
     await vi.waitFor(() => expect(reports()).toHaveLength(1));
     expect(reports()[0][1]).toMatchObject({ outcome: "refused" });
-    const orch = ctx.store.getState().nodes.find((n) => n.id === "a1");
-    expect(orch?.data).toMatchObject({ assignment: "libre", startCommand: "ancienne mission", correction: { reviewId: "rev-1", role: "orchestrateur" } });
-    expect(orch?.data.pendingLaunch).toBeUndefined();
-    await vi.waitFor(() => expect(appendedLines()).toContainEqual(expect.stringContaining("→ libre (échec du lot)")));
+    const cerveauData = ctx.store.getState().nodes.find((n) => n.id === "cerveau-lea")?.data;
+    expect(cerveauData).toMatchObject({ assignment: "libre", startCommand: "ancienne mission", orchestrator: { reviewId: "rev-1" } });
+    expect(cerveauData?.pendingLaunch).toBeUndefined();
+    await vi.waitFor(() => expect(appendedLines()).toContainEqual(expect.stringContaining("→ libre (correction refusée)")));
   });
 
   it("un lot de dev qui échoue remet le dev réaffecté libre, avec son worktree d'avant", async () => {

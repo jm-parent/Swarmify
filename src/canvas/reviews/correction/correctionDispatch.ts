@@ -5,8 +5,10 @@ import { getChatContext, onChatContextSet } from "../../../chat/chatRegistry";
 import { planLot, runLot, type LotAction, type PlannedAction } from "../../../chat/executor";
 import type { ActionResult } from "../../../chat/registry";
 import type { BoardStore } from "../../boardStore";
-import { freeCard, restoreFreeCards, snapshotFreeCards } from "../../agentLog";
+import { freeCard, restoreFreeCards, snapshotFreeCards, takeCard } from "../../agentLog";
 import { makePersonId } from "../../agentNames";
+import { pickOrchestrator, samePr } from "../assignReview";
+import type { BoardNode } from "../../types";
 import { readCorrection } from "./correctionApi";
 import { reviewFolder } from "../reviewDispatch";
 import { devTasks, observeTurn, turnTimedOut, watchDevCard, watchRecruitCard } from "./devCards";
@@ -64,31 +66,80 @@ async function dispatch(plan: DispatchPlan, ctx: ChatContext) {
     await dispatchDev(plan, ctx);
     return;
   }
+  const brief = plan.agents.find((agent) => agent.role === "orchestrateur")?.brief;
+  if (!brief) {
+    refuse(plan, "Plan de correction refusé : brief du cerveau absent.");
+    return;
+  }
+  if (/["\p{Cc}]/u.test(brief)) {
+    refuse(plan, "Plan de correction refusé : brief du cerveau non sûr.");
+    return;
+  }
   const { folder } = await reviewFolder(plan.workspaceId, plan.reviewId);
-  await inDevGroup(plan, ctx, (groupId) => {
-    const lot: LotAction[] = plan.agents.map((agent) => ({
-      name: "add_correction_agent",
-      args: { name: agent.name, role: agent.role, brief: agent.brief, groupId, reviewId: plan.reviewId, reviewFolder: folder },
-    }));
-    const planned = planLot(lot, ctx, { allowInternal: true });
-    if (planned.kind !== "ready") {
-      refuse(plan, `Plan de correction refusé : ${planned.kind === "rejected" ? planned.message : "confirmation requise."}`);
-      return;
-    }
-    const run = runCards(ctx, planned.plan);
-    if (!run.ok) {
-      refuse(plan, `Plan de correction refusé : ${run.message}`);
-      return;
-    }
-    ctx.reorganize();
+  // Le cerveau de la PR fait aussi la correction : il attend d'être libéré (revue en cours) plutôt que de refuser.
+  const cerveau = await prendreCerveau(ctx.store, plan.reviewId);
+  if (!cerveau) {
+    refuse(plan, "Plan de correction refusé : aucun cerveau de la PR sur le tableau.");
+    return;
+  }
+  let started = false;
+  try {
+    // Seul l'architecte a une carte propre : il rejoint l'équipe Dev. Le cerveau n'entre dans aucun groupe.
+    const architectIndexes = plan.agents.flatMap((agent, i) => (agent.role === "orchestrateur" ? [] : [i]));
+    const architectIds =
+      architectIndexes.length === 0
+        ? []
+        : await inDevGroup(plan, ctx, (groupId) =>
+            launchLot(plan, ctx, { groupId, folder, indexes: architectIndexes, tasksByAgent: plan.agents.map(() => []), origine: plan }),
+          );
+    if (!architectIds) return;
+    const since = relancerCerveau(ctx.store, cerveau, brief);
+    started = true;
     report(plan, "started");
-    const leadCardId = run.results[plan.agents.findIndex((agent) => agent.role === "orchestrateur")]?.cardId;
-    // L'orchestrateur et l'architecte du cycle sont libérés quand le plan dev de ce cycle est traité.
-    const cycleCardIds = plan.agents.flatMap((agent, i) =>
-      agent.role === "orchestrateur" || agent.role === "architecte" ? [run.results[i]?.cardId] : [],
-    );
-    if (leadCardId) watchDevPlan(ctx.store, plan.workspaceId, plan.reviewId, leadCardId, cycleCardIds.filter((id): id is string => Boolean(id)));
+    // Le cerveau et les architectes du cycle sont libérés quand le plan dev de ce cycle est traité.
+    const cycleCardIds = [cerveau.id, ...architectIds.filter((id): id is string => Boolean(id))];
+    watchDevPlan(ctx.store, plan.workspaceId, plan.reviewId, cerveau.id, cycleCardIds, since);
+  } finally {
+    if (!started) freeCard(ctx.store, cerveau.id, "correction refusée");
+  }
+}
+
+// Cerveau de la PR : retrouvé par les revues de la même PR que celle du plan, quelle que soit la revue qui l'a reçu en dernier.
+function cerveauDeLaPr(nodes: BoardNode[], reviewId: string): BoardNode | undefined {
+  const source = nodes.find((n) => n.type === "pr-report" && n.data.review?.reviewId === reviewId);
+  const prRef = source?.type === "pr-report" ? source.data.review?.prRef : undefined;
+  if (!prRef) return undefined;
+  const prReviewIds = nodes.flatMap((n) => (n.type === "pr-report" && n.data.review && samePr(n.data.review.prRef, prRef) ? [n.data.review.reviewId] : []));
+  return pickOrchestrator(nodes, prReviewIds);
+}
+
+// Prend le cerveau dès qu'il est libre. Un cerveau en mission (revue, autre cycle) est attendu. Undefined si la PR n'a pas de cerveau.
+function prendreCerveau(store: BoardStore, reviewId: string): Promise<BoardNode | undefined> {
+  return new Promise((resolve) => {
+    let off: () => void = () => {};
+    const attempt = () => {
+      const cerveau = cerveauDeLaPr(store.getState().nodes, reviewId);
+      if (cerveau && cerveau.data.assignment === "en mission") return;
+      off();
+      if (cerveau) takeCard(store, cerveau.id, "correction");
+      resolve(cerveau);
+    };
+    off = store.subscribe(attempt);
+    attempt();
   });
+}
+
+// Relance le cerveau sur le brief de correction dans sa session de PR. Seul `assignedAt` change : `reviewId` et `reviewFolder` restent, pour que le contrôle retrouve le cerveau.
+function relancerCerveau(store: BoardStore, cerveau: BoardNode, brief: string): number {
+  const since = Date.now();
+  const orchestrator = cerveau.data.orchestrator;
+  if (!orchestrator) return since;
+  store.getState().updateCard(cerveau.id, {
+    orchestrator: { ...orchestrator, assignedAt: since },
+    startCommand: `Tu es le cerveau de la PR, en mission de correction. Lis le brief puis applique-le : "${brief}".`,
+    pendingLaunch: true,
+  });
+  return since;
 }
 
 const DEV_PLAN_POLL_MS = 2000;
@@ -96,19 +147,20 @@ const DEV_PLAN_POLL_MS = 2000;
 const planWatchers = new Map<string, symbol>();
 
 // Après le lancement de l'orchestrateur : dispatch dev dès que `plan-dev.json` est prêt ; sinon alerte si son tour finit sans plan.
-function watchDevPlan(store: BoardStore, workspaceId: string, reviewId: string, leadCardId: string, cycleCardIds: string[]) {
+// `since` : début du tour attendu. Un cerveau relancé garde sa session : seuls les signaux après `since` comptent.
+function watchDevPlan(store: BoardStore, workspaceId: string, reviewId: string, leadCardId: string, cycleCardIds: string[], since: number) {
   const key = `${workspaceId}/${reviewId}`;
   const token = Symbol(key);
   planWatchers.set(key, token);
   const isCurrent = () => planWatchers.get(key) === token;
   const endCycle = () => cycleCardIds.forEach((cardId) => freeCard(store, cardId, "fin du cycle de correction"));
-  const startedAt = Date.now();
+  const startedAt = since;
   let runningAt: number | undefined;
   const check = async () => {
     if (!isCurrent()) return;
     const state = store.getState();
     const node = state.nodes.find((n) => n.id === leadCardId);
-    const turn = observeTurn(node?.data.spawnedAt, runningAt, state.signals[leadCardId]);
+    const turn = observeTurn(since, runningAt, state.signals[leadCardId]);
     runningAt = turn.runningAt;
     const ended = !node || node.data.status === "error" || turn.ended;
     const ready = await invoke<boolean>("dev_plan_ready", { workspaceId, reviewId }).catch(() => false);
@@ -133,13 +185,13 @@ function watchDevPlan(store: BoardStore, workspaceId: string, reviewId: string, 
 
 // Groupe « Équipe Dev » de la review : celui déjà ouvert, sinon un nouveau. Un groupe créé pour un lot refusé est retiré.
 const DEV_TEAM_NAME = "Équipe Dev";
-async function inDevGroup(plan: DispatchPlan, ctx: ChatContext, body: (groupId: string) => void | Promise<void>) {
+async function inDevGroup<T>(plan: DispatchPlan, ctx: ChatContext, body: (groupId: string) => T | Promise<T>): Promise<T | undefined> {
   const nodes = ctx.store.getState().nodes;
   const member = nodes.find((n) => n.data.correction?.reviewId === plan.reviewId && n.parentId);
   const open = member && nodes.find((n) => n.id === member.parentId && n.type === "group");
   const groupId = open ? open.id : ctx.store.getState().createGroup({ name: DEV_TEAM_NAME, role: "general", teamType: "standard" });
   try {
-    await body(groupId);
+    return await body(groupId);
   } finally {
     const empty = !ctx.store.getState().nodes.some((n) => n.parentId === groupId);
     if (!open && empty) ctx.store.getState().removeCard(groupId);
@@ -236,7 +288,8 @@ function lotActions(plan: DispatchPlan, lot: { groupId: string; folder: string; 
         groupId: lot.groupId,
         reviewId: plan.reviewId,
         reviewFolder: lot.folder,
-        workdir: plan.worktree,
+        // Un plan review n'a pas de worktree (absent côté Rust) : seuls les agents d'un plan dev ont un cwd.
+        ...(plan.worktree ? { workdir: plan.worktree } : {}),
         ...(agent.role === "dev" ? { tasks: lot.tasksByAgent[i].join(","), headRef: plan.headRefName, taskAgent: lot.origine.agents[i].name } : {}),
       },
     };

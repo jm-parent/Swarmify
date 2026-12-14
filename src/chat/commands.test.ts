@@ -455,16 +455,6 @@ describe("commande add_correction_agent, personId et displayName", () => {
     expect(invoke).not.toHaveBeenCalledWith("delete_agent_log", expect.anything());
   });
 
-  it("remplace une carte héritée sans personId dont le titre dérive le personId", () => {
-    const base = agentNode("a1", "orchestrateur");
-    const legacy = { ...base, parentId: "g1", data: { ...base.data, correction: { reviewId: "r1", role: "orchestrateur" } } } as unknown as BoardNode;
-    const { store, ctx } = contextFor([groupNode("g1", "Équipe Dev"), legacy]);
-    const orchArgs = { ...archiArgs, name: "orchestrateur", role: "orchestrateur", brief: "C:/rev/briefs/orch.md" };
-    expect(add().resolve!(orchArgs, ctx)).toEqual({ ok: true });
-    const { cardId } = add().run(orchArgs, ctx);
-    expect(store.getState().nodes.filter((n) => n.type === "agent").map((n) => n.id)).toEqual([cardId]);
-  });
-
   it("rejette un personId déjà pris dans la même review, par une carte d'un autre groupe, sans rien modifier", () => {
     const base = agentNode("a2", "Léa");
     const other = { ...base, parentId: "g2", data: { ...base.data, displayName: "Léa", personId: "archi", correction: { reviewId: "r1", role: "dev" } } } as unknown as BoardNode;
@@ -581,10 +571,7 @@ describe("commande add_correction_agent, réutilisation de l'orchestrateur et de
     } as unknown as BoardNode;
   }
 
-  it.each([
-    ["orchestrateur", "orch"],
-    ["architecte", "archi"],
-  ])("réaffecte un %s libre : même carte, même session, nouvelle mission", (role, personId) => {
+  it.each([["architecte", "archi"]])("réaffecte un %s libre : même carte, même session, nouvelle mission", (role, personId) => {
     const { store, ctx } = contextFor([groupNode("g1", "Équipe"), leadCard("a1", personId, role, "libre")]);
     const { cardId } = add().run(args(role), ctx);
     const agents = store.getState().nodes.filter((n) => n.type === "agent");
@@ -597,13 +584,6 @@ describe("commande add_correction_agent, réutilisation de l'orchestrateur et de
     expect(agents[0].data.startCommand).not.toBe("ancienne mission");
   });
 
-  it("ne réaffecte pas un orchestrateur en mission : son ancienne carte est retirée et une nouvelle est créée", () => {
-    const { store, ctx } = contextFor([groupNode("g1", "Équipe"), leadCard("a1", "orch", "orchestrateur", "en mission")]);
-    const { cardId } = add().run(args("orchestrateur"), ctx);
-    const agents = store.getState().nodes.filter((n) => n.type === "agent");
-    expect(cardId).not.toBe("a1");
-    expect(agents.map((n) => n.id)).toEqual([cardId]);
-  });
 });
 
 function reviewerArgs(overrides: Record<string, string> = {}): Record<string, string> {
@@ -872,13 +852,6 @@ describe("journal des mises en mission", () => {
     const add = getCommand<Record<string, string>, ChatContext>("add_reviewer")!;
     add.run(reviewerArgs({ reviewer: "sec", reviewId: "r1" }), ctx);
     await vi.waitFor(() => expect(appendedLines()).toContainEqual(expect.stringContaining("→ en mission (réaffecté, review r1)")));
-  });
-
-  it("une création d'orchestrateur écrit « en mission (créé, correction orchestrateur) »", async () => {
-    const { ctx } = contextFor([groupNode("g1", "Équipe")]);
-    const add = getCommand<Record<string, string>, ChatContext>("add_correction_agent")!;
-    add.run({ name: "orch", role: "orchestrateur", brief: "C:/rev/briefs/orchestrateur.md", groupId: "g1", reviewId: "r2", reviewFolder: "C:/projet/reviews/r2" }, ctx);
-    await vi.waitFor(() => expect(appendedLines()).toContainEqual(expect.stringContaining("→ en mission (créé, correction orchestrateur)")));
   });
 
   it("un dev sans worktree est refusé à l'exécution, sans toucher au board", () => {

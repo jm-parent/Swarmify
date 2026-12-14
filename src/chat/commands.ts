@@ -506,7 +506,7 @@ interface AddCorrectionAgentArgs {
   taskAgent?: string;
 }
 
-const CORRECTION_ROLES = ["orchestrateur", "dev", "architecte", "testeur", "autre"] as const;
+const CORRECTION_ROLES = ["dev", "architecte", "testeur", "autre"] as const;
 type CorrectionRole = (typeof CORRECTION_ROLES)[number];
 
 const ABSOLUTE_PATH = /^([A-Za-z]:)?[\\/]/;

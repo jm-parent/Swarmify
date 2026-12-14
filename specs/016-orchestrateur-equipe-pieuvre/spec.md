@@ -115,9 +115,9 @@ L'orchestrateur peut recruter un testeur qui exécute la suite de tests du dép�
 
 ---
 
-### User Story 6 - Voir l'équipe en pieuvre dans le canvas (Priority: P2)
+### User Story 6 - Voir les équipes reliées à l'orchestrateur sur le tableau (Priority: P2)
 
-Dans le canvas, l'orchestrateur de la PR est au centre. Autour de lui, des groupes de reviewers, devs, testeurs et autres sont reliés à lui par des liens visibles. Chaque personne affiche son statut. Quand un message circule entre l'orchestrateur et une recrue, le lien s'anime.
+Sur le tableau principal, l'orchestrateur de la PR est relié à chacune de ses équipes (reviewers, devs, testeurs, autres) par un lien visible. Chaque recrue affiche son statut. Il n'y a pas de vue dédiée en pieuvre.
 
 **Why this priority**: La vue rend le modèle compréhensible d'un coup d'œil, mais elle dépend d'un modèle d'équipe déjà en place (US1 à US4).
 
@@ -127,8 +127,8 @@ Dans le canvas, l'orchestrateur de la PR est au centre. Autour de lui, des group
 
 1. **Given** une PR avec une équipe, **When** l'utilisateur ouvre la vue, **Then** l'orchestrateur est au centre et chaque personne est reliée à lui, regroupée par rôle.
 2. **Given** une personne change de statut (libre, en mission, en attente, bloquée), **When** la vue se met à jour, **Then** son nœud reflète le statut courant.
-3. **Given** un message circule entre l'orchestrateur et une recrue, **When** la vue est affichée, **Then** le lien correspondant s'anime pendant l'échange.
-4. **Given** la PR n'a pas encore d'équipe, **When** l'utilisateur ouvre la vue, **Then** seul l'orchestrateur est affiché, sans groupe vide superflu.
+3. **Given** un reviewer est recruté pour la première fois sur une PR, **When** le tableau se met à jour, **Then** le groupe de reviewers est créé et relié à l'orchestrateur.
+4. **Given** la PR n'a pas encore d'équipe, **When** l'utilisateur ouvre la revue, **Then** seul l'orchestrateur est affiché, sans groupe vide.
 
 ---
 
@@ -166,7 +166,7 @@ Une fois sa tâche de correction terminée, un dev reste dans l'équipe de la PR
 - **FR-001**: Le système MUST affecter à chaque PR un seul orchestrateur, nommé par un prénom, qui conduit tous les cycles de cette PR jusqu'à son `verdict-final.json`.
 - **FR-002**: Le système MUST conserver le même prénom d'orchestrateur pour toutes les revues, contrôles et cycles de correction d'une même PR.
 - **FR-003**: Le système MUST n'afficher qu'une seule carte par PR dans le tableau de bord, quel que soit le nombre de cycles.
-- **FR-004**: L'orchestrateur MUST pouvoir recruter librement des personnes pour les rôles reviewer, dev, testeur et autre.
+- **FR-004**: L'orchestrateur de la PR MUST pouvoir recruter librement des personnes pour les rôles reviewer, dev, testeur et autre. Il assure aussi la correction : il n'existe pas d'orchestrateur de correction distinct.
 - **FR-005**: Chaque personne recrutée MUST recevoir un prénom unique au sein de l'équipe de la PR.
 - **FR-006**: Avant de recruter, l'orchestrateur MUST réutiliser une personne libre de l'équipe ayant le rôle demandé.
 - **FR-007**: Une personne recrutée pour l'analyse initiale MUST rester rattachée à l'équipe de la PR après la fin de son analyse.
@@ -175,11 +175,11 @@ Une fois sa tâche de correction terminée, un dev reste dans l'équipe de la PR
 - **FR-010**: Un dev MUST redevenir libre dès qu'il a remis sa correction à l'orchestrateur, rester dans l'équipe de la PR avec son prénom, et MUST pouvoir être réaffecté dans le même cycle ou dans un cycle suivant.
 - **FR-011**: Un testeur MUST exécuter la suite de tests du dépôt, ou la commande donnée par l'orchestrateur, et rapporter le résultat à l'orchestrateur.
 - **FR-012**: Un testeur MUST rapporter une impossibilité de tester lorsque la commande est introuvable ou ne se lance pas, sans présenter ce cas comme un succès.
-- **FR-013**: La vue en pieuvre MUST afficher l'orchestrateur au centre et chaque personne de l'équipe reliée à lui, regroupée par rôle (reviewer, dev, testeur, autre).
-- **FR-014**: La vue en pieuvre MUST afficher le statut courant de chaque personne et MUST mettre à jour ce statut sans rechargement manuel.
-- **FR-015**: La vue en pieuvre MUST animer le lien entre l'orchestrateur et une personne pendant qu'un message circule entre eux.
-- **FR-016**: La vue en pieuvre MUST ne pas afficher de groupe vide lorsqu'aucune personne n'a le rôle correspondant.
-- **FR-017**: Le système MUST garder l'équipe d'une PR associée à cette PR, de sorte qu'une même PR ne fasse pas apparaître deux équipes distinctes.
+- **FR-013**: Le tableau principal MUST relier l'orchestrateur de la PR à chaque équipe ayant au moins une recrue, sans vue dédiée en pieuvre.
+- **FR-014**: Chaque recrue MUST afficher son statut courant sur sa carte et MUST mettre ce statut à jour sans rechargement manuel.
+- **FR-015**: Retiré avec la vue pieuvre : pas d'animation de lien exigée.
+- **FR-016**: Un groupe de reviewers MUST être créé au premier recrutement d'un reviewer, jamais à l'ouverture de la revue. Un groupe vide MUST ne pas apparaître.
+- **FR-017**: Le système MUST garder l'équipe d'une PR associée à cette PR, de sorte qu'une même PR ne fasse pas apparaître deux équipes distinctes. Cette équipe est créée au premier recrutement.
 - **FR-018**: Le modèle MUST suivre : orchestrateur sur Sonnet 5.5 par défaut, recrues sur Haiku 5.5. Les règles Advisor de `docs/superpowers/advisor-rules.md` ne concernent que le développement de Swarmify, pas les agents lancés par l'application. Le modèle par défaut de l'orchestrateur MUST pouvoir être changé dans les paramètres de Swarmify (Haiku 5.5, Sonnet 5.5 ou Opus 5.5).
 - **FR-019**: Une recrue dont le blocage est signalé MUST rester visible dans la vue, avec son état de blocage. Un blocage au motif identique à un blocage déjà acquitté MUST réapparaître et devoir être acquitté à nouveau.
 - **FR-020**: Un échec de la suite de tests rapporté par un testeur MUST bloquer le verdict de la PR, même si les reviewers ont validé. L'orchestrateur MUST reprendre la main et pouvoir recruter un dev pour corriger.
