@@ -24,7 +24,7 @@ Approche technique : réutiliser ce qui existe. Les reviewers libres sont déjà
 
 **Project Type**: desktop-app (frontend React + backend Rust Tauri).
 
-**Performance Goals**: la vue pieuvre se met à jour sans rechargement (FR-014). SC-004 : repérage en moins de 10 s. Pas de cible de débit : une équipe compte quelques personnes.
+**Performance Goals**: le tableau principal se met à jour sans rechargement (FR-014). SC-004 : repérage en moins de 10 s. Pas de cible de débit : une équipe compte quelques personnes.
 
 **Constraints**: les chemins utilisent le `personId` ASCII (`is_valid_id` refuse le non-ASCII, `src/canvas/agentNames.ts`). Toute nouvelle commande Tauri doit être synchronisée dans `src-tauri/build.rs`, `src-tauri/capabilities/default.json` et `generate_handler!` (`src-tauri/src/lib.rs` l.41), sinon « not allowed ». Les règles Advisor de `docs/superpowers/advisor-rules.md` ne concernent que le développement de Swarmify, pas les agents lancés par l'application.
 
@@ -43,7 +43,7 @@ Calibrage : feature multi-composants (types, dispatch, Rust, vue canvas), donc c
 | 3. Exécution confiée à Superpowers | Prévue à l'étape tasks/implement, sans `/speckit-implement`. | PASS (différé) |
 | 4. Le plan est tasks.md | Ce plan est une conception ; l'ordre d'exécution viendra de `tasks.md`. | PASS |
 | 5. La spec suit le code | La spec décrit le comportement ; les chemins de code ne figurent que dans le plan. | PASS |
-| Passe front (impeccable) | La vue pieuvre modifie l'interface sous `src/` : passe `impeccable` après exécution, avant revue de code. | GATE à exécuter |
+| Passe front (impeccable) | Les liens et statuts du tableau modifient l'interface sous `src/` : passe `impeccable` après exécution, avant revue de code. | GATE à exécuter |
 
 Aucune violation. Re-contrôle après Phase 1 : identique (les contrats et le modèle de données ne touchent aucune règle de la constitution).
 
@@ -75,7 +75,7 @@ src/canvas/
 ├── statusFile.ts                    # lecture de status/<personId>.md (statut en direct de la vue)
 ├── groups/groupOps.ts               # groupes par rôle autour de l'orchestrateur (GROUP_ROLES l.5)
 ├── cards/AgentCard.tsx              # nœud de personne : statut, blocage
-├── Board.tsx                        # montage de la vue pieuvre (edges animés via @xyflow/react)
+├── Board.tsx                        # liens orchestrateur-équipes (edges @xyflow/react, orchestratorLinks.ts)
 ├── reviews/
 │   ├── reviewDispatch.ts            # orchestrateur : prise l.725 ; libération en fin de revue l.238–242 (à changer) ; freeReviewers l.223
 │   ├── controlReview.ts             # contrôle : réutilise l'orchestrateur existant
@@ -96,7 +96,7 @@ src-tauri/build.rs                   # liste des commandes (à synchroniser)
 src-tauri/capabilities/default.json  # allow-* (à synchroniser)
 ```
 
-**Structure Decision**: aucun nouveau module de stockage ni nouvelle couche. Les changements restent dans les modules existants listés ci-dessus. Un seul composant nouveau : la vue pieuvre, dans le canvas, à côté de `Board.tsx`. Le fichier exact sera fixé en tâches, après la passe impeccable.
+**Structure Decision**: aucun nouveau module de stockage ni nouvelle couche. Les changements restent dans les modules existants listés ci-dessus. Aucune vue dédiée : les liens sont des edges du tableau principal, calculés par `src/canvas/reviews/orchestratorLinks.ts`.
 
 ## Complexity Tracking
 

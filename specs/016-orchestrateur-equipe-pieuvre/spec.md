@@ -6,13 +6,13 @@
 
 **Status**: Draft
 
-**Input**: User description: "Un orchestrateur unique par PR qui recrute reviewers, devs et testeurs, réaffecte le contrôle aux reviewers déjà recrutés après le travail des devs, et une vue en pieuvre autour de l'orchestrateur dans le canvas."
+**Input**: User description: "Un orchestrateur unique par PR qui recrute reviewers, devs et testeurs, réaffecte le contrôle aux reviewers déjà recrutés après le travail des devs, et des liens visibles entre l'orchestrateur et ses équipes sur le tableau principal."
 
 ## Contexte
 
 Aujourd'hui, l'orchestrateur est pris par une revue et libéré à son verdict final. Une revue de contrôle réutilise la carte de l'orchestrateur de la revue source, mais chaque revue reste une entité distincte, et les personnes recrutées (reviewers, devs) ne forment pas une équipe rattachée à la PR.
 
-La demande : une PR est confiée à un seul orchestrateur, qui garde son prénom pendant tout le cycle de vie de la PR. Il est le point central de l'équipe. Il recrute des reviewers pour l'analyse initiale, recrute des devs et leur donne des tâches à partir de cette analyse, puis réaffecte le contrôle aux reviewers déjà recrutés une fois les devs revenus. Visuellement, l'équipe se lit comme une pieuvre : l'orchestrateur au centre, et autour de lui des groupes (reviewers, devs, testeurs, autres) reliés par des liens visibles.
+La demande : une PR est confiée à un seul orchestrateur, qui garde son prénom pendant tout le cycle de vie de la PR. Il est le point central de l'équipe. Il recrute des reviewers pour l'analyse initiale, recrute des devs et leur donne des tâches à partir de cette analyse, puis réaffecte le contrôle aux reviewers déjà recrutés une fois les devs revenus. Sur le tableau principal, l'équipe se lit autour de l'orchestrateur : des groupes (reviewers, devs, testeurs, autres) reliés à lui par des liens visibles.
 
 ## Clarifications
 
@@ -21,7 +21,7 @@ La demande : une PR est confiée à un seul orchestrateur, qui garde son prénom
 - Q : Périmètre de l'orchestrateur ? → R : Un orchestrateur par PR (et non par revue), gardé pendant tout le cycle.
 - Q : Qui décide du recrutement ? → R : L'orchestrateur décide librement de recruter, dans les limites des rôles reconnus.
 - Q : Rôles reconnus ? → R : reviewer, dev, testeur, autre.
-- Q : Où vit la vue en pieuvre ? → R : Dans le canvas, avec le statut de chaque personne et l'animation des liens quand un message circule.
+- Q : Où vit la vue en pieuvre ? → R (révisée) : vue retirée. Les liens et le statut de chaque personne sont sur le tableau principal, sans animation exigée.
 - Q : Quels modèles ? → R : Orchestrateur sur Sonnet, recrues sur Haiku. Les règles Advisor ne concernent que le développement de Swarmify, pas les agents lancés par l'application.
 - Q : Que fait le testeur ? → R : Il exécute la suite de tests du dépôt, ou une commande donnée par l'orchestrateur, et rapporte les échecs.
 - Q : Que deviennent les devs après une correction ? → R : Ils restent recrutables et gardent leur prénom pour le cycle suivant.
@@ -199,7 +199,7 @@ Une fois sa tâche de correction terminée, un dev reste dans l'équipe de la PR
 - **SC-001**: Pour 100 % des PR suivies, les revues, contrôles et cycles de correction sont conduits par le même orchestrateur, sous le même prénom, du début à la décision.
 - **SC-002**: Dans un cycle analyse → correction → contrôle, le contrôle est repris par des reviewers déjà recrutés dans au moins 95 % des cas où au moins un d'entre eux est disponible.
 - **SC-003**: Pour une PR, le tableau de bord affiche exactement une carte, quel que soit le nombre de cycles.
-- **SC-004**: Un utilisateur identifie, en moins de 10 secondes depuis la vue en pieuvre, qui est sur la PR, quel rôle il tient et s'il est en train d'agir.
+- **SC-004**: Un utilisateur identifie, en moins de 10 secondes depuis le tableau principal, qui est sur la PR, quel rôle il tient et s'il est en train d'agir.
 - **SC-005**: Un échec de la suite de tests est toujours rapporté dans le cycle en cours, jamais présenté comme un succès.
 - **SC-006**: Un dev corrigé dans un cycle est réaffecté avec son prénom d'origine dans un cycle suivant, sans nouveau recrutement, dans 100 % des cas où il est libre.
 

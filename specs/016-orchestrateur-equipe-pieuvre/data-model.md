@@ -63,6 +63,6 @@ Swarmify ne libère l'orchestrateur que si ce fichier existe **et** que le derni
 | `cleAlerte` | `<reviewId>:<kind>:<id>` pour une décision. Pour un blocage : ajouter un identifiant d'occurrence (horodatage ou compteur). |
 | `alertesAcquittees` | Liste des clés acquittées. Une clé avec une nouvelle occurrence n'est pas acquittée (clarification `reapparait_toujours`, FR-019). |
 
-## Vue pieuvre (dérivée, sans état)
+## Liens du tableau (dérivés, sans état)
 
-Calculée à partir de l'équipe de la PR : orchestrateur au centre, un groupe par rôle présent (pas de groupe vide, FR-016), liens animés pour les échanges en cours, statut lu sur la carte.
+Calculés à partir de l'équipe de la PR : un lien de l'orchestrateur vers chaque groupe ayant au moins une recrue (`liensOrchestrateurs`). Pas de groupe vide (FR-016). Statut lu sur la carte.

@@ -1,4 +1,4 @@
-# Démarrage rapide : valider l'orchestrateur unique et la pieuvre
+# Démarrage rapide : valider l'orchestrateur unique et les liens du tableau
 
 Scénarios de validation de bout en bout. Ils servent à vérifier la feature, pas à l'implémenter.
 
@@ -33,11 +33,11 @@ Scénarios de validation de bout en bout. Ils servent à vérifier la feature, p
 2. Cas 1 : tests qui échouent. Vérifier que le verdict est bloqué, que l'orchestrateur reprend la main et peut recruter un dev.
 3. Cas 2 : commande impossible à lancer. Vérifier qu'elle est signalée comme `non_execute`, jamais comme réussie.
 
-## Scénario 5 — Vue pieuvre (US5, FR-013 à FR-016, SC-002/004)
+## Scénario 5 — Liens sur le tableau principal (US6, FR-013, FR-014, FR-016, SC-004)
 
-1. Ouvrir le canvas pendant un cycle.
-2. Vérifier : orchestrateur au centre, un groupe par rôle présent, aucun groupe vide.
-3. Vérifier que les liens s'animent pendant un échange et que le statut de chaque recrue est lisible en moins de 10 s.
+1. Lancer une revue de PR : l'orchestrateur est seul sur le tableau, sans groupe reviewer vide.
+2. Recruter un premier reviewer : le groupe est créé et relié à l'orchestrateur par un lien visible.
+3. Vérifier que le statut de chaque recrue est lisible sur le tableau en moins de 10 s.
 4. Vérifier avec `impeccable` avant la revue de code (constitution, passe front).
 
 ## Scénario 6 — Blocage réapparaissant (FR-019)

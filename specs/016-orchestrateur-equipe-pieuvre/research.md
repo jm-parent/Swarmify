@@ -36,13 +36,13 @@ Toutes les questions techniques de la spec sont tranchées. Le choix du modèle 
 
 **Alternatives rejetées** : faire tester par le dev lui-même. Cela mélange l'auteur et le vérifieur, et l'orchestrateur ne pourrait pas le recruter séparément.
 
-## R5 — Rendu de la pieuvre
+## R5 — Rendu des liens orchestrateur-équipes
 
-**Décision** : vue en `@xyflow/react` (déjà présent, `src/canvas/cards/AgentCard.tsx` l.3), orchestrateur au centre, un groupe par rôle (`GROUP_ROLES`, `src/canvas/groups/groupOps.ts` l.5), liens animés lorsqu'un échange est en cours, aucun groupe vide affiché (FR-016).
+**Décision** : liens `@xyflow/react` (edges) sur le tableau principal, de l'orchestrateur vers chaque groupe ayant une recrue (`src/canvas/reviews/orchestratorLinks.ts`). Aucun groupe vide affiché (FR-016).
 
-**Raison** : la spec demande un rendu visuel proche de Symvibe. Réutiliser xyflow évite une nouvelle dépendance. Les groupes existent déjà.
+**Raison** : réutiliser xyflow évite une nouvelle dépendance, et les groupes existent déjà.
 
-**Alternatives rejetées** : SVG maison. Plus de code à maintenir pour les mêmes effets, et pas de gain.
+**Alternatives rejetées** : vue dédiée en pieuvre, retirée à la demande de l'utilisateur. Les liens sur le tableau suffisent.
 
 ## R6 — Clé d'acquittement d'un blocage
 

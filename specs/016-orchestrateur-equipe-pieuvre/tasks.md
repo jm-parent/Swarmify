@@ -114,21 +114,21 @@
 
 ---
 
-## Phase 8 : User Story 6 - Vue pieuvre (P2)
+## Phase 8 : User Story 6 - Liens du tableau principal (P2)
 
-**Objectif** : afficher l'équipe autour de l'orchestrateur, avec statut en direct et liens animés.
+**Objectif** : relier l'orchestrateur de la PR à chacune de ses équipes sur le tableau principal, avec statut en direct. Pas de vue pieuvre (retirée).
 
 **Test indépendant** : `quickstart.md`, scénario 5.
 
-- [ ] T030 [P] [US6] Écrire la fonction pure de regroupement dans `src/canvas/groups/groupOps.ts` (`GROUP_ROLES`, l.5) : orchestrateur au centre, un groupe par rôle présent, aucun groupe vide (FR-016). Utilise la dérivation de T008
-- [ ] T031 [P] [US6] Compléter le fichier existant `src/canvas/groups/groupOps.test.ts` avec des cas ciblés sur T030 : pas de groupe vide, un orchestrateur seul ne produit aucun groupe
-- [ ] T032 [US6] Créer le composant `src/canvas/PieuvreView.tsx` avec `@xyflow/react` (déjà utilisé par `src/canvas/cards/AgentCard.tsx`, l.3) : orchestrateur au centre, groupes autour, mise à jour sans rechargement (FR-013, FR-014)
-- [ ] T033 [US6] Animer les liens entre l'orchestrateur et le groupe actif pendant un échange, dans `src/canvas/PieuvreView.tsx` (FR-015)
+- [x] T030 [P] [US6] Fonction pure `liensOrchestrateurs` dans `src/canvas/reviews/orchestratorLinks.ts` : un lien par couple (orchestrateur, groupe ayant au moins une recrue), jamais vers un groupe vide (FR-013, FR-016). Commit `7cb45df`
+- [x] T031 [P] [US6] Tests dans `src/canvas/reviews/orchestratorLinks.test.ts` : pas de lien vers un groupe vide, pas de lien sans orchestrateur
+- [x] T032 [US6] Poignées de lien (`linkHandles`) sur `CardFrame.tsx`, `AgentCard.tsx` et `GroupCard.tsx`, et liens calculés dans `Board.tsx` (`liens`) (FR-013)
+- T033 **Retirée** : liens animés pendant un échange (FR-015 retiré avec la vue pieuvre)
 - [ ] T034 [US6] Afficher le statut en direct de chaque recrue, lu depuis `status/<personId>.md` via `src/canvas/statusFile.ts`, sur son nœud (FR-014, SC-004 : repérage en moins de 10 s). Quatre statuts : `libre`, `en mission`, `en attente`, `bloquée`. `bloquée` est dérivé d'un `blocage.json` non acquitté (FR-019)
-- [ ] T035 [US6] Monter `PieuvreView` dans `src/canvas/Board.tsx` et la rendre accessible depuis le canvas
-- [ ] T036 [US6] Passe `impeccable` sur toute l'interface modifiée par cette feature, et non seulement la vue pieuvre : T009 (`SettingsScreen.tsx`), T029 (`AgentCard.tsx`), T032 à T035, et T037 si `devCards.ts` change l'affichage. À faire après l'exécution et avant la revue de code (constitution, « Passe front »). Porte bloquante
+- T035 **Retirée** : pas de `PieuvreView` ni de montage associé (vue supprimée)
+- [ ] T036 [US6] Passe `impeccable` sur toute l'interface modifiée par cette feature, et non seulement les liens du tableau : T009 (`SettingsScreen.tsx`), T029 (`AgentCard.tsx`), T032 et T034, et T037 si `devCards.ts` change l'affichage. À faire après l'exécution et avant la revue de code (constitution, « Passe front »). Porte bloquante
 
-**Checkpoint** : la pieuvre montre l'équipe en direct.
+**Checkpoint** : le tableau principal relie l'orchestrateur à ses équipes, avec le statut de chaque recrue.
 
 ---
 
@@ -221,7 +221,7 @@ Tâche : T005 Accepter les rôles dans src-tauri/src/review_correction.rs
 
 1. MVP ci-dessus
 2. US5 (testeurs) : valider le scénario 4
-3. US6 (pieuvre) : passe impeccable, puis scénario 5
+3. US6 (liens du tableau) : passe impeccable, puis scénario 5
 4. US7 (réutilisation des devs) : scénario 3 complet
 5. Polish : scénario 6 (blocage réapparaissant) et validation finale
 
