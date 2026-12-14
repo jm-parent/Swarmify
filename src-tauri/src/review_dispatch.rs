@@ -265,9 +265,9 @@ fn write_pr_context(review_dir: &Path, repo_full: &str, number: u64) -> Result<S
 
     fs::create_dir_all(review_dir)
         .map_err(|err| format!("Dossier de la review inaccessible : {err}"))?;
-    fs::write(review_dir.join("pr.md"), markdown)
+    write_atomic(&review_dir.join("pr.md"), &markdown)
         .map_err(|err| format!("Écriture de pr.md impossible : {err}"))?;
-    fs::write(review_dir.join("pr.diff"), diff)
+    write_atomic(&review_dir.join("pr.diff"), &diff)
         .map_err(|err| format!("Écriture de pr.diff impossible : {err}"))?;
     Ok(title)
 }

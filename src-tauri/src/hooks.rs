@@ -224,6 +224,14 @@ const CODEX_EVENTS: &[&str] = &[
     "PostToolUse",
 ];
 
+// `exe_path` finit entre guillemets dans la commande du hook, que bash et PowerShell interprètent : on refuse ces caractères avant toute écriture.
+fn check_exe_path(exe_path: &str) -> Result<(), String> {
+    if exe_path.contains(['"', '$', '`']) {
+        return Err(format!("chemin d'exécutable refusé pour les hooks (\", $ et ` interdits) : {exe_path}"));
+    }
+    Ok(())
+}
+
 /// Installs the Claude Code hook set into `path` (`~/.claude/settings.json`).
 pub fn install_hooks_file(path: &Path, exe_path: &str) -> Result<(), String> {
     install_into(path, exe_path, CLAUDE_EVENTS)
@@ -237,6 +245,7 @@ pub fn install_codex_hooks_file(path: &Path, exe_path: &str) -> Result<(), Strin
 /// Installs the Copilot CLI hook set into `path` (`~/.copilot/hooks/swarmify.json`).
 /// Copilot's format is a flat list per event, with `bash` and `powershell` command fields.
 pub fn install_copilot_hooks_file(path: &Path, exe_path: &str) -> Result<(), String> {
+    check_exe_path(exe_path)?;
     update_settings(path, |root| {
         strip_copilot_marked(root);
         root.entry("version").or_insert_with(|| json!(1));
@@ -497,6 +506,7 @@ fn run_for_cli(
 }
 
 fn install_into(path: &Path, exe_path: &str, events: &[&str]) -> Result<(), String> {
+    check_exe_path(exe_path)?;
     update_settings(path, |root| {
         strip_marked(root);
         let hooks = root
@@ -1122,6 +1132,17 @@ mod tests {
         assert_eq!(report.codex, Outcome::Skipped);
         assert!(report.messages.is_empty());
         assert!(status_in(home).enabled);
+    }
+
+    #[test]
+    fn install_refuse_un_chemin_avec_caracteres_speciaux() {
+        let tmp = TempDir::new("cli-bad-exe");
+        let home = &tmp.0;
+        fs::create_dir_all(home.join(".claude")).unwrap();
+
+        let report = install_in(home, "C:\\apps$x\\swarmify.exe");
+        assert_eq!(report.claude, Outcome::Error);
+        assert!(!status_in(home).enabled);
     }
 
     #[test]

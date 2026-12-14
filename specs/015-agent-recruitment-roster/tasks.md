@@ -19,7 +19,7 @@
 
 **Objectif** : préparer les fichiers vides nécessaires aux phases suivantes.
 
-- [ ] T001 Créer `src-tauri/src/agent_log.rs` (module vide, avec `pub fn append_capped` et `pub fn read_log` en signature) et le déclarer par `mod agent_log;` dans `src-tauri/src/lib.rs` (à côté de `mod pty;`, l.6)
+- [x] T001 Créer `src-tauri/src/agent_log.rs` (module vide, avec `pub fn append_capped` et `pub fn read_log` en signature) et le déclarer par `mod agent_log;` dans `src-tauri/src/lib.rs` (à côté de `mod pty;`, l.6)
 
 ---
 

@@ -133,7 +133,7 @@ Chaque personne du canvas affiche son affectation, son statut terminal et la der
 - **FR-001**: Le système MUST donner à chaque personne recrutée un prénom du pool, distinct de ceux déjà présents dans le registre de l'espace de travail.
 - **FR-002**: Le système MUST présenter la création d'un agent comme un recrutement : une personne avec un prénom, un rôle et une CLI. Une carte est seulement sa présence sur le canvas.
 - **FR-003**: Le système MUST tenir un registre des personnes par espace de travail, persistant entre les revues, avec pour chaque personne son rôle, sa CLI, son statut (« libre » ou « en mission ») et la carte liée.
-- **FR-004**: Le système MUST nommer par prénom toutes les personnes recrutées : orchestrateur, relecteurs, devs, architecte et orchestrateur de correction.
+- **FR-004**: Le système MUST nommer par prénom toutes les personnes recrutées : orchestrateur, relecteurs, devs, architecte et orchestrateur de correction. (remplacée par 016 FR-004 sur ce point)
 - **FR-005**: Le système MUST afficher un logo de rôle uniquement sur les cartes de l'orchestrateur et de l'architecte.
 - **FR-006**: Le système MUST réaffecter une personne libre du rôle requis avant de recruter une nouvelle personne, à chaque nouveau cycle (contrôle, correction, relance).
 - **FR-007**: Le système MUST permettre de réaffecter un relecteur libre à un contrôle même s'il a déjà relu la PR.

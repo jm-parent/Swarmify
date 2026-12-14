@@ -47,7 +47,7 @@
 - [ ] T009 [US1] Ajouter le réglage « modèle de l'orchestrateur » (Haiku 5.5, Sonnet 5.5, Opus 5.5 ; défaut `claude-sonnet-5.5`) dans `src/settings/SettingsScreen.tsx`, en suivant le réglage d'archive : wrapper `invoke` comme dans `src/settings/archiveDirConfig.ts`, et enregistrement comme `saveArchiveDir` dans `SettingsScreen.tsx` (l.76), avec son test (research.md, R7)
 - [ ] T010 [US1] Passer ce modèle à la commande de lancement de l'orchestrateur dans `src/canvas/terminal/launch.ts` (l.62–64). `DEFAULT_AGENT_MODEL` (l.18, Haiku 5.5) reste le modèle des recrues
 - [ ] T011 [US1] Ne pas modifier `ORCHESTRATOR_PRESET` (`src/canvas/reviews/assignReview.ts` l.12) : il désigne le preset, pas le modèle
-- [ ] T012 [US1] Garder l'orchestrateur en mission jusqu'à son `verdict-final.json` (data-model.md, Verdict final ; FR-001, A1). Dans `src/canvas/reviews/reviewDispatch.ts`, retirer la libération en fin de revue (`releaseOrchestrator`, l.238–242, appels l.446 et l.497). Ne le libérer que si `verdict-final.json` existe et que le résultat de test n'est ni `echec` ni `non_execute` (FR-020)
+- [x] T012 [US1] Garder l'orchestrateur en mission jusqu'à son `verdict-final.json` (data-model.md, Verdict final ; FR-001, A1). Dans `src/canvas/reviews/reviewDispatch.ts`, retirer la libération en fin de revue (`releaseOrchestrator`, l.238–242, appels l.446 et l.497). Ne le libérer que si `verdict-final.json` existe et que le résultat de test n'est ni `echec` ni `non_execute` (FR-020)
 - [ ] T013 [US1] Empêcher la création d'un second orchestrateur pour une PR déjà dotée d'un orchestrateur dans `startReviewDispatch` (`src/canvas/reviews/reviewDispatch.ts`, l.694–725) : réutiliser celui que T008 retrouve dans l'équipe
 
 **Checkpoint** : un seul orchestrateur par PR, du début à la fin du cycle.
@@ -92,7 +92,7 @@
 - [ ] T021 [US4] Lancer le contrôle avec l'orchestrateur existant dans `src/canvas/reviews/correction/controlReview.ts` (`launch`, l.20–36) : reprendre l'orchestrateur de la PR source, ne créer aucune carte
 - [ ] T022 [US4] Vérifier que le contrôle `<source>-control-<n>` ne crée ni `review.json` ni carte séparée (correctif de `8dc7144` dans `src/canvas/reviews/reviewDispatch.ts`, l.711). L'équipe reste rattachée au `reviewId` source (FR-003, SC-003)
 - [ ] T023 [US4] Vérifier la reprise côté Rust dans `src-tauri/src/review_correction.rs` : `emit_control_review` émet `correction://control-review` et réaffecte les reviewers libres (FR-008)
-- [ ] T024 [US4] Acquitter un blocage par occurrence : dans `src/canvas/reviews/correction/correctionApi.ts` et le calcul « en attente » de `src/canvas/dashboard/useDashboardData.ts`, la clé est `<reviewId>:blocage:<occurrence>`. Une nouvelle occurrence n'est pas acquittée (FR-019, clarification `reapparait_toujours`)
+- [x] T024 [US4] Acquitter un blocage par occurrence : dans `src/canvas/reviews/correction/correctionApi.ts` et le calcul « en attente » de `src/canvas/dashboard/useDashboardData.ts`, la clé est `<reviewId>:blocage:<occurrence>`. Une nouvelle occurrence n'est pas acquittée (FR-019, clarification `reapparait_toujours`)
 
 **Checkpoint** : le contrôle reprend avec l'équipe existante ; une seule carte par PR.
 
@@ -107,7 +107,7 @@
 - [ ] T025 [US5] Donner au testeur sa consigne : suite de tests du dépôt par défaut, ou commande donnée par l'orchestrateur, dans `src/canvas/reviews/correction/correctionDispatch.ts` (même mécanisme que T019). Permettre à l'orchestrateur de recruter un testeur ou un `autre` (FR-004), et de réutiliser en priorité un testeur libre (FR-006)
 - [ ] T026 [US5] Lire `test-result.json` (`{ etat, commande, motif }`, contracts/dispatch-plan.md) par une nouvelle commande Tauri `read_test_result` dans `src-tauri/src/review_correction.rs`, enregistrée dans `generate_handler!` (`src-tauri/src/lib.rs`, l.41)
 - [ ] T027 [US5] Synchroniser les permissions de `read_test_result` : ajouter la commande dans `src-tauri/build.rs` (`AppManifest::commands`) et `allow-read-test-result` dans `src-tauri/capabilities/default.json`. Sans cela : « not allowed ». Dépend de T026
-- [ ] T028 [US5] Un `etat` `echec` ou `non_execute` bloque le verdict : l'orchestrateur reprend la main et peut recruter un dev (FR-012, FR-020). `motif` est requis pour `echec` et `non_execute` (data-model.md, Résultat de test). Dans `src-tauri/src/review_correction.rs` (machine d'état) et `src/canvas/reviews/reviewDispatch.ts`. Dépend de T026
+- [x] T028 [US5] Un `etat` `echec` ou `non_execute` bloque le verdict : l'orchestrateur reprend la main et peut recruter un dev (FR-012, FR-020). `motif` est requis pour `echec` et `non_execute` (data-model.md, Résultat de test). Dans `src-tauri/src/review_correction.rs` (machine d'état) et `src/canvas/reviews/reviewDispatch.ts`. Dépend de T026
 - [ ] T029 [US5] Afficher `non_execute` comme « non exécuté », jamais comme « réussi » (SC-005), dans `src/canvas/statusFile.ts` et l'affichage de statut de `src/canvas/cards/AgentCard.tsx`, sans toucher au log `[DIAG-INACTIF]`
 
 **Checkpoint** : un échec de test bloque le verdict ; une impossibilité n'est jamais un succès.

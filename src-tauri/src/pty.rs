@@ -3,7 +3,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -127,7 +127,7 @@ pub fn pty_spawn(
             let mut started = false;
             loop {
                 thread::sleep(FLUSH_INTERVAL);
-                let chunk = std::mem::take(&mut *buffer.lock().unwrap());
+                let chunk = std::mem::take(&mut *buffer.lock().unwrap_or_else(PoisonError::into_inner));
                 if !chunk.is_empty() {
                     let _ = app.emit("pty-output", OutputEvent { id: id.clone(), data: STANDARD.encode(&chunk) });
                     // Écrit après l'émission pour ne pas retarder l'affichage ; octets bruts, sans base64.
@@ -144,7 +144,7 @@ pub fn pty_spawn(
                         }
                     }
                 }
-                if done.load(Ordering::SeqCst) && buffer.lock().unwrap().is_empty() {
+                if done.load(Ordering::SeqCst) && buffer.lock().unwrap_or_else(PoisonError::into_inner).is_empty() {
                     break;
                 }
             }
@@ -158,7 +158,7 @@ pub fn pty_spawn(
             loop {
                 match reader.read(&mut chunk) {
                     Ok(0) | Err(_) => break,
-                    Ok(n) => buffer.lock().unwrap().extend_from_slice(&chunk[..n]),
+                    Ok(n) => buffer.lock().unwrap_or_else(PoisonError::into_inner).extend_from_slice(&chunk[..n]),
                 }
             }
             done.store(true, Ordering::SeqCst);
@@ -221,11 +221,20 @@ pub struct CliStatus {
     version: Option<String>,
 }
 
+// Le nom est passé à cmd.exe : on refuse tout caractère spécial avant d'exécuter quoi que ce soit.
+fn is_valid_cli_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 #[tauri::command]
 pub fn detect_clis(names: Vec<String>) -> HashMap<String, CliStatus> {
     names
         .into_iter()
         .map(|name| {
+            if !is_valid_cli_name(&name) {
+                return (name, CliStatus { installed: false, version: None });
+            }
             let found = std::process::Command::new("where.exe")
                 .arg(&name)
                 .creation_flags(CREATE_NO_WINDOW)
@@ -251,6 +260,19 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Instant;
+
+    #[test]
+    fn detect_clis_refuse_les_noms_hors_format() {
+        assert!(is_valid_cli_name("claude"));
+        assert!(is_valid_cli_name("my-cli.v2_x"));
+        assert!(!is_valid_cli_name(""));
+        assert!(!is_valid_cli_name(&"a".repeat(65)));
+        assert!(!is_valid_cli_name("x&calc"));
+        assert!(!is_valid_cli_name("a b"));
+        let status = detect_clis(vec!["x&calc".to_string()]);
+        assert!(!status["x&calc"].installed);
+        assert!(status["x&calc"].version.is_none());
+    }
 
     // Vérifie le chemin ConPTY réel : spawn, lecture de la sortie, fin du processus.
     // Chaque attente a un délai maximal pour échouer au lieu de bloquer.

@@ -9,6 +9,7 @@ Tous les noms de fichier utilisent le `personId` (ASCII stable), jamais le prén
 | `briefs/<personId>.md` | Système, avant le lancement | Agent (au démarrage), modale « Voir le brief » (FR-019, lecture seule) | Brief de la mission |
 | `findings/<personId>.md` | Reviewer, en fin de tour | Système (agrégation de la revue) | Constat : `# titre`, `## critique/majeur/mineur/suggestion`, `- entrée`, `chemin:ligne` facultatif |
 | `status/<personId>.md` | Reviewer ou dev, à chaque étape | Carte (ligne de statut, FR-017) | Une ligne courte. Dernière ligne = `statusLine` |
+| `status/<personId>/test-result.json` | Testeur, en fin de suite de tests | Revue de correction (`read_test_result_at`, `review_correction.rs:3728`) | `etat` (`reussi`, `echec`, `non_execute`) et `motif`, requis pour `echec` et `non_execute` (`commands.ts:528-532`) |
 | `results/<taskId>.json` | Dev, en fin de tâche | Système | Inchangé : `taskId`, `agent`, `state`, `commitSha`, `motif`, `reponse` |
 
 Chemin de `briefs/` et `findings/` : dossier de la revue ou du cycle (`cycle_folder`, `review_correction.rs:679`). `status/` suit le même dossier.
@@ -64,5 +65,5 @@ Supprime un fichier `logs/<personId>.log` ou `status/<personId>.md` du workspace
 
 ## 4. Validation
 
-- `personId` : `[a-z0-9-]+`, longueur 1 à 40. Les noms réservés Windows (`RESERVED_WINDOWS_NAMES`, `reviews.rs:81`) sont refusés. Même règle que `is_valid_id` (`reviews.rs:76`).
+- `personId` : `[a-z0-9-]+`, longueur 1 à 64 (`MAX_ID_LEN = 64`, `reviews.rs:17`, appliqué l.82). Les noms réservés Windows (`RESERVED_WINDOWS_NAMES`, `reviews.rs:81`) sont refusés. Même règle que `is_valid_id` (`reviews.rs:76`).
 - `displayName` : texte libre, longueur 1 à 40, sans contrainte de caractères, car il n'entre dans aucun chemin.
