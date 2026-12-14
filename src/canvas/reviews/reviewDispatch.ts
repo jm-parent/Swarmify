@@ -233,13 +233,13 @@ export interface EquipeCarte {
   data: CardData;
 }
 
-export interface EquipePR {
+export interface EquipePR<T extends EquipeCarte = EquipeCarte> {
   // Premier orchestrateur par ordre d'entrée ; undefined s'il n'y en a aucun.
-  orchestrateur: EquipeCarte | undefined;
+  orchestrateur: T | undefined;
   // Tous les orchestrateurs de la PR : plus d'un élément est un défaut de données à signaler.
-  orchestrateurs: EquipeCarte[];
+  orchestrateurs: T[];
   // Membres qui ne sont pas orchestrateurs : un doublon d'orchestrateur n'y figure pas.
-  recrues: EquipeCarte[];
+  recrues: T[];
 }
 
 // Revue dont une carte est l'orchestrateur, ou undefined : prédicat commun à deriveEquipePR et à la vue pieuvre.
@@ -248,7 +248,7 @@ export function reviewIdOrchestrateur(data: CardData): string | undefined {
 }
 
 // Équipe d'une PR, dérivée des seules cartes : appartenance par reviewId (revues de contrôle comprises), correction ou orchestrateur.
-export function deriveEquipePR(cartes: EquipeCarte[], reviewId: string): EquipePR {
+export function deriveEquipePR<T extends EquipeCarte>(cartes: T[], reviewId: string): EquipePR<T> {
   const membres = cartes.filter(
     ({ data }) =>
       data.reviewId === reviewId ||

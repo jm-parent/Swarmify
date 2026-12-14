@@ -69,6 +69,7 @@ import { useCardSignals } from "./supervision/useCardSignals";
 import { useCorrectionRecords } from "./supervision/useCorrectionRecords";
 import { PieuvreLayer } from "./PieuvreLayer";
 import { reviewIdsOrchestrateurs } from "./PieuvreView";
+import { liensOrchestrateurs } from "./reviews/orchestratorLinks";
 
 function IssuesCard(props: NodeProps<BoardNode>) {
   return <GithubListCard {...props} kind="issues" />;
@@ -232,6 +233,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
   const hasOrchestrateur = reviewIdsOrchestrateurs(nodes).length > 0;
   // Les cartes rapport restent dans le store (dispatch) mais ne sont pas rendues.
   const visibleNodes = useMemo(() => hideRetiredReportNodes(nodes), [nodes]);
+  const liens = useMemo(() => liensOrchestrateurs(visibleNodes), [visibleNodes]);
   const groupTitles = useMemo(
     () => new Map<string, string>(nodes.filter((n) => n.type === "group").map((n) => [n.id, n.data.title])),
     [nodes],
@@ -451,6 +453,7 @@ function BoardCanvas({ onOpenHistory }: { onOpenHistory?: () => void }) {
     <ReactFlow
       className={highlightType ? `radial-highlight-${highlightType}` : undefined}
       nodes={visibleNodes}
+      edges={liens}
       nodesFocusable={false}
       nodeTypes={nodeTypes}
       onNodesChange={onNodesChange}

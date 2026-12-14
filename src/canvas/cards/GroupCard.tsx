@@ -1,5 +1,5 @@
 import type { NodeProps } from "@xyflow/react";
-import { NodeResizeControl } from "@xyflow/react";
+import { Handle, NodeResizeControl, Position } from "@xyflow/react";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { Bot, LayoutGrid, Trash2, X } from "lucide-react";
@@ -137,6 +137,8 @@ export function GroupCard({ id, data, selected }: NodeProps<BoardNode>) {
       <svg className="group-trace" aria-hidden="true">
         <rect ref={traceRef} x="0.75" y="0.75" width="100%" height="100%" rx="8" pathLength={1} />
       </svg>
+      <Handle id="gauche" type="target" position={Position.Left} isConnectable={false} className="group-link-handle" />
+      <Handle id="droite" type="target" position={Position.Right} isConnectable={false} className="group-link-handle" />
       <div className="group-header">
         <span className="group-dot" aria-hidden="true" />
         <input

@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { NodeProps } from "@xyflow/react";
+import { ReactFlowProvider } from "@xyflow/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardContext, createBoardStore } from "../boardStore";
 import type { BoardNode } from "../types";
@@ -40,9 +41,13 @@ describe("GroupCard — menu portail", () => {
           BoardContext.Provider,
           { value: store },
           createElement(
-            "div",
-            { onContextMenu: onPaneContextMenu, onClick: onPaneClick },
-            createElement(GroupCard, props),
+            ReactFlowProvider,
+            null,
+            createElement(
+              "div",
+              { onContextMenu: onPaneContextMenu, onClick: onPaneClick },
+              createElement(GroupCard, props),
+            ),
           ),
         ),
       );

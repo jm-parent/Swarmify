@@ -379,6 +379,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           </button>
         </div>
       }
+      linkHandles={Boolean(data.orchestrator)}
     >
       {confirmClose && (
         <ConfirmDialog

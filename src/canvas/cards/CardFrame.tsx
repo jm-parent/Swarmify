@@ -1,5 +1,5 @@
 import type { CSSProperties, MouseEvent, ReactNode } from "react";
-import { NodeResizer } from "@xyflow/react";
+import { Handle, NodeResizer, Position } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
 import type { CardData } from "../types";
 import { cardStateView } from "../supervision/cardStateView";
@@ -25,6 +25,8 @@ interface CardFrameProps {
   titleValue?: string;
   onTitleChange?: (value: string) => void;
   onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
+  // Ancrages invisibles de part et d'autre (carte orchestrateur) pour les liens vers ses équipes.
+  linkHandles?: boolean;
   children: ReactNode;
 }
 
@@ -42,6 +44,7 @@ export function CardFrame({
   titleValue,
   onTitleChange,
   onContextMenu,
+  linkHandles,
   children,
 }: CardFrameProps) {
   const updateCard = useBoardStore((s) => s.updateCard);
@@ -95,6 +98,12 @@ export function CardFrame({
         {headerAction}
       </div>
       <div className="card-body">{children}</div>
+      {linkHandles && (
+        <>
+          <Handle id="gauche" type="source" position={Position.Left} isConnectable={false} className="card-link-handle" />
+          <Handle id="droite" type="source" position={Position.Right} isConnectable={false} className="card-link-handle" />
+        </>
+      )}
     </div>
   );
 }

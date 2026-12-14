@@ -2787,6 +2787,13 @@ body,
   font-weight: 600;
 }
 
+/* Ancrages des liens orchestrateur → équipes : invisibles, ils servent seulement de point d'accroche aux arêtes. */
+.card-link-handle,
+.group-link-handle {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .card-body {
   flex: 1;
   min-height: 0;
