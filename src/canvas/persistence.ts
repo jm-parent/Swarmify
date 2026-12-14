@@ -159,6 +159,7 @@ function missingReviews(nodes: BoardNode[], listed: ReviewRecord[]): ReviewRecor
         !onBoard.has(record.reviewId) &&
         !CONTROL_REVIEW_ID.test(record.reviewId) &&
         !dismissedReviewIds.has(record.reviewId) &&
+        record.groupId !== null &&
         groupIds.has(record.groupId),
     )
     .sort((a, b) => a.startedAt - b.startedAt);
@@ -176,7 +177,7 @@ function addReportCards(nodes: BoardNode[], discovered: DiscoveredReview[]): Boa
   const groups = new Map(nodes.filter((n) => n.type === "group").map((n): [string, BoardNode] => [n.id, n]));
   const fresh: { group: BoardNode; card: BoardNode }[] = [];
   for (const { review, report } of discovered) {
-    const group = groups.get(review.groupId);
+    const group = review.groupId === null ? undefined : groups.get(review.groupId);
     // Une lecture déjà en cours avant la fermeture peut encore ramener la review : le contrôle se fait ici.
     if (!group || onBoard.has(review.reviewId) || dismissedReviewIds.has(review.reviewId)) continue;
     onBoard.add(review.reviewId);

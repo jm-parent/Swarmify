@@ -52,11 +52,12 @@ function isProgressOf(node: BoardNode, groupId: string): boolean {
   return node.type === "pr-progress" && node.data.progress?.groupId === groupId;
 }
 
-export function createReportCard(group: BoardNode, review: ReviewWithoutReport, report: ReportContent): BoardNode {
+// Carte posée à une position donnée : une revue sans groupe n'a pas encore d'ancre.
+export function createReportCardAt(position: XYPosition, review: ReviewWithoutReport, report: ReportContent): BoardNode {
   return {
     id: crypto.randomUUID(),
     type: "pr-report",
-    position: anchorOf(group),
+    position,
     width: REPORT_CARD_SIZE.width,
     selected: false,
     data: {
@@ -66,6 +67,10 @@ export function createReportCard(group: BoardNode, review: ReviewWithoutReport, 
       review: { ...review, report },
     },
   };
+}
+
+export function createReportCard(group: BoardNode, review: ReviewWithoutReport, report: ReportContent): BoardNode {
+  return createReportCardAt(anchorOf(group), review, report);
 }
 
 // `cards` est ordonné de la plus récente à la plus ancienne : la nouvelle carte va en premier.
@@ -97,7 +102,7 @@ export function restackMeasuredReports(before: BoardNode[], after: BoardNode[]):
   const previousHeight = new Map(before.map((n) => [n.id, n.measured?.height]));
   const groupIds = new Set<string>();
   for (const n of after) {
-    if (n.type === "pr-report" && n.data.review && n.measured?.height !== previousHeight.get(n.id)) {
+    if (n.type === "pr-report" && n.data.review && n.data.review.groupId !== null && n.measured?.height !== previousHeight.get(n.id)) {
       groupIds.add(n.data.review.groupId);
     }
   }

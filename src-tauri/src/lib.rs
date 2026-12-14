@@ -80,6 +80,7 @@ pub fn run() {
             reviews::record_review_outcome,
             reviews::close_review,
             reviews::create_review,
+            reviews::set_review_group,
             correction_archive::archive_correction,
             correction_archive::get_archive_dir,
             correction_archive::set_archive_dir,

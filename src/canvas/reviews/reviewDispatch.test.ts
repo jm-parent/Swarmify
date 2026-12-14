@@ -254,6 +254,28 @@ describe("startReviewDispatch : plan valide", () => {
     expect(cards.find((c) => c.data.reviewer === "securite")?.data.reviewFolder).toBe(reviewFolder(reviewId));
   });
 
+  it("sans équipe, crée l'équipe au premier recrutement, y range les reviewers et la rattache à la revue", async () => {
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    store.setState({
+      nodes: store
+        .getState()
+        .nodes.filter((n) => n.id !== "group")
+        .map((n) => (n.type === "pr-report" ? { ...n, data: { ...n.data, review: { ...n.data.review, groupId: null } } } : n)) as BoardNode[],
+    });
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+
+    const groups = store.getState().nodes.filter((n) => n.type === "group");
+    expect(groups).toHaveLength(1);
+    expect(groups[0].data.group?.role).toBe("reviewers");
+    expect(agentCards(store, reviewId).map((c) => c.parentId)).toEqual([groups[0].id]);
+    const attach = calls("set_review_group");
+    expect(attach.map(([, args]) => args)).toEqual([{ workspaceId: WS, reviewId, groupId: groups[0].id }]);
+    const report = store.getState().nodes.find((n) => n.type === "pr-report");
+    expect(report?.data.review?.groupId).toBe(groups[0].id);
+  });
+
   it("envoie la demande de plan à l'orchestrateur sur une ligne, avec le dossier de la review", async () => {
     const { reviewId } = setup();
 

@@ -18,7 +18,7 @@ export interface DashboardAction {
   kind: "review" | "correction" | "controle" | "merge";
   prRef: PrRef;
   prTitle?: string;
-  groupId: string;
+  groupId: string | null;
   status: DashboardActionStatus;
   step: string;
   startedAt: number;
@@ -63,8 +63,13 @@ export function applyFilters(actions: DashboardAction[], filters: DashboardFilte
     (action) =>
       (filters.status === "all" || action.status === filters.status) &&
       (filters.repo === "all" || `${action.prRef.owner}/${action.prRef.repo}` === filters.repo) &&
-      (filters.group === "all" || action.groupId === filters.group),
+      (filters.group === "all" || groupKeyOf(action) === filters.group),
   );
+}
+
+// Clé de filtre d'une action : vide quand la revue n'a pas encore de groupe.
+export function groupKeyOf(action: Pick<DashboardAction, "groupId">): string {
+  return action.groupId ?? "";
 }
 
 export interface PrGroup {

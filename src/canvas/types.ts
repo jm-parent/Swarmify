@@ -50,7 +50,8 @@ export interface ProgressData {
 
 export interface ReviewData {
   reviewId: string;
-  groupId: string;
+  /** Null tant que l'orchestrateur n'a recruté aucun reviewer. */
+  groupId: string | null;
   prRef: PrRef;
   state: ReviewState;
   errorReason?: string;

@@ -7,6 +7,7 @@ import { AGENT_NAMES, makePersonId } from "../agentNames";
 import type { BoardStore } from "../boardStore";
 import { errorMessage } from "../images";
 import { toReportContent, type RawReport, type ReviewRecord } from "../persistence";
+import { REPORT_CARD_GAP, REPORT_CARD_SIZE, restackReports } from "../reports/reportOps";
 import { stopCardStatus, watchCardStatus } from "../statusFile";
 import { sessionForCard } from "../terminal/ptyBridge";
 import { awaitPtyQuiet, ptySubmitConfirmed } from "../terminal/submit";
@@ -69,7 +70,8 @@ interface Dispatch {
   orchestratorCardId: string;
   // personId de l'orchestrateur, pour son fichier de statut. Absent si la carte n'est pas sur le board.
   orchestratorPersonId?: string;
-  groupId: string;
+  // Null tant qu'aucun reviewer n'a été recruté : l'équipe est créée au premier recrutement.
+  groupId: string | null;
   prRef: ReviewData["prRef"];
   folder: string;
   sep: string;
@@ -140,7 +142,39 @@ function planRequest(d: Dispatch, free: FreeReviewer[]): string {
 }
 
 
-// Le plan est souvent écrit après la fin de la confirmation : sans lui, la review échouerait à tort.
+const REVIEW_TEAM_NAME = "Équipe Review";
+
+// Équipe de la revue, créée au premier recrutement (jamais vide sur le board). `created` permet de la défaire si le lot échoue.
+function ensureReviewGroup(d: Dispatch): { groupId: string; created: boolean } {
+  const { nodes } = d.store.getState();
+  if (d.groupId && nodes.some((n) => n.id === d.groupId && n.type === "group")) return { groupId: d.groupId, created: false };
+  const report = nodes.find((n) => n.type === "pr-report" && n.data.review?.reviewId === d.sourceReviewId);
+  if (!report) throw new Error(`carte de rapport introuvable pour la revue ${d.sourceReviewId}.`);
+  const groupId = d.store.getState().createGroup({
+    name: REVIEW_TEAM_NAME,
+    role: "reviewers",
+    teamType: "review",
+    position: { x: report.position.x + REPORT_CARD_SIZE.width + REPORT_CARD_GAP, y: report.position.y },
+  });
+  d.groupId = groupId;
+  return { groupId, created: true };
+}
+
+// Après un lot réussi : l'équipe est persistée côté Rust (pas avant, pour qu'un lot raté ne laisse pas de groupe fantôme) et la carte source la rejoint.
+async function attachReviewGroup(d: Dispatch, groupId: string): Promise<void> {
+  for (const reviewId of new Set([d.sourceReviewId, d.reviewId])) {
+    await withRetry(() => invoke("set_review_group", { workspaceId: d.workspaceId, reviewId, groupId }), d.retryDelayMs);
+  }
+  d.store.setState((state) => {
+    const nodes = state.nodes.map((n) =>
+      n.type === "pr-report" && n.data.review?.reviewId === d.sourceReviewId
+        ? { ...n, data: { ...n.data, review: { ...n.data.review, groupId } } }
+        : n,
+    );
+    return { nodes: restackReports(nodes, groupId) };
+  });
+}
+
 async function requestPlan(d: Dispatch): Promise<void> {
   try {
     await withRetry(() => sendLine(d, d.orchestratorCardId, planRequest(d, freeReviewers(d.store, d.groupId))), d.retryDelayMs);
@@ -221,7 +255,8 @@ function cleanLine(text: string): string {
 }
 
 // Relecteurs libres de l'équipe (même groupe) : ils se réaffectent avant tout recrutement.
-function freeReviewers(store: BoardStore, groupId: string): FreeReviewer[] {
+function freeReviewers(store: BoardStore, groupId: string | null): FreeReviewer[] {
+  if (groupId === null) return [];
   return store.getState().nodes.flatMap((n) => {
     if (n.type !== "agent" || n.parentId !== groupId || n.data.assignment !== "libre" || !n.data.reviewer) return [];
     return [{ personId: n.data.personId ?? n.data.reviewer, displayName: cleanLine(n.data.displayName ?? n.data.title) }];
@@ -783,6 +818,7 @@ async function handlePlan(d: Dispatch, raw: string) {
     });
     const ctx = getChatContext(d.workspaceId);
     if (!ctx) throw new Error("le board de ce workspace n'est pas ouvert.");
+    const team = ensureReviewGroup(d);
     const lot: LotAction[] = validation.reviewers.map((r) => ({
       name: "add_reviewer",
       args: {
@@ -791,13 +827,14 @@ async function handlePlan(d: Dispatch, raw: string) {
         cli: r.cli,
         brief: r.brief,
         reviewId: d.reviewId,
-        groupId: d.groupId,
+        groupId: team.groupId,
         briefPath: `${d.folder}${d.sep}${r.brief.split("/").join(d.sep)}`,
         reviewFolder: d.folder,
       },
     }));
     const planned = planLot(lot, ctx, { allowInternal: true });
     if (planned.kind !== "ready") {
+      if (team.created) d.store.getState().deleteGroup(team.groupId);
       fail(d, `Plan refusé : ${planned.kind === "rejected" ? planned.message : "confirmation requise."}`);
       return;
     }
@@ -812,10 +849,18 @@ async function handlePlan(d: Dispatch, raw: string) {
       } catch (cleanup) {
         cleanupError = errorMessage(cleanup);
       }
+      if (team.created) {
+        try {
+          d.store.getState().deleteGroup(team.groupId);
+        } catch (cleanup) {
+          cleanupError ??= errorMessage(cleanup);
+        }
+      }
       const suffix = cleanupError ? ` Nettoyage incomplet : ${cleanupError}` : "";
       fail(d, `Plan refusé : ${failed.message}${suffix}`);
       return;
     }
+    if (team.created) await attachReviewGroup(d, team.groupId);
     ctx.reorganize();
     phases.set(d.reviewId, "dispatched");
     d.reviewers = reviewerCards(d);

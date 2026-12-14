@@ -59,7 +59,9 @@ pub struct FailedReviewer {
 pub struct ReviewRecord {
     pub version: u32,
     pub review_id: String,
-    pub group_id: String,
+    // Absent tant que l'orchestrateur ne recrute pas de reviewer : le groupe est créé à ce moment-là.
+    #[serde(default)]
+    pub group_id: Option<String>,
     pub pr_ref: PrRef,
     pub state: ReviewState,
     pub started_at: u64,
@@ -395,23 +397,49 @@ pub fn create_review(
     app: AppHandle,
     workspace_id: String,
     review_id: String,
-    group_id: String,
+    group_id: Option<String>,
     pr_ref: PrRef,
 ) -> Result<(), String> {
     let dir = review_dir(&app, &workspace_id, &review_id)?;
     let locks = app.state::<ReviewLocks>();
-    create_review_in(&locks, &review_id, &dir, &group_id, &pr_ref, now_ms())
+    create_review_in(&locks, &review_id, &dir, group_id.as_deref(), &pr_ref, now_ms())
+}
+
+#[tauri::command]
+pub fn set_review_group(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    group_id: String,
+) -> Result<(), String> {
+    let dir = review_dir(&app, &workspace_id, &review_id)?;
+    let locks = app.state::<ReviewLocks>();
+    set_review_group_in(&locks, &review_id, &dir, &group_id)
+}
+
+fn set_review_group_in(
+    locks: &ReviewLocks,
+    review_id: &str,
+    dir: &Path,
+    group_id: &str,
+) -> Result<(), String> {
+    if !is_valid_id(group_id) {
+        return Err("Identifiant de groupe invalide".to_string());
+    }
+    update_review_in(locks, review_id, dir, |record| {
+        record.group_id = Some(group_id.to_string())
+    })
 }
 
 fn create_review_in(
     locks: &ReviewLocks,
     review_id: &str,
     dir: &Path,
-    group_id: &str,
+    group_id: Option<&str>,
     pr_ref: &PrRef,
     now: u64,
 ) -> Result<(), String> {
-    if !is_valid_id(group_id) {
+    if group_id.is_some_and(|id| !is_valid_id(id)) {
         return Err("Identifiant de groupe invalide".to_string());
     }
     if !is_valid_name(&pr_ref.owner) || !is_valid_name(&pr_ref.repo) || pr_ref.number == 0 {
@@ -427,7 +455,7 @@ fn create_review_in(
         let record = ReviewRecord {
             version: REVIEW_VERSION,
             review_id: review_id.to_string(),
-            group_id: group_id.to_string(),
+            group_id: group_id.map(str::to_string),
             pr_ref: pr_ref.clone(),
             state: ReviewState::Running,
             started_at: now,
@@ -548,7 +576,8 @@ mod tests {
         dismiss_review_in, is_valid_id, is_valid_review_id, is_valid_reviewer_name,
         is_valid_workspace_id, persist_review, read_review_record, read_review_report_in,
         read_review_reports, reconcile_interrupted, record_review_outcome_in, review_dir_in,
-        starts_correction, update_review_in, FailedReviewer, PrRef, ReportContent, ReviewLocks,
+        set_review_group_in, starts_correction, update_review_in, FailedReviewer, PrRef,
+        ReportContent, ReviewLocks,
         ReviewOutcome, ReviewRecord, ReviewState,
     };
 
@@ -949,14 +978,14 @@ mod tests {
             &ReviewLocks::default(),
             "rev-create-1",
             &dir,
-            "node-42",
+            Some("node-42"),
             &pr_ref(18),
             1785715200000,
         )
         .unwrap();
         let record = read_review_record(&dir).unwrap();
         assert_eq!(record.state, ReviewState::Running);
-        assert_eq!(record.group_id, "node-42");
+        assert_eq!(record.group_id.as_deref(), Some("node-42"));
         assert!(dir.join("briefs").is_dir());
         assert!(dir.join("findings").is_dir());
         assert_eq!(record.pr_ref, pr_ref(18));
@@ -971,8 +1000,8 @@ mod tests {
         let tmp = TempReviews::new("create-exists");
         let dir = tmp.0.join("rev-create-2");
         let locks = ReviewLocks::default();
-        create_review_in(&locks, "rev-create-2", &dir, "node-42", &pr_ref(18), 1).unwrap();
-        assert!(create_review_in(&locks, "rev-create-2", &dir, "node-42", &pr_ref(18), 2).is_err());
+        create_review_in(&locks, "rev-create-2", &dir, Some("node-42"), &pr_ref(18), 1).unwrap();
+        assert!(create_review_in(&locks, "rev-create-2", &dir, Some("node-42"), &pr_ref(18), 2).is_err());
         assert_eq!(read_review_record(&dir).unwrap().started_at, 1);
     }
 
@@ -981,14 +1010,26 @@ mod tests {
         let tmp = TempReviews::new("create-invalid");
         let dir = tmp.0.join("rev-create-3");
         let locks = ReviewLocks::default();
-        assert!(create_review_in(&locks, "rev-create-3", &dir, "../evil", &pr_ref(18), 1).is_err());
-        assert!(create_review_in(&locks, "rev-create-3", &dir, "node-42", &pr_ref(0), 1).is_err());
+        assert!(create_review_in(&locks, "rev-create-3", &dir, Some("../evil"), &pr_ref(18), 1).is_err());
+        assert!(create_review_in(&locks, "rev-create-3", &dir, Some("node-42"), &pr_ref(0), 1).is_err());
         let empty_owner = PrRef {
             owner: String::new(),
             ..pr_ref(18)
         };
-        assert!(create_review_in(&locks, "rev-create-3", &dir, "node-42", &empty_owner, 1).is_err());
+        assert!(create_review_in(&locks, "rev-create-3", &dir, Some("node-42"), &empty_owner, 1).is_err());
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn review_without_group_gets_its_group_on_first_recruit() {
+        let tmp = TempReviews::new("create-lazy-group");
+        let dir = tmp.0.join("rev-create-5");
+        let locks = ReviewLocks::default();
+        create_review_in(&locks, "rev-create-5", &dir, None, &pr_ref(18), 1).unwrap();
+        assert_eq!(read_review_record(&dir).unwrap().group_id, None);
+        set_review_group_in(&locks, "rev-create-5", &dir, "node-77").unwrap();
+        assert_eq!(read_review_record(&dir).unwrap().group_id.as_deref(), Some("node-77"));
+        assert!(set_review_group_in(&locks, "rev-create-5", &dir, "../evil").is_err());
     }
 
     #[test]
@@ -996,7 +1037,7 @@ mod tests {
         let tmp = TempReviews::new("create-close");
         let dir = tmp.0.join("rev-create-4");
         let locks = ReviewLocks::default();
-        create_review_in(&locks, "rev-create-4", &dir, "node-42", &pr_ref(18), 1).unwrap();
+        create_review_in(&locks, "rev-create-4", &dir, Some("node-42"), &pr_ref(18), 1).unwrap();
         close_review_in(&locks, "rev-create-4", &dir).unwrap();
         assert!(!active_review_ids().contains("rev-create-4"));
     }

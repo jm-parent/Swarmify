@@ -188,7 +188,9 @@ export function ActionList({
 
   const renderHead = (action: DashboardAction) => (
     <span className="dashboard-action__head">
-      <span className="dashboard-action__group">Groupe {groupTitles.get(action.groupId) ?? action.groupId}</span>
+      <span className="dashboard-action__group">
+        Groupe {action.groupId === null ? "Sans groupe" : (groupTitles.get(action.groupId) ?? action.groupId)}
+      </span>
       <span className={`dashboard-action__status dashboard-action__status--${STATUS_TONE[action.status]}`}>
         {STATUS_LABEL[action.status]}
       </span>

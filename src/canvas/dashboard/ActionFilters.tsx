@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { DashboardAction, DashboardActionStatus } from "./actionModel";
+import { groupKeyOf, type DashboardAction, type DashboardActionStatus } from "./actionModel";
 import { useDashboardStore } from "./dashboardStore";
 
 const STATUS_OPTIONS: readonly DashboardActionStatus[] = ["en attente", "en cours", "terminée", "en erreur", "PR fermée"];
@@ -81,9 +81,9 @@ export function ActionFilters({
     (repo) => repo,
   );
   const groupOptions = deriveOptions(
-    actions.map((action) => action.groupId),
+    actions.map(groupKeyOf),
     filters.group,
-    (groupId) => groupTitles.get(groupId) ?? groupId,
+    (groupId) => (groupId === "" ? "Sans groupe" : (groupTitles.get(groupId) ?? groupId)),
   );
 
   return (
