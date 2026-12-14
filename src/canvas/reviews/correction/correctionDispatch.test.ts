@@ -370,7 +370,9 @@ describe("dispatch de correction", () => {
     expect(reports()).toEqual([]);
     expect(agentCards(ctx)).toHaveLength(1);
 
-    ctx.store.getState().updateCard("rapport-rev-2", { review: { reviewId: "rev-2", groupId: null, prRef: { owner: "acme", repo: "app", number: 7 }, state: "done" } });
+    ctx.store.getState().updateCard("rapport-rev-2", {
+      review: { reviewId: "rev-2", groupId: null, prRef: { owner: "acme", repo: "app", number: 7 }, state: "done", failedReviewers: [], dismissed: false, report: { kind: "missing", expectedPath: "rapport.md" } },
+    });
 
     await vi.waitFor(() => expect(reports()).toHaveLength(1));
     expect(ctx.store.getState().nodes.find((n) => n.id === "cerveau-lea")?.data).toMatchObject({ assignment: "en mission", pendingLaunch: true });

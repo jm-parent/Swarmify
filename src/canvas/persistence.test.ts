@@ -249,6 +249,26 @@ describe("persistence", () => {
       expect(store.getState().nodes.filter((n) => n.type === "pr-report")).toHaveLength(1);
       expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "read_review_report")).toHaveLength(1);
     });
+
+    it("met à jour l'état et le rapport d'une carte déjà posée quand la review se termine", async () => {
+      vi.useFakeTimers();
+      vi.mocked(invoke).mockImplementation(async (command: string) => {
+        if (command === "list_review_reports") return [REVIEW];
+        if (command === "read_review_report") return { review: REVIEW, report: { kind: "text", raw: "# Rapport" } };
+        return null;
+      });
+      const group = groupNode("g1");
+      const running = createReportCard(group, { ...REVIEW, state: "running", errorReason: undefined }, { kind: "missing", expectedPath: "rapport.md" });
+      const store = createBoardStore("ws-review-sync", "C:\\projet", [group, running]);
+      const detach = attachReviewDiscovery(store);
+
+      await vi.advanceTimersByTimeAsync(2000);
+      detach();
+
+      const cards = store.getState().nodes.filter((n) => n.type === "pr-report");
+      expect(cards).toHaveLength(1);
+      expect(cards[0].data.review).toMatchObject({ state: "done", report: { kind: "text", raw: "# Rapport" } });
+    });
   });
 
   describe("fermeture d'une carte de rapport", () => {

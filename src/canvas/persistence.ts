@@ -165,16 +165,51 @@ function missingReviews(nodes: BoardNode[], listed: ReviewRecord[]): ReviewRecor
     .sort((a, b) => a.startedAt - b.startedAt);
 }
 
+// Reviews déjà sur une carte du board dont l'état listé a changé. La carte est créée « running » et ne se met pas à jour seule.
+function changedReviews(nodes: BoardNode[], listed: ReviewRecord[]): ReviewRecord[] {
+  const byId = new Map(listed.map((record) => [record.reviewId, record]));
+  return nodes.flatMap((n) => {
+    if (n.type !== "pr-report" || !n.data.review) return [];
+    const record = byId.get(n.data.review.reviewId);
+    return record && record.state !== n.data.review.state ? [record] : [];
+  });
+}
+
 async function readNewReports(workspaceId: string, nodes: BoardNode[]): Promise<DiscoveredReview[]> {
-  const missing = missingReviews(nodes, await listReviews(workspaceId));
-  return Promise.all(missing.map((record) => readDiscoveredReview(workspaceId, record)));
+  const listed = await listReviews(workspaceId);
+  const toRead = [...missingReviews(nodes, listed), ...changedReviews(nodes, listed)];
+  return Promise.all(toRead.map((record) => readDiscoveredReview(workspaceId, record)));
+}
+
+// État et rapport lus sur disque pour une carte déjà posée.
+function refreshCard(node: BoardNode, refreshed: Map<string, DiscoveredReview>): BoardNode {
+  if (node.type !== "pr-report" || !node.data.review) return node;
+  const entry = refreshed.get(node.data.review.reviewId);
+  if (!entry) return node;
+  const { review, report } = entry;
+  return {
+    ...node,
+    data: {
+      ...node.data,
+      review: {
+        ...node.data.review,
+        state: review.state,
+        errorReason: review.errorReason,
+        failedReviewers: review.failedReviewers,
+        report,
+      },
+    },
+  };
 }
 
 // Recontrôle le groupe et les doublons au moment d'écrire : le board a pu changer pendant les appels IPC.
-// Renvoie `nodes` tel quel si rien n'est ajouté.
+// Met à jour les cartes déjà posées, puis ajoute les nouvelles. Renvoie `nodes` tel quel si rien ne change.
 function addReportCards(nodes: BoardNode[], discovered: DiscoveredReview[]): BoardNode[] {
   const onBoard = reviewIdsOnBoard(nodes);
   const groups = new Map(nodes.filter((n) => n.type === "group").map((n): [string, BoardNode] => [n.id, n]));
+  const refreshed = new Map(
+    discovered.filter(({ review }) => onBoard.has(review.reviewId)).map((entry) => [entry.review.reviewId, entry]),
+  );
   const fresh: { group: BoardNode; card: BoardNode }[] = [];
   for (const { review, report } of discovered) {
     const group = review.groupId === null ? undefined : groups.get(review.groupId);
@@ -183,10 +218,12 @@ function addReportCards(nodes: BoardNode[], discovered: DiscoveredReview[]): Boa
     onBoard.add(review.reviewId);
     fresh.push({ group, card: createReportCard(group, review, report) });
   }
-  if (fresh.length === 0) return nodes;
+
+  const updated = refreshed.size === 0 ? nodes : nodes.map((n) => refreshCard(n, refreshed));
+  if (fresh.length === 0) return updated;
 
   // Une carte nouvelle est placée après les existantes du tableau : inverser donne la plus récente en tête.
-  const all = [...nodes, ...fresh.map(({ card }) => card)];
+  const all = [...updated, ...fresh.map(({ card }) => card)];
   const stacked = new Map<string, BoardNode>();
   for (const group of new Set(fresh.map(({ group }) => group))) {
     const cards = all.filter((n) => n.type === "pr-report" && n.data.review?.groupId === group.id).reverse();
