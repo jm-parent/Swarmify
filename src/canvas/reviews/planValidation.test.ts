@@ -136,17 +136,17 @@ describe("validatePlan : forme du plan", () => {
 });
 
 describe("validatePlan : nom du reviewer", () => {
-  it.each(["sécurité", "sec urité", "../secu", "sécu.rite"])(
-    "refuse le nom %j hors ^[A-Za-z0-9_-]+$",
+  it.each(["sécurité", "sec urité", "../secu", "sécu.rite", "Sec_2-b"])(
+    "refuse le nom %j qui n'est pas un personId",
     (reviewer) => {
       const reason = refusal(validPlan({ reviewer, brief: `briefs/${reviewer}.md` }));
       expect(reason).toContain(reviewer);
     },
   );
 
-  it("accepte un nom avec lettres, chiffres, tirets et tirets bas", () => {
+  it("accepte un personId : minuscules, chiffres et tirets", () => {
     expect(
-      accepted(validPlan({ reviewer: "Sec_2-b", brief: "briefs/Sec_2-b.md" })),
+      accepted(validPlan({ reviewer: "sec-2-b", brief: "briefs/sec-2-b.md" })),
     ).toHaveLength(1);
   });
 });

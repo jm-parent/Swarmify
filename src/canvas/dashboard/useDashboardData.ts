@@ -228,12 +228,19 @@ async function readCorrectionEntry(
 }
 
 // Le rapport est disponible seulement quand read_review_report renvoie un texte ; absent ou illisible, il ne l'est pas.
+// ponytail: le drapeau est par revue et sans purge : au plus une entrée par revue en échec, et l'erreur se répète à chaque 2 s tant que le rapport est illisible ; à purger au changement de workspace si la liste grossit.
+const reportReadFailing = new Set<string>();
+
 async function readReportAvailable(workspaceId: string, reviewId: string): Promise<boolean> {
   try {
     const { report } = await invoke<{ report: RawReport }>("read_review_report", { workspaceId, reviewId });
+    reportReadFailing.delete(reviewId);
     return toReportContent(report).kind === "text";
   } catch (err) {
-    console.error("Lecture du rapport impossible :", err);
+    if (!reportReadFailing.has(reviewId)) {
+      reportReadFailing.add(reviewId);
+      console.error("Lecture du rapport impossible :", err);
+    }
     return false;
   }
 }

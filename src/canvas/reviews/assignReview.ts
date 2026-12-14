@@ -53,6 +53,17 @@ export function reviewRunning(nodes: BoardNode[], reviewId: string): boolean {
   return nodes.some((n) => n.type === "pr-report" && n.data.review?.reviewId === reviewId && n.data.review?.state === "running");
 }
 
+// Revue fermée côté Rust (close_review la passe en error) : la carte ne reste pas « running ».
+function markReportFailed(store: BoardStore, reviewId: string): void {
+  store.setState((state) => ({
+    nodes: state.nodes.map((n) =>
+      n.type === "pr-report" && n.data.review?.reviewId === reviewId
+        ? { ...n, data: { ...n.data, review: { ...n.data.review, state: "error" as const } } }
+        : n,
+    ),
+  }));
+}
+
 // L'orchestrateur est propre à la PR, pas à l'équipe : il est retrouvé par les revues de cette PR, et reçoit la nouvelle revue.
 export function pickOrchestrator(nodes: BoardNode[], prReviewIds: string[]): BoardNode | undefined {
   return nodes.find((n) => isCopilotAgent(n) && !!n.data.orchestrator && prReviewIds.includes(n.data.orchestrator.reviewId));
@@ -66,8 +77,31 @@ function addOrchestratorCard(store: BoardStore, position: XYPosition): string {
   return id;
 }
 
+// Une affectation à la fois par PR : le verrou est posé avant le premier await et tenu jusqu'à la fin du dispatch.
+const assignmentsInFlight = new Set<string>();
+
+function prLockKey({ owner, repo, number }: PrRef): string {
+  return `${owner}/${repo}#${number}`;
+}
+
 // « Affecter à » : crée la revue sans groupe, rattache l'orchestrateur de la PR, pose la carte de rapport, puis lance le dispatch.
 export async function assignPrToReviewTeam(store: BoardStore, prRef: PrRef, origin: XYPosition): Promise<void> {
+  const key = prLockKey(prRef);
+  if (assignmentsInFlight.has(key)) {
+    notify("Une affectation est déjà en cours pour cette PR");
+    return;
+  }
+  assignmentsInFlight.add(key);
+  let started: { dispatch: Promise<void> } | undefined;
+  try {
+    started = await assignLocked(store, prRef, origin);
+  } finally {
+    if (!started) assignmentsInFlight.delete(key);
+  }
+  void started?.dispatch.finally(() => assignmentsInFlight.delete(key));
+}
+
+async function assignLocked(store: BoardStore, prRef: PrRef, origin: XYPosition): Promise<{ dispatch: Promise<void> } | undefined> {
   const { workspaceId } = store.getState();
   const boardReviews = store.getState().nodes.flatMap((n) => {
     const review = n.type === "pr-report" ? n.data.review : undefined;
@@ -129,8 +163,12 @@ export async function assignPrToReviewTeam(store: BoardStore, prRef: PrRef, orig
   store.getState().checkpoint();
   store.setState({ nodes: [...nodes, card] });
 
-  void startReviewDispatch(reviewId, orchestratorId).catch((err) => {
+  const dispatch = startReviewDispatch(reviewId, orchestratorId).catch(async (err) => {
     freeCard(store, orchestratorId, "erreur");
+    store.getState().updateCard(orchestratorId, { orchestrator: undefined });
+    await closeReview(workspaceId, reviewId).catch(() => undefined);
+    markReportFailed(store, reviewId);
     notify(`Revue interrompue : ${errorMessage(err)}`);
   });
+  return { dispatch };
 }

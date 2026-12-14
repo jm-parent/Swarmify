@@ -245,4 +245,31 @@ describe("assignPrToReviewTeam", () => {
       expect(useImportNotice.getState().messages).toEqual([]);
     });
   });
+
+  it("deux affectations concurrentes pour la même PR ne créent qu'une revue", async () => {
+    const store = createBoardStore("ws-test", "C:\\projet", []);
+
+    await Promise.all([assignPrToReviewTeam(store, prRef, origin), assignPrToReviewTeam(store, prRef, origin)]);
+
+    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "create_review")).toHaveLength(1);
+    expect(dispatchMock).toHaveBeenCalledTimes(1);
+    expect(useImportNotice.getState().messages).toEqual(["Une affectation est déjà en cours pour cette PR"]);
+  });
+
+  it("un dispatch qui échoue ferme la revue, délie l'orchestrateur et libère le verrou de la PR", async () => {
+    dispatchMock.mockRejectedValueOnce(new Error("dispatch KO"));
+    const store = createBoardStore("ws-test", "C:\\projet", []);
+
+    await assignPrToReviewTeam(store, prRef, origin);
+    const reviewId = createReviewArgs().reviewId;
+    const orchestratorId = dispatchMock.mock.calls[0][1];
+    await vi.waitFor(() => expect(store.getState().nodes.find((n) => n.type === "pr-report")?.data.review?.state).toBe("error"));
+
+    expect(closeMock).toHaveBeenCalledWith("ws-test", reviewId);
+    expect(store.getState().nodes.find((n) => n.id === orchestratorId)?.data.orchestrator).toBeUndefined();
+    expect(useImportNotice.getState().messages).toEqual(["Revue interrompue : dispatch KO"]);
+
+    await assignPrToReviewTeam(store, prRef, origin);
+    expect(dispatchMock).toHaveBeenCalledTimes(2);
+  });
 });

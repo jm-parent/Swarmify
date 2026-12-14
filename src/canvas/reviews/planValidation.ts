@@ -1,5 +1,5 @@
 const MAX_REVIEWERS = 4;
-const REVIEWER_NAME = /^[A-Za-z0-9_-]+$/;
+import { makePersonId } from "../agentNames";
 const CLIS = ["copilot"];
 
 export type PlanReviewer = {
@@ -63,8 +63,8 @@ export function validatePlan(
     const label =
       typeof reviewer === "string" ? `reviewer "${reviewer}"` : "reviewer sans nom";
 
-    if (typeof reviewer !== "string" || !REVIEWER_NAME.test(reviewer)) {
-      return refuse(`${label} : nom invalide (attendu [A-Za-z0-9_-]+).`);
+    if (typeof reviewer !== "string" || makePersonId(reviewer) !== reviewer) {
+      return refuse(`${label} : nom invalide (attendu un personId : minuscules, chiffres et tirets).`);
     }
     const key = reviewer.toLowerCase();
     if (names.has(key)) {

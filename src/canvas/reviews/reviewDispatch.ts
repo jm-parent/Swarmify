@@ -826,11 +826,15 @@ async function handlePlan(d: Dispatch, raw: string) {
       fail(d, `Plan refusé : ${failed.message}${suffix}`);
       return;
     }
-    if (team.created) await attachReviewGroup(d, team.groupId);
-    ctx.reorganize();
     phases.set(d.reviewId, "dispatched");
     d.reviewers = reviewerCards(d);
     d.reviewers.forEach((reviewer) => watchCardStatus(d.store, reviewer.cardId));
+    try {
+      if (team.created) await attachReviewGroup(d, team.groupId);
+    } catch (err) {
+      console.warn(`Groupe de review non rattaché à ${d.reviewId} : ${errorMessage(err)}`);
+    }
+    ctx.reorganize();
     watch(d);
   } catch (err) {
     fail(d, `Plan refusé : ${errorMessage(err)}`);

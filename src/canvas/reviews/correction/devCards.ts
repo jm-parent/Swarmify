@@ -323,8 +323,10 @@ export async function recordDevResults(
           return false;
         },
       );
-      stopLiveDevCards(workspaceId, reviewId);
-      if (raised) return failed;
+      if (raised) {
+        stopLiveDevCards(workspaceId, reviewId);
+        return failed;
+      }
       missing.push(taskId);
       continue;
     }

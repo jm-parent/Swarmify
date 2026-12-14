@@ -276,6 +276,32 @@ describe("startReviewDispatch : plan valide", () => {
     expect(report?.data.review?.groupId).toBe(groups[0].id);
   });
 
+  it("attache du groupe en échec après un lot réussi : les reviewers restent suivis et le dispatch continue", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { reviewId, store } = setup([planOf(reviewer("securite"))]);
+    store.setState({
+      nodes: store
+        .getState()
+        .nodes.filter((n) => n.id !== "group")
+        .map((n) => (n.type === "pr-report" ? { ...n, data: { ...n.data, review: { ...n.data.review, groupId: null } } } : n)) as BoardNode[],
+    });
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (...params) => {
+      if (params[0] === "set_review_group") throw new Error("disque plein");
+      return base(...params);
+    });
+
+    await startReviewDispatch(reviewId, ORCH_CARD);
+    await poll();
+    await poll(RETRY_DELAY_MS * 3);
+
+    expect(agentCards(store, reviewId)).toHaveLength(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Groupe de review non rattaché"));
+    expect(sent().join("")).not.toContain("Plan refusé");
+    expect(outcomes()).toEqual([]);
+    warn.mockRestore();
+  });
+
   it("envoie la demande de plan à l'orchestrateur sur une ligne, avec le dossier de la review", async () => {
     const { reviewId } = setup();
 
