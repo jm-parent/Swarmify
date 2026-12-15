@@ -6,7 +6,7 @@
 
 ## Summary
 
-Après la review (008, 009, 011), une équipe de dev dirigée par un orchestrateur trie les constats bloquants et majeurs, corrige dans un worktree isolé, rejoue build, tests et une review de contrôle, puis fait un fast-forward de la PR avec le compte de l'utilisateur. Approche technique : la logique de correction vit côté Rust (`src-tauri`), à côté de `reviews.rs` et `review_comments.rs`, avec un verrou par PR et un compteur de deux cycles. L'UI (bandeau de supervision, carte PR) reste en React, dans les dossiers existants `src/canvas/reviews/` et `src/canvas/supervision/`.
+Après la review (008, 009, 011), une équipe de dev dirigée par un orchestrateur trie les constats bloquants et majeurs, corrige dans un worktree isolé, rejoue build, tests et une review de contrôle, puis fait un fast-forward de la PR avec le compte de l'utilisateur. Approche technique : la logique de correction vit côté Rust (`src-tauri`), à côté de `reviews.rs` et `review_comments.rs`, avec un verrou par PR et un compteur de quatre cycles. L'UI (bandeau de supervision, carte PR) reste en React, dans les dossiers existants `src/canvas/reviews/` et `src/canvas/supervision/`.
 
 ## Technical Context
 
@@ -32,7 +32,7 @@ Après la review (008, 009, 011), une équipe de dev dirigée par un orchestrate
 
 **Constraints**: Fast-forward uniquement, jamais de force-push (FR-018). Compte Git `jm-parent` (AGENTS.md). Config build/tests lue depuis la branche de base (FR-008). Une correction à la fois par PR (FR-033). Au plus 4 agents hors orchestrateur, dont 3 de dev (FR-005).
 
-**Scale/Scope**: Une PR corrigée à la fois par verrou ; deux cycles max par tête de branche (FR-032) ; 3 agents de dev max.
+**Scale/Scope**: Une PR corrigée à la fois par verrou ; quatre cycles max par tête de branche (FR-032) ; 3 agents de dev max.
 
 ## Constitution Check
 

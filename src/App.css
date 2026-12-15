@@ -1698,9 +1698,8 @@ body,
 }
 
 .dashboard-action__stat-value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Libellé lu par les lecteurs d'écran seulement ; l'infobulle (title) le montre au survol. */
@@ -1998,6 +1997,10 @@ body,
   overflow-wrap: anywhere;
 }
 
+.supervision-banner__dismiss {
+  margin-left: auto;
+}
+
 .supervision-banner__settings {
   padding: 4px 12px;
   border: 1px solid var(--warn);
@@ -2128,7 +2131,19 @@ body,
 }
 
 .agents-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   min-width: 0;
+}
+
+.agents-panel-row__close {
+  opacity: 0.6;
+}
+
+.agents-panel-row:hover .agents-panel-row__close,
+.agents-panel-row__close:focus-visible {
+  opacity: 1;
 }
 
 .agents-panel-row__button {
@@ -2201,6 +2216,37 @@ body,
 }
 
 .agents-panel-row .card-state {
+  flex: none;
+}
+
+.agents-panel-person {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 160px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.agents-panel-assignment {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.agents-panel-legend {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 8px 4px 0;
+  border-top: 1px solid var(--border-subtle);
+  list-style: none;
+}
+
+.agents-panel-legend .card-state {
   flex: none;
 }
 
@@ -2480,7 +2526,8 @@ body,
   gap: 8px;
 }
 
-.settings-field-row input {
+.settings-field-row input,
+.settings-field-row select {
   flex: 1;
   min-width: 0;
   padding: 6px 8px;
@@ -2492,7 +2539,8 @@ body,
   font-size: 13px;
 }
 
-.settings-field-row input:focus-visible {
+.settings-field-row input:focus-visible,
+.settings-field-row select:focus-visible {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
@@ -2689,6 +2737,37 @@ body,
   cursor: default;
 }
 
+/* Brief d'un agent (lecture seule) : plus large, et le texte défile à l'intérieur de la carte. */
+.confirm-card.brief-card {
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+}
+
+.brief-content {
+  min-height: 0;
+  margin: 0 0 20px;
+  padding: 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #1c1c1a;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.brief-path {
+  margin: 0 0 20px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .provider-tip code {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -2706,6 +2785,13 @@ body,
   color: inherit;
   font: inherit;
   font-weight: 600;
+}
+
+/* Ancrages des liens orchestrateur → équipes : invisibles, ils servent seulement de point d'accroche aux arêtes. */
+.card-link-handle,
+.group-link-handle {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .card-body {
@@ -2879,6 +2965,20 @@ body,
 .agent-toolbar button:disabled,
 .agent-toolbar select:disabled {
   opacity: 0.5;
+}
+
+.agent-assignment,
+.agent-status-line {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.agent-status-line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
 }
 
 .github-list {

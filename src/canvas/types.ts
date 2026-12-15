@@ -13,6 +13,8 @@ export type CardType =
   | "pr-report"
   | "pr-progress";
 export type CardStatus = "idle" | "active" | "running" | "waiting" | "error";
+export type PersonAssignment = "libre" | "en mission";
+export type PersonRole = "orchestrateur" | "architecte" | "reviewer" | "dev" | "testeur" | "autre";
 export type ImageFormat = "png" | "jpeg" | "gif" | "webp" | "svg";
 export type GithubKind = "issues" | "pulls";
 export type GithubStateFilter = "open" | "closed" | "all";
@@ -48,7 +50,8 @@ export interface ProgressData {
 
 export interface ReviewData {
   reviewId: string;
-  groupId: string;
+  /** Null tant que l'orchestrateur n'a recruté aucun reviewer. */
+  groupId: string | null;
   prRef: PrRef;
   state: ReviewState;
   errorReason?: string;
@@ -123,14 +126,29 @@ export interface CardData extends Record<string, unknown> {
   // Dossier de travail d'un agent dev : le worktree de correction, où il committe.
   workdir?: string;
   // Présent uniquement sur les agents de l'équipe de correction d'une review.
-  correction?: { reviewId: string; role: "orchestrateur" | "dev" | "architecte" };
+  correction?: { reviewId: string; role: "orchestrateur" | "dev" | "architecte" | "testeur" | "autre" };
   // Horodatage (ms) du dernier lancement de la carte.
   spawnedAt?: number;
+  // Horodatage (ms) de la fin du processus sans erreur (code 0, ou code null si child.wait échoue).
+  exitedAt?: number;
   // Présent uniquement sur l'orchestrateur d'une review affectée.
   orchestrator?: OrchestratorRole;
   // Relance la carte avec son rôle orchestrateur (agent réutilisé) ; retiré au lancement.
   pendingLaunch?: boolean;
+  // Identité d'une personne recrutée (feature 015) : personId généré une fois, jamais modifié ;
+  // displayName est libre et modifiable, mais n'entre jamais dans un chemin.
+  personId?: string;
+  displayName?: string;
+  assignment?: PersonAssignment;
+  // Vide quand la personne est libre.
+  role?: PersonRole;
+  // Absente tant qu'aucune ligne d'état n'existe.
+  statusLine?: string;
+  // État structuré du test, seul fait affiché sur la carte testeur.
+  testResult?: TestResultView;
 }
+
+export type TestResultView = { etat: "reussi" | "echec" | "non_execute" | "absent"; motif?: string };
 
 export interface OrchestratorRole {
   reviewId: string;

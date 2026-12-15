@@ -3,18 +3,25 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardContext, createBoardStore, type BoardStore } from "../boardStore";
-import { listenCorrectionUpdated, readCorrection, resumeCorrection } from "../reviews/correction/correctionApi";
+import {
+  acknowledgeAlert,
+  listenCorrectionUpdated,
+  readCorrection,
+  resumeCorrection,
+} from "../reviews/correction/correctionApi";
 import { DECISION_REOPEN_EVENT } from "../reviews/correction/DecisionPopup";
-import type { Alerte, CorrectionRecord } from "../reviews/correction/types";
+import { cleAlerte, type Alerte, type CorrectionRecord } from "../reviews/correction/types";
 import type { BoardNode, CardStatus, ReviewData } from "../types";
 import { hooksStatus } from "./hookConfig";
 import { SupervisionBanner } from "./SupervisionBanner";
+import { useCorrectionRecords } from "./useCorrectionRecords";
 
 vi.mock("./hookConfig", () => ({ hooksStatus: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => []) }));
 vi.mock("../reviews/correction/correctionApi", () => ({
   readCorrection: vi.fn(async () => null),
   resumeCorrection: vi.fn(async () => null),
+  acknowledgeAlert: vi.fn(async () => null),
   listenCorrectionUpdated: vi.fn(async () => () => {}),
   listenCorrectionAlerts: vi.fn(async () => () => {}),
 }));
@@ -48,11 +55,16 @@ function agent(id: string, title: string, status: CardStatus): BoardNode {
 
 let unmounts: Array<() => void> = [];
 
+// Comme Board : le hook est lu une fois, puis passé à la bannière.
+function BannerWithRecords() {
+  return createElement(SupervisionBanner, { correctionRecords: useCorrectionRecords() });
+}
+
 function render(store: BoardStore): HTMLDivElement {
   const container = document.createElement("div");
   const root: Root = createRoot(container);
   act(() => {
-    root.render(createElement(BoardContext.Provider, { value: store }, createElement(SupervisionBanner)));
+    root.render(createElement(BoardContext.Provider, { value: store }, createElement(BannerWithRecords)));
   });
   unmounts.push(() => act(() => root.unmount()));
   return container;
@@ -331,5 +343,29 @@ describe("SupervisionBanner", () => {
     window.removeEventListener(DECISION_REOPEN_EVENT, onReopen);
 
     expect(received).toEqual(["rev-1"]);
+  });
+
+  it("acquitte une alerte au clic sur sa croix et la retire quand le backend renvoie la correction", async () => {
+    const blocage: Alerte = { kind: "blocage", message: "Build cassé" };
+    const choix: Alerte = { kind: "decision", message: "Choisir A ou B ?", agent: "reviewer-1" };
+    vi.mocked(readCorrection).mockResolvedValue(correction("rev-1", [blocage, choix]));
+    const listeners: Array<(next: CorrectionRecord) => void> = [];
+    vi.mocked(listenCorrectionUpdated).mockImplementation(async (cb) => {
+      listeners.push(cb);
+      return () => {};
+    });
+    const store = createBoardStore("ws-1", "C:\\projet", [report("pr-1", "rev-1")]);
+    const container = render(store);
+    await act(async () => {});
+
+    act(() => container.querySelector<HTMLButtonElement>(".supervision-banner__dismiss")!.click());
+    expect(acknowledgeAlert).toHaveBeenCalledWith("ws-1", "rev-1", cleAlerte(blocage, "rev-1"));
+
+    const emitUpdated = (next: CorrectionRecord) => listeners.forEach((cb) => cb(next));
+    act(() => emitUpdated({ ...correction("rev-1", [blocage, choix]), alertesAcquittees: [cleAlerte(blocage, "rev-1")] }));
+
+    const messages = Array.from(container.querySelectorAll(".supervision-banner__entry-message"), (el) => el.textContent);
+    expect(messages).toEqual(["Choisir A ou B ?"]);
+    expect(container.querySelector(".supervision-banner__count")?.textContent).toBe("En attente 1");
   });
 });

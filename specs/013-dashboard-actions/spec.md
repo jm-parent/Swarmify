@@ -30,7 +30,7 @@ L'utilisateur ouvre le tableau de bord et voit, en tête, toutes les actions PR 
 
 ### User Story 2 - Consulter le détail d'une action (Priority: P2)
 
-L'utilisateur sélectionne une action, en cours ou terminée, et ouvre son détail : constats par sévérité, décisions prises, cycles de correction utilisés (sur la limite de deux), fils de discussion résolus ou en attente, erreurs éventuelles. Il peut ouvrir la PR et les commentaires GitHub associés en un clic.
+L'utilisateur sélectionne une action, en cours ou terminée, et ouvre son détail : constats par sévérité, décisions prises, cycles de correction utilisés (sur la limite de quatre), fils de discussion résolus ou en attente, erreurs éventuelles. Il peut ouvrir la PR et les commentaires GitHub associés en un clic.
 
 **Why this priority**: le détail répond à « pourquoi cette décision a été prise » et permet de vérifier le travail des agents sans aller dans chaque carte du canvas.
 
@@ -91,7 +91,7 @@ Les cartes « Rapport PR » et « Avancement PR » ne sont plus créées ni affi
 
 - **FR-001**: Le système DOIT offrir un tableau de bord accessible depuis le canvas, sous la forme d'un panneau latéral qui laisse le canvas visible.
 - **FR-002**: Le tableau de bord DOIT afficher les actions PR en cours (review, correction par le dev, contrôle, merge) avec, pour chacune : la PR (numéro, titre, dépôt), le groupe, l'étape courante, l'heure de début et la durée écoulée.
-- **FR-003**: Le tableau de bord DOIT afficher les actions terminées avec leur résultat : verdict de review, nombre de constats par sévérité, nombre de cycles de correction utilisés sur la limite de deux, résultat du merge, date de fin.
+- **FR-003**: Le tableau de bord DOIT afficher les actions terminées avec leur résultat : verdict de review, nombre de constats par sévérité, nombre de cycles de correction utilisés sur la limite de quatre, résultat du merge, date de fin.
 - **FR-004**: Pour chaque PR, le tableau de bord DOIT afficher la progression : commentaires publiés, réponses postées, fils résolus, avec l'horodatage de la dernière lecture.
 - **FR-005**: Le tableau de bord DOIT permettre d'ouvrir le détail d'une action (en cours ou terminée) : constats avec sévérité, fichier et statut, décisions prises, cycles, fils résolus et en attente, erreurs éventuelles.
 - **FR-006**: Depuis chaque action, l'utilisateur DOIT pouvoir ouvrir en un clic la PR et les commentaires GitHub associés dans le navigateur.
@@ -109,7 +109,7 @@ Les cartes « Rapport PR » et « Avancement PR » ne sont plus créées ni affi
 - **Action PR**: une exécution sur une PR, de type review, correction, contrôle ou merge. Attributs : type, PR, groupe (groupe de canvas, `groupId`), état (en attente, en cours, terminée, en erreur), étape courante, heure de début, heure de fin, message d'erreur éventuel.
 - **Progression PR**: l'avancement côté GitHub d'une PR : commentaires publiés, réponses postées, fils résolus, horodatage de la dernière lecture.
 - **Constat**: un point relevé par une review. Attributs : sévérité, fichier, ligne, statut (corrigé, écarté, en attente).
-- **Cycle de correction**: une passe de correction suivie d'un contrôle. Attributs : numéro, résultat, date. Limité à deux cycles par review.
+- **Cycle de correction**: une passe de correction suivie d'un contrôle. Attributs : numéro, résultat, date. Limité à quatre cycles par review.
 
 ## Success Criteria *(mandatory)*
 

@@ -19,7 +19,7 @@ vi.mock("../boardStore", () => ({
 
 const agentData = { title: "Dev", status: "idle", terminal: { sessionId: "s1" } } as unknown as CardData;
 
-describe("CardFrame : fond selon le groupe parent", () => {
+describe("CardFrame", () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -51,5 +51,40 @@ describe("CardFrame : fond selon le groupe parent", () => {
     act(() => root.render(createElement(CardFrame, { id: "a1", data: agentData, selected: false, children: null })));
 
     expect(container.querySelector(".card")?.hasAttribute("data-group-role")).toBe(false);
+  });
+
+  // Simule la saisie d'un utilisateur dans un champ contrôlé par React.
+  function changeTitle(input: HTMLInputElement, value: string) {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      setValue?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("écrit le titre dans le store quand aucun titre externe n'est fourni", () => {
+    const updateCard = vi.fn();
+    state.updateCard = updateCard;
+
+    act(() => root.render(createElement(CardFrame, { id: "a1", data: agentData, selected: false, children: null })));
+    changeTitle(container.querySelector("input.card-title") as HTMLInputElement, "Nouveau");
+
+    expect(updateCard).toHaveBeenCalledWith("a1", { title: "Nouveau" });
+  });
+
+  it("affiche titleValue et délègue l'écriture à onTitleChange", () => {
+    const updateCard = vi.fn();
+    const onTitleChange = vi.fn();
+    state.updateCard = updateCard;
+
+    act(() =>
+      root.render(createElement(CardFrame, { id: "a1", data: agentData, selected: false, titleValue: "Léa", onTitleChange, children: null })),
+    );
+    const input = container.querySelector("input.card-title") as HTMLInputElement;
+    expect(input.value).toBe("Léa");
+    changeTitle(input, "Marc");
+
+    expect(onTitleChange).toHaveBeenCalledWith("Marc");
+    expect(updateCard).not.toHaveBeenCalled();
   });
 });

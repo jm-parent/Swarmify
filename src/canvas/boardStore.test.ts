@@ -1,8 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createBoardStore } from "./boardStore";
+import { invoke } from "@tauri-apps/api/core";
+import { createBoardStore, createCard } from "./boardStore";
+import { logAgentLine } from "./agentLog";
 import { AGENT_NAMES } from "./agentNames";
 import { fitGroup, GroupError } from "./groups/groupOps";
 import type { BoardNode } from "./types";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (command: string, args?: { personId?: string }) =>
+    command === "agent_log_path" ? `C:\\logs\\${args?.personId}.log` : undefined,
+  ),
+}));
 
 const store = createBoardStore("ws-test", "C:\\projet", []);
 const { getState, setState } = store;
@@ -95,7 +103,70 @@ describe("boardStore", () => {
 
     const id = getState().addCard("agent", { x: 0, y: 0 });
 
-    expect(getState().nodes.find((n) => n.id === id)?.data.title).toBe("Yuki");
+    const card = getState().nodes.find((n) => n.id === id);
+    expect(card?.data.title).toBe("Yuki");
+    expect(card?.data.personId).toMatch(/^[a-z0-9-]+$/);
+    expect(card?.data.assignment).toBe("libre");
+  });
+
+  it("recrute une personne nommée à la création d'un agent", () => {
+    const card = createCard("agent", { x: 0, y: 0 });
+
+    expect(card.data.personId).toMatch(/^[a-z0-9-]+$/);
+    expect(card.data.displayName).toBe(card.data.title);
+    expect(card.data.assignment).toBe("libre");
+  });
+
+  it("garde la carte d'un agent en fin de mission, libre et avec ses données (FR-010)", () => {
+    setState({
+      nodes: [
+        { id: "a1", type: "agent", position: { x: 0, y: 0 }, width: 560, height: 380, selected: false, data: { title: "Louise", personId: "louise", assignment: "en mission", status: "running", collapsed: false } },
+      ],
+    });
+
+    getState().updateCard("a1", { assignment: "libre" });
+
+    expect(getState().nodes.find((n) => n.id === "a1")?.data).toMatchObject({ title: "Louise", personId: "louise", assignment: "libre" });
+  });
+
+  it("ne recrute pas un prénom ni un personId déjà pris par un agent existant", () => {
+    const existing = {
+      id: "a1",
+      type: "agent",
+      position: { x: 0, y: 0 },
+      width: 560,
+      height: 380,
+      selected: false,
+      data: { title: "Louise", personId: "hugo", status: "idle", collapsed: false },
+    } as unknown as BoardNode;
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0);
+
+    try {
+      const card = createCard("agent", { x: 0, y: 0 }, [existing]);
+
+      expect(card.data.title).toBe("Hugo");
+      expect(card.data.personId).toBe("hugo-2");
+    } finally {
+      randomSpy.mockRestore();
+    }
+  });
+
+  it("ajoute « 2 » au prénom et au personId quand tous les prénoms sont pris", () => {
+    const taken = AGENT_NAMES.map((name) => ({
+      id: name,
+      type: "agent",
+      position: { x: 0, y: 0 },
+      width: 560,
+      height: 380,
+      selected: false,
+      data: { title: name, status: "idle", collapsed: false },
+    })) as unknown as BoardNode[];
+
+    const card = createCard("agent", { x: 0, y: 0 }, taken);
+
+    expect(card.data.title).toMatch(/^\S+ 2$/);
+    expect(AGENT_NAMES).toContain(card.data.title.slice(0, -2));
+    expect(card.data.personId).toMatch(/^[a-z]+-2$/);
   });
 
   it("colle les cartes sélectionnées avec de nouveaux ids et les sélectionne", () => {
@@ -639,5 +710,93 @@ describe("boardStore", () => {
       "g1",
     );
     expect(group).toMatchObject({ width: 600, height: 440 });
+  });
+
+  it("efface le journal d'une personne retirée avec sa carte, sauf si une autre carte porte encore son personId", async () => {
+    const leo = createCard("agent", { x: 0, y: 0 });
+    const twin = { ...createCard("agent", { x: 600, y: 0 }), data: { ...leo.data, title: "Léo bis" } };
+    const other = createCard("agent", { x: 1200, y: 0 }, [leo]);
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    vi.mocked(invoke).mockClear();
+    setState({ nodes: [leo, other] });
+    getState().removeCard(leo.id);
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("delete_agent_log", { path: `C:\\logs\\${leo.data.personId}.log` }),
+    );
+
+    vi.mocked(invoke).mockClear();
+    setState({ nodes: [leo, twin] });
+    getState().removeCard(leo.id);
+    await flush();
+    expect(invoke).not.toHaveBeenCalledWith("delete_agent_log", expect.anything());
+  });
+
+  it("efface le journal d'un agent supprimé par la sélection du board", async () => {
+    const leo = createCard("agent", { x: 0, y: 0 });
+
+    vi.mocked(invoke).mockClear();
+    setState({ nodes: [{ ...leo, selected: true }] });
+    getState().deleteSelected();
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("delete_agent_log", { path: `C:\\logs\\${leo.data.personId}.log` }),
+    );
+  });
+
+  it("garde le journal d'un membre libéré par la suppression de son cadre", async () => {
+    const leo = createCard("agent", { x: 0, y: 0 });
+    const group = { id: "g1", type: "group", position: { x: 0, y: 0 }, width: 600, height: 440, data: { title: "G", status: "idle", collapsed: false, group: { role: "general", minSize: { width: 600, height: 440 } } } } as unknown as BoardNode;
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    vi.mocked(invoke).mockClear();
+    setState({ nodes: [group, { ...leo, parentId: "g1" }] });
+    getState().deleteGroup("g1");
+    await flush();
+    expect(getState().nodes.find((n) => n.id === leo.id)).toBeDefined();
+    expect(getState().nodes.find((n) => n.id === leo.id)?.parentId).toBeUndefined();
+    expect(invoke).not.toHaveBeenCalledWith("delete_agent_log", expect.anything());
+  });
+
+  it("rétablit le journal d'une carte restaurée par annulation", async () => {
+    const leo = createCard("agent", { x: 0, y: 0 });
+
+    vi.mocked(invoke).mockClear();
+    setState({ nodes: [leo] });
+    getState().removeCard(leo.id);
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("delete_agent_log", { path: `C:\\logs\\${leo.data.personId}.log` }),
+    );
+    getState().undo();
+
+    vi.mocked(invoke).mockClear();
+    logAgentLine("ws-test", leo.data.personId as string, "x");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("append_agent_log", expect.anything()));
+  });
+
+  it("réactive le journal d'un agent collé après sa suppression", async () => {
+    const leo = createCard("agent", { x: 0, y: 0 });
+
+    setState({ nodes: [{ ...leo, selected: true }] });
+    getState().copySelected();
+    getState().removeCard(leo.id);
+    getState().paste();
+
+    vi.mocked(invoke).mockClear();
+    logAgentLine("ws-test", leo.data.personId as string, "x");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("append_agent_log", expect.anything()));
+  });
+
+  it("oublie de nouveau le journal d'une carte retirée par rétablissement", async () => {
+    const leo = createCard("agent", { x: 0, y: 0 });
+
+    setState({ nodes: [leo] });
+    getState().removeCard(leo.id);
+    getState().undo();
+
+    vi.mocked(invoke).mockClear();
+    getState().redo();
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("delete_agent_log", { path: `C:\\logs\\${leo.data.personId}.log` }),
+    );
   });
 });

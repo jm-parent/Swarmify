@@ -1,5 +1,5 @@
-import type { CSSProperties, ReactNode } from "react";
-import { NodeResizer } from "@xyflow/react";
+import type { CSSProperties, MouseEvent, ReactNode } from "react";
+import { Handle, NodeResizer, Position } from "@xyflow/react";
 import { useBoardStore } from "../boardStore";
 import type { CardData } from "../types";
 import { cardStateView } from "../supervision/cardStateView";
@@ -21,11 +21,32 @@ interface CardFrameProps {
   showState?: boolean;
   // Teinte de fond propre à certaines cartes de correction (cf. App.css).
   tint?: "dev" | "rapport";
+  // Valeur et écriture du titre, quand le titre n'est pas data.title (cartes agent : prénom recruté).
+  titleValue?: string;
+  onTitleChange?: (value: string) => void;
+  onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
+  // Ancrages invisibles de part et d'autre (carte orchestrateur) pour les liens vers ses équipes.
+  linkHandles?: boolean;
   children: ReactNode;
 }
 
 // Cadre commun à tous les types de cartes : titre, statut, redimensionnement.
-export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, resizable = true, leading, showState, tint, children }: CardFrameProps) {
+export function CardFrame({
+  id,
+  data,
+  selected,
+  headerAction,
+  keepAspectRatio,
+  resizable = true,
+  leading,
+  showState,
+  tint,
+  titleValue,
+  onTitleChange,
+  onContextMenu,
+  linkHandles,
+  children,
+}: CardFrameProps) {
   const updateCard = useBoardStore((s) => s.updateCard);
   const checkpoint = useBoardStore((s) => s.checkpoint);
   const refitGroupOf = useBoardStore((s) => s.refitGroupOf);
@@ -45,6 +66,7 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, r
       data-tint={tint}
       data-group-role={groupRole}
       style={groupRole ? { "--card-role": `var(--role-${groupRole})` } as CSSProperties : undefined}
+      onContextMenu={onContextMenu}
     >
       {resizable && (
         <NodeResizer
@@ -66,12 +88,22 @@ export function CardFrame({ id, data, selected, headerAction, keepAspectRatio, r
         )}
         <input
           className="nodrag card-title"
-          value={data.title}
-          onChange={(e) => updateCard(id, { title: e.currentTarget.value })}
+          value={titleValue ?? data.title}
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            if (onTitleChange) onTitleChange(value);
+            else updateCard(id, { title: value });
+          }}
         />
         {headerAction}
       </div>
       <div className="card-body">{children}</div>
+      {linkHandles && (
+        <>
+          <Handle id="gauche" type="source" position={Position.Left} isConnectable={false} className="card-link-handle" />
+          <Handle id="droite" type="source" position={Position.Right} isConnectable={false} className="card-link-handle" />
+        </>
+      )}
     </div>
   );
 }

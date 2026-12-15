@@ -39,4 +39,23 @@ describe("reviewerStatus", () => {
 
     expect(reviewerStatus(reviewer("rev"), signals, true)).toBe("finished");
   });
+
+  it("passe en erreur à la fin sans erreur sans findings, même si le dernier signal n'est pas idle", () => {
+    const card = { id: "rev", data: { ...reviewer("rev").data, exitedAt: spawnedAt + 500 } };
+    const signals: Record<string, CardSignal> = { rev: { state: "running", at: spawnedAt + 100 } };
+
+    expect(reviewerStatus(card, signals, false)).toBe("error");
+  });
+
+  it("passe en finished à la fin sans erreur avec findings", () => {
+    const card = { id: "rev", data: { ...reviewer("rev").data, exitedAt: spawnedAt + 500 } };
+
+    expect(reviewerStatus(card, {}, true)).toBe("finished");
+  });
+
+  it("ignore une fin antérieure à spawnedAt, celle d'un lancement précédent", () => {
+    const card = { id: "rev", data: { ...reviewer("rev").data, exitedAt: spawnedAt - 1 } };
+
+    expect(reviewerStatus(card, {}, false)).toBe("running");
+  });
 });

@@ -14,7 +14,7 @@ SpecKit cadre le quoi (idée, spec, plan, tâches). Superpowers exécute le comm
 | 5. `/speckit-tasks` | SpecKit | `specs/<id>/tasks.md`, avec les vagues et les lanes parallèles (fichiers disjoints) |
 | 6. `/speckit-analyze` | SpecKit | rapport de cohérence spec / plan / tâches, à corriger avant exécution |
 | 6b. Cartographie : lire `graphify-out/GRAPH_REPORT.md`, ou `graphify query "<question>"` | graphify | repérer les modules, dépendances et hubs concernés avant de spécifier |
-| 7. Worktree, TDD, exécution par subagents | Superpowers | code et tests, une lane par subagent, lanes d'une vague en parallèle |
+| 7. Worktree, TDD, exécution par subagents (Haiku, avec Advisor Sonnet/Opus selon [advisor-rules.md](./superpowers/advisor-rules.md)) | Superpowers | code et tests, une lane par subagent, lanes d'une vague en parallèle |
 | 7b. Passe `impeccable` (si la feature modifie l'interface) | impeccable | critique et polissage de l'UI, avant la revue |
 | 8. Revue de code | Superpowers | liste de points par sévérité |
 | 9. Finition de branche | Superpowers | PR ouverte ou branche fusionnée |
@@ -34,6 +34,7 @@ Une grosse feature découpée en plusieurs features se pilote depuis la discussi
 - Ne pas sauter `tasks.md`.
 - Au passage à l'exécution, dire à l'agent : « Le plan est dans `specs/<id>/tasks.md`. Ne pas re-planifier, exécuter. »
 - Ne jamais lancer `/speckit-implement`, ni `specify workflow run` qui l'enchaîne.
+- Subagents d'exécution : Haiku 5.5 (executor). Haiku consulte un Advisor (Sonnet 5.5 par défaut, Opus 5.5 pour les cas très complexes) dans les cas listés dans [advisor-rules.md](./superpowers/advisor-rules.md) : décision d'architecture, erreur récurrente, validation d'une lane complexe avant revue, ambiguïté avec la spec, UI importante avant `impeccable`.
 - Si le code diverge de la spec, relancer `/speckit-specify` sur la zone concernée.
 - Cartographie : `graphify-out/graph.json` et `GRAPH_REPORT.md` sont versionnés. Le hook post-commit (`graphify hook install`) les régénère après chaque commit, sans LLM. Après une refonte, lancer `graphify update .` puis committer le graphe mis à jour.
 - Avant de chercher dans le code, consulter le graphe (`graphify query`, `graphify path`, `graphify explain`).

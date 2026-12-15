@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type SyntheticEvent } from "react";
+import { createPortal } from "react-dom";
 import type { NodeProps } from "@xyflow/react";
-import { RotateCw, X } from "lucide-react";
+import { Compass, Crown, FileText, History, RotateCw, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -8,9 +9,14 @@ import { useBoardApi, useBoardStore, type CardSignalState } from "../boardStore"
 import type { BoardNode, CardStatus } from "../types";
 import { buildLaunch, type AgentPreset, type TerminalConfig } from "../terminal/launch";
 import { onPtyExit, onPtyOutput, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../terminal/ptyBridge";
+import { agentLogPath } from "../agentLog";
+import { testResultLabel } from "../statusFile";
 import { awaitPtyQuiet, markPtyOutput, submitWhenReady } from "../terminal/submit";
 import { PROVIDERS, useCliStatus } from "../providers";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { RadialMenu, type RadialItem } from "../RadialMenu";
+import { BriefModal, briefPathOf } from "../modals/BriefModal";
+import { CliHistoryModal } from "../modals/CliHistoryModal";
 import { CardFrame } from "./CardFrame";
 
 // Un signal ne vaut que s'il est postérieur au dernier lancement de la carte (sinon il vient d'une session passée).
@@ -45,11 +51,14 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
   const launchedAt = useBoardStore((s) => s.launchedAt[id]);
   const boardApi = useBoardApi();
   const folder = useBoardStore((s) => s.folder);
+  const workspaceId = useBoardStore((s) => s.workspaceId);
   const config = data.terminal as TerminalConfig;
   // Logo du CLI en en-tête ; « Shell seul » n'a pas de logo.
   const provider = PROVIDERS.find((p) => p.id === config.preset);
   const cliStatus = useCliStatus();
   const [confirmClose, setConfirmClose] = useState(false);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const [modal, setModal] = useState<"brief" | "history" | null>(null);
 
   // Seuls les fournisseurs installés sont proposés ; « Shell seul » est toujours disponible.
   const presetOptions: { value: AgentPreset; label: string }[] = [
@@ -119,8 +128,12 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           setRunning(false);
           setEnded(true);
           const failed = code !== null && code !== 0;
-          updateCard(id, { status: failed ? "error" : "idle" });
-          if (failed) setError(`Processus terminé (code ${code})`);
+          if (failed) {
+            updateCard(id, { status: "error" });
+            setError(`Processus terminé (code ${code})`);
+          } else {
+            updateCard(id, { status: "idle", exitedAt: Date.now() });
+          }
         }),
       ];
       const node = boardApi.getState().nodes.find((n) => n.id === id)?.data;
@@ -128,12 +141,25 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       // Orchestrateur, reviewer ou agent de correction : écriture limitée au dossier de revue (cf. copilotScopeFlags).
       const reviewDir = node?.orchestrator?.reviewFolder ?? node?.reviewFolder;
       const scope = reviewDir
-        ? { reviewFolder: reviewDir, repoFolder: folder, shell: node?.correction?.role === "dev" }
+        ? {
+            reviewFolder: reviewDir,
+            repoFolder: folder,
+            shell: node?.correction?.role === "dev",
+            orchestrator: Boolean(node?.orchestrator) || node?.correction?.role === "orchestrateur",
+          }
         : undefined;
-      const spec = buildLaunch(cfg, resume, scope);
+      const spec = await buildLaunch(cfg, resume, scope);
       // Avant ptySpawn : les signaux écrits après ce lancement ont at >= spawnedAt.
-      updateCard(id, { spawnedAt: Date.now() });
-      await ptySpawn(session, spec, cwd, term.cols, term.rows, { SWARMIFY_CARD_ID: id });
+      updateCard(id, { spawnedAt: Date.now(), exitedAt: undefined });
+      // Journal de la personne (FR-009) : résolu à chaque lancement, sans rien stocker sur la carte. Son échec ne bloque pas le lancement.
+      const personId = node?.personId;
+      const logPath = personId
+        ? await agentLogPath(workspaceId, personId).catch((err: unknown) => {
+            console.warn(`Journal de ${personId} indisponible, lancement sans journal.`, err);
+            return undefined;
+          })
+        : undefined;
+      await ptySpawn(session, spec, cwd, term.cols, term.rows, { SWARMIFY_CARD_ID: id }, logPath);
       markCardLaunched(id);
       setRunning(true);
       updateCard(id, { status: "running" });
@@ -210,6 +236,22 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Écrit la commande de démarrage une fois le CLI calme (son écran d'accueil s'affiche au lancement) et prêt à lire.
+  const submitCommand = async (session: string, command: string, since: number) => {
+    await awaitPtyQuiet(session, since);
+    // Copilot passe en « running » à la prise en compte du prompt : sans ce signal, l'Entrée est renvoyée.
+    const taken = (sentAt: number) => {
+      const signal = boardApi.getState().signals[id];
+      return signal?.state === "running" && signal.at >= sentAt;
+    };
+    const ready = () => !screenText(termRef.current).includes(POLICY_LOADING);
+    // null : fin de session ou relance échouée, l'erreur existante prime ; autre session : relancée, l'erreur est périmée.
+    await submitWhenReady(session, command, taken, ready).catch((err) => {
+      if (sessionRef.current !== null && sessionRef.current !== session) return;
+      setError((prev) => prev ?? String(err));
+    });
+  };
+
   // Lancement automatique à la création. Différé d'un tick : StrictMode monte l'effet deux fois en dev, et le
   // nettoyage annule le premier lancement avant qu'il ne démarre un processus orphelin.
   useEffect(() => {
@@ -225,15 +267,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
       void launch(resume).then(async () => {
         const session = sessionRef.current;
         if (!command || !session) return;
-        // Le CLI dessine son écran d'accueil au démarrage : la commande n'est écrite qu'une fois celui-ci calme.
-        await awaitPtyQuiet(session, since);
-        // Copilot passe en « running » à la prise en compte du prompt : sans ce signal, l'Entrée est renvoyée.
-        const taken = (sentAt: number) => {
-          const signal = boardApi.getState().signals[id];
-          return signal?.state === "running" && signal.at >= sentAt;
-        };
-        const ready = () => !screenText(termRef.current).includes(POLICY_LOADING);
-        await submitWhenReady(session, command, taken, ready).catch((err) => setError(String(err)));
+        await submitCommand(session, command, since);
       });
     }, 0);
     return () => {
@@ -243,11 +277,18 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Orchestrateur réutilisé : la session en cours est remplacée par une reprise avec le périmètre de revue.
+  // Orchestrateur ou relecteur réaffecté : la session en cours est remplacée par une reprise. Un startCommand
+  // (réaffectation de relecteur) est soumis une fois la reprise prête ; sans lui, seule la reprise a lieu.
   useEffect(() => {
     if (!readyRef.current || !data.pendingLaunch) return;
-    updateCard(id, { pendingLaunch: undefined });
-    void launch(true);
+    const command = data.startCommand;
+    updateCard(id, { pendingLaunch: undefined, startCommand: undefined });
+    const since = Date.now();
+    void launch(true).then(async () => {
+      const session = sessionRef.current;
+      if (!command || !session) return;
+      await submitCommand(session, command, since);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.pendingLaunch]);
 
@@ -268,17 +309,58 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
     else removeCard(id);
   };
 
+  // Logos de rôle : seuls l'orchestrateur et l'architecte en ont un (FR-005).
+  const isOrchestrator = Boolean(data.orchestrator) || data.correction?.role === "orchestrateur";
+  const isArchitect = data.correction?.role === "architecte";
+
+  // La ligne d'état n'existe que pour une personne en mission : une carte libre garde sa statusLine sans l'afficher.
+  const onMission = data.assignment === "en mission";
+  const statusLine = data.statusLine?.trim() || "Aucune ligne d'état pour l'instant";
+  // Résultat structuré du test : affiché même une fois la carte libérée, puisque la fin du tour libère le testeur.
+  const testLabel = testResultLabel(data.testResult);
+
+  const title = data.displayName ?? data.title;
+  // briefPathOf ne lit pas le reviewFolder de l'orchestrateur (rangé sous data.orchestrator) : son entrée de brief reste grisée.
+  const briefPath = briefPathOf(data);
+  const menuItems: RadialItem[] = [
+    { id: "brief", label: "Voir le brief", icon: FileText, onSelect: briefPath === undefined ? undefined : () => setModal("brief") },
+    { id: "history", label: "Voir l'historique CLI", icon: History, onSelect: data.personId ? () => setModal("history") : undefined },
+  ];
+
+  // Le menu est un portail : ses clics remontent l'arbre React jusqu'à la carte puis au tableau.
+  const stopPortalEvent = (e: SyntheticEvent) => e.stopPropagation();
+
+  // Les modales et le menu sont des portails : leurs clics droits remontent l'arbre React jusqu'à la carte.
+  const onContextMenu = (e: MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (!e.currentTarget.contains(e.target as Node)) return;
+    e.preventDefault();
+    setMenuAt({ x: e.clientX, y: e.clientY });
+  };
+
   return (
     <CardFrame
       id={id}
       data={data}
       selected={selected}
+      onContextMenu={onContextMenu}
       leading={
         <>
           {provider && <provider.Logo size={14} />}
-          {data.orchestrator && <span className="card-role">Orchestrateur</span>}
+          {isOrchestrator && (
+            <span className="card-role" role="img" aria-label="Orchestrateur" title="Orchestrateur">
+              <Crown size={14} aria-hidden="true" />
+            </span>
+          )}
+          {isArchitect && (
+            <span className="card-role" role="img" aria-label="Architecte" title="Architecte">
+              <Compass size={14} aria-hidden="true" />
+            </span>
+          )}
         </>
       }
+      titleValue={title}
+      onTitleChange={(value) => updateCard(id, { title: value, displayName: value })}
       showState
       tint={data.correction?.role === "dev" ? "dev" : undefined}
       headerAction={
@@ -297,6 +379,7 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           </button>
         </div>
       }
+      linkHandles={Boolean(data.orchestrator)}
     >
       {confirmClose && (
         <ConfirmDialog
@@ -306,6 +389,35 @@ export function AgentCard({ id, data, selected }: NodeProps<BoardNode>) {
           onConfirm={() => removeCard(id)}
           onCancel={() => setConfirmClose(false)}
         />
+      )}
+      {menuAt &&
+        createPortal(
+          <div onClick={stopPortalEvent} onMouseDown={stopPortalEvent} onContextMenu={stopPortalEvent}>
+            <RadialMenu x={menuAt.x} y={menuAt.y} items={menuItems} onClose={() => setMenuAt(null)} />
+          </div>,
+          document.body,
+        )}
+      {modal === "brief" && briefPath !== undefined && (
+        <BriefModal briefPath={briefPath} title={title} onClose={() => setModal(null)} />
+      )}
+      {modal === "history" && data.personId !== undefined && (
+        <CliHistoryModal workspaceId={workspaceId} personId={data.personId} title={title} onClose={() => setModal(null)} />
+      )}
+      {data.assignment && <p className="agent-assignment">Affectation : {data.assignment}</p>}
+      {onMission && (
+        <p className="agent-status-line" title={statusLine}>
+          {statusLine}
+        </p>
+      )}
+      {!onMission && testLabel && (
+        <p
+          className="agent-status-line"
+          title={testLabel}
+          data-test-etat={data.testResult?.etat}
+          style={data.testResult?.etat === "echec" ? { color: "var(--danger)" } : undefined}
+        >
+          {testLabel}
+        </p>
       )}
       <div className="agent-toolbar nodrag">
         {!running && (ended || error) && <button type="button" onClick={() => launch(true)}>Relancer</button>}

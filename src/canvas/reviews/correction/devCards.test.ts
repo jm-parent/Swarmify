@@ -1,23 +1,31 @@
 import { invoke } from "@tauri-apps/api/core";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardStore } from "../../boardStore";
 import { ptySubmitConfirmed } from "../../terminal/submit";
 import { sessionForCard } from "../../terminal/ptyBridge";
+import { stopCardStatus } from "../../statusFile";
 import {
+  DEV_TURN_TIMEOUT_MS,
   failedTasks,
   observeTurn,
   recordDevResults,
   relaunchFailedTasks,
-  reportLateCommits,
   resultsFolder,
   trackDevCard,
   turnTimedOut,
+  watchDevCard,
+  watchDevTurn,
+  watchRecruitCard,
   type TaskOutcome,
 } from "./devCards";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 vi.mock("../../terminal/submit", () => ({ ptySubmitConfirmed: vi.fn(async () => undefined) }));
 vi.mock("../../terminal/ptyBridge", () => ({ sessionForCard: vi.fn(() => "session-1") }));
+vi.mock("../../statusFile", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../statusFile")>();
+  return { ...actual, stopCardStatus: vi.fn(actual.stopCardStatus) };
+});
 
 // Répond `outcome` à read_task_result, et null aux autres commandes.
 function readsOutcome(outcome: TaskOutcome | null) {
@@ -186,7 +194,7 @@ describe("recordDevResults", () => {
     });
   });
 
-  it("renvoie les tâches enregistrées en échec, pour une surveillance d'un commit tardif", async () => {
+  it("renvoie les tâches enregistrées en échec", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd !== "read_task_result") return null;
       const { taskId } = args as { taskId: string };
@@ -291,25 +299,289 @@ describe("relaunchFailedTasks", () => {
 });
 
 
-describe("reportLateCommits", () => {
-  it("signale seulement les tâches dont le fichier déposé a un commit terminé", async () => {
-    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
-      if (cmd !== "read_task_result") return null;
-      const { taskId } = args as { taskId: string };
-      if (taskId === "tache-c1") {
-        return { kind: "result", taskId, agent: "Dev 1", state: "terminée", commitSha: "abc123" };
+// Carte dev « en mission » avec son état et un store minimal qui applique les mises à jour.
+function devBoard(data: Record<string, unknown>) {
+  const state = {
+    workspaceId: "ws",
+    nodes: [{ id: "dev-card", data: { assignment: "en mission", ...data } }],
+    signals: {} as Record<string, unknown>,
+    updateCard: vi.fn((id: string, patch: Record<string, unknown>) => {
+      const node = state.nodes.find((n) => n.id === id);
+      if (node) node.data = { ...node.data, ...patch };
+    }),
+    removeCard: vi.fn(),
+  };
+  return { state, store: { getState: () => state } as unknown as BoardStore };
+}
+
+const libre = { assignment: "libre" };
+
+describe("watchRecruitCard", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    stopCardStatus("dev-card");
+    vi.useRealTimers();
+  });
+
+  // Un testeur n'a ni relance ni résultat de dev : la fin de son tour le libère, une seule fois.
+  it("libère la carte testeur à la fin de son tour et résout sa promesse", async () => {
+    const board = devBoard({ status: "error", personId: "p-recruit" });
+
+    const done = watchRecruitCard(board.store, "ws", "rev-1", "dev-card");
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+
+    expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre);
+    expect(board.state.updateCard).toHaveBeenCalledTimes(1);
+  });
+
+  // Le testeur affiche son résultat structuré (motif compris) avant d'être libéré.
+  it("enregistre le résultat de test structuré du testeur puis le libère", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) =>
+      cmd === "read_test_result" ? { etat: "non_execute", commande: null, motif: "commande absente" } : null,
+    );
+    const board = devBoard({ status: "error", personId: "p-recruit", correction: { reviewId: "rev-1", role: "testeur" } });
+
+    const done = watchRecruitCard(board.store, "ws", "rev-1", "dev-card");
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+
+    expect(invoke).toHaveBeenCalledWith("read_test_result", { workspaceId: "ws", reviewId: "rev-1", personId: "p-recruit" });
+    expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", {
+      testResult: { etat: "non_execute", motif: "commande absente" },
+    });
+    expect(board.state.nodes[0].data.assignment).toBe("libre");
+  });
+
+  // Une erreur de lecture ne doit ni bloquer la libération ni faire croire à un test réussi.
+  it("affiche « absent » si la lecture du test échoue, et résout quand même la promesse", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "read_test_result") throw new Error("fichier illisible");
+      return null;
+    });
+    const board = devBoard({ status: "error", personId: "p-recruit", correction: { reviewId: "rev-1", role: "testeur" } });
+
+    const done = watchRecruitCard(board.store, "ws", "rev-1", "dev-card");
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+
+    expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", { testResult: { etat: "absent" } });
+    expect(board.state.nodes[0].data.assignment).toBe("libre");
+  });
+
+  it("ne lit aucun résultat de test pour une carte autre que testeur", async () => {
+    const board = devBoard({ status: "error", personId: "p-other", correction: { reviewId: "rev-1", role: "autre" } });
+
+    const done = watchRecruitCard(board.store, "ws", "rev-1", "dev-card");
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+
+    expect(invoke).not.toHaveBeenCalledWith("read_test_result", expect.anything());
+    expect(board.state.updateCard).not.toHaveBeenCalledWith("dev-card", expect.objectContaining({ testResult: expect.anything() }));
+  });
+
+  it.each(["testeur", "autre"] as const)(
+    "reporte la ligne de statut d'un %s pendant son tour, puis arrête son suivi avant de le libérer",
+    async (role) => {
+      const statusPath = "C:\\ws\\reviews\\rev-r\\status\\p-recruit.md";
+      vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) =>
+        cmd === "read_agent_log" && (args as { path: string }).path === statusPath ? "Lance les tests\n" : null,
+      );
+      const board = devBoard({ personId: "p-recruit", reviewFolder: "C:\\ws\\reviews\\rev-r", correction: { reviewId: "rev-1", role } });
+
+      const done = watchRecruitCard(board.store, "ws", "rev-1", "dev-card");
+      await vi.waitFor(() =>
+        expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", { statusLine: "Lance les tests" }),
+      );
+      board.state.updateCard("dev-card", { status: "error" });
+      await vi.advanceTimersByTimeAsync(2000);
+      await done;
+
+      const released = board.state.updateCard.mock.calls.findIndex(([, patch]) => patch.assignment === "libre");
+      expect(released).toBeGreaterThanOrEqual(0);
+      expect(vi.mocked(stopCardStatus).mock.invocationCallOrder[0]).toBeLessThan(
+        board.state.updateCard.mock.invocationCallOrder[released],
+      );
+    },
+  );
+});
+
+describe("watchDevCard", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    stopCardStatus("dev-card");
+    vi.useRealTimers();
+  });
+
+  // status « error » court-circuite le suivi du tour : la fin du tour est immédiate.
+  it("libère la carte dev après un commit", async () => {
+    const board = devBoard({ status: "error", personId: "p-commit" });
+    readsOutcome({ kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123" });
+
+    watchDevCard(board.store, "ws", "rev-w1", "Dev 1", "dev-card", ["tache-c1"], 0);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    await vi.waitFor(() => expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre));
+    expect(board.state.updateCard).toHaveBeenCalledTimes(1);
+  });
+
+  // La promesse du suivi est tenue à la libération : la séquence testeurs attend exactement cet instant.
+  it("résout la promesse du suivi une fois la carte dev libérée", async () => {
+    const board = devBoard({ status: "error", personId: "p-promise" });
+    readsOutcome({ kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123" });
+
+    const done = watchDevCard(board.store, "ws", "rev-promesse", "Dev 1", "dev-card", ["tache-c1"], 0);
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+
+    expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre);
+  });
+
+  it("libère la carte dev après un échec, une fois la relance épuisée", async () => {
+    const board = devBoard({ status: "error", personId: "p-fail" });
+    readsOutcome({ kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "échec", commitSha: null });
+
+    watchDevCard(board.store, "ws", "rev-w2", "Dev 1", "dev-card", ["tache-c1"], 0);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    await vi.waitFor(() => expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre));
+    expect(board.state.updateCard).toHaveBeenCalledTimes(1);
+  });
+
+  // Au délai, la carte reste en mission : rien n'est libéré ni enregistré, la promesse reste en attente.
+  // Seule la fin réelle du tour libère la carte, enregistre ses résultats et résout la promesse.
+  it("garde la carte dev en mission au délai, sans libération ni résultat, jusqu'à la fin réelle du tour", async () => {
+    const board = devBoard({ personId: "p-timeout" });
+    readsOutcome({ kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123" });
+    let settled = false;
+
+    const done = watchDevCard(board.store, "ws", "rev-w3", "Dev 1", "dev-card", ["tache-c1"], 0).then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(DEV_TURN_TIMEOUT_MS + 10000);
+
+    expect(settled).toBe(false);
+    expect(board.state.updateCard).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("record_task_result", expect.anything());
+    expect(board.state.nodes[0].data.assignment).toBe("en mission");
+
+    board.state.updateCard("dev-card", { status: "error" });
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+
+    expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre);
+    expect(invoke).toHaveBeenCalledWith(
+      "record_task_result",
+      expect.objectContaining({ result: expect.objectContaining({ taskId: "tache-c1", commitSha: "abc123" }) }),
+    );
+  });
+
+  it("signale le délai quand le tour finit juste après lui", async () => {
+    const board = devBoard({ spawnedAt: Date.now() });
+    const onEnd = vi.fn(async () => {});
+    board.state.signals["dev-card"] = { state: "running", at: Date.now() };
+    watchDevTurn(board.store, "dev-card", onEnd);
+
+    // Le signal de fin est posé juste avant le premier tick qui franchit le délai : ce tick doit voir les deux.
+    await vi.advanceTimersByTimeAsync(DEV_TURN_TIMEOUT_MS - 1);
+    board.state.signals["dev-card"] = { state: "idle", at: Date.now() };
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(onEnd).toHaveBeenCalledWith(true, expect.objectContaining({ ended: true }));
+  });
+
+  // Une décision d'un autre dev retire la carte du board pendant que son tour tourne encore.
+  // Les testeurs ne partent qu'à la vraie fin de ce tour, pas au retrait de la carte.
+  describe("carte arrêtée par une décision", () => {
+    // Board dont la carte disparaît réellement au retrait, comme le board réel.
+    function removableDevBoard() {
+      const board = devBoard({ spawnedAt: Date.now(), personId: "p-drain" });
+      board.state.removeCard = vi.fn((id: string) => {
+        board.state.nodes = board.state.nodes.filter((n) => n.id !== id);
+      });
+      return board;
+    }
+
+    // Une décision levée par un autre dev arrête toutes les cartes de la revue.
+    async function stopByDecision() {
+      readsOutcome({
+        kind: "decision",
+        taskId: "tache-x",
+        agent: "Dev 2",
+        request: { question: "Quel correctif ?", explication: "Deux options.", options: [{ id: "a", libelle: "A" }] },
+      });
+      await recordDevResults("ws", "rev-drain", "Dev 2", ["tache-x"]);
+    }
+
+    it("attend la fin réelle du tour avant de résoudre la promesse", async () => {
+      const board = removableDevBoard();
+      board.state.signals["dev-card"] = { state: "running", at: Date.now() };
+      let settled = false;
+      const done = watchDevCard(board.store, "ws", "rev-drain", "Dev 1", "dev-card", ["tache-c1"], 0).then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(2000);
+
+      await stopByDecision();
+      expect(board.state.nodes).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(settled).toBe(false);
+
+      board.state.signals["dev-card"] = { state: "idle", at: Date.now() };
+      await vi.advanceTimersByTimeAsync(2000);
+      await done;
+      expect(settled).toBe(true);
+    });
+
+    it("résout tout de suite si le tour s'était déjà terminé avant l'arrêt", async () => {
+      const board = removableDevBoard();
+      board.state.signals["dev-card"] = { state: "running", at: Date.now() };
+      let settled = false;
+      const done = watchDevCard(board.store, "ws", "rev-drain", "Dev 1", "dev-card", ["tache-c1"], 0).then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(2000);
+
+      board.state.signals["dev-card"] = { state: "idle", at: Date.now() };
+      await stopByDecision();
+      await vi.advanceTimersByTimeAsync(2000);
+      await done;
+      expect(settled).toBe(true);
+    });
+  });
+
+  it("libère la carte même si le journal ne peut pas être écrit", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const board = devBoard({ status: "error", personId: "p-log-fail" });
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "read_task_result") {
+        return { kind: "result", taskId: "tache-c1", agent: "Dev 1", state: "terminée", commitSha: "abc123" };
       }
-      return { kind: "result", taskId, agent: "Dev 1", state: "échec", commitSha: null };
+      if (cmd === "agent_log_path") return "C:\\logs\\p-log-fail.log";
+      if (cmd === "append_agent_log") throw new Error("disque plein");
+      return null;
     });
 
-    await reportLateCommits("ws", "rev-1", ["tache-c1", "tache-c2"]);
+    watchDevCard(board.store, "ws", "rev-w4", "Dev 1", "dev-card", ["tache-c1"], 0);
+    await vi.advanceTimersByTimeAsync(2000);
 
-    expect(invoke).toHaveBeenCalledWith("report_late_commit", {
-      workspaceId: "ws",
-      reviewId: "rev-1",
-      taskId: "tache-c1",
-      commitSha: "abc123",
-    });
-    expect(invoke).not.toHaveBeenCalledWith("report_late_commit", expect.objectContaining({ taskId: "tache-c2" }));
+    await vi.waitFor(() => expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", libre));
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    warn.mockRestore();
+  });
+
+  it("reporte la dernière ligne de status/<personId>.md sur la carte dev en mission", async () => {
+    const statusPath = "C:\\ws\\reviews\\rev-s\\status\\p-status.md";
+    const board = devBoard({ personId: "p-status", reviewFolder: "C:\\ws\\reviews\\rev-s" });
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) =>
+      cmd === "read_agent_log" && (args as { path: string }).path === statusPath ? "début\nRelecture du correctif\n" : null,
+    );
+
+    watchDevCard(board.store, "ws", "rev-s", "Dev 1", "dev-card", ["tache-c1"], 0);
+
+    await vi.waitFor(() =>
+      expect(board.state.updateCard).toHaveBeenCalledWith("dev-card", { statusLine: "Relecture du correctif" }),
+    );
   });
 });

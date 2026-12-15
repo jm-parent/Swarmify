@@ -126,7 +126,7 @@ describe("AgentsPanelCard", () => {
     const presets = Array.from(container.querySelectorAll<HTMLElement>(".agents-panel-preset"));
     expect(presets.map((el) => el.getAttribute("title"))).toEqual(["Copilot CLI", "Claude Code"]);
     expect(presets.every((el) => el.querySelector("svg") !== null)).toBe(true);
-    expect(Array.from(container.querySelectorAll(".card-state-label"), (el) => el.textContent)).toEqual([
+    expect(Array.from(container.querySelectorAll(".agents-panel-row .card-state-label"), (el) => el.textContent)).toEqual([
       "En attente",
       "Inactif",
     ]);
@@ -146,6 +146,49 @@ describe("AgentsPanelCard", () => {
 
     const labels = Array.from(container.querySelectorAll(".agents-panel-preset__label"), (el) => el.textContent);
     expect(labels).toEqual(["Copilot CLI", "Shell seul"]);
+  });
+
+  it("affiche le rôle et l'affectation d'une ligne quand ils existent, et rien quand ils sont absents", () => {
+    const staffed: BoardNode = {
+      ...agent("p1", "Léo", "idle"),
+      data: { ...agent("p1", "Léo", "idle").data, role: "reviewer", assignment: "en mission" },
+    };
+    const store = createBoardStore("ws-1", "C:\\projet", [staffed, agent("p2", "Zoé", "idle"), panel]);
+    const { container } = render(store);
+
+    const leo = rowButton(container, "Léo");
+    expect(leo.querySelector(".card-role")?.textContent).toBe("Relecteur");
+    expect(leo.querySelector(".agents-panel-assignment")?.textContent).toBe("en mission");
+    const zoe = rowButton(container, "Zoé");
+    expect(zoe.querySelector(".card-role")).toBeNull();
+    expect(zoe.querySelector(".agents-panel-assignment")).toBeNull();
+  });
+
+  it("l'aria-label d'une ligne annonce le rôle et l'affectation, dans l'ordre visuel", () => {
+    const orchestrator: BoardNode = {
+      ...agent("o1", "Léo", "running"),
+      data: { ...agent("o1", "Léo", "running").data, role: "orchestrateur", assignment: "en mission" },
+    };
+    const store = createBoardStore("ws-1", "C:\\projet", [orchestrator, panel]);
+    const { container } = render(store);
+
+    expect(rowButton(container, "Léo").getAttribute("aria-label")).toBe(
+      "Aller à l'agent Léo, Orchestrateur, en mission, Actif, Copilot CLI",
+    );
+  });
+
+  it("affiche la légende des quatre statuts, avec le même rendu que les lignes, même sans agent", () => {
+    const store = createBoardStore("ws-1", "C:\\projet", [panel]);
+    const { container } = render(store);
+
+    const legend = container.querySelector(".agents-panel-legend");
+    expect(legend?.getAttribute("aria-label")).toBe("Légende des statuts");
+    expect(Array.from(legend?.querySelectorAll(".card-state-label") ?? [], (el) => el.textContent)).toEqual([
+      "En attente",
+      "Actif",
+      "Erreur",
+      "Inactif",
+    ]);
   });
 
   it("affiche le message d'état vide sans agent, sans section", () => {
@@ -177,6 +220,19 @@ describe("AgentsPanelCard", () => {
 
     expect(container.querySelector(".card-state-label")?.textContent).toBe("Actif");
     expect(container.querySelector(".agents-panel-heading__counts")?.textContent).toBe("1 agent · 1 actif · 0 en attente");
+  });
+
+  it("hooks désactivés : la légende n'affiche pas « En attente », état que le panneau ne peut pas produire", () => {
+    vi.mocked(useHooksEnabled).mockReturnValue(false);
+    const store = createBoardStore("ws-1", "C:\\projet", [panel]);
+    const { container } = render(store);
+
+    const legend = container.querySelector(".agents-panel-legend");
+    expect(Array.from(legend?.querySelectorAll(".card-state-label") ?? [], (el) => el.textContent)).toEqual([
+      "Actif",
+      "Erreur",
+      "Inactif",
+    ]);
   });
 
   it("suit le store sans relecture : un nouveau signal met la pastille à jour", () => {
@@ -314,6 +370,29 @@ describe("AgentsPanelCard", () => {
 
     expect(jumpToCard).toHaveBeenCalledWith("a1");
     expect(onNodeClick).not.toHaveBeenCalled();
+  });
+
+  it("la croix d'une ligne retire l'agent inactif ; un agent actif demande confirmation avant d'être retiré", () => {
+    const store = createBoardStore("ws-1", "C:\\projet", [
+      agent("a1", "Relecture", "running"),
+      agent("a2", "Repos", "idle"),
+      panel,
+    ]);
+    const { container } = render(store);
+    const closeOf = (name: string) =>
+      container.querySelector<HTMLButtonElement>(`button[aria-label="Retirer ${name} du canevas"]`);
+
+    act(() => closeOf("Repos")?.click());
+    expect(store.getState().nodes.map((n) => n.id)).not.toContain("a2");
+
+    act(() => closeOf("Relecture")?.click());
+    expect(store.getState().nodes.map((n) => n.id)).toContain("a1");
+    const confirm = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === "Retirer l'agent",
+    );
+    expect(confirm).toBeDefined();
+    act(() => confirm?.click());
+    expect(store.getState().nodes.map((n) => n.id)).not.toContain("a1");
   });
 
   it("revient à « Tous » après un nouveau montage", () => {

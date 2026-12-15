@@ -46,6 +46,8 @@ export interface Alerte {
   question?: string;
   options?: AlerteOption[];
   reponse?: string;
+  // Occurrence d'un blocage de revue de contrôle (blocage.json) ; sert à distinguer deux blocages de même message.
+  occurrence?: string;
 }
 
 export interface CorrectionRecord {
@@ -63,10 +65,20 @@ export interface CorrectionRecord {
   rejected: ConstatEcarte[];
   // Absent quand il n'y a aucune alerte ouverte ou répondue (data-model.md).
   alertes?: Alerte[];
+  // Clés (cleAlerte) des alertes que l'utilisateur a acquittées depuis le bandeau ; elles ne comptent plus en attente.
+  alertesAcquittees?: string[];
   controlReview?: ControlReview;
   mergeOutcome?: { result: "merged" | "refused" | "failed"; reason?: string };
   createdAt: number;
   updatedAt: number;
+}
+
+// Clé stable d'une alerte. Un blocage de revue de contrôle est identifié par sa revue et son occurrence (le message n'entre pas dans la clé) ; un blocage sans occurrence (absente ou null) et une décision gardent le format fondé sur le message, pour qu'un blocage distinct ne soit pas masqué par un acquittement antérieur.
+export function cleAlerte(alerte: Alerte, reviewId: string): string {
+  if (alerte.kind === "blocage" && alerte.occurrence !== undefined && alerte.occurrence !== null) {
+    return `${reviewId}:blocage:${alerte.occurrence}`;
+  }
+  return [alerte.kind, alerte.agent ?? "", alerte.id ?? "", alerte.message].join("\u001f");
 }
 
 export interface ControlReviewPayload {
@@ -96,7 +108,7 @@ export interface CorrectionAlertPayload extends Omit<Alerte, "reponse"> {
   reviewId: string;
 }
 
-export type DispatchRole = "orchestrateur" | "dev" | "architecte";
+export type DispatchRole = "orchestrateur" | "dev" | "architecte" | "reviewer" | "testeur" | "autre";
 
 export interface DispatchAgent {
   role: DispatchRole;

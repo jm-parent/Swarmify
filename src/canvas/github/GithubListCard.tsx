@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { Pencil, Plus, RefreshCw, Users } from "lucide-react";
+import { Pencil, RefreshCw, Users } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useBoardApi, useBoardStore } from "../boardStore";
 import { CardFrame } from "../cards/CardFrame";
-import { teamTypeOf } from "../groups/groupOps";
 import { RadialMenu, type RadialItem } from "../RadialMenu";
-import { assignPrToReviewTeam, REVIEW_TEAM_NAME } from "../reviews/assignReview";
+import { assignPrToReviewTeam, ORCHESTRATOR_GAP } from "../reviews/assignReview";
 import type { CardData, GithubKind, GithubRepo, GithubStateFilter, PrRef } from "../types";
 import { listGithubItems, type GithubError, type GithubItem } from "./githubApi";
 import {
@@ -89,12 +88,7 @@ function RepoForm({ initial, onSubmit, onCancel }: RepoFormProps) {
 export function GithubListCard({ id, data, selected, kind }: GithubListCardProps) {
   const setGithubRepo = useBoardStore((s) => s.setGithubRepo);
   const setGithubState = useBoardStore((s) => s.setGithubState);
-  const nodes = useBoardStore((s) => s.nodes);
   const api = useBoardApi();
-  const reviewTeams = useMemo(
-    () => nodes.filter((n) => n.type === "group" && teamTypeOf(n) === "review"),
-    [nodes],
-  );
   const repo = data.github?.repo ?? null;
   const state = data.github?.state ?? "open";
   const owner = repo?.owner ?? null;
@@ -106,21 +100,18 @@ export function GithubListCard({ id, data, selected, kind }: GithubListCardProps
   const [assignMenu, setAssignMenu] = useState<{ x: number; y: number; pr: PrRef } | null>(null);
   const requestIdRef = useRef(0);
 
-  const createTeamAndAssign = (pr: PrRef) => {
-    const card = api.getState().nodes.find((n) => n.id === id);
-    const position = card ? { x: card.position.x + (card.width ?? 0) + 40, y: card.position.y } : undefined;
-    const groupId = api.getState().createGroup({ name: REVIEW_TEAM_NAME, role: "reviewers", teamType: "review", position });
-    void assignPrToReviewTeam(api, groupId, pr);
-  };
-
+  // L'orchestrateur est posé à droite de cette carte ; l'équipe de reviewers n'existe qu'au premier recrutement.
   const assignItems = (pr: PrRef): RadialItem[] => [
-    ...reviewTeams.map((team) => ({
-      id: team.id,
-      label: team.data.title,
+    {
+      id: "assign-review",
+      label: "Affecter à la revue",
       icon: Users,
-      onSelect: () => void assignPrToReviewTeam(api, team.id, pr),
-    })),
-    { id: "create-review-team", label: "Créer équipe Review", icon: Plus, onSelect: () => createTeamAndAssign(pr) },
+      onSelect: () => {
+        const card = api.getState().nodes.find((n) => n.id === id);
+        const origin = { x: (card?.position.x ?? 0) + (card?.width ?? 0) + ORCHESTRATOR_GAP, y: card?.position.y ?? 0 };
+        void assignPrToReviewTeam(api, pr, origin);
+      },
+    },
   ];
 
   const key = owner !== null && name !== null ? `${kind}:${owner}/${name}:${state}` : null;

@@ -6,16 +6,13 @@ import * as groupOps from "./groups/groupOps";
 import { layoutWorkspace } from "./groups/workspaceLayout";
 import { markFreshGroup } from "./animations/groupMotion";
 import { followReportCards, isRetiredReportNode, restackMeasuredReports } from "./reports/reportOps";
-import { pickAgentName } from "./agentNames";
+import { makePersonId, pickAgentName } from "./agentNames";
+import { forgetPersonLog, reviveRetiredLog } from "./agentLog";
 import type { AgentPreset } from "./terminal/launch";
 import type { BoardNode, CardType, GithubKind, GithubRepo, GithubStateFilter, GroupRole, GroupTeamType, ImageAsset } from "./types";
 
 const HISTORY_LIMIT = 100;
 const PASTE_OFFSET = 40;
-
-function agentTitles(nodes: BoardNode[]): string[] {
-  return nodes.filter((n) => n.type === "agent").map((n) => n.data.title);
-}
 
 function sameLayout(a: BoardNode, b: BoardNode): boolean {
   return (
@@ -27,7 +24,12 @@ function sameLayout(a: BoardNode, b: BoardNode): boolean {
   );
 }
 
-export function createCard(type: CardType, position: XYPosition, takenTitles: readonly string[] = []): BoardNode {
+export function createCard(
+  type: CardType,
+  position: XYPosition,
+  takenAgents: readonly BoardNode[] = [],
+  workspaceId?: string,
+): BoardNode {
   const base = { id: crypto.randomUUID(), type, position, selected: false };
   if (type === "note") {
     return {
@@ -38,12 +40,23 @@ export function createCard(type: CardType, position: XYPosition, takenTitles: re
     };
   }
   if (type === "agent") {
+    const agents = takenAgents.filter((n) => n.type === "agent");
+    const takenTitles = agents.map((n) => n.data.title);
+    // Carte héritée sans personId : elle garde l'identifiant dérivé de son titre, pour éviter une collision.
+    const takenPersonIds = agents.map((n) => n.data.personId ?? makePersonId(n.data.title));
+    const displayName = pickAgentName(takenTitles);
+    const personId = makePersonId(displayName, takenPersonIds);
+    // Une personne re-créée sous un identifiant retiré doit pouvoir de nouveau journaliser.
+    if (workspaceId) reviveRetiredLog(workspaceId, personId);
     return {
       ...base,
       width: 560,
       height: 380,
       data: {
-        title: pickAgentName(takenTitles),
+        title: displayName,
+        displayName,
+        personId,
+        assignment: "libre",
         status: "idle",
         collapsed: false,
         terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: crypto.randomUUID() },
@@ -85,6 +98,21 @@ function refitGroups(nodes: BoardNode[], groupIds: Set<string>): BoardNode[] {
     if (next.some((n) => n.id === id && n.type === "group")) next = groupOps.fitGroup(next, id);
   }
   return next;
+}
+
+// Un personId peut porter plusieurs cartes (doublons de correction) : le journal n'est effacé que s'il n'en reste aucune.
+function forgetRemovedPersons(before: BoardNode[], after: BoardNode[], workspaceId: string): void {
+  const remaining = new Set(after.map((n) => n.id));
+  const kept = new Set(after.map((n) => n.data.personId));
+  const removed = new Set(
+    before.flatMap((n) => (n.type === "agent" && !remaining.has(n.id) && n.data.personId ? [n.data.personId] : [])),
+  );
+  for (const personId of removed) if (!kept.has(personId)) forgetPersonLog(workspaceId, personId);
+}
+
+// Une carte présente après annulation ou rétablissement est vivante : son journal reprend ses lignes.
+function reviveRestoredPersons(nodes: BoardNode[], workspaceId: string): void {
+  for (const n of nodes) if (n.type === "agent" && n.data.personId) reviveRetiredLog(workspaceId, n.data.personId);
 }
 
 export type CardSignalState = "running" | "waiting" | "idle";
@@ -197,7 +225,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
 
     addCard: (type, position) => {
       get().checkpoint();
-      const card = createCard(type, position, agentTitles(get().nodes));
+      const card = createCard(type, position, get().nodes, get().workspaceId);
       set((s) => ({
         nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), { ...card, selected: true }],
       }));
@@ -271,10 +299,12 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       }));
     },
 
-    updateCard: (id, patch) =>
+    updateCard: (id, patch) => {
       set((s) => ({
         nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)),
-      })),
+      }));
+      if (patch.personId) reviveRetiredLog(get().workspaceId, patch.personId);
+    },
 
     // Changer le repo est une saisie, comme l'édition d'un texte : pas de point d'annulation.
     setGithubRepo: (id, repo) =>
@@ -314,17 +344,21 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       let next = nodes;
       for (const id of selectedGroups) next = groupOps.deleteGroup(next, id, withAgents);
       next = next.filter((n) => !doomed.has(n.id)).map((n) => (released.has(n.id) ? { ...n, selected: false } : n));
+      const before = get().nodes;
       set({ nodes: refitGroups(next, parents) });
+      forgetRemovedPersons(before, get().nodes, get().workspaceId);
     },
 
     removeCard: (id, withAgents = false) => {
       const target = get().nodes.find((n) => n.id === id);
       get().checkpoint();
+      const before = get().nodes;
       set((s) => {
         if (target?.type === "group") return { nodes: groupOps.deleteGroup(s.nodes, id, withAgents) };
         const parents = new Set(target?.parentId !== undefined ? [target.parentId] : []);
         return { nodes: refitGroups(s.nodes.filter((n) => n.id !== id), parents) };
       });
+      forgetRemovedPersons(before, get().nodes, get().workspaceId);
     },
 
     copySelected: () => {
@@ -355,6 +389,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       set((s) => ({
         nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), ...pasted],
       }));
+      reviveRestoredPersons(pasted, get().workspaceId);
       return pasted.map((n) => n.id);
     },
 
@@ -366,6 +401,8 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
         past: past.slice(0, -1),
         future: [nodes, ...future],
       });
+      forgetRemovedPersons(nodes, get().nodes, get().workspaceId);
+      reviveRestoredPersons(get().nodes, get().workspaceId);
     },
 
     redo: () => {
@@ -376,6 +413,8 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
         past: [...past, nodes],
         future: future.slice(1),
       });
+      forgetRemovedPersons(nodes, get().nodes, get().workspaceId);
+      reviveRestoredPersons(get().nodes, get().workspaceId);
     },
 
     // Le pur calcule d'abord : une erreur (nom vide, rôle inconnu) ne laisse aucun point d'annulation.
@@ -393,7 +432,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       markFreshGroup(created.id);
       let nodes = created.nodes;
       for (const preset of presets) {
-        const card = createCard("agent", position, agentTitles(nodes));
+        const card = createCard("agent", position, nodes, get().workspaceId);
         const agent: BoardNode = {
           ...card,
           selected: false,
@@ -467,7 +506,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       let nodes: BoardNode[] = get().nodes.map((n) => ({ ...n, selected: false }));
       const ids: string[] = [];
       for (const preset of presets) {
-        const card = createCard("agent", group.position, agentTitles(nodes));
+        const card = createCard("agent", group.position, nodes, get().workspaceId);
         const agent: BoardNode = {
           ...card,
           selected: false,
@@ -485,7 +524,7 @@ export function createBoardStore(workspaceId: string, folder: string, nodes?: Bo
       const group = get().nodes.find((n) => n.id === groupId);
       if (!group) return "";
       get().checkpoint();
-      const card = createCard("agent", group.position, agentTitles(get().nodes));
+      const card = createCard("agent", group.position, get().nodes, get().workspaceId);
       const added = [...get().nodes.map((n) => ({ ...n, selected: false })), { ...card, selected: true }];
       set({ nodes: groupOps.arrangeGroup(groupOps.addAgentToGroup(added, card.id, groupId), groupId) });
       return card.id;

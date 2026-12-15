@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { hooksStatus, installHooks, uninstallHooks } from "../canvas/supervision/hookConfig";
 import { getArchiveDir, setArchiveDir } from "./archiveDirConfig";
+import { loadOrchestratorModel, saveOrchestratorModel } from "./orchestratorModelConfig";
 import { SettingsScreen } from "./SettingsScreen";
 
 vi.mock("../canvas/supervision/hookConfig", () => ({
@@ -15,6 +16,11 @@ vi.mock("../canvas/supervision/hookConfig", () => ({
 vi.mock("./archiveDirConfig", () => ({
   getArchiveDir: vi.fn(),
   setArchiveDir: vi.fn(),
+}));
+
+vi.mock("./orchestratorModelConfig", () => ({
+  loadOrchestratorModel: vi.fn(),
+  saveOrchestratorModel: vi.fn(),
 }));
 
 const DEFAULT_ARCHIVE_DIR = "C:\\Users\\jm\\Desktop\\swarmify-archive";
@@ -53,6 +59,7 @@ describe("SettingsScreen", () => {
   beforeEach(() => {
     vi.mocked(hooksStatus).mockResolvedValue({ enabled: false });
     vi.mocked(getArchiveDir).mockResolvedValue(DEFAULT_ARCHIVE_DIR);
+    vi.mocked(loadOrchestratorModel).mockResolvedValue("claude-sonnet-5.5");
   });
 
   afterEach(() => {
@@ -131,6 +138,22 @@ describe("SettingsScreen", () => {
 
     expect(setArchiveDir).toHaveBeenCalledWith("");
     expect(archiveInput(container)?.value).toBe(DEFAULT_ARCHIVE_DIR);
+  });
+
+  it("enregistre le modèle de l'orchestrateur choisi via saveOrchestratorModel", async () => {
+    vi.mocked(saveOrchestratorModel).mockResolvedValue(undefined);
+    const container = await render();
+    const select = container.querySelector<HTMLSelectElement>("#orchestrator-model");
+
+    await act(async () => {
+      select!.value = "claude-opus-5.5";
+      select!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      select!.parentElement?.querySelector("button")?.click();
+    });
+
+    expect(saveOrchestratorModel).toHaveBeenCalledWith("claude-opus-5.5");
   });
 
   it("reflète l'état renvoyé par hooksStatus", async () => {

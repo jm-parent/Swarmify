@@ -31,9 +31,12 @@ export function ptySpawn(
   cols: number,
   rows: number,
   env: Record<string, string> = {},
+  logPath?: string,
 ) {
   sessionByCard.set(cardIdOf(id), id);
-  return invoke<void>("pty_spawn", { id, file: spec.file, args: spec.args, cwd, cols, rows, env });
+  // La clé logPath n'part que si elle est définie : sans journal, l'appel reste celui d'avant.
+  const args = { id, file: spec.file, args: spec.args, cwd, cols, rows, env, ...(logPath ? { logPath } : {}) };
+  return invoke<void>("pty_spawn", args);
 }
 
 export function ptyWrite(id: string, data: string) {
@@ -44,10 +47,15 @@ export function ptyResize(id: string, cols: number, rows: number) {
   return invoke<void>("pty_resize", { id, cols, rows });
 }
 
-export function ptyKill(id: string) {
-  for (const [cardId, session] of sessionByCard) {
-    if (session === id) sessionByCard.delete(cardId);
+// Retire la session de sa carte, seulement si elle y est encore : une session remplacée n'efface pas la courante.
+function forgetSession(session: string) {
+  for (const [cardId, current] of sessionByCard) {
+    if (current === session) sessionByCard.delete(cardId);
   }
+}
+
+export function ptyKill(id: string) {
+  forgetSession(id);
   return invoke<void>("pty_kill", { id });
 }
 
@@ -62,6 +70,8 @@ export function onPtyOutput(id: string, cb: (bytes: Uint8Array) => void): Promis
 
 export function onPtyExit(id: string, cb: (code: number | null) => void): Promise<UnlistenFn> {
   return listen<ExitPayload>("pty-exit", (event) => {
-    if (event.payload.id === id) cb(event.payload.code);
+    if (event.payload.id !== id) return;
+    forgetSession(id);
+    cb(event.payload.code);
   });
 }

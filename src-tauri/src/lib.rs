@@ -3,9 +3,11 @@ pub mod hooks;
 mod github;
 mod images;
 mod persistence;
+mod agent_log;
 mod pty;
 mod review_comments;
 mod correction_archive;
+mod orchestrator_model;
 mod review_correction;
 mod review_dispatch;
 mod review_merge;
@@ -44,6 +46,10 @@ pub fn run() {
             images::save_sanitized_svg,
             images::copy_image_file,
             images::purge_unused_images,
+            agent_log::append_agent_log,
+            agent_log::read_agent_log,
+            agent_log::delete_agent_log,
+            agent_log::agent_log_path,
             workspaces::list_workspaces,
             workspaces::create_workspace,
             workspaces::rename_workspace,
@@ -74,10 +80,14 @@ pub fn run() {
             reviews::record_review_outcome,
             reviews::close_review,
             reviews::create_review,
+            reviews::set_review_group,
             correction_archive::archive_correction,
             correction_archive::get_archive_dir,
             correction_archive::set_archive_dir,
+            orchestrator_model::get_orchestrator_model,
+            orchestrator_model::set_orchestrator_model,
             review_dispatch::read_review_plan,
+            review_dispatch::clear_review_plan,
             review_dispatch::record_review_reviewers,
             review_dispatch::review_files_exist,
             review_dispatch::prepare_review_worktree,
@@ -102,11 +112,14 @@ pub fn run() {
             review_correction::raise_task_decision,
             review_correction::start_task,
             review_correction::read_review_blocking_count,
+            review_correction::read_control_block_motif,
+            review_correction::read_test_result,
+            review_correction::test_failures_block_verdict,
             review_correction::read_review_thread_counts,
             review_correction::answer_decision,
+            review_correction::acknowledge_alert,
             review_correction::report_correction_dispatch,
             review_correction::report_dev_dispatch_refusal,
-            review_correction::report_late_commit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -293,6 +293,29 @@ describe("useDashboardData : état des PR", () => {
   });
 });
 
+describe("useDashboardData : revues de contrôle", () => {
+  it("ne crée pas de carte à part pour la revue de contrôle d'une PR", async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      switch (command) {
+        case "list_review_reports":
+          return [REVIEW, { ...REVIEW, reviewId: "rev-1-control-1", startedAt: 2000 }];
+        case "read_correction":
+          return null;
+        case "read_review_report":
+          return { report: { kind: "missing" } };
+        case "read_pr_states":
+          return [];
+        default:
+          throw new Error(`commande inattendue : ${command}`);
+      }
+    });
+
+    await mountAndSettle();
+
+    expect(useDashboardStore.getState().actions.map((action) => action.key)).toEqual(["rev-1"]);
+  });
+});
+
 describe("useDashboardData : changement d'espace de travail", () => {
   it("efface le chemin de la dernière archive quand l'espace de travail change", async () => {
     mockBackend(async () => ({ comments: 0, replies: 0, resolved: 0 }), false);

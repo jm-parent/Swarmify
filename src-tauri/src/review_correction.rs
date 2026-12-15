@@ -5,6 +5,7 @@ use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,7 +30,7 @@ use crate::review_merge::{
     sensitive_files, should_merge, verify,
 };
 use crate::reviews::{
-    PrRef, Severity, is_valid_reviewer_name, read_review_record, review_dir,
+    PrRef, Severity, is_valid_id, is_valid_reviewer_name, read_review_record, review_dir,
 };
 use crate::workspaces::workspace_dir;
 
@@ -45,9 +46,13 @@ const CORRECTION_ALERT_EVENT: &str = "correction://alert";
 const CORRECTION_CONTROL_REVIEW_EVENT: &str = "correction://control-review";
 /// Suffixe du dossier de la revue de contrôle, frère de la review source.
 const CONTROL_REVIEW_SUFFIX: &str = "-control";
+/// Copie détachée de la tête relue, posée dans le dossier de la passe de contrôle.
+const CONTROL_WORKTREE: &str = "worktree";
 /// Plafonds de FR-005, hors orchestrateur.
 const MAX_DEV_AGENTS: usize = 3;
 const MAX_ARCHITECT_AGENTS: usize = 1;
+/// Plafond des recrues hors dev (testeur et autre cumulés), hors orchestrateur et architecte.
+const MAX_TEST_AGENTS: usize = 2;
 /// Motif d'un constat informatif : il est hors périmètre, sans décision de l'orchestrateur.
 const OUT_OF_SCOPE: &str = "hors périmètre";
 /// Motif d'un constat sans gravité valide (spec, FR-002) : il reste listé mais hors tâches.
@@ -55,13 +60,19 @@ const SEVERITY_MISSING: &str = "gravité absente";
 const DISPATCH_REFUSED_MESSAGE: &str = "Dispatch de la correction refusé.";
 const INTERRUPTED_MESSAGE: &str =
     "Correction interrompue au redémarrage de Swarmify. Relance humaine requise.";
+/// Compteur atomique : deux blocages créés dans la même milliseconde gardent des occurrences distinctes.
+static OCCURRENCE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn nouvelle_occurrence() -> String {
+    format!("{}-{}", now_ms(), OCCURRENCE_SEQ.fetch_add(1, Ordering::Relaxed))
+}
 const CORRECTION_CONFIG_PATH: &str = ".swarmify/correction.json";
 const CORRECTION_VERSION: u32 = 1;
 /// Attente maximale d'une correction derrière celle qui tient le verrou de la PR (FR-033).
 pub(crate) const PR_LOCK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const PR_LOCK_POLL: Duration = Duration::from_millis(50);
 /// Nombre de cycles de correction par `headSha` (FR-032).
-const CYCLE_LIMIT: u32 = 2;
+const CYCLE_LIMIT: u32 = 4;
 /// Délai avant l'unique relance d'une tâche en échec (FR-035).
 pub(crate) const RETRY_DELAY_MS: u64 = 2000;
 /// Option de décision qui arrête la correction au lieu de la relancer.
@@ -202,6 +213,9 @@ pub struct Alerte {
     /// Décision seulement : jeton qui identifie la décision ouverte, pour refuser une réponse tardive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Blocage de la revue de contrôle seulement : horodatage du blocage, qui fait la clé d'acquittement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +232,9 @@ pub struct CorrectionRecord {
     /// Alertes de supervision ouvertes (`blocage` jusqu'à une relance humaine, `decision` jusqu'à réponse).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alertes: Vec<Alerte>,
+    /// Alertes que l'humain a acquittées (clé opaque construite côté interface) : elles sortent du décompte sans être supprimées.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alertes_acquittees: Vec<String>,
     /// Revue de contrôle de la branche corrigée, présente une fois le cycle fini (FR-011).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_review: Option<ControlReview>,
@@ -321,6 +338,7 @@ impl CorrectionRecord {
             tasks: Vec::new(),
             rejected: Vec::new(),
             alertes: Vec::new(),
+            alertes_acquittees: Vec::new(),
             control_review: None,
             target_head: None,
             control_runs: 0,
@@ -604,6 +622,8 @@ pub enum AgentRole {
     Orchestrateur,
     Dev,
     Architecte,
+    Testeur,
+    Autre,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -718,7 +738,7 @@ fn ensure_cycle_briefs(
         let body = match agent.role {
             AgentRole::Orchestrateur => orchestrator_brief(dir, &cycle, &constats),
             AgentRole::Architecte => architect_brief(dir, &cycle, &constats),
-            AgentRole::Dev => continue,
+            AgentRole::Dev | AgentRole::Testeur | AgentRole::Autre => continue,
         };
         write_atomic(&path, &body)?;
     }
@@ -806,11 +826,11 @@ fn orchestrator_brief(dir: &Path, cycle: &Path, constats: &str) -> String {
             cycle.join(TRIAGE_FILE).display()
         ),
         format!(
-            "3. Un brief par dev dans {} : les tâches qu'il porte, avec leur identifiant tache-<constatId>, le fichier, la ligne et ce qu'il faut corriger. Un dev peut porter plusieurs tâches ; les tâches qui touchent le même fichier vont dans un même dev.",
-            cycle.join("briefs").join("<dev>.md").display()
+            "3. Un brief par dev dans {} : les tâches qu'il porte, avec leur identifiant tache-<constatId>, le fichier, la ligne et ce qu'il faut corriger. Un dev peut porter plusieurs tâches ; les tâches qui touchent le même fichier vont dans un même dev. Un brief par testeur ou autre recruté, dans le même dossier : ce qu'il doit vérifier ou faire, sans tâche.",
+            cycle.join("briefs").join("<nom>.md").display()
         ),
         format!(
-            "4. {} en dernier : {{\"version\":1,\"actions\":[{{\"name\":\"add_correction_agent\",\"args\":{{\"dev\":\"<nom du dev>\",\"taskIds\":[\"tache-<constatId>\"]}}}}]}}. Un dev par action. Le nombre de devs suit la recommandation de l'architecte, sans dépasser 3. Chaque tâche retenue, mineurs compris (ils n'ont pas de décision, ils sont retenus d'office), doit être portée par exactement un dev : une tâche sans dev bloque la correction. Le nom du dev est celui de son brief.",
+            "4. {} en dernier : {{\"version\":1,\"actions\":[{{\"name\":\"add_correction_agent\",\"args\":{{\"dev\":\"<nom du dev>\",\"taskIds\":[\"tache-<constatId>\"]}}}},{{\"name\":\"add_test_agent\",\"args\":{{\"name\":\"<nom>\",\"role\":\"testeur|autre\"}}}}]}}. Un dev par action add_correction_agent. Le nombre de devs suit la recommandation de l'architecte, sans dépasser 3. Chaque tâche retenue, mineurs compris (ils n'ont pas de décision, ils sont retenus d'office), doit être portée par exactement un dev : une tâche sans dev bloque la correction. Le nom du dev est celui de son brief. Une action add_test_agent recrute un testeur (role « testeur » : il lance la suite de tests du dépôt) ou un autre (role « autre » : il exécute son brief, sans suite de tests). Son brief est briefs/<nom>.md ; il ne porte aucune tâche. Au plus 2 recrues de ces deux rôles par cycle.",
             cycle.join(DEV_PLAN_FILE).display()
         ),
         "Si ce brief contient une section « ## Décision de l'utilisateur », l'utilisateur a déjà tranché : applique son choix tel quel, sans le remettre en question. Le choix « Continuer » signifie que la correction va au bout, les fils restés ouverts étant repris à la fusion. Le choix « Arrêter » ne te relance pas : Swarmify arrête la correction lui-même.".to_string(),
@@ -849,7 +869,7 @@ struct CorrectionEmitters<'a> {
     retry_delay_ms: u64,
 }
 
-/// Plafonds de FR-005, orchestrateur exclu : 3 devs au plus, 1 architecte au plus.
+/// Plafonds de FR-005, orchestrateur exclu : 3 devs au plus, 1 architecte au plus, 2 testeurs ou autres au plus.
 pub(crate) fn validate_dispatch_plan(agents: &[DispatchAgent]) -> Result<(), String> {
     let count = |role: AgentRole| agents.iter().filter(|agent| agent.role == role).count();
     let devs = count(AgentRole::Dev);
@@ -862,6 +882,12 @@ pub(crate) fn validate_dispatch_plan(agents: &[DispatchAgent]) -> Result<(), Str
     if architects > MAX_ARCHITECT_AGENTS {
         return Err(format!(
             "plan refusé : {architects} agents architecte, maximum {MAX_ARCHITECT_AGENTS}"
+        ));
+    }
+    let recruits = count(AgentRole::Testeur) + count(AgentRole::Autre);
+    if recruits > MAX_TEST_AGENTS {
+        return Err(format!(
+            "plan refusé : {recruits} testeurs ou autres, maximum {MAX_TEST_AGENTS}"
         ));
     }
     Ok(())
@@ -914,6 +940,7 @@ pub(crate) struct DevPlanFile {
 #[serde(tag = "name", content = "args", rename_all = "snake_case")]
 pub(crate) enum DevPlanAction {
     AddCorrectionAgent(AddCorrectionAgentArgs),
+    AddTestAgent(AddTestAgentArgs),
 }
 
 #[derive(Debug, Deserialize)]
@@ -921,6 +948,20 @@ pub(crate) enum DevPlanAction {
 pub(crate) struct AddCorrectionAgentArgs {
     pub dev: String,
     pub task_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum TestAgentRole {
+    Testeur,
+    Autre,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AddTestAgentArgs {
+    pub name: String,
+    pub role: TestAgentRole,
 }
 
 pub(crate) fn parse_dev_plan(body: &str) -> Result<DevPlanFile, String> {
@@ -931,6 +972,15 @@ pub(crate) fn read_dev_plan(dir: &Path) -> Result<DevPlanFile, String> {
     let body = fs::read_to_string(dir.join(DEV_PLAN_FILE))
         .map_err(|err| format!("{DEV_PLAN_FILE} illisible : {err}"))?;
     parse_dev_plan(&body)
+}
+
+/// Insensible à la casse : sous Windows, `Architecte.md` désigne le brief de l'architecte.
+const RESERVED_AGENT_NAMES: [&str; 2] = ["orchestrateur", "architecte"];
+
+fn is_reserved_agent_name(name: &str) -> bool {
+    RESERVED_AGENT_NAMES
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
 }
 
 /// Agents dev du plan, validés contre les tâches triées : chaque tâche a exactement un dev,
@@ -949,15 +999,20 @@ pub(crate) fn dev_agents_for(
         .iter()
         .filter(|task| matches!(task.state, TaskState::Pending | TaskState::Running))
         .collect();
-    let mut devs = HashSet::new();
+    let mut names = HashSet::new();
     let mut assigned = HashMap::new();
     let mut agents = Vec::new();
     for action in &plan.actions {
-        let DevPlanAction::AddCorrectionAgent(args) = action;
+        let DevPlanAction::AddCorrectionAgent(args) = action else {
+            continue;
+        };
         if !is_valid_name(&args.dev) {
             return Err(format!("nom de dev invalide : {}", args.dev));
         }
-        if !devs.insert(args.dev.as_str()) {
+        if is_reserved_agent_name(&args.dev) {
+            return Err(format!("nom de dev réservé : {}", args.dev));
+        }
+        if !names.insert(args.dev.as_str()) {
             return Err(format!("dev en double : {}", args.dev));
         }
         if args.task_ids.is_empty() {
@@ -982,6 +1037,30 @@ pub(crate) fn dev_agents_for(
     }
     if let Some(task) = open.iter().find(|task| !assigned.contains_key(task.id.as_str())) {
         return Err(format!("tâche sans dev : {}", task.id));
+    }
+    for action in &plan.actions {
+        let DevPlanAction::AddTestAgent(args) = action else {
+            continue;
+        };
+        if !is_valid_name(&args.name) {
+            return Err(format!("nom d'agent invalide : {}", args.name));
+        }
+        // Insensible à la casse : sous Windows, `Architecte.md` désigne le brief de l'architecte.
+        if is_reserved_agent_name(&args.name) {
+            return Err(format!("nom d'agent réservé : {}", args.name));
+        }
+        if !names.insert(args.name.as_str()) {
+            return Err(format!("agent en double : {}", args.name));
+        }
+        let role = match args.role {
+            TestAgentRole::Testeur => AgentRole::Testeur,
+            TestAgentRole::Autre => AgentRole::Autre,
+        };
+        let agent = dispatch_agent(dir, role, &args.name);
+        if !Path::new(&agent.brief).is_file() {
+            return Err(format!("brief manquant pour {} : {}", args.name, agent.brief));
+        }
+        agents.push(agent);
     }
     let open_ids: HashSet<&str> = open.iter().map(|task| task.id.as_str()).collect();
     // Les tâches liées s'exécutent en série dans le tour d'un même dev (FR-007).
@@ -1338,6 +1417,22 @@ pub(crate) fn start_correction_in(
     )
 }
 
+/// Retire le résultat de test précédent des testeurs du plan, dans le dossier du cycle seulement : les cycles antérieurs restent lisibles par le verdict.
+fn clear_test_results(folder: &Path, plan: &DevPlanFile) -> Result<(), String> {
+    for action in &plan.actions {
+        let DevPlanAction::AddTestAgent(args) = action else {
+            continue;
+        };
+        let path = folder.join("status").join(&args.name).join(TEST_RESULT_FILE);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(format!("suppression de {} impossible : {err}", path.display())),
+        }
+    }
+    Ok(())
+}
+
 /// Plan des devs, lu après le triage : `triage.json` et `plan-dev.json` du dossier du cycle, validés puis émis sous le verrou de la PR.
 fn dev_dispatch_plan_with(
     dir: &Path,
@@ -1395,6 +1490,8 @@ fn dev_dispatch_plan_with(
                 return Err(message);
             }
         };
+        // Un résultat de test déposé avant ce plan vient d'une passe antérieure : il ne vaut plus pour ce cycle.
+        clear_test_results(&folder, &read_dev_plan(&folder)?)?;
         // Une tâche `en cours` au moment d'un plan dev n'a plus de carte : un démarrage partiel l'a laissée ainsi. Elle repasse en attente pour être relancée.
         for task in record.tasks.iter_mut().filter(|task| task.state == TaskState::Running) {
             task.state = TaskState::Pending;
@@ -1450,7 +1547,9 @@ fn dev_assignments(
     }
     let mut assignments = Vec::new();
     for action in &plan.actions {
-        let DevPlanAction::AddCorrectionAgent(args) = action;
+        let DevPlanAction::AddCorrectionAgent(args) = action else {
+            continue;
+        };
         for id in &args.task_ids {
             if !record.tasks.iter().any(|task| &task.id == id) {
                 return Err(format!("tâche absente de la correction : {id}"));
@@ -1595,6 +1694,19 @@ fn stop_with_blocage(
     emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
     emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
 ) -> Result<(), String> {
+    stop_with_blocage_occurrence(dir, record, message, agent, None, emit_updated, emit_alert)
+}
+
+/// `stop_with_blocage` portant l'occurrence d'un blocage de contrôle (voir `Alerte::occurrence`).
+fn stop_with_blocage_occurrence(
+    dir: &Path,
+    record: &mut CorrectionRecord,
+    message: String,
+    agent: Option<String>,
+    occurrence: Option<String>,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
+) -> Result<(), String> {
     let alerte = Alerte {
         kind: AlerteKind::Blocage,
         message,
@@ -1603,6 +1715,9 @@ fn stop_with_blocage(
         options: Vec::new(),
         reponse: None,
         id: None,
+        occurrence: occurrence
+            .filter(|occurrence| !occurrence.is_empty())
+            .or_else(|| Some(nouvelle_occurrence())),
     };
     if !record.state.can_move_to(CorrectionState::Stopped) {
         return Err("arrêt refusé : la correction ne peut pas être arrêtée dans cet état".to_string());
@@ -1718,50 +1833,6 @@ fn report_dev_dispatch_refusal_with(
         }
         let lead = orchestrator_name(workspace_id, review_id, dir);
         stop_with_blocage(dir, &mut record, motif, lead, emit_updated, emit_alert)?;
-        Ok(record)
-    })?
-}
-
-/// Commit tardif d'une tâche déjà mise en échec au délai : le commit reste dans la branche, un blocage le signale sans changer la tâche ni l'état de la correction.
-fn report_late_commit_with(
-    dir: &Path,
-    workspace_id: &str,
-    review_id: &str,
-    locks: &CorrectionLocks,
-    task_id: &str,
-    commit_sha: &str,
-    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
-    emit_alert: impl FnOnce(&Alerte) -> Result<(), String>,
-) -> Result<CorrectionRecord, String> {
-    if commit_sha.is_empty() || !commit_sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(format!("commit tardif invalide : {commit_sha}"));
-    }
-    let key = correction_lock_key(dir, workspace_id, review_id);
-    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
-        let mut record = read_correction_in(dir)?
-            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
-        let task = record
-            .tasks
-            .iter()
-            .find(|task| task.id == task_id)
-            .ok_or_else(|| format!("tâche absente de la correction : {task_id}"))?;
-        if task.state != TaskState::Failed {
-            return Err(format!("commit tardif non attendu : la tâche {task_id} n'est pas en échec"));
-        }
-        let alerte = Alerte {
-            kind: AlerteKind::Blocage,
-            message: format!("Commit tardif sur la tâche {task_id} ({commit_sha}) : conservé dans la branche, à vérifier."),
-            agent: Some(task.agent.clone()),
-            question: None,
-            options: Vec::new(),
-            reponse: None,
-            id: None,
-        };
-        record.updated_at = now_ms();
-        record.alertes.push(alerte.clone());
-        write_correction_record(dir, &record)?;
-        log_emit_failure("correction", emit_updated(&record));
-        log_emit_failure("alerte de commit tardif", emit_alert(&alerte));
         Ok(record)
     })?
 }
@@ -2185,6 +2256,7 @@ fn resolve_validated_threads_in(
             options: Vec::new(),
             reponse: None,
             id: None,
+            occurrence: Some(nouvelle_occurrence()),
         }],
     };
     if blocages.is_empty() {
@@ -2502,15 +2574,32 @@ fn control_review_event(
     head_sha: &str,
     retry_delay_ms: u64,
 ) -> ControlReviewEvent {
+    let control_review_id = control_review_id(review_id, runs);
+    let worktree = control_folder(dir, &control_review_id).join(CONTROL_WORKTREE);
     ControlReviewEvent {
         workspace_id: workspace_id.into(),
         review_id: review_id.into(),
-        control_review_id: control_review_id(review_id, runs),
+        control_review_id,
         branch: correction_branch(review_id),
-        worktree: dir.join(CORRECTION_WORKTREE).to_string_lossy().into_owned(),
+        worktree: worktree.to_string_lossy().into_owned(),
         head_sha: head_sha.into(),
         retry_delay_ms,
     }
+}
+
+/// Pose dans le dossier de la passe une copie détachée de la tête relue : le contrôleur n'a accès qu'à ce dossier.
+/// Idempotent, pour qu'une relance retrouve la copie déjà posée.
+fn checkout_control_worktree(dir: &Path, folder: &Path, head_sha: &str) -> Result<(), String> {
+    let worktree = folder.join(CONTROL_WORKTREE);
+    if worktree.exists() {
+        return Ok(());
+    }
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    git_stdout(
+        &dir.join(CORRECTION_WORKTREE),
+        &["worktree", "add", "--detach", path_str(&worktree)?, head_sha],
+    )
+    .map(|_| ())
 }
 
 /// Crée le dossier de la revue de contrôle (`briefs/`, `findings/`), y écrit les fils à vérifier, puis émet l'événement.
@@ -2523,6 +2612,7 @@ fn launch_control_review(
     let folder = control_folder(dir, &event.control_review_id);
     fs::create_dir_all(folder.join("briefs")).map_err(|err| err.to_string())?;
     fs::create_dir_all(folder.join("findings")).map_err(|err| err.to_string())?;
+    checkout_control_worktree(dir, &folder, &event.head_sha)?;
     let source = read_review_record(dir)?;
     write_control_publication_source(&folder, &source.pr_ref, &event.head_sha, &event.review_id)?;
     let fils = serde_json::to_string_pretty(&fils_a_verifier(triage)).map_err(|err| err.to_string())?;
@@ -2549,6 +2639,7 @@ fn finish_cycle(
                 review_id,
                 record,
                 format!("revue de contrôle impossible : {err}"),
+                None,
                 hooks.emit_alert,
                 emit_updated,
             );
@@ -2571,6 +2662,7 @@ fn finish_cycle(
                 review_id,
                 record,
                 format!("revue de contrôle non lancée : {err}"),
+                None,
                 hooks.emit_alert,
                 emit_updated,
             );
@@ -2612,6 +2704,7 @@ fn start_control_review(
             review_id,
             record,
             format!("écriture de la correction impossible : {err}"),
+            None,
             hooks.emit_alert,
             emit_updated,
         ) {
@@ -2632,6 +2725,7 @@ fn start_control_review(
             review_id,
             record,
             format!("revue de contrôle non lancée : {err}"),
+            None,
             hooks.emit_alert,
             emit_updated,
         );
@@ -2647,16 +2741,18 @@ fn stop_control_review(
     review_id: &str,
     record: &mut CorrectionRecord,
     motif: String,
+    occurrence: Option<String>,
     emit_alert: &dyn Fn(&Alerte) -> Result<(), String>,
     emit_updated: &mut impl FnMut(&CorrectionRecord) -> Result<(), String>,
 ) -> Result<(), String> {
     let lead = orchestrator_name(workspace_id, review_id, dir);
     record.control_review = None;
-    stop_with_blocage(
+    stop_with_blocage_occurrence(
         dir,
         record,
         motif,
         lead,
+        occurrence,
         |updated| emit_updated(updated),
         emit_alert,
     )
@@ -3205,6 +3301,7 @@ fn thread_blocage(failure: &ThreadFailure, agent: Option<String>) -> Alerte {
         options: Vec::new(),
         reponse: None,
         id: None,
+        occurrence: Some(nouvelle_occurrence()),
     }
 }
 
@@ -3476,7 +3573,7 @@ fn prepare_cycle(
     Ok(plan)
 }
 
-/// Constat bloquant après la limite de deux cycles : avant tout arrêt, l'utilisateur décide d'un cycle de plus (FR-032).
+/// Constat bloquant après la limite de `CYCLE_LIMIT` cycles : avant tout arrêt, l'utilisateur décide d'un cycle de plus (FR-032).
 /// Le triage et les briefs sont préparés d'abord, pour que l'orchestrateur reçoive la réponse à jour.
 fn ask_cycle_extension(
     dir: &Path,
@@ -3498,12 +3595,12 @@ fn ask_cycle_extension(
 fn cycle_extension_request(choix: Option<&str>) -> DecisionRequest {
     let (question, explication, libelle) = match choix {
         None => (
-            "Limite de deux cycles atteinte : lancer un cycle de plus ?".to_string(),
-            "Un constat bloquant reste après deux cycles. Sans accord, la correction s'arrête.".to_string(),
+            format!("Limite de {CYCLE_LIMIT} cycles atteinte : lancer un cycle de plus ?"),
+            format!("Un constat bloquant reste après {CYCLE_LIMIT} cycles. Sans accord, la correction s'arrête."),
             "Oui, un cycle de plus".to_string(),
         ),
         Some(choix) => (
-            format!("Limite de deux cycles atteinte : lancer un cycle de plus pour appliquer « {choix} » ?"),
+            format!("Limite de {CYCLE_LIMIT} cycles atteinte : lancer un cycle de plus pour appliquer « {choix} » ?"),
             format!("La réponse « {choix} » demande un cycle de plus. Sans accord, la correction s'arrête."),
             format!("Oui, un cycle de plus pour appliquer « {choix} »"),
         ),
@@ -3532,6 +3629,7 @@ fn report_control_review_failure_with(
     review_id: &str,
     locks: &CorrectionLocks,
     motif: String,
+    occurrence: Option<String>,
     emit_alert: &dyn Fn(&Alerte) -> Result<(), String>,
     mut emit_updated: impl FnMut(&CorrectionRecord) -> Result<(), String>,
 ) -> Result<CorrectionRecord, String> {
@@ -3553,6 +3651,7 @@ fn report_control_review_failure_with(
             review_id,
             &mut record,
             motif,
+            Some(occurrence.unwrap_or_default()),
             emit_alert,
             &mut emit_updated,
         )?;
@@ -3563,6 +3662,139 @@ fn report_control_review_failure_with(
 /// Nombre de constats bloquants de la revue de contrôle (`<source>-control-<cycle>`), lu depuis ses commentaires.
 fn control_blocking_count(dir: &Path, control_review_id: &str) -> Result<u32, String> {
     crate::review_comments::blocking_comment_count(&control_folder(dir, control_review_id))
+}
+
+/// Blocage déclaré par le reviewer de contrôle quand il ne peut pas relire la correction : il l'écrit dans son dossier.
+const CONTROL_BLOCAGE_FILE: &str = "blocage.json";
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlBlocage {
+    pub motif: String,
+    /// Horodatage ISO 8601 du blocage ; absent dans l'ancienne forme (chaîne vide).
+    #[serde(default)]
+    pub occurrence: String,
+}
+
+/// Blocage de la revue de contrôle, s'il y en a un. Sans fichier, la revue a relu la correction.
+fn control_block_motif(dir: &Path, control_review_id: &str) -> Result<Option<ControlBlocage>, String> {
+    let path = control_folder(dir, control_review_id).join(CONTROL_BLOCAGE_FILE);
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("lecture de {} impossible : {err}", path.display())),
+    };
+    let blocage: ControlBlocage =
+        serde_json::from_str(&raw).map_err(|err| format!("{} invalide : {err}", path.display()))?;
+    Ok(Some(blocage))
+}
+
+/// Résultat de la suite de tests, déposé par le testeur dans son dossier de statut (`status/<nom>/`).
+const TEST_RESULT_FILE: &str = "test-result.json";
+
+/// Issue de la suite de tests : seul `reussi` est un succès, `non_execute` n'en est pas un.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestEtat {
+    Reussi,
+    Echec,
+    NonExecute,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestResult {
+    pub etat: TestEtat,
+    pub commande: Option<String>,
+    pub motif: Option<String>,
+}
+
+/// Résultat de test du testeur, s'il en a déposé un. Un fichier malformé est une erreur, jamais un succès.
+fn read_test_result_in(
+    dir: &Path,
+    review_id: &str,
+    person_id: &str,
+) -> Result<Option<TestResult>, String> {
+    if !is_valid_id(person_id) {
+        return Err("personId invalide".to_string());
+    }
+    let Some(record) = read_correction_in(dir)? else {
+        return Ok(None);
+    };
+    read_test_result_at(&cycle_folder(dir, review_id, &record), person_id)
+}
+
+/// Résultat de test déposé dans le dossier de statut du cycle `folder`.
+fn read_test_result_at(folder: &Path, person_id: &str) -> Result<Option<TestResult>, String> {
+    if !is_valid_id(person_id) {
+        return Err("personId invalide".to_string());
+    }
+    let path = folder.join("status").join(person_id).join(TEST_RESULT_FILE);
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("lecture de {} impossible : {err}", path.display())),
+    };
+    let result: TestResult =
+        serde_json::from_str(&raw).map_err(|err| format!("{} invalide : {err}", path.display()))?;
+    let motif_renseigne = result
+        .motif
+        .as_deref()
+        .is_some_and(|motif| !motif.trim().is_empty());
+    match result.etat {
+        TestEtat::Reussi if result.motif.is_some() => {
+            Err("test-result.json : motif interdit pour reussi".to_string())
+        }
+        TestEtat::Echec | TestEtat::NonExecute if !motif_renseigne => {
+            Err("test-result.json : motif obligatoire pour echec et non_execute".to_string())
+        }
+        _ => Ok(Some(result)),
+    }
+}
+
+/// Vrai si un test bloque le verdict. Pour chaque testeur, seul son résultat le plus récent (tous cycles confondus) compte :
+/// il doit être `reussi`. Un fichier illisible ou invalide bloque ; un testeur sans fichier ne bloque rien.
+fn test_failures_block_verdict_in(dir: &Path, review_id: &str) -> Result<bool, String> {
+    let runs = read_correction_in(dir)?.map_or(0, |record| record.control_runs);
+    let mut blocking: HashMap<String, bool> = HashMap::new();
+    for n in 0..=runs {
+        let folder = if n == 0 {
+            dir.to_path_buf()
+        } else {
+            control_folder(dir, &control_review_id(review_id, n))
+        };
+        let status = folder.join("status");
+        let entries = match fs::read_dir(&status) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(format!("lecture de {} impossible : {err}", status.display())),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|err| format!("lecture de {} impossible : {err}", status.display()))?;
+            let person_dir = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|err| format!("lecture de {} impossible : {err}", person_dir.display()))?;
+            if !file_type.is_dir() {
+                continue;
+            }
+            let result_path = person_dir.join(TEST_RESULT_FILE);
+            let deposited = result_path
+                .try_exists()
+                .map_err(|err| format!("lecture de {} impossible : {err}", result_path.display()))?;
+            if !deposited {
+                continue;
+            }
+            let person_id = entry.file_name().to_string_lossy().into_owned();
+            let blocks = match read_test_result_at(&folder, &person_id) {
+                Ok(Some(result)) => !matches!(result.etat, TestEtat::Reussi),
+                Ok(None) => continue,
+                Err(_) => true,
+            };
+            blocking.insert(person_id, blocks);
+        }
+    }
+    Ok(blocking.values().any(|blocks| *blocks))
 }
 
 /// Fils à vérifier, écrits par Swarmify dans le dossier de contrôle au lancement (FR-021).
@@ -3735,6 +3967,7 @@ fn decision_alerte(request: DecisionRequest, agent: &str, now: u64, index: usize
         options: request.options,
         reponse: None,
         id: Some(format!("decision-{now}-{index}")),
+        occurrence: None,
     }
 }
 
@@ -3827,6 +4060,7 @@ pub(crate) fn apply_decision_answer(
             options: Vec::new(),
             reponse: None,
             id: None,
+            occurrence: Some(nouvelle_occurrence()),
         });
     } else if option_id != OPTION_PROLONGER && record.cycles >= CYCLE_LIMIT {
         // Au-delà de la limite, une réponse qui relance attend d'abord l'accord de l'utilisateur (FR-032).
@@ -3908,6 +4142,31 @@ fn restore_brief(brief: &Path, original: &str) {
     }
 }
 
+/// Acquitte une alerte de correction : sa clé sort du décompte, rien n'est supprimé.
+pub(crate) fn acknowledge_alert_with(
+    dir: &Path,
+    workspace_id: &str,
+    review_id: &str,
+    locks: &CorrectionLocks,
+    cle: &str,
+    emit_updated: impl FnOnce(&CorrectionRecord) -> Result<(), String>,
+) -> Result<CorrectionRecord, String> {
+    if cle.trim().is_empty() {
+        return Err("clé d'alerte vide".into());
+    }
+    let key = correction_lock_key(dir, workspace_id, review_id);
+    with_pr_lock(locks, &key, PR_LOCK_TIMEOUT, || -> Result<CorrectionRecord, String> {
+        let mut record = read_correction_in(dir)?
+            .ok_or_else(|| "Aucune correction pour cette review".to_string())?;
+        if !record.alertes_acquittees.iter().any(|acquittee| acquittee == cle) {
+            record.alertes_acquittees.push(cle.into());
+            write_correction_record(dir, &record)?;
+            log_emit_failure("correction", emit_updated(&record));
+        }
+        Ok(record)
+    })?
+}
+
 fn read_correction_in(dir: &Path) -> Result<Option<CorrectionRecord>, String> {
     if !dir.join(CORRECTION_FILE).is_file() {
         return Ok(None);
@@ -3952,6 +4211,7 @@ fn interrupt_running_in(dir: &Path) -> Result<(), String> {
         options: Vec::new(),
         reponse: None,
         id: None,
+        occurrence: Some(nouvelle_occurrence()),
     });
     write_correction_record(dir, &record)
 }
@@ -4217,32 +4477,6 @@ pub async fn report_dev_dispatch_refusal(
 }
 
 #[tauri::command]
-pub async fn report_late_commit(
-    app: AppHandle,
-    workspace_id: String,
-    review_id: String,
-    task_id: String,
-    commit_sha: String,
-) -> Result<CorrectionRecord, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let dir = review_dir(&app, &workspace_id, &review_id)?;
-        let locks = app.state::<CorrectionLocks>();
-        report_late_commit_with(
-            &dir,
-            &workspace_id,
-            &review_id,
-            &locks,
-            &task_id,
-            &commit_sha,
-            |record| emit_correction_updated(&app, record),
-            |alerte| emit_correction_alert(&app, &review_id, alerte),
-        )
-    })
-    .await
-    .map_err(|err| err.to_string())?
-}
-
-#[tauri::command]
 pub async fn record_control_review_outcome(
     app: AppHandle,
     workspace_id: String,
@@ -4447,6 +4681,7 @@ pub async fn report_control_review_failure(
     workspace_id: String,
     review_id: String,
     motif: String,
+    occurrence: Option<String>,
 ) -> Result<CorrectionRecord, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dir = review_dir(&app, &workspace_id, &review_id)?;
@@ -4458,6 +4693,7 @@ pub async fn report_control_review_failure(
             &review_id,
             &locks,
             motif,
+            occurrence,
             &emit_alert,
             |record| emit_correction_updated(&app, record),
         )
@@ -4474,6 +4710,40 @@ pub fn read_review_blocking_count(
     control_review_id: String,
 ) -> Result<u32, String> {
     control_blocking_count(&review_dir(&app, &workspace_id, &review_id)?, &control_review_id)
+}
+
+#[tauri::command]
+pub fn read_control_block_motif(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    control_review_id: String,
+) -> Result<Option<ControlBlocage>, String> {
+    control_block_motif(&review_dir(&app, &workspace_id, &review_id)?, &control_review_id)
+}
+
+#[tauri::command]
+pub fn read_test_result(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    person_id: String,
+) -> Result<Option<TestResult>, String> {
+    read_test_result_in(
+        &review_dir(&app, &workspace_id, &review_id)?,
+        &review_id,
+        &person_id,
+    )
+}
+
+/// Vrai si un test en échec ou non exécuté bloque le verdict de la review (FR-012, FR-020).
+#[tauri::command]
+pub fn test_failures_block_verdict(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+) -> Result<bool, String> {
+    test_failures_block_verdict_in(&review_dir(&app, &workspace_id, &review_id)?, &review_id)
 }
 
 /// Compteurs GitHub de la PR (commentaires, réponses, résolutions) pour la carte d'avancement.
@@ -4512,6 +4782,24 @@ fn published_comment_ids(dir: &Path, review_id: &str) -> Result<HashSet<String>,
         }
     }
     Ok(ids)
+}
+
+#[tauri::command]
+pub async fn acknowledge_alert(
+    app: AppHandle,
+    workspace_id: String,
+    review_id: String,
+    cle: String,
+) -> Result<CorrectionRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = review_dir(&app, &workspace_id, &review_id)?;
+        let locks = app.state::<CorrectionLocks>();
+        acknowledge_alert_with(&dir, &workspace_id, &review_id, &locks, &cle, |record| {
+            emit_correction_updated(&app, record)
+        })
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -4575,19 +4863,21 @@ mod tests {
         TaskResult, apply_task_result, triage_after_task_result, base_correction_inputs, base_correction_settings,
         check_resume, clear_blocage_on_close,
         correction_lock_key, create_correction_worktree, control_blocking_count, control_folder,
-        fils_a_verifier, read_validated_constats,
+        CONTROL_WORKTREE, control_block_motif, CONTROL_BLOCAGE_FILE,
+        acknowledge_alert_with, fils_a_verifier, read_validated_constats,
         ensure_correction_worktree,
         control_review_id, correction_branch,
         complete_record, finish_merge, git_stdout, head_step, gate_head_step, checked_task_result, open_thread_alertes, GateStep,
         HeadStep, check_gated_head, ref_format_verdict, sticky_merge_applies, validate_head_ref_name,
         cycle_folder, dev_agents_for, dev_dispatch_plan_with, finish_cycle, import_control_constats, dev_plan_ready_in, ensure_cycle_briefs, parse_dev_plan, recycle_failed_constats, TriageOutcome,
+        TEST_RESULT_FILE, TestEtat, TestResult, read_test_result_at, test_failures_block_verdict_in,
         initial_dispatch_plan, interrupt_running_corrections, is_still_gated, merge_decision_for,
         merge_target, MergeSnapshot, MergeTarget, order_tasks, push_fast_forward,
         parse_correction_config,
         parse_triage, pr_pre_merge_stop, read_base_correction_config, read_correction_record,
         read_triage, record_control_review_outcome_with,
-        record_task_result_with, read_task_result_in, record_dev_failures_with, report_control_review_failure_with, stop_launch_with_blocage, stop_with_blocage,
-        report_dev_dispatch_refusal_with, report_late_commit_with,
+        record_task_result_with, read_task_result_in, record_dev_failures_with, report_control_review_failure_with, stop_launch_with_blocage, stop_with_blocage, stop_with_blocage_occurrence,
+        report_dev_dispatch_refusal_with,
         report_dispatch_with, answer_decision_with, apply_control_gate_decision,
         raise_decision, open_task_decision, OPTION_ARRETER, TaskOutcome,
         resume_correction_with,
@@ -4802,12 +5092,13 @@ mod tests {
     }
 
     #[test]
-    fn third_cycle_on_the_same_head_is_refused_and_a_new_head_resets_the_count() {
+    fn cycle_after_the_limit_on_the_same_head_is_refused_and_a_new_head_resets_the_count() {
         let mut record = CorrectionRecord::new("rev-3", "abc", 1);
-        assert!(record.begin_cycle("abc"));
-        assert!(record.begin_cycle("abc"));
+        for _ in 0..CYCLE_LIMIT {
+            assert!(record.begin_cycle("abc"));
+        }
         assert!(!record.begin_cycle("abc"));
-        assert_eq!(record.cycles, 2);
+        assert_eq!(record.cycles, CYCLE_LIMIT);
 
         assert!(record.begin_cycle("def"));
         assert_eq!(record.cycles, 1);
@@ -4981,6 +5272,7 @@ mod tests {
             options: Vec::new(),
             reponse: None,
             id: None,
+            occurrence: None,
         });
 
         write_correction_record(&dir.0, &record).unwrap();
@@ -5066,6 +5358,7 @@ mod tests {
             }],
             reponse: None,
             id: None,
+            occurrence: None,
         };
         assert!(check_resume(&record, std::slice::from_ref(&open)).is_err());
         let answered = Alerte {
@@ -5123,6 +5416,12 @@ mod tests {
         for name in names {
             fs::write(dir.join("briefs").join(format!("{name}.md")), "brief").unwrap();
         }
+    }
+
+    fn write_test_result(folder: &Path, person: &str, body: &str) {
+        let person_dir = folder.join("status").join(person);
+        fs::create_dir_all(&person_dir).unwrap();
+        fs::write(person_dir.join(TEST_RESULT_FILE), body).unwrap();
     }
 
     #[test]
@@ -5422,6 +5721,227 @@ mod tests {
             ]}"#
         )
         .contains("brief manquant"));
+    }
+
+    #[test]
+    fn dev_plan_recruits_testers_and_others_within_the_cap() {
+        let root = TempDir::new("dev-plan-recruits");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["dev-1", "test-1", "autre-1", "test-2", "test-3"]);
+        let outcome = dev_plan_outcome();
+        let plan = |recruits: &str| {
+            parse_dev_plan(&format!(
+                r#"{{"version":1,"actions":[
+                    {{"name":"add_correction_agent","args":{{"dev":"dev-1","taskIds":["tache-c1","tache-c2"]}}}}
+                    {recruits}
+                ]}}"#
+            ))
+            .unwrap()
+        };
+
+        let agents = dev_agents_for(
+            &dir,
+            &outcome.tasks,
+            &plan(r#",{"name":"add_test_agent","args":{"name":"test-1","role":"testeur"}}
+                    ,{"name":"add_test_agent","args":{"name":"autre-1","role":"autre"}}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            agents.iter().map(|agent| agent.role).collect::<Vec<_>>(),
+            [AgentRole::Dev, AgentRole::Testeur, AgentRole::Autre]
+        );
+        assert!(Path::new(&agents[1].brief).ends_with(Path::new("briefs").join("test-1.md")));
+
+        let refused = |recruits: &str| {
+            dev_agents_for(&dir, &outcome.tasks, &plan(recruits)).unwrap_err()
+        };
+        assert!(refused(r#",{"name":"add_test_agent","args":{"name":"dev-1","role":"testeur"}}"#)
+            .contains("en double"));
+        assert!(refused(
+            r#",{"name":"add_test_agent","args":{"name":"test-1","role":"testeur"}},
+                {"name":"add_test_agent","args":{"name":"test-1","role":"autre"}}"#
+        )
+        .contains("en double"));
+        assert!(refused(
+            r#",{"name":"add_test_agent","args":{"name":"test-1","role":"testeur"}},
+                {"name":"add_test_agent","args":{"name":"test-2","role":"testeur"}},
+                {"name":"add_test_agent","args":{"name":"test-3","role":"testeur"}}"#
+        )
+        .contains("maximum 2"));
+        assert!(refused(r#",{"name":"add_test_agent","args":{"name":"test-4","role":"testeur"}}"#)
+            .contains("brief manquant"));
+    }
+
+    #[test]
+    fn dev_plan_refuses_recruits_named_like_the_orchestrateur_or_architecte() {
+        let root = TempDir::new("dev-plan-reserved");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["dev-1", "architecte", "Orchestrateur"]);
+        let outcome = dev_plan_outcome();
+        let plan = |recruit: &str| {
+            parse_dev_plan(&format!(
+                r#"{{"version":1,"actions":[
+                    {{"name":"add_correction_agent","args":{{"dev":"dev-1","taskIds":["tache-c1","tache-c2"]}}}},
+                    {{"name":"add_test_agent","args":{{"name":"{recruit}","role":"testeur"}}}}
+                ]}}"#
+            ))
+            .unwrap()
+        };
+
+        assert!(dev_agents_for(&dir, &outcome.tasks, &plan("architecte"))
+            .unwrap_err()
+            .contains("réservé"));
+        assert!(dev_agents_for(&dir, &outcome.tasks, &plan("Orchestrateur"))
+            .unwrap_err()
+            .contains("réservé"));
+    }
+
+    #[test]
+    fn dev_plan_refuses_a_reserved_dev_name() {
+        let root = TempDir::new("dev-plan-reserved-dev");
+        let dir = review_in(&root);
+        write_briefs(&dir, &["architecte", "Orchestrateur"]);
+        let outcome = dev_plan_outcome();
+        for dev in ["architecte", "Orchestrateur"] {
+            let plan = parse_dev_plan(&format!(
+                r#"{{"version":1,"actions":[
+                    {{"name":"add_correction_agent","args":{{"dev":"{dev}","taskIds":["tache-c1","tache-c2"]}}}}
+                ]}}"#
+            ))
+            .unwrap();
+            assert!(dev_agents_for(&dir, &outcome.tasks, &plan)
+                .unwrap_err()
+                .contains("réservé"));
+        }
+    }
+
+    #[test]
+    fn dispatch_clears_the_test_result_of_the_plan_testers_in_the_current_cycle_only() {
+        let root = TempDir::new("dev-plan-fresh-results");
+        let dir = review_in(&root);
+        let current = control_folder(&dir, &control_review_id("rev-1", 1));
+        write_briefs(&current, &["dev-1", "testeur-1"]);
+        fs::write(
+            current.join(DEV_PLAN_FILE),
+            r#"{"version":1,"actions":[
+                {"name":"add_correction_agent","args":{"dev":"dev-1","taskIds":["tache-c1"]}},
+                {"name":"add_test_agent","args":{"name":"testeur-1","role":"testeur"}}
+            ]}"#,
+        )
+        .unwrap();
+        write_test_result(&current, "testeur-1", r#"{"etat":"echec","motif":"ancien"}"#);
+        write_test_result(&dir, "testeur-1", r#"{"etat":"echec","motif":"ancien"}"#);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.control_runs = 1;
+        record.tasks = vec![Tache {
+            id: "tache-c1".into(),
+            constat_ids: vec!["c1".into()],
+            agent: String::new(),
+            state: TaskState::Pending,
+            commit_sha: None,
+            fichiers: vec![],
+            depends_on: vec![],
+        }];
+        write_correction_record(&dir, &record).unwrap();
+        let locks = CorrectionLocks::default();
+
+        dev_dispatch_plan_with(&dir, "ws-1", "rev-1", &locks, RETRY_DELAY_MS, "feat/x", |_| Ok(()), |_| Ok(()), |_| Ok(()))
+            .unwrap();
+
+        assert!(!current.join("status").join("testeur-1").join(TEST_RESULT_FILE).exists());
+        assert!(dir.join("status").join("testeur-1").join(TEST_RESULT_FILE).is_file());
+    }
+
+    #[test]
+    fn verdict_is_not_blocked_without_test_results() {
+        let root = TempDir::new("verdict-none");
+        let dir = review_in(&root);
+        write_correction_record(&dir, &CorrectionRecord::new("rev-1", "abc123", 1)).unwrap();
+        fs::create_dir_all(dir.join("status").join("sans-resultat")).unwrap();
+        assert_eq!(test_failures_block_verdict_in(&dir, "rev-1"), Ok(false));
+    }
+
+    #[test]
+    fn verdict_follows_the_latest_result_of_each_tester() {
+        let root = TempDir::new("verdict-latest");
+        let dir = review_in(&root);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.control_runs = 1;
+        write_correction_record(&dir, &record).unwrap();
+        let cycle_one = control_folder(&dir, &control_review_id("rev-1", 1));
+        write_test_result(&dir, "testeur-1", r#"{"etat":"echec","motif":"1 test rouge"}"#);
+        write_test_result(&cycle_one, "testeur-1", r#"{"etat":"reussi"}"#);
+        assert_eq!(test_failures_block_verdict_in(&dir, "rev-1"), Ok(false));
+
+        write_test_result(&cycle_one, "testeur-1", r#"{"etat":"non_execute","motif":"pas de script"}"#);
+        assert_eq!(test_failures_block_verdict_in(&dir, "rev-1"), Ok(true));
+    }
+
+    #[test]
+    fn verdict_is_blocked_by_an_unreadable_test_result() {
+        let root = TempDir::new("verdict-invalid");
+        let dir = review_in(&root);
+        write_correction_record(&dir, &CorrectionRecord::new("rev-1", "abc123", 1)).unwrap();
+        write_test_result(&dir, "testeur-1", "{");
+        assert_eq!(test_failures_block_verdict_in(&dir, "rev-1"), Ok(true));
+    }
+
+    #[test]
+    fn test_result_states_are_read_with_their_motif_rules() {
+        let root = TempDir::new("test-result-states");
+        let folder = review_in(&root);
+        write_test_result(&folder, "testeur-1", r#"{"etat":"reussi"}"#);
+        assert!(matches!(
+            read_test_result_at(&folder, "testeur-1"),
+            Ok(Some(TestResult { etat: TestEtat::Reussi, .. }))
+        ));
+        write_test_result(&folder, "testeur-1", r#"{"etat":"echec","motif":"1 test rouge"}"#);
+        assert!(matches!(
+            read_test_result_at(&folder, "testeur-1"),
+            Ok(Some(TestResult { etat: TestEtat::Echec, .. }))
+        ));
+        write_test_result(&folder, "testeur-1", r#"{"etat":"non_execute","motif":"pas de script"}"#);
+        assert!(matches!(
+            read_test_result_at(&folder, "testeur-1"),
+            Ok(Some(TestResult { etat: TestEtat::NonExecute, .. }))
+        ));
+        assert!(matches!(read_test_result_at(&folder, "absent"), Ok(None)));
+    }
+
+    #[test]
+    fn test_result_rejects_inconsistent_motif_and_unknown_states() {
+        let root = TempDir::new("test-result-invalid");
+        let folder = review_in(&root);
+        for body in [
+            r#"{"etat":"reussi","motif":"tout va bien"}"#,
+            r#"{"etat":"echec"}"#,
+            r#"{"etat":"non_execute","motif":"   "}"#,
+            r#"{"etat":"ok"}"#,
+            r#"{"etat":"Reussi"}"#,
+            r#"{}"#,
+        ] {
+            write_test_result(&folder, "testeur-1", body);
+            assert!(
+                read_test_result_at(&folder, "testeur-1").is_err(),
+                "doit être rejeté : {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn dev_plan_accepts_only_testeur_or_autre_as_test_role() {
+        let plan = parse_dev_plan(
+            r#"{"version":1,"actions":[
+                {"name":"add_test_agent","args":{"name":"test-1","role":"testeur"}},
+                {"name":"add_test_agent","args":{"name":"autre-1","role":"autre"}}
+            ]}"#,
+        );
+        assert!(plan.is_ok());
+        assert!(parse_dev_plan(
+            r#"{"version":1,"actions":[{"name":"add_test_agent","args":{"name":"x","role":"architecte"}}]}"#
+        )
+        .is_err());
     }
 
     #[test]
@@ -6308,6 +6828,7 @@ mod tests {
             }],
             reponse: None,
             id: None,
+            occurrence: None,
         };
         record.alertes.push(blocage("Terminal perdu"));
         record.alertes.push(decision.clone());
@@ -6457,11 +6978,15 @@ mod tests {
         assert_eq!(heads.into_inner(), [head]);
     }
 
-    fn interrupted_control_pending_in(review: &Path, head_sha: Option<&str>) -> CorrectionRecord {
+    fn interrupted_control_pending_in(
+        review: &Path,
+        head_sha: Option<&str>,
+        task_commit: &str,
+    ) -> CorrectionRecord {
         fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
         let mut record = running_with_task();
         record.tasks[0].state = TaskState::Done;
-        record.tasks[0].commit_sha = Some("def456".into());
+        record.tasks[0].commit_sha = Some(task_commit.into());
         record.state = CorrectionState::Interrupted;
         record.control_review = Some(ControlReview {
             status: ControlReviewStatus::Pending,
@@ -6477,7 +7002,8 @@ mod tests {
     fn resume_relaunches_a_pending_control_review_instead_of_the_dev_plan() {
         let dir = TempDir::new("resume-control-relaunch");
         let review = review_in(&dir);
-        let record = interrupted_control_pending_in(&review, Some("abc"));
+        let head = correction_worktree_head(&review);
+        let record = interrupted_control_pending_in(&review, Some(&head), &head);
         let events = RefCell::new(Vec::new());
         let emit_control = |event: &ControlReviewEvent| {
             events.borrow_mut().push(event.clone());
@@ -6508,7 +7034,7 @@ mod tests {
         let events = events.into_inner();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].control_review_id, "rev-1-control-1");
-        assert_eq!(events[0].head_sha, "abc");
+        assert_eq!(events[0].head_sha, head);
         assert_eq!(resumed.state, CorrectionState::Running);
         assert_eq!(resumed.control_runs, 1);
         assert_eq!(resumed.cycles, record.cycles);
@@ -6522,7 +7048,8 @@ mod tests {
     fn resume_control_pass_without_recorded_head_falls_back_to_the_last_task_commit() {
         let dir = TempDir::new("resume-control-head-fallback");
         let review = review_in(&dir);
-        interrupted_control_pending_in(&review, None);
+        let head = correction_worktree_head(&review);
+        interrupted_control_pending_in(&review, None, &head);
         let heads = RefCell::new(Vec::new());
         let emit_control = |event: &ControlReviewEvent| {
             heads.borrow_mut().push(event.head_sha.clone());
@@ -6545,14 +7072,14 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(heads.into_inner(), ["def456"]);
+        assert_eq!(heads.into_inner(), [head]);
     }
 
     #[test]
     fn failed_control_relaunch_stops_with_its_own_blocage() {
         let dir = TempDir::new("resume-control-relaunch-fails");
         let review = review_in(&dir);
-        interrupted_control_pending_in(&review, Some("abc"));
+        interrupted_control_pending_in(&review, Some("abc"), "def456");
         let emit_control = |_: &ControlReviewEvent| -> Result<(), String> {
             Err("émission impossible".to_string())
         };
@@ -6602,6 +7129,7 @@ mod tests {
             }],
             reponse: None,
             id: None,
+            occurrence: None,
         });
         record.alertes.push(blocage("Terminal perdu"));
         write_correction_record(&dir.0, &record).unwrap();
@@ -6900,6 +7428,28 @@ mod tests {
         assert_eq!(emitted.get(), 0);
         assert_eq!(fs::read_to_string(&brief).unwrap(), brief_after_first);
         assert_eq!(read_correction_record(&dir.0).unwrap(), first);
+    }
+
+    #[test]
+    fn acknowledging_an_alert_stores_its_key_once_and_leaves_the_alerts_alone() {
+        let dir = TempDir::new("alert-acknowledge");
+        let locks = CorrectionLocks::default();
+        write_correction_record(&dir.0, &alert_waiting_for_answer()).unwrap();
+        let emitted = Cell::new(0);
+
+        let first = acknowledge_alert_with(&dir.0, "ws-1", "rev-1", &locks, "cle-1", |_| {
+            emitted.set(emitted.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        let again = acknowledge_alert_with(&dir.0, "ws-1", "rev-1", &locks, "cle-1", |_| Ok(())).unwrap();
+
+        assert_eq!(first.alertes_acquittees, vec!["cle-1".to_string()]);
+        assert_eq!(again.alertes_acquittees, vec!["cle-1".to_string()]);
+        assert_eq!(emitted.get(), 1);
+        assert_eq!(read_correction_record(&dir.0).unwrap(), again);
+        assert_eq!(again.alertes, alert_waiting_for_answer().alertes);
+        assert!(acknowledge_alert_with(&dir.0, "ws-1", "rev-1", &locks, "  ", |_| Ok(())).is_err());
     }
 
     #[test]
@@ -7220,6 +7770,7 @@ mod tests {
             options: Vec::new(),
             reponse: None,
             id: None,
+            occurrence: None,
         }
     }
 
@@ -7955,12 +8506,13 @@ mod tests {
         };
         let mut emit = |_: &CorrectionRecord| -> Result<(), String> { Ok(()) };
 
+        let head = correction_worktree_head(&review);
         let launched = start_control_review(
             &review,
             "ws-1",
             "rev-1",
             &mut record,
-            "abc123",
+            &head,
             &hooks,
             &mut emit,
         );
@@ -8154,6 +8706,7 @@ mod tests {
             "rev-1",
             &locks,
             "orchestrateur absent".into(),
+            None,
             &no_emit_alert,
             |_| Ok(()),
         )
@@ -8173,10 +8726,42 @@ mod tests {
             "rev-1",
             &locks,
             "encore".into(),
+            None,
             &no_emit_alert,
             |_| Ok(()),
         );
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn control_review_failure_stores_the_blocage_occurrence() {
+        let dir = TempDir::new("control-failure-occurrence");
+        let review = review_in(&dir);
+        let locks = CorrectionLocks::default();
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        record.control_review = Some(ControlReview {
+            status: ControlReviewStatus::Pending,
+            outcome: None,
+            head_sha: None,
+        });
+        write_correction_record(&review, &record).unwrap();
+
+        report_control_review_failure_with(
+            &review,
+            "ws-1",
+            "rev-1",
+            &locks,
+            "orchestrateur absent".into(),
+            Some("2026-12-11T10:42:00Z".into()),
+            &no_emit_alert,
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        let stored = read_correction_record(&review).unwrap();
+        let alerte = stored.alertes.last().unwrap();
+        assert_eq!(alerte.occurrence.as_deref(), Some("2026-12-11T10:42:00Z"));
     }
 
     #[test]
@@ -8317,77 +8902,6 @@ mod tests {
             "dev-a",
             &["t1".to_string()],
             &quiet_hooks(),
-            |_| Ok(()),
-        );
-
-        assert!(refused.is_err());
-        assert_eq!(read_correction_record(&review).unwrap(), record);
-    }
-
-    #[test]
-    fn late_commit_on_a_failed_task_raises_a_blocage_and_keeps_the_task_failed() {
-        let dir = TempDir::new("late-commit");
-        let review = review_in(&dir);
-        let locks = CorrectionLocks::default();
-        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
-        record.state = CorrectionState::Stopped;
-        record.tasks.push(Tache {
-            id: "t1".into(),
-            constat_ids: Vec::new(),
-            agent: "dev-a".into(),
-            state: TaskState::Failed,
-            commit_sha: None,
-            fichiers: Vec::new(),
-            depends_on: Vec::new(),
-        });
-        write_correction_record(&review, &record).unwrap();
-
-        let reported = report_late_commit_with(
-            &review,
-            "ws-1",
-            "rev-1",
-            &locks,
-            "t1",
-            "abcdef1",
-            |_| Ok(()),
-            |_| Ok(()),
-        )
-        .unwrap();
-
-        assert_eq!(reported.state, CorrectionState::Stopped);
-        assert_eq!(reported.tasks[0].state, TaskState::Failed);
-        let alerte = reported.alertes.last().unwrap();
-        assert_eq!(alerte.kind, AlerteKind::Blocage);
-        assert_eq!(alerte.agent.as_deref(), Some("dev-a"));
-        assert_eq!(read_correction_record(&review).unwrap(), reported);
-    }
-
-    #[test]
-    fn late_commit_on_a_task_that_is_not_failed_is_refused_and_writes_nothing() {
-        let dir = TempDir::new("late-commit-refused");
-        let review = review_in(&dir);
-        let locks = CorrectionLocks::default();
-        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
-        record.state = CorrectionState::Running;
-        record.tasks.push(Tache {
-            id: "t1".into(),
-            constat_ids: Vec::new(),
-            agent: "dev-a".into(),
-            state: TaskState::Done,
-            commit_sha: Some("abcdef1".into()),
-            fichiers: Vec::new(),
-            depends_on: Vec::new(),
-        });
-        write_correction_record(&review, &record).unwrap();
-
-        let refused = report_late_commit_with(
-            &review,
-            "ws-1",
-            "rev-1",
-            &locks,
-            "t1",
-            "abcdef1",
-            |_| Ok(()),
             |_| Ok(()),
         );
 
@@ -9342,16 +9856,46 @@ mod tests {
         write_correction_record(&review, &record).unwrap();
         let hooks = quiet_hooks();
         let mut emit = |_: &CorrectionRecord| -> Result<(), String> { Ok(()) };
+        let head = correction_worktree_head(&review);
 
-        start_control_review(&review, "ws-1", "rev-1", &mut record, "abc123", &hooks, &mut emit).unwrap();
+        start_control_review(&review, "ws-1", "rev-1", &mut record, &head, &hooks, &mut emit).unwrap();
         assert_eq!(record.control_runs, 1);
         assert!(dir.0.join("rev-1-control-1").join("briefs").is_dir());
 
-        start_control_review(&review, "ws-1", "rev-1", &mut record, "abc123", &hooks, &mut emit).unwrap();
+        start_control_review(&review, "ws-1", "rev-1", &mut record, &head, &hooks, &mut emit).unwrap();
         assert_eq!(record.control_runs, 2);
         assert_eq!(record.cycles, 1);
         assert!(dir.0.join("rev-1-control-1").is_dir());
         assert!(dir.0.join("rev-1-control-2").join("briefs").is_dir());
+    }
+
+    #[test]
+    fn control_launch_checks_out_the_reviewed_head_inside_its_folder() {
+        let dir = TempDir::new("control-worktree");
+        let review = review_in(&dir);
+        fs::write(review.join("review.json"), review_json_with_commit()).unwrap();
+        let head = correction_worktree_head(&review);
+        let mut record = running_with_task();
+        record.cycles = 1;
+        write_correction_record(&review, &record).unwrap();
+        let events = RefCell::new(Vec::new());
+        let emit_control = |event: &ControlReviewEvent| -> Result<(), String> {
+            events.borrow_mut().push(event.clone());
+            Ok(())
+        };
+        let hooks = ControlReviewHooks {
+            retry_delay_ms: 0,
+            emit_control: &emit_control,
+            emit_alert: &no_emit_alert,
+        };
+        let mut emit = |_: &CorrectionRecord| -> Result<(), String> { Ok(()) };
+
+        start_control_review(&review, "ws-1", "rev-1", &mut record, &head, &hooks, &mut emit).unwrap();
+
+        let worktree = dir.0.join("rev-1-control-1").join(CONTROL_WORKTREE);
+        assert_eq!(git_stdout(&worktree, &["rev-parse", "HEAD"]).unwrap().trim(), head);
+        let events = events.into_inner();
+        assert_eq!(events[0].worktree, worktree.to_string_lossy().into_owned());
     }
 
     #[test]
@@ -9489,6 +10033,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(control_blocking_count(&review, "rev-1-control-1").unwrap(), 3);
+    }
+
+    #[test]
+    fn control_block_motif_reads_the_blocage_written_by_the_control_reviewer() {
+        let dir = TempDir::new("control-blocage");
+        let review = review_in(&dir);
+        let control = dir.0.join("rev-1-control-1");
+        fs::create_dir_all(&control).unwrap();
+        assert!(control_block_motif(&review, "rev-1-control-1").unwrap().is_none());
+
+        fs::write(
+            control.join(CONTROL_BLOCAGE_FILE),
+            r#"{"motif":"worktree illisible","occurrence":"2026-12-11T10:42:00Z"}"#,
+        )
+        .unwrap();
+        let blocage = control_block_motif(&review, "rev-1-control-1").unwrap().unwrap();
+        assert_eq!(blocage.motif, "worktree illisible");
+        assert_eq!(blocage.occurrence, "2026-12-11T10:42:00Z");
+
+        fs::write(control.join(CONTROL_BLOCAGE_FILE), r#"{"motif":"ancienne forme"}"#).unwrap();
+        let blocage = control_block_motif(&review, "rev-1-control-1").unwrap().unwrap();
+        assert_eq!(blocage.motif, "ancienne forme");
+        assert_eq!(blocage.occurrence, "");
+
+        fs::write(control.join(CONTROL_BLOCAGE_FILE), "pas du json").unwrap();
+        assert!(control_block_motif(&review, "rev-1-control-1").is_err());
     }
 
     #[test]
@@ -9902,5 +10472,68 @@ mod tests {
         assert!(json.contains(r#""mergeOutcome":{"result":"merged"}"#));
         let back: CorrectionRecord = serde_json::from_str(&json).unwrap();
         assert_eq!(back, record);
+    }
+
+    #[test]
+    fn blocages_of_the_same_cause_get_distinct_occurrences() {
+        let dir = TempDir::new("occurrence-distinct");
+        let review = review_in(&dir);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        write_correction_record(&review, &record).unwrap();
+
+        for _ in 0..2 {
+            record.state = CorrectionState::Running;
+            stop_with_blocage(&review, &mut record, "même cause".into(), None, |_| Ok(()), |_| Ok(())).unwrap();
+        }
+
+        let first = record.alertes[0].occurrence.clone().unwrap();
+        let second = record.alertes[1].occurrence.clone().unwrap();
+        assert!(!first.is_empty() && !second.is_empty());
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn stop_with_blocage_occurrence_keeps_the_given_occurrence() {
+        let dir = TempDir::new("occurrence-given");
+        let review = review_in(&dir);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        write_correction_record(&review, &record).unwrap();
+
+        stop_with_blocage_occurrence(
+            &review,
+            &mut record,
+            "motif".into(),
+            None,
+            Some("x".into()),
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(record.alertes[0].occurrence.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn stop_with_blocage_occurrence_mints_one_for_an_empty_occurrence() {
+        let dir = TempDir::new("occurrence-empty");
+        let review = review_in(&dir);
+        let mut record = CorrectionRecord::new("rev-1", "abc123", 1);
+        record.state = CorrectionState::Running;
+        write_correction_record(&review, &record).unwrap();
+
+        stop_with_blocage_occurrence(
+            &review,
+            &mut record,
+            "motif".into(),
+            None,
+            Some(String::new()),
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        let occurrence = record.alertes[0].occurrence.clone().unwrap();
+        assert!(!occurrence.is_empty());
     }
 }

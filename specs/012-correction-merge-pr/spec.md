@@ -24,7 +24,7 @@
 - Q: Comment l'humain est-il averti d'un arrêt ? → A: Par le bandeau de supervision (état « en attente ») et par le rapport de correction sur la carte de la PR. Pas de notification système en v1.
 - Q: Quels cas déclenchent une alerte ? → A: Uniquement les besoins de décision et les blocages. Les succès et les constats hors périmètre n'alertent pas : ils restent dans le rapport.
 - Q: Que se passe-t-il si Swarmify redémarre pendant une correction ? → A: Le cycle est marqué interrompu, le rapport l'indique, une alerte de blocage est créée, et seul un humain peut relancer la correction. Swarmify ne relance pas seul, pour éviter un second push non voulu.
-- Q: Combien de cycles de correction avant d'arrêter ? → A: Deux cycles au maximum par tête de branche. Au-delà, arrêt, rapport et alerte de blocage. Un nouveau push remet le compteur à zéro.
+- Q: Combien de cycles de correction avant d'arrêter ? → A: Quatre cycles au maximum par tête de branche. Au-delà, arrêt, rapport et alerte de blocage. Un nouveau push remet le compteur à zéro.
 - Q: Comment est jugé un constat valide ? → A: L'orchestrateur tranche seul et justifie chaque rejet dans le rapport.
 - Q: Que se passe-t-il si une correction est déjà en cours sur la PR ? → A: La seconde attend la fin de la première.
 - Q: Qui est indiqué sur les commits de correction ? → A: Le nom de l'agent de dev qui les a produits.
@@ -134,7 +134,7 @@ Dès qu'un dev a poussé un commit vérifié sur la PR, Swarmify publie la répo
 - **Triage** : décision de l'orchestrateur de dev de retenir ou non chaque constat.
 - **Tâche de correction** : instruction donnée à un agent de dev pour corriger un constat retenu.
 - **Architecte** : agent consultatif de l'équipe de dev. Il donne un avis à l'orchestrateur, sans décider.
-- **Cycle de correction** : une passe complète tâches, contrôles, merge. Deux cycles au maximum par tête de branche (FR-032).
+- **Cycle de correction** : une passe complète tâches, contrôles, merge. Quatre cycles au maximum par tête de branche (FR-032).
 - **Review de contrôle** : review de la branche corrigée, avec le contrat de 009.
 - **Zone sensible** : fichier dont la modification impose un arrêt (voir FR-010).
 - **Arrêt signalé** : fin de la correction sans nouveau push de Swarmify sur la PR, avec rapport et alerte. Les commits déjà poussés par les devs restent sur la PR.
@@ -166,7 +166,7 @@ Dès qu'un dev a poussé un commit vérifié sur la PR, Swarmify publie la répo
 - **FR-011**: Avant tout merge, Swarmify DOIT lancer build et tests sur la branche corrigée, puis une review de contrôle.
 - **FR-012**: Swarmify NE DOIT fusionner que si les trois conditions sont vraies : build et tests verts, aucune zone sensible touchée, aucun constat bloquant à la review de contrôle.
 - **FR-013**: Les commentaires de la review de contrôle DOIVENT être publiés selon la règle de 011, qu'il y ait merge ou arrêt.
-- **FR-014**: Un cycle de correction est limité par FR-032 : deux cycles au maximum par tête de branche. Si la review de contrôle remonte encore un bloquant après le second cycle, Swarmify DOIT demander à l'utilisateur un cycle de plus (option « prolonger ») avant tout arrêt ; sans accord, Swarmify DOIT arrêter et signaler.
+- **FR-014**: Un cycle de correction est limité par FR-032 : quatre cycles au maximum par tête de branche. Si la review de contrôle remonte encore un bloquant après le quatrième cycle, Swarmify DOIT demander à l'utilisateur un cycle de plus (option « prolonger ») avant tout arrêt ; sans accord, Swarmify DOIT arrêter et signaler.
 
 **Mouvement de la PR et merge**
 
@@ -196,7 +196,7 @@ Dès qu'un dev a poussé un commit vérifié sur la PR, Swarmify publie la répo
 - **FR-029**: Les fichiers du dossier de review DOIVENT être écrits de façon atomique, selon le contrat de 008 et 009.
 - **FR-030**: Les écritures de `review.json` DOIVENT être sérialisées, selon 009 FR-018.
 - **FR-031**: Un redémarrage pendant la correction DOIT traiter la correction comme interrompue. Le rapport l'indique, une alerte de type blocage est créée sur le bandeau de supervision, et les alertes déjà créées restent visibles. Le triage, les tâches déjà faites et le cycle en cours sont conservés dans le dossier de review, pour permettre une reprise à la main. Swarmify NE DOIT PAS relancer la correction seul : seule une relance déclenchée par l'humain reprend le cycle.
-- **FR-032**: Une correction DOIT s'arrêter après deux cycles de correction au maximum pour une même tête de branche. Au-delà, aucune décision de l'orchestrateur ni de l'agent ne relance un cycle : Swarmify DOIT ouvrir une question d'extension à l'utilisateur (« prolonger » ou « arrêter »). Seule la réponse « prolonger » lance un cycle de plus, compté dans les cycles ; sans accord, l'arrêt produit un rapport et une alerte de blocage. Un nouveau push de la PR remet le compteur à zéro.
+- **FR-032**: Une correction DOIT s'arrêter après quatre cycles de correction au maximum pour une même tête de branche. Au-delà, aucune décision de l'orchestrateur ni de l'agent ne relance un cycle : Swarmify DOIT ouvrir une question d'extension à l'utilisateur (« prolonger » ou « arrêter »). Seule la réponse « prolonger » lance un cycle de plus, compté dans les cycles ; sans accord, l'arrêt produit un rapport et une alerte de blocage. Un nouveau push de la PR remet le compteur à zéro.
 - **FR-033**: Une seule correction DOIT tourner à la fois sur une PR. Si une autre correction démarre pendant une correction en cours, elle attend la fin de la première. La correction en cours n'est pas interrompue.
 - **FR-034**: Chaque commit de correction DOIT indiquer le nom de l'agent de dev qui l'a produit. Le merge reste fait avec le compte Git de l'utilisateur.
 - **FR-035**: Avant de créer une alerte de blocage pour un arrêt, Swarmify DOIT attendre un délai configurable puis retenter l'action qui a échoué une fois. L'alerte n'est créée que si l'échec persiste. Ce délai et ce retry s'appliquent aux agents de dev, aux exécutions de build et de tests, et à la review de contrôle. Une alerte `decision` (FR-026) est créée immédiatement, sans délai ni retry.

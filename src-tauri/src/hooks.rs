@@ -570,6 +570,10 @@ fn strip_marked(root: &mut Map<String, Value>) {
 }
 
 fn parse_settings(text: &str) -> Result<Map<String, Value>, String> {
+    // A blank file (e.g. a placeholder created by the CLI) is treated as an empty settings object.
+    if text.trim().is_empty() {
+        return Ok(Map::new());
+    }
     match serde_json::from_str(text) {
         Ok(Value::Object(map)) => Ok(map),
         Ok(_) => Err("top-level value is not a JSON object".to_owned()),
@@ -638,9 +642,10 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        hooks_installed_in_file, install_hooks_file, install_in, map_event, prepare_hooks_dir,
-        read_signals, resolve_event, signal_for, status_in, tool_for_event, uninstall_hooks_file,
-        uninstall_in, write_signal, Outcome,
+        copilot_hooks_installed_in_file, hooks_installed_in_file, install_copilot_hooks_file,
+        install_hooks_file, install_in, map_event, prepare_hooks_dir, read_signals, resolve_event,
+        signal_for, status_in, tool_for_event, uninstall_hooks_file, uninstall_in, write_signal,
+        Outcome,
     };
     use serde_json::Value;
     use std::fs;
@@ -1028,6 +1033,18 @@ mod tests {
 
         let json = read_json(&path);
         assert!(event_names(&json).is_empty(), "left over: {json}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blank_copilot_file_gets_hooks_installed() {
+        let dir = scratch_dir("blank-file");
+        let path = dir.join("hooks.json");
+        fs::write(&path, "").unwrap();
+
+        install_copilot_hooks_file(&path, EXE).unwrap();
+
+        assert!(copilot_hooks_installed_in_file(&path));
         let _ = fs::remove_dir_all(&dir);
     }
 

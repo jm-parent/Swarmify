@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Panel } from "@xyflow/react";
+import { X } from "lucide-react";
 import { useBoardStore } from "../boardStore";
-import { resumeCorrection } from "../reviews/correction/correctionApi";
+import { acknowledgeAlert, resumeCorrection } from "../reviews/correction/correctionApi";
 import { RESUMABLE_STATES } from "../reviews/correction/CorrectionReport";
 import { DECISION_REOPEN_EVENT, DecisionPopup } from "../reviews/correction/DecisionPopup";
-import type { CorrectionRecord } from "../reviews/correction/types";
+import { cleAlerte, type CorrectionRecord } from "../reviews/correction/types";
 import { cardStateView, type CardStateView } from "./cardStateView";
 import { deriveSupervision, type SupervisionEntry, type SupervisionGroup } from "./deriveSupervision";
-import { useCorrectionRecords } from "./useCorrectionRecords";
+import type { CorrectionRecords } from "./useCorrectionRecords";
 import { useHooksEnabled } from "./useHooksEnabled";
 
 const ALERTE_LABEL: Record<"decision" | "blocage", string> = {
@@ -72,6 +73,19 @@ function rangAlerte(entry: SupervisionEntry): number {
   return entry.alerte?.kind === "blocage" ? 0 : 1;
 }
 
+// Retrouve l'alerte persistée derrière une entrée affichée, pour en calculer la clé d'acquittement.
+function cleAlerteAffichee(
+  correction: CorrectionRecord | undefined,
+  alerte: NonNullable<SupervisionEntry["alerte"]>,
+  message: string,
+): string | undefined {
+  const source = (correction?.alertes ?? []).find(
+    (candidate) =>
+      candidate.kind === alerte.kind && candidate.message === message && (candidate.agent ?? undefined) === alerte.agent,
+  );
+  return source ? cleAlerte(source, alerte.reviewId) : undefined;
+}
+
 // Mêmes forme et couleur que l'indicateur d'état de la carte (cardStateView), pour que le bandeau et la carte se lisent pareil.
 const GROUP_STATE: Record<SupervisionGroup, CardStateView> = {
   waiting: cardStateView("waiting"),
@@ -89,7 +103,7 @@ function GroupShape({ group }: { group: SupervisionGroup }) {
 }
 
 // Le bandeau ne capte pas le pointeur : le canvas et les autres panneaux restent utilisables dessous, sauf le lien et les entrées.
-export function SupervisionBanner() {
+export function SupervisionBanner({ correctionRecords }: { correctionRecords: CorrectionRecords }) {
   const nodes = useBoardStore((s) => s.nodes);
   const signals = useBoardStore((s) => s.signals);
   const launchedAt = useBoardStore((s) => s.launchedAt);
@@ -97,7 +111,7 @@ export function SupervisionBanner() {
   const setSettingsOpen = useBoardStore((s) => s.setSettingsOpen);
   // `undefined` (pas encore lu) se traite comme activé : pas de lien, l'attente reste visible.
   const hooksEnabled = useHooksEnabled();
-  const { records: corrections, readError } = useCorrectionRecords();
+  const { records: corrections, readError } = correctionRecords;
   const { counts, entries } = deriveSupervision(
     nodes,
     signals,
@@ -123,6 +137,15 @@ export function SupervisionBanner() {
       ),
     ),
   );
+
+  // Le clic persiste l'acquittement dans la correction ; l'alerte sort du décompte via correction://updated.
+  // En cas d'échec, elle reste affichée : c'est le signal que rien n'a été enregistré.
+  function acquitter(reviewId: string, cle: string | undefined) {
+    if (!cle) return;
+    acknowledgeAlert(workspaceId, reviewId, cle).catch((err: unknown) => {
+      console.error("Acquittement de l'alerte impossible :", err);
+    });
+  }
 
   return (
     <Panel
@@ -161,7 +184,7 @@ export function SupervisionBanner() {
           </span>
         ))}
       </div>
-      {alertes.length > 0 && (
+      {alertesAvecClé.length > 0 && (
         <ul className="supervision-banner__entries" aria-label="Alertes de correction">
           {alertesAvecClé.map(({ entry, key }) => {
             const alerte = entry.alerte;
@@ -190,6 +213,16 @@ export function SupervisionBanner() {
                 {alerte.kind === "blocage" && peutRelancer(corrections[alerte.reviewId]) && (
                   <RelancerOrchestrateur workspaceId={workspaceId} reviewId={alerte.reviewId} />
                 )}
+                <button
+                  type="button"
+                  className="card-close supervision-banner__dismiss"
+                  style={{ pointerEvents: "auto" }}
+                  aria-label="Masquer cette alerte"
+                  title="Masquer cette alerte"
+                  onClick={() => acquitter(alerte.reviewId, cleAlerteAffichee(corrections[alerte.reviewId], alerte, entry.title))}
+                >
+                  <X size={12} />
+                </button>
               </li>
             );
           })}

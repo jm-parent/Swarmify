@@ -1,9 +1,11 @@
 import type { XYPosition } from "@xyflow/react";
+import { logAgentLine, reviveRetiredLog } from "../canvas/agentLog";
+import { makePersonId } from "../canvas/agentNames";
 import type { BoardStore } from "../canvas/boardStore";
 import { DEFAULT_GROUP_NAME, DEFAULT_GROUP_SIZE, GROUP_ROLES, listGroups } from "../canvas/groups/groupOps";
 import { resultsFolder } from "../canvas/reviews/correction/devCards";
 import type { AgentPreset } from "../canvas/terminal/launch";
-import type { GroupRole } from "../canvas/types";
+import type { BoardNode, GroupRole } from "../canvas/types";
 import { getCommand, registerCommand, type CommandDefinition, type Target } from "./registry";
 
 // Moitié de la taille par défaut d'une carte : la carte est centrée sur la vue, comme dans la barre d'ajout.
@@ -70,9 +72,16 @@ register<CreateAgentArgs, ChatContext>({
   },
   run: ({ provider, name, group }, ctx) => {
     const [target] = group ? groupsNamed(ctx, group) : [];
+    const displayName = name?.trim();
+    const takenIds = ctx.store
+      .getState()
+      .nodes.filter((n) => n.type === "agent")
+      .map((n) => n.data.personId ?? makePersonId(n.data.title));
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
     ctx.store.getState().updateCard(id, {
-      ...(name?.trim() ? { title: name.trim() } : {}),
+      ...(displayName
+        ? { title: displayName, displayName, personId: makePersonId(displayName, takenIds), assignment: "libre" as const }
+        : {}),
       terminal: { shell: "powershell", preset: provider, cwd: "", sessionId: crypto.randomUUID() },
     });
     if (target) ctx.store.getState().addAgentToGroup(id, target.id);
@@ -342,14 +351,44 @@ function checkBriefPath(briefPath: string, reviewId: string, reviewer: string) {
   }
 }
 
+// Consigne de statut (FR-017), dérivée du brief comme findingsPath. Sans brief dans briefs/, pas de consigne plutôt qu'un chemin inventé.
+function statusNote(brief: string, personId: string): string {
+  if (!/briefs[\\/][^\\/]+$/.test(brief)) return "";
+  const statusPath = brief.replace(/briefs([\\/])[^\\/]+$/, `status$1${personId}.md`);
+  return ` Tiens à jour "${statusPath}" : ce fichier ne contient qu'une seule ligne, l'état courant suivi de l'heure de la dernière mise à jour (par exemple « lit le brief, 14:32 » ou « écrit findings, 14:35 »). Réécris-le entièrement, en remplaçant son contenu, à chaque lecture de document (brief, pr.md, pr.diff, fichier du worktree) et à chaque écriture de fichier. Crée le dossier status/ s'il n'existe pas.`;
+}
+
+// Plafond FR-011 : relecteurs en mission dans une même revue (aligné sur MAX_REVIEWERS de planValidation.ts).
+const MAX_REVIEWERS_IN_MISSION = 4;
+
+// Appartenance à l'équipe de la PR : reprend le prédicat de deriveEquipePR (reviews/reviewDispatch.ts), sans import pour éviter un cycle.
+// Un cycle de contrôle passe `<source>-control-<n>` : l'équipe se lit depuis la revue source.
+function estDansEquipePR(n: BoardNode, reviewId: string): boolean {
+  const racine = reviewId.replace(/-control-\d+$/, "");
+  return (
+    n.data.reviewId === racine ||
+    n.data.reviewId?.startsWith(`${racine}-control-`) === true ||
+    n.data.correction?.reviewId === racine ||
+    n.data.orchestrator?.reviewId === racine
+  );
+}
+
+// Vérifié aussi à l'exécution : resolve d'un lot ne voit pas les relecteurs créés par les actions précédentes du même lot.
+function assertReviewerSlot(nodes: readonly BoardNode[], reviewId: string, reviewer: string) {
+  const inMission = nodes.filter((n) => n.data.reviewId === reviewId && n.data.assignment === "en mission").length;
+  if (inMission >= MAX_REVIEWERS_IN_MISSION) {
+    throw new Error(`Plafond de ${MAX_REVIEWERS_IN_MISSION} relecteurs atteint sur la review : « ${reviewer} » refusé.`);
+  }
+}
+
 register<AddReviewerArgs, ChatContext>({
   name: "add_reviewer",
   description:
     "Crée la carte d'un reviewer de la review courante. Commande interne du dispatch : ne pas l'appeler directement.",
   internal: true,
   args: [
-    { name: "reviewer", type: "string", required: true, description: "Nom du reviewer" },
-    { name: "title", type: "string", required: true, description: "Titre de la carte" },
+    { name: "reviewer", type: "string", required: true, description: "personId du reviewer, clé des fichiers briefs/ et findings/" },
+    { name: "title", type: "string", required: true, description: "Nom affiché de la carte" },
     { name: "cli", type: "enum", required: true, values: CLI_ORDER, description: "CLI du reviewer" },
     { name: "brief", type: "string", required: true, description: "Brief du reviewer, tel que dans le plan" },
     { name: "reviewId", type: "string", required: true, description: "Identifiant de la review" },
@@ -360,6 +399,10 @@ register<AddReviewerArgs, ChatContext>({
   resolve: ({ cli, reviewId, groupId, reviewer, briefPath }, ctx) => {
     if (cli !== "copilot") throw new Error(CLI_REVIEWER_REFUSED);
     checkBriefPath(briefPath, reviewId, reviewer);
+    // reviewer est la clé des fichiers briefs/ et findings/ : il doit déjà être un personId.
+    if (makePersonId(reviewer) !== reviewer) {
+      throw new Error(`personId de reviewer invalide : « ${reviewer} ». Attendu : « ${makePersonId(reviewer)} ».`);
+    }
     const nodes = ctx.store.getState().nodes;
     if (!nodes.some((n) => n.id === groupId && n.type === "group")) {
       throw new Error(`Groupe de review introuvable : ${groupId}.`);
@@ -368,21 +411,84 @@ register<AddReviewerArgs, ChatContext>({
     if (nodes.some((n) => n.data.reviewId === reviewId && n.data.reviewer?.toLowerCase() === wanted)) {
       throw new Error(`Reviewer déjà présent sur la review : « ${reviewer} ».`);
     }
+    // Un agent de correction de l'équipe porte déjà ce personId : le constat et le suivi se mêleraient (FR-005).
+    const correctionHomonyme = nodes.some(
+      (n) =>
+        n.type === "agent" &&
+        n.data.correction !== undefined &&
+        estDansEquipePR(n, reviewId) &&
+        (n.data.personId ?? makePersonId(n.data.title)) === reviewer,
+    );
+    if (correctionHomonyme) {
+      throw new Error(`Reviewer refusé : personId « ${reviewer} » déjà porté par un agent de correction de l'équipe de la PR.`);
+    }
+    // Un personId en mission écrit dans status/ et logs/ : il ne peut pas servir à une autre review. Une carte libre n'écrit rien.
+    const inOtherMission = nodes.some(
+      (n) =>
+        n.type === "agent" &&
+        n.data.assignment === "en mission" &&
+        n.data.reviewId !== reviewId &&
+        (n.data.personId === reviewer || n.data.reviewer === reviewer),
+    );
+    if (inOtherMission) {
+      throw new Error(`Reviewer déjà en mission sur une autre review : « ${reviewer} ».`);
+    }
+    assertReviewerSlot(nodes, reviewId, reviewer);
     return { ok: true };
   },
   run: ({ reviewer, title, cli, reviewId, groupId, briefPath, reviewFolder }, ctx) => {
-    const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
     // Le brief est validé (checkBriefPath) : il finit par briefs/<reviewer>.md, le constat va dans findings/ du même dossier.
     const findingsPath = briefPath.replace(/briefs([\\/])[^\\/]+$/, `findings$1${reviewer}.md`);
+    const startCommand = `Lis le brief de review puis applique-le : "${briefPath}". Ton constat final va dans "${findingsPath}" (# titre, ## critique/majeur/mineur/suggestion, - entrée, chemin:ligne facultatif), puis termine ton tour.${statusNote(briefPath, reviewer)}`;
+    const { nodes } = ctx.store.getState();
+    assertReviewerSlot(nodes, reviewId, reviewer);
+    // Un relecteur libre de la même équipe est réaffecté avant tout recrutement (FR-006, FR-007) : sa session est conservée.
+    const free = nodes.find(
+      (n) =>
+        n.type === "agent" &&
+        n.parentId === groupId &&
+        n.data.assignment === "libre" &&
+        Boolean(n.data.reviewer) &&
+        !n.data.correction &&
+        (n.data.personId === reviewer || n.data.reviewer === reviewer),
+    );
+    if (free) {
+      ctx.store.getState().updateCard(free.id, {
+        title,
+        displayName: title,
+        personId: reviewer,
+        assignment: "en mission",
+        reviewId,
+        reviewer,
+        reviewFolder,
+        terminal: {
+          shell: "powershell",
+          preset: cli,
+          cwd: free.data.terminal?.cwd ?? "",
+          sessionId: free.data.terminal?.sessionId ?? crypto.randomUUID(),
+        },
+        startCommand,
+        pendingLaunch: true,
+      });
+      reviveRetiredLog(ctx.store.getState().workspaceId, reviewer);
+      logAgentLine(ctx.store.getState().workspaceId, reviewer, `→ en mission (réaffecté, review ${reviewId})`);
+      return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} réaffecté.`, cardId: free.id };
+    }
+    const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
     ctx.store.getState().updateCard(id, {
       title,
+      displayName: title,
+      personId: reviewer,
+      assignment: "en mission",
       reviewId,
       reviewer,
       reviewFolder,
       terminal: { shell: "powershell", preset: cli, cwd: "", sessionId: crypto.randomUUID() },
-      startCommand: `Lis le brief de review puis applique-le : "${briefPath}". Ton constat final va dans "${findingsPath}" (# titre, ## critique/majeur/mineur/suggestion, - entrée, chemin:ligne facultatif), puis termine ton tour.`,
+      startCommand,
     });
     ctx.store.getState().addAgentToGroup(id, groupId);
+    reviveRetiredLog(ctx.store.getState().workspaceId, reviewer);
+    logAgentLine(ctx.store.getState().workspaceId, reviewer, `→ en mission (créé, review ${reviewId})`);
     return { name: "add_reviewer", status: "done", message: `Reviewer ${reviewer} créé.`, cardId: id };
   },
 });
@@ -397,9 +503,10 @@ interface AddCorrectionAgentArgs {
   workdir?: string;
   tasks?: string;
   headRef?: string;
+  taskAgent?: string;
 }
 
-const CORRECTION_ROLES = ["orchestrateur", "dev", "architecte"] as const;
+const CORRECTION_ROLES = ["dev", "architecte", "testeur", "autre"] as const;
 type CorrectionRole = (typeof CORRECTION_ROLES)[number];
 
 const ABSOLUTE_PATH = /^([A-Za-z]:)?[\\/]/;
@@ -412,9 +519,23 @@ const HEAD_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 
 // Le dev committe une fois dans son worktree, puis dépose un résultat par tâche (cf. read_task_result).
 // Si une tâche demande un choix humain, il dépose une décision à la place (cf. TASK_DECISION_STATE).
-function devStartCommand(name: string, brief: string, tasks: string, workdir: string, headRef: string): string {
+// name est le nom de la carte et du statut ; taskAgent est le nom de la tâche dans le plan, celui que Rust relit dans les décisions et résultats.
+function devStartCommand(name: string, taskAgent: string, brief: string, tasks: string, workdir: string, headRef: string): string {
   const results = resultsFolder(brief);
-  return `Tu es l'agent dev de la correction. Lis le brief puis applique-le : "${brief}". Tes tâches : ${tasks}. Ton worktree de correction est "${workdir}", partagé avec les autres devs : c'est le seul endroit où tu édites, et tu ne dois jamais écrire dans le dossier worktree de la revue (checkout des relecteurs, en lecture seule). Ne modifie que les fichiers de tes tâches. Préfixe toutes tes commandes shell par "rtk proxy" (par exemple "rtk proxy git add ...", "rtk proxy git commit ...", "rtk proxy npm test") : sans ce préfixe, le hook RTK refuse la commande faute de pouvoir demander confirmation. Avant toute édition, vérifie qu'aucune décision n'est requise : si une tâche suppose un choix que le brief ne tranche pas (par exemple une décision d'architecture), n'édite aucun fichier, ne committe pas : écris dans le dossier "${results}" un fichier <id de la tâche>.json contenant taskId, agent (${name}), state "décision" et decision { question, explication, options }, où options est une liste d'au moins deux { id, libelle } aux identifiants distincts, puis termine ton tour. Sinon, implémente la correction avec les skills ponytail et superpowers, pour l'implémentation comme pour les tests. Lance les tests qui couvrent tes fichiers : s'ils échouent, ne committe pas et écris un résultat en échec (motif : les tests en échec). Sinon, fais un seul commit dont le sujet commence par [dev: ${name}] , puis pousse-le sur la branche de la PR avec "rtk proxy git push origin HEAD:refs/heads/${headRef}". Si le push échoue, n'écris aucun résultat « terminée » : écris un résultat en échec avec le motif du push. Ensuite, pour chaque tâche, crée le dossier "${results}" si besoin et écris dedans un fichier <id de la tâche>.json contenant les champs taskId (l'id de la tâche), agent (${name}), state (terminée ou échec), commitSha (le SHA complet de ce commit, ou null si la tâche a échoué) et motif (si la tâche a échoué : la raison précise, par exemple le fichier ou la commande refusés et la règle concernée ; null sinon) et reponse (si la tâche est terminée : une à trois phrases en français décrivant le correctif apporté, qui seront publiées en réponse au commentaire du relecteur ; null sinon). Tu ne publies rien sur GitHub : c'est le système qui le fait à partir de reponse. Ne laisse rien non commité ni non poussé, puis termine ton tour.`;
+  return `Tu es l'agent dev de la correction. Lis le brief puis applique-le : "${brief}". Tes tâches : ${tasks}. Ton worktree de correction est "${workdir}", partagé avec les autres devs : c'est le seul endroit où tu édites, et tu ne dois jamais écrire dans le dossier worktree de la revue (checkout des relecteurs, en lecture seule). Ne modifie que les fichiers de tes tâches. Préfixe toutes tes commandes shell par "rtk proxy" (par exemple "rtk proxy git add ...", "rtk proxy git commit ...", "rtk proxy npm test") : sans ce préfixe, le hook RTK refuse la commande faute de pouvoir demander confirmation.${statusNote(brief, name)} Avant toute édition, vérifie qu'aucune décision n'est requise : si une tâche suppose un choix que le brief ne tranche pas (par exemple une décision d'architecture), n'édite aucun fichier, ne committe pas : écris dans le dossier "${results}" un fichier <id de la tâche>.json contenant taskId, agent (${taskAgent}), state "décision" et decision { question, explication, options }, où options est une liste d'au moins deux { id, libelle } aux identifiants distincts, puis termine ton tour. Sinon, implémente la correction avec les skills ponytail et superpowers, pour l'implémentation comme pour les tests. Lance les tests qui couvrent tes fichiers : s'ils échouent, ne committe pas et écris un résultat en échec (motif : les tests en échec). Sinon, fais un seul commit dont le sujet commence par [dev: ${name}] , puis pousse-le sur la branche de la PR avec "rtk proxy git push origin HEAD:refs/heads/${headRef}". Si le push échoue, n'écris aucun résultat « terminée » : écris un résultat en échec avec le motif du push. Ensuite, pour chaque tâche, crée le dossier "${results}" si besoin et écris dedans un fichier <id de la tâche>.json contenant les champs taskId (l'id de la tâche), agent (${taskAgent}), state (terminée ou échec), commitSha (le SHA complet de ce commit, ou null si la tâche a échoué) et motif (si la tâche a échoué : la raison précise, par exemple le fichier ou la commande refusés et la règle concernée ; null sinon) et reponse (si la tâche est terminée : une à trois phrases en français décrivant le correctif apporté, qui seront publiées en réponse au commentaire du relecteur ; null sinon). Tu ne publies rien sur GitHub : c'est le système qui le fait à partir de reponse. Ne laisse rien non commité ni non poussé, puis termine ton tour.`;
+}
+
+// Le testeur lance la suite de tests du dépôt et dépose test-result.json dans son dossier de statut (contracts/dispatch-plan.md). Il n'édite ni ne committe.
+function testeurStartCommand(name: string, brief: string, workdir: string): string {
+  // Sans briefs/ dans le chemin, le remplacement ne change rien et test-result.json écraserait le brief.
+  if (!/briefs[\\/][^\\/]+$/.test(brief)) throw new Error(`Brief de testeur hors de briefs/ : « ${brief} ».`);
+  const resultPath = brief.replace(/briefs([\\/])[^\\/]+$/, `status$1${name}$1test-result.json`);
+  return `Tu es l'agent testeur de la correction. Lis le brief puis applique-le : "${brief}". Ton worktree de correction est "${workdir}" : tu y lances les tests, mais tu n'édites aucun fichier et tu ne committes rien. Lance la suite de tests du dépôt (par exemple "rtk proxy npm test"), sauf si ton brief donne une autre commande. Préfixe toutes tes commandes shell par "rtk proxy", sans quoi le hook RTK refuse la commande.${statusNote(brief, name)} Ensuite, écris dans "${resultPath}" un seul objet JSON : etat ("reussi" si la suite passe, "echec" si elle échoue, "non_execute" si elle ne peut pas tourner), commande (la commande exacte lancée) et motif (obligatoire pour "echec" et "non_execute" : la raison précise ; null sinon). Puis termine ton tour.`;
+}
+
+// L'autre suit la même consigne de travail que le testeur, sans suite de tests ni test-result.json.
+function autreStartCommand(name: string, brief: string, workdir: string): string {
+  return `Tu es l'agent autre de la correction. Lis le brief puis applique-le : "${brief}". Ton worktree de correction est "${workdir}" : tu peux y lire et y lancer des commandes, mais tu n'édites aucun fichier et tu ne committes rien. Préfixe toutes tes commandes shell par "rtk proxy", sans quoi le hook RTK refuse la commande.${statusNote(brief, name)} Puis termine ton tour.`;
 }
 
 // Commande interne du dispatch de correction : brief, nom et worktree sont validés comme dans checkBriefPath.
@@ -429,21 +550,40 @@ register<AddCorrectionAgentArgs, ChatContext>({
     { name: "groupId", type: "string", required: true, description: "Groupe de l'équipe de correction" },
     { name: "reviewId", type: "string", required: true, description: "Identifiant de la review source" },
     { name: "reviewFolder", type: "string", required: true, description: "Dossier de la revue (périmètre d'écriture)" },
-    { name: "workdir", type: "string", required: false, description: "Worktree de correction (rôle dev)" },
+    { name: "workdir", type: "string", required: false, description: "Worktree de correction (rôles dev, testeur, autre)" },
     { name: "tasks", type: "string", required: false, description: "Identifiants des tâches, séparés par des virgules (rôle dev)" },
     { name: "headRef", type: "string", required: false, description: "Branche de la PR, cible du push (rôle dev)" },
+    { name: "taskAgent", type: "string", required: false, description: "Nom de la tâche dans le plan, si un dev libre reprend le slot (rôle dev)" },
   ],
-  resolve: ({ name, brief, role, groupId, reviewFolder, workdir, tasks, headRef }, ctx) => {
+  resolve: ({ name, brief, role, groupId, reviewId, reviewFolder, workdir, tasks, headRef, taskAgent }, ctx) => {
     if (UNSAFE_TEXT.test(name)) throw new Error(`Nom d'agent invalide : « ${name} ».`);
+    // name est la clé des fichiers briefs/ : il doit déjà être un personId.
+    if (makePersonId(name) !== name) {
+      throw new Error(`personId de correction invalide : « ${name} ». Attendu : « ${makePersonId(name)} ».`);
+    }
+    if (taskAgent !== undefined && (UNSAFE_TEXT.test(taskAgent) || makePersonId(taskAgent) !== taskAgent)) {
+      throw new Error(`personId de tâche invalide : « ${taskAgent} ». Attendu : « ${makePersonId(taskAgent)} ».`);
+    }
     if (!ABSOLUTE_PATH.test(brief) || UNSAFE_TEXT.test(brief)) {
       throw new Error(`Chemin de brief invalide : « ${brief} ».`);
     }
     if (!ABSOLUTE_PATH.test(reviewFolder) || UNSAFE_TEXT.test(reviewFolder)) {
       throw new Error(`Dossier de revue invalide : « ${reviewFolder} ».`);
     }
-    if (!ctx.store.getState().nodes.some((n) => n.id === groupId && n.type === "group")) {
+    const nodes = ctx.store.getState().nodes;
+    if (!nodes.some((n) => n.id === groupId && n.type === "group")) {
       throw new Error(`Groupe de correction introuvable : ${groupId}.`);
     }
+    // Les personIds sont réutilisés d'une review à l'autre (cycles de contrôle) : seul un doublon dans l'équipe de la PR compte.
+    // Une relance remplace sa propre carte (même équipe, même rôle) : elle n'est pas un doublon.
+    const duplicate = nodes.some(
+      (n) =>
+        n.type === "agent" &&
+        estDansEquipePR(n, reviewId) &&
+        (n.data.personId ?? makePersonId(n.data.title)) === name &&
+        !(n.parentId === groupId && n.data.correction?.role === role),
+    );
+    if (duplicate) throw new Error(`Agent déjà présent sur le board : personId « ${name} ».`);
     if (role === "dev") {
       if (!workdir || !tasks || !headRef) throw new Error("Un agent dev a besoin de son worktree, de ses tâches et de la branche de la PR.");
       if (!ABSOLUTE_PATH.test(workdir) || UNSAFE_TEXT.test(workdir)) {
@@ -452,26 +592,78 @@ register<AddCorrectionAgentArgs, ChatContext>({
       if (!TASK_IDS.test(tasks)) throw new Error(`Identifiants de tâches invalides : « ${tasks} ».`);
       if (!HEAD_REF.test(headRef) || headRef.includes("..")) throw new Error(`Branche de PR invalide : « ${headRef} ».`);
     }
+    if (role === "testeur" || role === "autre") {
+      if (!workdir) throw new Error(`Un agent ${role} a besoin du worktree de correction.`);
+      if (!ABSOLUTE_PATH.test(workdir) || UNSAFE_TEXT.test(workdir)) {
+        throw new Error(`Chemin de worktree invalide : « ${workdir} ».`);
+      }
+    }
     return { ok: true };
   },
-  run: ({ name, role, brief, groupId, reviewId, reviewFolder, workdir, tasks, headRef }, ctx) => {
-    // Une relance de correction remplace la carte de même équipe, rôle et nom : jamais de doublon, session neuve.
+  run: ({ name, role, brief, groupId, reviewId, reviewFolder, workdir, tasks, headRef, taskAgent }, ctx) => {
+    // Une relance de correction remplace la carte de même équipe, rôle et personId : jamais de doublon, session neuve.
     const { nodes } = ctx.store.getState();
     const previous = nodes.filter(
-      (n) => n.type === "agent" && n.parentId === groupId && n.data.correction?.role === role && n.data.title === name,
+      (n) =>
+        n.type === "agent" &&
+        n.parentId === groupId &&
+        n.data.correction?.role === role &&
+        (n.data.personId ?? makePersonId(n.data.title)) === name,
     );
-    for (const node of previous) ctx.store.getState().removeCard(node.id);
+    const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, taskAgent ?? name, brief, tasks, workdir, headRef) } : null;
+    if (role === "dev" && !dev) throw new Error("Un agent dev a besoin de son worktree, de ses tâches et de la branche de la PR.");
+    const worktreeAgent =
+      (role === "testeur" || role === "autre") && workdir
+        ? { workdir, startCommand: role === "testeur" ? testeurStartCommand(name, brief, workdir) : autreStartCommand(name, brief, workdir) }
+        : null;
+    const agent = dev ?? worktreeAgent;
+    const startCommand = agent?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".${statusNote(brief, name)}`;
+    // Un agent libre du même rôle est réaffecté (même carte, même session) : un agent en mission n'est jamais relancé.
+    const free = previous.find((n) => n.data.assignment === "libre");
+    if (free) {
+      for (const node of previous) if (node.id !== free.id) ctx.store.getState().removeCard(node.id);
+      ctx.store.getState().updateCard(free.id, {
+        assignment: "en mission",
+        pendingLaunch: true,
+        startCommand,
+        ...(role === "dev" ? { title: name } : {}),
+        ...(agent ? { workdir: agent.workdir } : {}),
+        reviewFolder,
+        correction: { reviewId, role },
+        terminal: {
+          shell: free.data.terminal?.shell ?? "powershell",
+          preset: free.data.terminal?.preset ?? "copilot",
+          cwd: free.data.terminal?.cwd ?? "",
+          sessionId: free.data.terminal?.sessionId ?? crypto.randomUUID(),
+        },
+      });
+      reviveRetiredLog(ctx.store.getState().workspaceId, name);
+      logAgentLine(ctx.store.getState().workspaceId, name, `→ en mission (réaffecté, correction ${role})`);
+      return { name: "add_correction_agent", status: "done", message: `Agent ${name} réaffecté.`, cardId: free.id };
+    }
+    // Une personne garde son prénom d'une étape à l'autre : on reprend celui d'une carte déjà présente avec ce personId.
+    const prenomConnu = nodes.find(
+      (n) => n.type === "agent" && (n.data.personId ?? makePersonId(n.data.title)) === name && n.data.displayName,
+    )?.data.displayName;
     const id = ctx.store.getState().addCard("agent", cardPosition(ctx));
-    const dev = role === "dev" && workdir && tasks && headRef ? { workdir, startCommand: devStartCommand(name, brief, tasks, workdir, headRef) } : null;
+    // addCard recrute toujours un displayName (createCard) : on le remplace par le prénom connu.
+    const displayName = prenomConnu ?? ctx.store.getState().nodes.find((n) => n.id === id)!.data.displayName!;
     ctx.store.getState().updateCard(id, {
-      title: name,
+      title: role === "dev" ? name : displayName,
+      displayName,
+      personId: name,
+      assignment: "en mission",
       terminal: { shell: "powershell", preset: "copilot", cwd: "", sessionId: crypto.randomUUID() },
-      startCommand: dev?.startCommand ?? `Tu es l'agent ${role} de la correction. Lis le brief puis applique-le : "${brief}".`,
+      startCommand,
       reviewFolder,
       correction: { reviewId, role },
-      ...(dev ? { workdir: dev.workdir } : {}),
+      ...(agent ? { workdir: agent.workdir } : {}),
     });
     ctx.store.getState().addAgentToGroup(id, groupId);
+    // Après la nouvelle carte : son personId reste présent, donc le journal de la personne n'est pas effacé.
+    for (const node of previous) ctx.store.getState().removeCard(node.id);
+    reviveRetiredLog(ctx.store.getState().workspaceId, name);
+    logAgentLine(ctx.store.getState().workspaceId, name, `→ en mission (créé, correction ${role})`);
     return { name: "add_correction_agent", status: "done", message: `Agent ${name} créé.`, cardId: id };
   },
 });

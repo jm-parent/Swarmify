@@ -43,6 +43,10 @@ function overlaps(a: ReturnType<typeof blocks>[number], b: ReturnType<typeof blo
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
+function withData(node: BoardNode, extra: Record<string, unknown>): BoardNode {
+  return { ...node, data: { ...node.data, ...extra } } as BoardNode;
+}
+
 describe("layoutWorkspace", () => {
   it("ne fait se chevaucher aucun bloc", () => {
     const nodes = [
@@ -112,6 +116,31 @@ describe("layoutWorkspace", () => {
 
     expect(loose.parentId).toBeUndefined();
     expect(blocks(layoutWorkspace(nodes)).some((b) => b.id === "u1")).toBe(true);
+  });
+
+  it("place l'orchestrateur relié à gauche et ses équipes empilées à sa droite", () => {
+    const nodes = [
+      withData(agent("orch", { x: 900, y: 0 }), { orchestrator: { reviewId: "r1" } }),
+      group("gA", { x: 0, y: 0 }),
+      withData(agent("a1", { x: 0, y: 0 }, undefined, "gA"), { reviewId: "r1" }),
+      group("gB", { x: 0, y: 600 }),
+      withData(agent("b1", { x: 0, y: 0 }, undefined, "gB"), { correction: { reviewId: "r1" } }),
+      agent("u1", { x: 2000, y: 2000 }),
+    ];
+
+    const placed = layoutWorkspace(nodes);
+    const at = (id: string) => placed.find((n) => n.id === id)!;
+    const [orch, gA, gB] = [at("orch"), at("gA"), at("gB")];
+
+    expect(orch.position.x + (orch.width ?? 0)).toBeLessThanOrEqual(Math.min(gA.position.x, gB.position.x));
+    expect(gA.position.x).toBe(gB.position.x);
+    expect(gB.position.y).toBeGreaterThanOrEqual(gA.position.y + (gA.height ?? 0));
+    const list = blocks(placed);
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        expect(overlaps(list[i], list[j])).toBe(false);
+      }
+    }
   });
 
   it("renvoie un board vide inchangé", () => {

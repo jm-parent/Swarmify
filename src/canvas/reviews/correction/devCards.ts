@@ -1,5 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import { freeCard } from "../../agentLog";
 import type { BoardStore, CardSignal } from "../../boardStore";
+import type { TestResultView } from "../../types";
+import { stopCardStatus, watchCardStatus } from "../../statusFile";
 import { sessionForCard } from "../../terminal/ptyBridge";
 import { ptySubmitConfirmed } from "../../terminal/submit";
 import type { AlerteOption, CorrectionRecord, TacheState } from "./types";
@@ -56,7 +59,10 @@ function stopLiveDevCards(workspaceId: string, reviewId: string): void {
   const key = reviewKey(workspaceId, reviewId);
   const cards = liveCards.get(key);
   liveCards.delete(key);
-  cards?.forEach((store, cardId) => store.getState().removeCard(cardId));
+  cards?.forEach((store, cardId) => {
+    stopCardStatus(cardId);
+    store.getState().removeCard(cardId);
+  });
 }
 
 // Tâches d'un dev encore en attente de lancement, dans l'ordre du record.
@@ -81,33 +87,66 @@ export function observeTurn(
   return { runningAt, ended };
 }
 
-// Au délai, onEnd relit les résultats : une tâche sans fichier passe en échec, ce qui déclenche le blocage. La carte n'est pas arrêtée.
+// Au délai, la carte reste en mission : son tour peut encore tourner, et ses résultats ne sont lus qu'à sa fin réelle.
 export function turnTimedOut(startedAt: number, now: number, timeoutMs: number = DEV_TURN_TIMEOUT_MS): boolean {
   return now - startedAt >= timeoutMs;
 }
 
-// Scrute la carte dev jusqu'à la fin de son tour, sa fermeture, son erreur ou le délai, puis appelle onEnd une seule fois.
-// onEnd reçoit `true` seulement au délai : la carte est alors encore vivante.
+// État du tour à sa fin : `ended` si le signal de fin a été vu. `spawnedAt` et `runningAt` permettent d'attendre
+// ensuite ce signal quand la carte a disparu du board entre-temps.
+export interface TurnWatch {
+  ended: boolean;
+  spawnedAt?: number;
+  runningAt?: number;
+}
+
+// Scrute la carte dev jusqu'à la fin de son tour, sa fermeture ou son erreur, puis appelle onEnd une seule fois.
+// Le délai ne termine pas la surveillance : la carte reste suivie et on continue de la sonder, sans réarmer le délai.
+// onEnd reçoit `true` si le délai a été atteint avant la fin du tour.
 // `since` : instant d'envoi d'une relance, pour ne pas manquer un tour plus court que le premier poll.
-export function watchDevTurn(store: BoardStore, cardId: string, onEnd: (timedOut: boolean) => Promise<void>, since?: number): void {
+export function watchDevTurn(
+  store: BoardStore,
+  cardId: string,
+  onEnd: (timedOut: boolean, turn: TurnWatch) => Promise<void>,
+  since?: number,
+): void {
   let runningAt: number | undefined = since;
+  let spawnedAt: number | undefined;
+  let timedOut = false;
   const startedAt = Date.now();
   const tick = () => {
     const state = store.getState();
     const node = state.nodes.find((n) => n.id === cardId);
-    const turn = observeTurn(node?.data.spawnedAt, runningAt, state.signals[cardId]);
+    // Le départ se retient tant que la carte existe : son tour reste lisible après son retrait du board.
+    if (node) spawnedAt = node.data.spawnedAt;
+    const turn = observeTurn(spawnedAt, runningAt, state.signals[cardId]);
     runningAt = turn.runningAt;
+    // Le délai se lit avant la fin : un tour qui finit juste après le délai reste signalé comme tel.
+    if (!timedOut && turnTimedOut(startedAt, Date.now())) timedOut = true;
     if (!node || node.data.status === "error" || turn.ended) {
-      void onEnd(false);
-      return;
-    }
-    if (turnTimedOut(startedAt, Date.now())) {
-      void onEnd(true);
+      void onEnd(timedOut, { ended: turn.ended, spawnedAt, runningAt });
       return;
     }
     setTimeout(tick, DEV_POLL_MS);
   };
   setTimeout(tick, DEV_POLL_MS);
+}
+
+// Carte arrêtée par une décision alors que son tour tourne encore : le board ne la suit plus, mais son signal reste lisible.
+// On attend donc le vrai signal de fin, sans délai, pour ne pas lancer les testeurs sur un dev encore en train de travailler.
+function awaitTurnEnd(store: BoardStore, cardId: string, turn: TurnWatch): Promise<void> {
+  // Sans départ connu, aucun signal ne peut être relié au tour : rien à attendre.
+  if (turn.spawnedAt === undefined) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let runningAt = turn.runningAt;
+    const tick = () => {
+      const observed = observeTurn(turn.spawnedAt, runningAt, store.getState().signals[cardId]);
+      runningAt = observed.runningAt;
+      if (observed.ended) return resolve();
+      setTimeout(tick, DEV_POLL_MS);
+    };
+    tick();
+  });
 }
 
 // Une carte encore suivie n'a pas été arrêtée par une décision entre-temps.
@@ -167,8 +206,9 @@ export async function relaunchFailedTasks(
 }
 
 // Suit le tour d'une carte dev et enregistre ses résultats à la fin, sauf si une décision l'a arrêtée entre-temps.
-// Un tour sans résultat vérifiable est relancé une fois ; un délai n'est pas relancé.
-// Après un délai, la carte reste vivante : on la suit jusqu'à son arrêt pour signaler un commit tardif.
+// Un tour sans résultat vérifiable est relancé une fois ; un tour qui a dépassé le délai n'est pas relancé.
+// Au délai, la carte reste en mission et suivie : ni libération, ni résultats, ni testeurs tant que le tour réel n'est pas fini.
+// La promesse se résout quand la carte est libérée ou sortie du suivi (une seule fois), relance comprise.
 export function watchDevCard(
   store: BoardStore,
   workspaceId: string,
@@ -177,24 +217,64 @@ export function watchDevCard(
   cardId: string,
   taskIds: string[],
   retryDelayMs: number = DEV_RETRY_DELAY_MS,
-): void {
+): Promise<void> {
   trackDevCard(workspaceId, reviewId, cardId, store);
-  const onTurnEnd = async (timedOut: boolean, relaunchedAt?: number): Promise<void> => {
-    if (!isTracked(workspaceId, reviewId, cardId)) return;
-    if (!timedOut && relaunchedAt === undefined) {
-      const sentAt = await relaunchFailedTasks(store, workspaceId, reviewId, cardId, taskIds, retryDelayMs);
-      if (sentAt !== undefined) {
-        watchDevTurn(store, cardId, (again) => onTurnEnd(again, sentAt), sentAt);
-        return;
+  watchCardStatus(store, cardId);
+  return new Promise<void>((resolve) => {
+    const onTurnEnd = async (timedOut: boolean, turn: TurnWatch, relaunchedAt?: number): Promise<void> => {
+      if (!isTracked(workspaceId, reviewId, cardId)) {
+        // Carte arrêtée par une décision : son tour peut encore tourner, les testeurs attendent sa vraie fin.
+        if (!turn.ended) await awaitTurnEnd(store, cardId, turn);
+        return resolve();
       }
-    }
-    if (!untrackDevCard(workspaceId, reviewId, cardId)) return;
-    const failed = await recordDevResults(workspaceId, reviewId, agent, taskIds);
-    if (timedOut && failed.length > 0) {
-      watchDevTurn(store, cardId, () => reportLateCommits(workspaceId, reviewId, failed));
-    }
-  };
-  watchDevTurn(store, cardId, (timedOut) => onTurnEnd(timedOut));
+      if (!timedOut && relaunchedAt === undefined) {
+        const sentAt = await relaunchFailedTasks(store, workspaceId, reviewId, cardId, taskIds, retryDelayMs);
+        if (sentAt !== undefined) {
+          watchDevTurn(store, cardId, (again, next) => onTurnEnd(again, next, sentAt), sentAt);
+          return;
+        }
+      }
+      if (!untrackDevCard(workspaceId, reviewId, cardId)) return resolve();
+      stopCardStatus(cardId);
+      try {
+        const failed = await recordDevResults(workspaceId, reviewId, agent, taskIds);
+        freeCard(store, cardId, failed.length === 0 ? "commit" : "échec");
+      } finally {
+        resolve();
+      }
+    };
+    watchDevTurn(store, cardId, (timedOut, turn) => onTurnEnd(timedOut, turn));
+  });
+}
+
+// Résultat structuré du test d'un testeur. Fichier absent ou erreur d'IPC : aucun résultat déposé, jamais « réussi ».
+async function readTestResult(workspaceId: string, reviewId: string, personId: string): Promise<TestResultView> {
+  const result = await invoke<{ etat: TestResultView["etat"]; commande: string | null; motif: string | null } | null>(
+    "read_test_result",
+    { workspaceId, reviewId, personId },
+  ).catch(() => null);
+  return result ? { etat: result.etat, motif: result.motif ?? undefined } : { etat: "absent" };
+}
+
+// Testeur ou autre membre du lot : son tour fini (ou délai), il est libéré. Pas de relance ni de résultat dev.
+// Un testeur affiche son résultat de test structuré avant d'être libéré. Sa ligne de statut est suivie pendant son tour.
+export function watchRecruitCard(store: BoardStore, workspaceId: string, reviewId: string, cardId: string): Promise<void> {
+  watchCardStatus(store, cardId);
+  return new Promise<void>((resolve) => {
+    watchDevTurn(store, cardId, async () => {
+      try {
+        const node = store.getState().nodes.find((n) => n.id === cardId);
+        if (node?.data.correction?.role === "testeur" && node.data.personId) {
+          const testResult = await readTestResult(workspaceId, reviewId, node.data.personId);
+          store.getState().updateCard(cardId, { testResult });
+        }
+      } finally {
+        stopCardStatus(cardId);
+        freeCard(store, cardId, "fin du travail");
+        resolve();
+      }
+    });
+  });
 }
 
 // Enregistre en une fois les échecs sans résultat vérifiable : un tour terminé sans fichier ne prouve rien.
@@ -217,7 +297,7 @@ async function recordMissingFailures(
 
 // Enregistre le résultat de chaque tâche du dev : le fichier de l'agent s'il est vérifiable, un échec sinon.
 // Une décision est levée, arrête les autres cartes de la revue, et laisse les tâches restantes du dev en cours.
-// Renvoie les tâches enregistrées en échec, candidates à un commit tardif.
+// Renvoie les tâches enregistrées en échec.
 export async function recordDevResults(
   workspaceId: string,
   reviewId: string,
@@ -270,18 +350,4 @@ export async function recordDevResults(
   }
   failed.push(...(await recordMissingFailures(workspaceId, reviewId, agent, missing)));
   return failed;
-}
-
-// Un dev qui dépasse le délai peut finir son commit après que sa tâche a été passée en échec.
-// Le commit reste dans la branche : on le signale à l'humain sans changer l'état de la tâche.
-export async function reportLateCommits(workspaceId: string, reviewId: string, taskIds: string[]): Promise<void> {
-  for (const taskId of taskIds) {
-    const outcome = await invoke<TaskOutcome | null>("read_task_result", { workspaceId, reviewId, taskId }).catch(
-      () => null,
-    );
-    if (outcome?.kind !== "result" || outcome.state !== "terminée" || !outcome.commitSha) continue;
-    await invoke("report_late_commit", { workspaceId, reviewId, taskId, commitSha: outcome.commitSha }).catch((err) =>
-      console.error(`Commit tardif de ${taskId} non signalé : ${err}`),
-    );
-  }
 }

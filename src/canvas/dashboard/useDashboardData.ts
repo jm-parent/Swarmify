@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef } from "react";
-import { listReviews, REVIEW_POLL_MS, toReportContent, type RawReport, type ReviewRecord } from "../persistence";
+import { CONTROL_REVIEW_ID, listReviews, REVIEW_POLL_MS, toReportContent, type RawReport, type ReviewRecord } from "../persistence";
 import { readCorrection } from "../reviews/correction/correctionApi";
 import type { CorrectionRecord } from "../reviews/correction/types";
 import { buildDashboardActions, toThreadProgress, type DashboardAction } from "./actionModel";
@@ -184,7 +184,8 @@ async function loadActions(
   knownAvailable: ReadonlySet<string>,
   isPrClosed: (prRef: PrRef) => boolean,
 ): Promise<LoadedActions> {
-  const reviews: ReviewRecord[] = await listReviews(workspaceId);
+  // Une revue de contrôle vit sur la carte de sa PR source : elle n'a pas de carte à part.
+  const reviews: ReviewRecord[] = (await listReviews(workspaceId)).filter((review) => !CONTROL_REVIEW_ID.test(review.reviewId));
   const [corrections, availability] = await Promise.all([
     readCorrections(workspaceId, reviews),
     Promise.all(
